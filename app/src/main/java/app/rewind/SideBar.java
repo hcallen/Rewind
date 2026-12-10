@@ -176,11 +176,11 @@ final class SideBar {
         view.setElevation(on ? Ui.dp(a, 12) : 0);
     }
 
-    /** Lays the menu over `content` at the left edge; content keeps room for the slim rail. */
+    /** Lays the menu over `content` at the left edge; content starts cleanly past the slim rail so cards never tuck underneath it. */
     FrameLayout wrap(View content) {
         FrameLayout root = new FrameLayout(a);
         FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        clp.leftMargin = Ui.dp(a, RAIL_DP - 24);
+        clp.leftMargin = Ui.dp(a, RAIL_DP);
         root.addView(content, clp);
         root.addView(view, new FrameLayout.LayoutParams(Ui.dp(a, RAIL_DP), ViewGroup.LayoutParams.MATCH_PARENT));
         return root;

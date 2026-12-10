@@ -264,16 +264,46 @@ public class MultiView extends Activity {
         List<Channel> lineup = (List<Channel>) getIntent().getSerializableExtra(EXTRA_CHANNELS);
         if (lineup != null && !lineup.isEmpty()) {
             focusLayout = getIntent().getBooleanExtra(EXTRA_FOCUS, store.multiFocus());
-            for (int i = 0; i < lineup.size() && panes.size() < MAX; i++) addPane(lineup.get(i));
+            // Create all panes first so mute state, stream count and layout dimensions are settled before starting WebViews.
+            for (int i = 0; i < lineup.size() && panes.size() < MAX; i++) {
+                Pane p = new Pane();
+                p.ch = lineup.get(i);
+                panes.add(p);
+            }
             active = 0;
             mainPane = 0;
-            layout();
             applySound();
             showHud();
+            root.post(() -> {
+                if (isFinishing()) return;
+                layout();
+                List<Pane> webQueue = new ArrayList<>();
+                for (int i = 0; i < panes.size(); i++) {
+                    Pane p = panes.get(i);
+                    Channel c = p.ch;
+                    if (c == null) continue;
+                    boolean isWeb = c.service == Service.TWITCH || c.service == Service.YOUTUBE;
+                    if (isWeb) webQueue.add(p);
+                    else p.play(c);
+                }
+                startWebQueue(webQueue, 0);
+            });
         } else {
             focusLayout = store.multiFocus();
             Channel first = (Channel) getIntent().getSerializableExtra(EXTRA_CHANNEL);
-            if (first != null) addPane(first);
+            if (first != null) {
+                Pane p = new Pane();
+                p.ch = first;
+                panes.add(p);
+                active = 0;
+                mainPane = 0;
+                applySound();
+                root.post(() -> {
+                    if (isFinishing()) return;
+                    layout();
+                    p.play(first);
+                });
+            }
             // Straight to choosing the second stream.
             main.postDelayed(() -> pick(true), 300);
         }
@@ -323,7 +353,9 @@ public class MultiView extends Activity {
             spinner.setVisibility(View.VISIBLE);
             status.setVisibility(View.GONE);
             boolean nativePlay = c.service == Service.KICK || c.service == Service.RUMBLE;
-            boolean needInfo = nativePlay ? c.playUrl.isEmpty() : c.service == Service.YOUTUBE && c.liveVideoId.isEmpty();
+            boolean needInfo = nativePlay ? c.playUrl.isEmpty()
+                    : (c.service == Service.YOUTUBE && c.liveVideoId.isEmpty())
+                    || (c.service == Service.TWITCH && (c.login.isEmpty() || c.login.matches("\\d+")));
             if (!needInfo) {
                 start(c);
                 return;
@@ -365,6 +397,7 @@ public class MultiView extends Activity {
                     @Override
                     public void onPlaybackStateChanged(int state) {
                         spinner.setVisibility(state == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
+                        if (state == Player.STATE_READY && player != null) player.setVolume(muted ? 0f : 1f);
                         if (state == Player.STATE_ENDED) fail(ch.name + ": the stream has ended");
                     }
 
@@ -400,11 +433,15 @@ public class MultiView extends Activity {
                 s.setJavaScriptEnabled(true);
                 s.setDomStorageEnabled(true);
                 s.setMediaPlaybackRequiresUserGesture(false);
+                s.setLoadWithOverviewMode(true);
+                s.setUseWideViewPort(true);
+                android.webkit.CookieManager.getInstance().setAcceptCookie(true);
+                android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
+                final int webGen = gen;
                 web.setWebViewClient(new WebViewClient() {
                     @Override
                     public void onPageFinished(WebView view, String url) {
-                        main.postDelayed(() -> spinner.setVisibility(View.GONE), 2500);
-                        main.postDelayed(Pane.this::capQuality, 4000);
+                        watchWeb(webGen, 0);
                     }
                 });
                 web.setWebChromeClient(new WebChromeClient() {
@@ -414,11 +451,60 @@ public class MultiView extends Activity {
                     }
                 });
                 box.addView(web, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                String html = c.service == Service.TWITCH ? Embed.twitch(J.first(c.login, c.name), null, 0, muted)
-                        : Embed.youtube(c.liveVideoId, 0, true, muted);
+                int q = Math.max(0, quality());
+                String html = c.service == Service.TWITCH ? Embed.twitch(J.first(c.login, c.name), null, 0, muted, q)
+                        : Embed.youtube(c.liveVideoId, 0, true, muted, q);
                 web.loadDataWithBaseURL(Embed.BASE, html, "text/html", "utf-8", null);
             }
             styleBadges();
+        }
+
+        private Runnable onWebStarted;
+
+        /** Sends a real touch tap to the center of the WebView (clears Twitch's embed play-button autoplay gate). */
+        private void tapCenter() {
+            if (web == null || web.getWidth() < 4 || web.getHeight() < 4) return;
+            float cx = web.getWidth() / 2f, cy = web.getHeight() / 2f;
+            long t = android.os.SystemClock.uptimeMillis();
+            android.view.MotionEvent down = android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, cx, cy, 0);
+            down.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+            web.dispatchTouchEvent(down);
+            down.recycle();
+            android.view.MotionEvent up = android.view.MotionEvent.obtain(t, t + 50, android.view.MotionEvent.ACTION_UP, cx, cy, 0);
+            up.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+            web.dispatchTouchEvent(up);
+            up.recycle();
+        }
+
+        private void watchWeb(int webGen, int step) {
+            if (webGen != gen || web == null || isFinishing()) return;
+            web.evaluateJavascript("(function(){var r=window.__rw;if(!r)return '';var s=r.state();return s.f?(s.p?'paused':'ok'):'wait';})()", val -> {
+                if (webGen != gen || web == null || isFinishing()) return;
+                String v = val == null ? "" : val.replace("\"", "");
+                if ("ok".equals(v)) {
+                    spinner.setVisibility(View.GONE);
+                    setMuted(muted);
+                    capQuality();
+                    if (onWebStarted != null) {
+                        Runnable r = onWebStarted;
+                        onWebStarted = null;
+                        r.run();
+                    }
+                    return;
+                }
+                if ("paused".equals(v)) {
+                    web.evaluateJavascript("window.__rw&&window.__rw.mute(" + muted + ");window.__rw&&window.__rw.play()", null);
+                    if (step == 1 || step == 3 || step == 6 || step == 10 || step == 15) tapCenter();
+                } else if ("wait".equals(v) && (step == 4 || step == 8 || step == 13)) {
+                    tapCenter();
+                }
+                if (step >= 35) {
+                    spinner.setVisibility(View.GONE);
+                    capQuality();
+                    return;
+                }
+                main.postDelayed(() -> watchWeb(webGen, step + 1), 1000);
+            });
         }
 
         void fail(String msg) {
@@ -437,7 +523,19 @@ public class MultiView extends Activity {
         int qualityOverride = -1;
 
         int quality() {
-            return qualityOverride >= 0 ? qualityOverride : sharedQuality();
+            if (qualityOverride >= 0) return qualityOverride;
+            int chosen = store.multiQuality();
+            if (chosen >= 0) return chosen;
+            // Embedded WebView players (Twitch/YouTube) decode in JS/MSE inside one shared renderer:
+            // keep 3–4 streams at 360p (480p on the large Focus main pane) so TVs stay smooth.
+            if (ch != null && (ch.service == Service.TWITCH || ch.service == Service.YOUTUBE)) {
+                int n = panes.size();
+                if (n <= 1) return 0;
+                if (n == 2) return 480;
+                boolean isMain = focusLayout && panes.indexOf(this) == mainPane;
+                return isMain ? 480 : 360;
+            }
+            return autoQuality(panes.size());
         }
 
         void capQuality() {
@@ -501,6 +599,25 @@ public class MultiView extends Activity {
                 else web.onResume();
             }
         }
+    }
+
+    /** Starts WebView panes one at a time (or after 3 s max) so the TV renderer doesn't choke loading 4 Twitch embeds at once. */
+    private void startWebQueue(List<Pane> queue, int index) {
+        if (isFinishing() || index >= queue.size()) return;
+        Pane p = queue.get(index);
+        if (!panes.contains(p) || p.ch == null) {
+            startWebQueue(queue, index + 1);
+            return;
+        }
+        final boolean[] nextFired = {false};
+        Runnable next = () -> {
+            if (nextFired[0] || isFinishing()) return;
+            nextFired[0] = true;
+            startWebQueue(queue, index + 1);
+        };
+        p.onWebStarted = next;
+        p.play(p.ch);
+        main.postDelayed(next, 1200);
     }
 
     private void addPane(Channel c) {

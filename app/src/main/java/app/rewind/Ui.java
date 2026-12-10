@@ -109,13 +109,31 @@ final class Ui {
     /** A titled horizontal row. Cards go into the returned LinearLayout. */
     static LinearLayout row(Context c, LinearLayout parent, String title) {
         TextView t = text(c, title, 18, TEXT, true);
-        t.setPadding(dp(c, 48), dp(c, 12), 0, dp(c, 2));
+        t.setPadding(dp(c, 22), dp(c, 12), 0, dp(c, 2));
         parent.addView(t);
-        HorizontalScrollView hs = new HorizontalScrollView(c);
+        final int pad = dp(c, 16);
+        final int breathe = dp(c, 24);
+        HorizontalScrollView hs = new HorizontalScrollView(c) {
+            @Override
+            protected int computeScrollDeltaToGetChildRectOnScreen(android.graphics.Rect rect) {
+                if (getChildCount() == 0) return 0;
+                int width = getWidth();
+                int screenLeft = getScrollX() + pad;
+                int screenRight = getScrollX() + width - pad;
+                if (rect.left <= pad + breathe) return -getScrollX(); // snap cleanly all the way to the first tile
+                if (rect.right > screenRight && rect.left > screenLeft) {
+                    return Math.min(rect.right - screenRight + breathe, rect.left - screenLeft);
+                }
+                if (rect.left < screenLeft && rect.right < screenRight) {
+                    return -Math.min(screenLeft - rect.left + breathe, screenRight - rect.right);
+                }
+                return 0;
+            }
+        };
         hs.setHorizontalScrollBarEnabled(false);
         hs.setClipToPadding(false);
         hs.setClipChildren(false);
-        hs.setPadding(dp(c, 40), dp(c, 6), dp(c, 40), dp(c, 6));
+        hs.setPadding(pad, dp(c, 6), dp(c, 36), dp(c, 6));
         LinearLayout items = new LinearLayout(c);
         items.setOrientation(LinearLayout.HORIZONTAL);
         items.setClipChildren(false);

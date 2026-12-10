@@ -1,0 +1,381 @@
+package app.rewind;
+
+import android.app.Activity;
+import android.os.Handler;
+import android.os.Looper;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Finds other TVs running Rewind on the same home Wi-Fi network and transfers follows, groups,
+ * watch history, settings, line-ups, stats and (optionally) API keys directly TV-to-TV — always
+ * requiring explicit user confirmation before replacing any TV's setup.
+ */
+final class TvSync {
+    private static final int DEFAULT_PORT = 13390;
+
+    static final class Peer {
+        String device = "", model = "", ip = "", version = "";
+        int port = DEFAULT_PORT, follows, groups, lineups;
+
+        JSONObject toJson() throws Exception {
+            return new JSONObject()
+                    .put("device", device)
+                    .put("model", model)
+                    .put("ip", ip)
+                    .put("port", port)
+                    .put("version", version)
+                    .put("follows", follows)
+                    .put("groups", groups)
+                    .put("lineups", lineups);
+        }
+    }
+
+    private TvSync() {
+    }
+
+    /** Identity JSON served at GET /rewind/hello so other TVs on the LAN can recognize this TV. */
+    static JSONObject hello() throws Exception {
+        Store s = new Store(Provider.app);
+        String model = android.os.Build.MODEL.toLowerCase(Locale.ROOT).startsWith(android.os.Build.MANUFACTURER.toLowerCase(Locale.ROOT))
+                ? android.os.Build.MODEL : android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL;
+        return new JSONObject()
+                .put("app", "Rewind")
+                .put("version", BuildConfig.VERSION_NAME)
+                .put("device", PhoneLink.deviceName())
+                .put("model", model)
+                .put("ip", J.first(PhoneLink.localIp(), ""))
+                .put("port", PhoneLink.port())
+                .put("follows", s.followed().size())
+                .put("groups", s.groups().size())
+                .put("lineups", s.lineups().size());
+    }
+
+    /** Scans the TV's local /24 subnet for other TVs running Rewind on port 13390 (~1.5 s). */
+    static List<Peer> discover() {
+        List<Peer> out = new ArrayList<>();
+        String self = PhoneLink.localIp();
+        if (self == null || !self.matches("\\d+\\.\\d+\\.\\d+\\.\\d+")) return out;
+        String prefix = self.substring(0, self.lastIndexOf('.') + 1);
+        java.util.LinkedHashSet<String> order = new java.util.LinkedHashSet<>();
+        android.content.SharedPreferences sp = Provider.app.getSharedPreferences("tv_sync", android.content.Context.MODE_PRIVATE);
+        for (String prev : sp.getString("recent", "").split(",")) {
+            String ip = prev.trim();
+            if (isLocalLanIp(ip) && !ip.equals(self)) order.add(ip);
+        }
+        for (int i = 1; i <= 254; i++) {
+            String ip = prefix + i;
+            if (!ip.equals(self)) order.add(ip);
+        }
+        ExecutorService pool = Executors.newFixedThreadPool(64);
+        List<Future<Peer>> tasks = new ArrayList<>(order.size());
+        for (String ip : order) tasks.add(pool.submit(() -> probe(ip, DEFAULT_PORT)));
+        pool.shutdown();
+        try {
+            pool.awaitTermination(5000, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ignored) {
+        }
+        pool.shutdownNow();
+        StringBuilder seen = new StringBuilder();
+        for (Future<Peer> f : tasks) {
+            if (!f.isDone() || f.isCancelled()) continue;
+            try {
+                Peer p = f.get();
+                if (p != null) {
+                    out.add(p);
+                    if (seen.length() > 0) seen.append(',');
+                    seen.append(p.ip);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        if (seen.length() > 0) sp.edit().putString("recent", seen.toString()).apply();
+        Collections.sort(out, Comparator.comparing(p -> p.device.toLowerCase(Locale.ROOT)));
+        return out;
+    }
+
+    static JSONArray discoverJson() throws Exception {
+        JSONArray a = new JSONArray();
+        for (Peer p : discover()) a.put(p.toJson());
+        return a;
+    }
+
+    private static Peer probe(String ip, int port) {
+        try (Socket s = new Socket()) {
+            s.connect(new InetSocketAddress(ip, port), 400);
+        } catch (Exception e) {
+            return null;
+        }
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL("http://" + ip + ":" + port + "/rewind/hello").openConnection();
+            c.setConnectTimeout(700);
+            c.setReadTimeout(1000);
+            if (c.getResponseCode() != 200) return null;
+            JSONObject o = new JSONObject(readUtf8(c.getInputStream()));
+            if (!"Rewind".equals(o.optString("app"))) return null;
+            Peer p = new Peer();
+            p.device = J.first(o.optString("device"), ip);
+            p.model = o.optString("model");
+            p.ip = ip;
+            p.port = o.optInt("port", port);
+            p.version = o.optString("version");
+            p.follows = o.optInt("follows");
+            p.groups = o.optInt("groups");
+            p.lineups = o.optInt("lineups");
+            return p;
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    private static boolean isLocalLanIp(String ip) {
+        if (ip == null || !ip.matches("\\d+\\.\\d+\\.\\d+\\.\\d+")) return false;
+        try {
+            InetAddress a = InetAddress.getByName(ip);
+            return a.isSiteLocalAddress();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Copies everything from another Rewind TV on the home network onto this TV (after local confirmation). */
+    static String pullFrom(String ip, int port, boolean withKeys) {
+        if (!isLocalLanIp(ip) || port < 1024 || port > 65535) return "Invalid local TV address.";
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL("http://" + ip + ":" + port + "/rewind/backup" + (withKeys ? "?keys=1" : "")).openConnection();
+            c.setConnectTimeout(4000);
+            c.setReadTimeout(10000);
+            if (c.getResponseCode() != 200) return "Couldn't reach the other TV (HTTP " + c.getResponseCode() + ").";
+            JSONObject data = new JSONObject(readUtf8(c.getInputStream()));
+            int n = Backup.restore(data);
+            return "Copied " + n + " items from " + ip + (withKeys ? " (including API keys)" : "") + ". Rewind will reload.";
+        } catch (Exception e) {
+            return "Couldn't copy from " + ip + ": " + e.getMessage();
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    /**
+     * Offers this TV's backup to another Rewind TV on the home network.
+     * The receiving TV displays an on-screen confirmation sheet and waits up to 45 s for Accept or Decline.
+     */
+    static String pushTo(String ip, int port, boolean withKeys) {
+        if (!isLocalLanIp(ip) || port < 1024 || port > 65535) return "Invalid local TV address.";
+        HttpURLConnection c = null;
+        try {
+            Store s = new Store(Provider.app);
+            JSONObject offer = new JSONObject()
+                    .put("from", PhoneLink.deviceName())
+                    .put("ip", J.first(PhoneLink.localIp(), ""))
+                    .put("follows", s.followed().size())
+                    .put("groups", s.groups().size())
+                    .put("withKeys", withKeys)
+                    .put("data", Backup.export(withKeys));
+            byte[] payload = offer.toString().getBytes(StandardCharsets.UTF_8);
+            c = (HttpURLConnection) new URL("http://" + ip + ":" + port + "/rewind/sync-offer").openConnection();
+            c.setConnectTimeout(4000);
+            c.setReadTimeout(50_000); // wait while the user confirms on the receiving TV
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            c.setFixedLengthStreamingMode(payload.length);
+            try (OutputStream out = c.getOutputStream()) {
+                out.write(payload);
+            }
+            if (c.getResponseCode() != 200) return "The other TV couldn't accept the transfer (HTTP " + c.getResponseCode() + ").";
+            return readUtf8(c.getInputStream());
+        } catch (Exception e) {
+            return "Couldn't send to " + ip + ": " + e.getMessage();
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    /**
+     * Called on the receiving TV by POST /rewind/sync-offer: shows a confirmation sheet on screen
+     * and only restores the incoming setup if the user explicitly chooses Accept.
+     */
+    static String handleOffer(String body) {
+        JSONObject offer;
+        JSONObject data;
+        try {
+            offer = new JSONObject(body);
+            data = offer.getJSONObject("data");
+            if (!"Rewind".equals(data.optString("app"))) return "That isn't a valid Rewind backup.";
+        } catch (Exception e) {
+            return "Invalid sync request.";
+        }
+        String from = J.first(offer.optString("from"), offer.optString("ip"), "another TV");
+        int follows = offer.optInt("follows", 0);
+        int groups = offer.optInt("groups", 0);
+        boolean withKeys = offer.optBoolean("withKeys", false);
+
+        Handler main = new Handler(Looper.getMainLooper());
+        CountDownLatch latch = new CountDownLatch(1);
+        final String[] result = {"No response on " + PhoneLink.deviceName() + " (timed out)."};
+        final boolean[] decided = {false};
+
+        main.post(() -> {
+            Activity a = App.current();
+            if (a == null || a.isFinishing()) {
+                result[0] = "Open Rewind on " + PhoneLink.deviceName() + " to confirm the transfer.";
+                latch.countDown();
+                return;
+            }
+            String summary = follows + (follows == 1 ? " channel" : " channels")
+                    + (groups > 0 ? " · " + groups + (groups == 1 ? " group" : " groups") : "")
+                    + " · settings & stats"
+                    + (withKeys ? " · includes API keys" : "")
+                    + " (sign-ins like Twitch stay per-TV)";
+            Sheet.show(a, "Transfer from " + from + "?", rows -> {
+                rows.add(new Sheet.Row("✓  Accept and replace this TV's setup", summary, () -> {
+                    if (decided[0]) return;
+                    decided[0] = true;
+                    try {
+                        int n = Backup.restore(data);
+                        result[0] = "Accepted on " + PhoneLink.deviceName() + " (" + n + " items synced).";
+                        Toast.makeText(Provider.app, "Synced from " + from, Toast.LENGTH_LONG).show();
+                        a.recreate();
+                    } catch (Exception e) {
+                        result[0] = "Transfer failed: " + e.getMessage();
+                    }
+                    latch.countDown();
+                }, false));
+                rows.add(new Sheet.Row("✕  Decline", "Keep this TV's current setup", () -> {
+                    if (decided[0]) return;
+                    decided[0] = true;
+                    result[0] = "Transfer declined on " + PhoneLink.deviceName() + ".";
+                    latch.countDown();
+                }, false));
+            }).onClose(() -> main.post(() -> {
+                // Sheet calls dismiss() (and onClose) synchronously BEFORE the clicked row's action runs.
+                // Posting defers the decline fallback until after Accept/Decline has run on this frame.
+                if (!decided[0]) {
+                    decided[0] = true;
+                    result[0] = "Transfer declined on " + PhoneLink.deviceName() + ".";
+                    latch.countDown();
+                }
+            }));
+        });
+
+        try {
+            if (!latch.await(45, TimeUnit.SECONDS)) {
+                main.post(() -> {
+                    Activity a = App.current();
+                    if (a != null && !a.isFinishing()) Sheet.close(a);
+                });
+            }
+        } catch (InterruptedException ignored) {
+        }
+        return result[0];
+    }
+
+    private static String readUtf8(InputStream in) throws Exception {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        int n;
+        while ((n = in.read(buf)) >= 0) b.write(buf, 0, n);
+        return b.toString("UTF-8");
+    }
+
+    /** TV UI sheet: scans the home Wi-Fi for other Rewind TVs and lets you copy in either direction. */
+    static void openSheet(Activity a, ExecutorService io, Handler main) {
+        final boolean[] scanning = {true};
+        final List<Peer>[] found = new List[]{new ArrayList<>()};
+        final Sheet[] ref = {null};
+
+        Runnable scan = () -> {
+            scanning[0] = true;
+            if (ref[0] != null) ref[0].refresh();
+            io.execute(() -> {
+                List<Peer> peers = discover();
+                main.post(() -> {
+                    scanning[0] = false;
+                    found[0] = peers;
+                    if (!a.isFinishing() && ref[0] != null) ref[0].refresh();
+                });
+            });
+        };
+
+        ref[0] = Sheet.show(a, "Sync with another TV", rows -> {
+            if (scanning[0]) {
+                rows.add(new Sheet.Row("🔎  Looking for other TVs running Rewind…", "Keep Rewind open and awake on the other TV (Wi-Fi or Ethernet)", () -> {}, true));
+                return;
+            }
+            if (found[0].isEmpty()) {
+                rows.add(new Sheet.Row("📺  No other TVs found", "Wake the other TV (not screensaver) with Rewind open on screen, then scan again", () -> {}, true));
+            } else {
+                for (Peer p : found[0]) {
+                    String sub = Ui.join(p.model, p.ip, p.follows + (p.follows == 1 ? " channel" : " channels"),
+                            p.groups > 0 ? p.groups + (p.groups == 1 ? " group" : " groups") : null);
+                    rows.add(new Sheet.Row("📺  " + p.device, sub, () -> peerActions(a, p, io, main), false));
+                }
+            }
+            rows.add(new Sheet.Row("🔄  Scan again", null, scan, true));
+        });
+        scan.run();
+    }
+
+    private static void peerActions(Activity a, Peer p, ExecutorService io, Handler main) {
+        Sheet.show(a, p.device + " (" + p.ip + ")", rows -> {
+            rows.add(new Sheet.Row("📥  Copy from " + p.device, "Replaces this TV's follows, groups, settings, line-ups and stats",
+                    () -> confirmTransfer(a, io, main, false, p, false), false));
+            rows.add(new Sheet.Row("📥  Copy from " + p.device + " (with API keys)", "Also copies your Twitch client ID from that TV",
+                    () -> confirmTransfer(a, io, main, false, p, true), false));
+            rows.add(new Sheet.Row("📤  Send to " + p.device, "Asks " + p.device + " to confirm before replacing its setup",
+                    () -> confirmTransfer(a, io, main, true, p, false), false));
+            rows.add(new Sheet.Row("📤  Send to " + p.device + " (with API keys)", "Asks " + p.device + " to confirm (includes API keys)",
+                    () -> confirmTransfer(a, io, main, true, p, true), false));
+        });
+    }
+
+    private static void confirmTransfer(Activity a, ExecutorService io, Handler main, boolean push, Peer p, boolean withKeys) {
+        String title = push ? "Send setup to " + p.device + "?" : "Replace this TV's setup?";
+        String detail = push
+                ? p.device + " will ask to confirm on screen" + (withKeys ? " (includes API keys)" : "") + " · sign-ins like Twitch must be done separately on each TV"
+                : "Copies " + p.follows + " channels, groups, settings & stats from " + p.device + (withKeys ? " (includes API keys)" : "") + " · sign-ins like Twitch must be done separately on each TV";
+        Sheet.show(a, title, rows -> {
+            rows.add(new Sheet.Row(push ? "✓  Yes, send to " + p.device : "✓  Yes, copy to this TV", detail,
+                    () -> runTransfer(a, io, main, push, p, withKeys), false));
+            rows.add(new Sheet.Row("✕  Cancel", null, () -> {}, false));
+        });
+    }
+
+    private static void runTransfer(Activity a, ExecutorService io, Handler main, boolean push, Peer p, boolean withKeys) {
+        Toast.makeText(a, push ? "Waiting for confirmation on " + p.device + "…" : "Copying from " + p.device + "…", Toast.LENGTH_LONG).show();
+        io.execute(() -> {
+            String msg = push ? pushTo(p.ip, p.port, withKeys) : pullFrom(p.ip, p.port, withKeys);
+            main.post(() -> {
+                Toast.makeText(Provider.app, msg, Toast.LENGTH_LONG).show();
+                if (!push && !a.isFinishing() && msg.startsWith("Copied")) a.recreate();
+            });
+        });
+    }
+}

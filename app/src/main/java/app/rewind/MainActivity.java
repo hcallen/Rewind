@@ -56,6 +56,7 @@ public class MainActivity extends Activity {
     private SideBar side;
     private ScrollView scroll;
     private View lastContent;
+    private long lastRowStepAt;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -94,6 +95,7 @@ public class MainActivity extends Activity {
         Ui.setRowVisible(watchLaterRow, false);
         liveRow = Ui.row(this, section("live"), "Live now");
         liveStatus = Ui.message(this, "");
+        liveStatus.setPadding(Ui.dp(this, 22), Ui.dp(this, 8), Ui.dp(this, 22), Ui.dp(this, 8));
         liveStatus.setVisibility(View.GONE);
         section("live").addView(liveStatus);
         pastRow = Ui.row(this, section("past"), "Past streams");
@@ -771,14 +773,58 @@ public class MainActivity extends Activity {
         boolean down = e.getAction() == android.view.KeyEvent.ACTION_DOWN;
         View f = getCurrentFocus();
         boolean inSide = f != null && side.contains(f);
-        if (k == android.view.KeyEvent.KEYCODE_DPAD_LEFT && !inSide && f != null) {
-            View next = android.view.FocusFinder.getInstance().findNextFocus((ViewGroup) f.getRootView(), f, View.FOCUS_LEFT);
-            if (next == null || side.contains(next)) {
-                if (down && e.getRepeatCount() == 0) {
-                    lastContent = f;
-                    side.focus();
+        if ((k == android.view.KeyEvent.KEYCODE_DPAD_LEFT || k == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) && !inSide && f != null) {
+            // Inside a horizontal row, step cleanly between adjacent cards and never jump to another row or overshoot into SideBar.
+            if (f.getParent() instanceof LinearLayout && f.getParent().getParent() instanceof android.widget.HorizontalScrollView) {
+                LinearLayout row = (LinearLayout) f.getParent();
+                android.widget.HorizontalScrollView hs = (android.widget.HorizontalScrollView) row.getParent();
+                int idx = row.indexOfChild(f);
+                if (k == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    if (down) {
+                        for (int i = idx + 1; i < row.getChildCount(); i++) {
+                            View nxt = row.getChildAt(i);
+                            if (nxt.isFocusable() && nxt.getVisibility() == View.VISIBLE) {
+                                lastRowStepAt = android.os.SystemClock.uptimeMillis();
+                                nxt.requestFocus();
+                                break;
+                            }
+                        }
+                    }
+                    return true;
+                }
+                if (idx > 0) {
+                    if (down) {
+                        for (int i = idx - 1; i >= 0; i--) {
+                            View prev = row.getChildAt(i);
+                            if (prev.isFocusable() && prev.getVisibility() == View.VISIBLE) {
+                                lastRowStepAt = android.os.SystemClock.uptimeMillis();
+                                prev.requestFocus();
+                                if (i == 0) hs.smoothScrollTo(0, 0);
+                                break;
+                            }
+                        }
+                    }
+                    return true;
+                }
+                // At card 0: snap scroll to 0; only open SideBar on a deliberate fresh ◀ press (not while rapidly scrolling left).
+                if (down) {
+                    hs.smoothScrollTo(0, 0);
+                    if (e.getRepeatCount() == 0 && android.os.SystemClock.uptimeMillis() - lastRowStepAt > 350) {
+                        lastContent = f;
+                        side.focus();
+                    }
                 }
                 return true;
+            }
+            if (k == android.view.KeyEvent.KEYCODE_DPAD_LEFT) {
+                View next = android.view.FocusFinder.getInstance().findNextFocus((ViewGroup) f.getRootView(), f, View.FOCUS_LEFT);
+                if (next == null || side.contains(next)) {
+                    if (down && e.getRepeatCount() == 0) {
+                        lastContent = f;
+                        side.focus();
+                    }
+                    return true;
+                }
             }
             return false;
         }
