@@ -1,0 +1,261 @@
+package app.rewind;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/** Twitch, through its official Helix API. Needs a sign-in (code on your phone). Channel id = user id. */
+final class TwitchProvider extends Provider {
+    private OAuth auth;
+
+    OAuth auth() {
+        if (auth == null) {
+            OAuth.Config c = new OAuth.Config();
+            c.deviceUrl = "https://id.twitch.tv/oauth2/device";
+            c.tokenUrl = "https://id.twitch.tv/oauth2/token";
+            c.clientId = BuildConfig.TWITCH_CLIENT_ID;
+            c.scope = "user:read:follows";
+            c.scopeParam = "scopes";
+            auth = new OAuth("twitch", c);
+        }
+        return auth;
+    }
+
+    @Override
+    Service service() {
+        return Service.TWITCH;
+    }
+
+    @Override
+    boolean ready() {
+        return auth().configured() && auth().signedIn();
+    }
+
+    @Override
+    String notReadyReason() {
+        if (!auth().configured()) return "Not set up: add a Twitch client ID (see README).";
+        return "Sign in to use Twitch.";
+    }
+
+    @Override
+    boolean signedIn() {
+        return auth().signedIn();
+    }
+
+    @Override
+    void signOut() {
+        auth().signOut();
+    }
+
+    /** After the code is accepted: remember who signed in. */
+    void loadMe() throws IOException {
+        JSONArray a = helix("users").optJSONArray("data");
+        JSONObject me = a == null ? null : a.optJSONObject(0);
+        if (me != null) auth().setUser(J.str(me, "id"), J.str(me, "display_name"));
+    }
+
+    private JSONObject helix(String path) throws IOException {
+        for (int attempt = 0; ; attempt++) {
+            Map<String, String> h = new HashMap<>();
+            h.put("Client-Id", BuildConfig.TWITCH_CLIENT_ID);
+            h.put("Authorization", "Bearer " + auth().token(attempt > 0));
+            try {
+                return (JSONObject) Http.getJson("https://api.twitch.tv/helix/" + path, h);
+            } catch (Http.HttpError e) {
+                if (e.code != 401 || attempt > 0) throw e;
+            }
+        }
+    }
+
+    private static String size(String template, int w, int h) {
+        return template.replace("{width}", String.valueOf(w)).replace("{height}", String.valueOf(h))
+                .replace("%{width}", String.valueOf(w)).replace("%{height}", String.valueOf(h));
+    }
+
+    private static Channel fromStream(JSONObject s) {
+        Channel c = new Channel();
+        c.service = Service.TWITCH;
+        c.id = J.str(s, "user_id");
+        c.login = J.str(s, "user_login");
+        c.name = J.first(J.str(s, "user_name"), c.login);
+        c.live = true;
+        c.liveTitle = J.str(s, "title");
+        c.liveCategory = J.str(s, "game_name");
+        c.viewers = s.optLong("viewer_count");
+        c.liveStartedAt = J.utc(J.str(s, "started_at"));
+        c.liveThumb = size(J.str(s, "thumbnail_url"), 480, 270) + "?t=" + (System.currentTimeMillis() / 300_000);
+        c.liveVideoId = J.str(s, "id"); // stream id, matched against the archive video's stream_id
+        return c;
+    }
+
+    /** Fills names and pictures for up to 100 channels in one request. */
+    private void addUsers(List<Channel> list) throws IOException {
+        for (int i = 0; i < list.size(); i += 100) {
+            StringBuilder q = new StringBuilder();
+            for (int j = i; j < Math.min(list.size(), i + 100); j++) q.append(q.length() == 0 ? "?" : "&").append("id=").append(list.get(j).id);
+            if (q.length() == 0) continue;
+            JSONArray a = helix("users" + q).optJSONArray("data");
+            if (a == null) continue;
+            Map<String, JSONObject> byId = new HashMap<>();
+            for (int k = 0; k < a.length(); k++) byId.put(J.str(a.optJSONObject(k), "id"), a.optJSONObject(k));
+            for (int j = i; j < Math.min(list.size(), i + 100); j++) {
+                Channel c = list.get(j);
+                JSONObject u = byId.get(c.id);
+                if (u == null) continue;
+                c.login = J.first(c.login, J.str(u, "login"));
+                c.name = J.first(J.str(u, "display_name"), c.name, c.login);
+                c.avatar = J.str(u, "profile_image_url");
+                c.bio = J.str(u, "description");
+            }
+        }
+    }
+
+    @Override
+    List<Channel> liveNow() throws IOException {
+        JSONArray a = helix("streams?first=24").optJSONArray("data");
+        List<Channel> out = new ArrayList<>();
+        if (a != null) for (int i = 0; i < a.length(); i++) out.add(fromStream(a.optJSONObject(i)));
+        addUsers(out);
+        return out;
+    }
+
+    @Override
+    Channel channel(String id) throws IOException {
+        JSONArray s = helix("streams?user_id=" + Http.enc(id)).optJSONArray("data");
+        Channel c;
+        if (s != null && s.length() > 0) {
+            c = fromStream(s.optJSONObject(0));
+        } else {
+            c = new Channel();
+            c.service = Service.TWITCH;
+            c.id = id;
+        }
+        List<Channel> one = new ArrayList<>();
+        one.add(c);
+        addUsers(one);
+        try {
+            c.followers = helix("channels/followers?first=1&broadcaster_id=" + Http.enc(id)).optLong("total");
+        } catch (IOException ignored) {
+        }
+        return c;
+    }
+
+    @Override
+    List<Video> videos(Channel ch) throws IOException {
+        JSONArray a = helix("videos?type=archive&first=50&user_id=" + Http.enc(ch.id)).optJSONArray("data");
+        List<Video> out = new ArrayList<>();
+        if (a == null) return out;
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            Video v = new Video();
+            v.service = Service.TWITCH;
+            v.id = J.str(o, "id");
+            v.title = J.str(o, "title");
+            v.startedAt = J.utc(J.str(o, "created_at"));
+            v.durationMs = J.duration(J.str(o, "duration"));
+            String thumb = J.str(o, "thumbnail_url");
+            v.thumb = thumb.isEmpty() ? ch.liveThumb : size(thumb, 480, 270);
+            v.live = ch.live && !ch.liveVideoId.isEmpty() && ch.liveVideoId.equals(J.str(o, "stream_id"));
+            if (v.live) {
+                v.durationMs = Math.max(v.durationMs, System.currentTimeMillis() - v.startedAt);
+                v.category = ch.liveCategory;
+            }
+            v.channelId = ch.id;
+            v.channelLogin = ch.login;
+            v.channelName = ch.name;
+            v.avatar = ch.avatar;
+            out.add(v);
+        }
+        return out;
+    }
+
+    @Override
+    Video liveRecording(Channel c) throws IOException {
+        Channel fresh = c.liveVideoId.isEmpty() ? channel(c.id) : c;
+        if (!fresh.live) return null;
+        for (Video v : videos(fresh)) if (v.live) return v;
+        return null;
+    }
+
+    @Override
+    List<Channel> search(String q) throws IOException {
+        JSONArray a = helix("search/channels?first=20&query=" + Http.enc(q)).optJSONArray("data");
+        List<Channel> out = new ArrayList<>();
+        if (a == null) return out;
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            Channel c = new Channel();
+            c.service = Service.TWITCH;
+            c.id = J.str(o, "id");
+            c.login = J.str(o, "broadcaster_login");
+            c.name = J.first(J.str(o, "display_name"), c.login);
+            c.avatar = J.str(o, "thumbnail_url");
+            c.live = o.optBoolean("is_live");
+            c.liveTitle = J.str(o, "title");
+            c.liveCategory = J.str(o, "game_name");
+            out.add(c);
+        }
+        return out;
+    }
+
+    @Override
+    List<Channel> refresh(List<Store.Followed> list) throws IOException {
+        List<Channel> out = new ArrayList<>();
+        Map<String, Channel> live = new HashMap<>();
+        for (int i = 0; i < list.size(); i += 100) {
+            StringBuilder q = new StringBuilder("streams?first=100");
+            for (int j = i; j < Math.min(list.size(), i + 100); j++) q.append("&user_id=").append(Http.enc(list.get(j).id));
+            JSONArray a = helix(q.toString()).optJSONArray("data");
+            if (a != null) for (int k = 0; k < a.length(); k++) {
+                Channel c = fromStream(a.optJSONObject(k));
+                live.put(c.id, c);
+            }
+        }
+        for (Store.Followed f : list) {
+            Channel c = live.get(f.id);
+            if (c == null) {
+                c = new Channel();
+                c.service = Service.TWITCH;
+                c.id = f.id;
+                c.name = f.name;
+            }
+            out.add(c);
+        }
+        addUsers(out);
+        return out;
+    }
+
+    @Override
+    List<Store.Followed> accountFollows() throws IOException {
+        if (!ready()) return new ArrayList<>();
+        if (auth().userId().isEmpty()) loadMe();
+        List<Channel> chans = new ArrayList<>();
+        String cursor = "";
+        for (int page = 0; page < 20; page++) {
+            JSONObject o = helix("channels/followed?first=100&user_id=" + Http.enc(auth().userId()) + (cursor.isEmpty() ? "" : "&after=" + Http.enc(cursor)));
+            JSONArray a = o.optJSONArray("data");
+            if (a == null || a.length() == 0) break;
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject x = a.optJSONObject(i);
+                Channel c = new Channel();
+                c.service = Service.TWITCH;
+                c.id = J.str(x, "broadcaster_id");
+                c.login = J.str(x, "broadcaster_login");
+                c.name = J.first(J.str(x, "broadcaster_name"), c.login);
+                chans.add(c);
+            }
+            JSONObject pg = o.optJSONObject("pagination");
+            cursor = pg == null ? "" : J.str(pg, "cursor");
+            if (cursor.isEmpty()) break;
+        }
+        addUsers(chans);
+        List<Store.Followed> out = new ArrayList<>();
+        for (Channel c : chans) out.add(Store.Followed.of(c));
+        return out;
+    }
+}

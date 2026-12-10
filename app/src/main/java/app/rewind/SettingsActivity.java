@@ -1,0 +1,237 @@
+package app.rewind;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.ViewGroup;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Accounts for each service, and settings. */
+public class SettingsActivity extends Activity {
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private Store store;
+    private LinearLayout col;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        Provider.init(this);
+        Ui.fullScreenBg(this);
+        store = new Store(this);
+        ScrollView scroll = new ScrollView(this);
+        col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(Ui.dp(this, 48), Ui.dp(this, 24), Ui.dp(this, 48), Ui.dp(this, 32));
+        scroll.addView(col);
+        setContentView(scroll);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        build();
+    }
+
+    @Override
+    protected void onDestroy() {
+        io.shutdownNow();
+        super.onDestroy();
+    }
+
+    private void build() {
+        int focusIndex = -1;
+        if (getCurrentFocus() != null && getCurrentFocus().getTag() instanceof Integer) focusIndex = (Integer) getCurrentFocus().getTag();
+        col.removeAllViews();
+        col.addView(Ui.text(this, "Accounts", 22, Ui.TEXT, true));
+        int idx = 0;
+        for (Service s : Service.values()) {
+            Provider p = Provider.of(s);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 4));
+            row.addView(Ui.serviceChip(this, s, 14));
+            boolean signedIn = p.signedIn();
+            int n = store.accountFollowed(s).size();
+            String status;
+            if (signedIn) status = "Signed in" + (n > 0 ? " · " + n + " followed channels" : "");
+            else if (!p.ready()) status = p.notReadyReason();
+            else status = "Not signed in · " + s.label + " works without an account";
+            TextView st = Ui.text(this, status, 14, Ui.MUTED, false);
+            st.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
+            row.addView(st, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            boolean configured = s == Service.KICK || s == Service.RUMBLE || (s == Service.TWITCH
+                    ? ((TwitchProvider) p).auth().configured() : ((YouTubeProvider) p).auth().configured());
+            if (signedIn) {
+                TextView upd = Ui.button(this, "Update follows");
+                upd.setTag(idx++);
+                upd.setOnClickListener(v -> sync(s));
+                row.addView(upd);
+                TextView out = Ui.button(this, "Sign out");
+                out.setTag(idx++);
+                out.setOnClickListener(v -> {
+                    p.signOut();
+                    store.clearAccountFollowed(s);
+                    Toast.makeText(this, "Signed out of " + s.label, Toast.LENGTH_SHORT).show();
+                    build();
+                });
+                row.addView(out, Ui.gap(this));
+            } else if (configured) {
+                TextView in = Ui.button(this, "Sign in");
+                in.setTag(idx++);
+                in.setOnClickListener(v -> {
+                    if (s == Service.KICK || s == Service.RUMBLE) WebLogin.open(this, s);
+                    else CodeLogin.open(this, s);
+                });
+                row.addView(in);
+            }
+            col.addView(row);
+        }
+
+        idx = importSection(idx);
+
+        TextView h = Ui.text(this, "Chat replay", 22, Ui.TEXT, true);
+        h.setPadding(0, Ui.dp(this, 28), 0, Ui.dp(this, 4));
+        col.addView(h);
+        col.addView(Ui.text(this, "Shown beside past streams where the site keeps chat (Kick). Hold OK while watching to change these for the stream you are on.", 13, Ui.MUTED, false));
+        idx = toggle("Show chat beside past streams", store.chatVisible(), on -> store.setChatVisible(on), idx);
+        idx = toggle("Clear background, over the video", store.chatClear(), on -> store.setChatClear(on), idx);
+        idx = toggle("Hide messages that are only emotes or emoji", store.hideEmoteOnly(), on -> store.setHideEmoteOnly(on), idx);
+
+        android.view.View v = col.findViewWithTag(Math.max(0, focusIndex));
+        if (v == null) v = col.findViewWithTag(0);
+        if (v != null) v.requestFocus();
+    }
+
+    /** Import the channels an account follows, from just its username (YouTube's public subscriptions). */
+    private int importSection(int idx) {
+        TextView h = Ui.text(this, "Import by username", 22, Ui.TEXT, true);
+        h.setPadding(0, Ui.dp(this, 28), 0, Ui.dp(this, 4));
+        col.addView(h);
+        col.addView(Ui.text(this, "Enter a YouTube @handle to add the channels it subscribes to, with no sign-in. Its subscriptions need to be public.", 13, Ui.MUTED, false));
+        Service s = Service.YOUTUBE;
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, Ui.dp(this, 12), 0, 0);
+        row.addView(Ui.serviceChip(this, s, 14));
+        String from = store.importedFrom(s);
+        if (!from.isEmpty()) {
+            TextView st = Ui.text(this, "Imported from " + from + " · " + store.importedFollowed(s).size() + " channels", 14, Ui.MUTED, false);
+            st.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
+            row.addView(st, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            TextView upd = Ui.button(this, "Update");
+            upd.setTag(idx++);
+            upd.setOnClickListener(v -> runImport(s, from));
+            row.addView(upd);
+            TextView rm = Ui.button(this, "Remove");
+            rm.setTag(idx++);
+            rm.setOnClickListener(v -> {
+                store.clearImported(s);
+                build();
+            });
+            row.addView(rm, Ui.gap(this));
+        } else if (!YouTubeProvider.hasKey() && !Provider.of(s).signedIn()) {
+            TextView st = Ui.text(this, "Needs a Google API key (see README), or sign in to YouTube above", 14, Ui.MUTED, false);
+            st.setPadding(Ui.dp(this, 14), 0, 0, 0);
+            row.addView(st);
+        } else {
+            android.widget.EditText field = new android.widget.EditText(this);
+            field.setHint("@handle");
+            field.setHintTextColor(Ui.MUTED);
+            field.setTextColor(Ui.TEXT);
+            field.setTextSize(16);
+            field.setSingleLine(true);
+            field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+            field.setBackground(Ui.rounded(Ui.CARD, Ui.dp(this, 8)));
+            field.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8));
+            field.setTag(idx++);
+            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            flp.setMargins(Ui.dp(this, 14), 0, Ui.dp(this, 12), 0);
+            row.addView(field, flp);
+            TextView go = Ui.button(this, "Import");
+            go.setTag(idx++);
+            go.setOnClickListener(v -> {
+                String handle = field.getText().toString().trim();
+                if (!handle.isEmpty()) runImport(s, handle);
+            });
+            field.setOnEditorActionListener((v, id, e) -> {
+                go.requestFocus();
+                return false;
+            });
+            row.addView(go);
+        }
+        col.addView(row);
+        return idx;
+    }
+
+    private void runImport(Service s, String handle) {
+        Toast.makeText(this, "Reading " + handle + "'s subscriptions…", Toast.LENGTH_SHORT).show();
+        io.execute(() -> {
+            String msg;
+            try {
+                java.util.List<Store.Followed> list = ((YouTubeProvider) Provider.of(s)).publicFollows(handle);
+                String h = handle.startsWith("@") || handle.contains("/") ? handle : "@" + handle;
+                store.setImported(s, h, list);
+                msg = list.size() + " channels imported from " + h;
+            } catch (Exception e) {
+                msg = "Couldn't import: " + e.getMessage();
+            }
+            final String m = msg;
+            main.post(() -> {
+                Toast.makeText(this, m, Toast.LENGTH_LONG).show();
+                build();
+            });
+        });
+    }
+
+    private interface Setter {
+        void set(boolean on);
+    }
+
+    private int toggle(String label, boolean value, Setter setter, int idx) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, Ui.dp(this, 10), 0, 0);
+        TextView t = Ui.text(this, label, 16, Ui.TEXT, false);
+        row.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView b = Ui.button(this, value ? "On" : "Off");
+        b.setTag(idx);
+        b.setMinWidth(Ui.dp(this, 90));
+        b.setOnClickListener(v -> {
+            setter.set(!value);
+            build();
+        });
+        row.addView(b);
+        col.addView(row);
+        return idx + 1;
+    }
+
+    private void sync(Service s) {
+        Toast.makeText(this, "Updating " + s.label + " follows…", Toast.LENGTH_SHORT).show();
+        io.execute(() -> {
+            String msg;
+            try {
+                java.util.List<Store.Followed> list = Provider.of(s).accountFollows();
+                store.setAccountFollowed(s, list);
+                msg = list.size() + " followed " + s.label + " channels";
+            } catch (Exception e) {
+                msg = "Couldn't update " + s.label + " follows: " + e.getMessage();
+            }
+            final String m = msg;
+            main.post(() -> {
+                Toast.makeText(this, m, Toast.LENGTH_LONG).show();
+                build();
+            });
+        });
+    }
+}

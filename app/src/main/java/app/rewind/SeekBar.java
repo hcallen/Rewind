@@ -1,0 +1,84 @@
+package app.rewind;
+
+import android.content.Context;
+import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+/** The bottom overlay of a video: state, title, progress bar with seek marker, times. */
+final class SeekBar extends LinearLayout {
+    private final TextView state, title, sub, left, right;
+    private final FrameLayout bar;
+    private final View fill, seek;
+
+    SeekBar(Context c, Video v, String hintText) {
+        super(c);
+        setOrientation(VERTICAL);
+        setPadding(Ui.dp(c, 48), Ui.dp(c, 48), Ui.dp(c, 48), Ui.dp(c, 28));
+        setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xF0000000, 0x00000000}));
+
+        LinearLayout top = new LinearLayout(c);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(Ui.serviceChip(c, v.service, 11));
+        state = Ui.text(c, "", 14, Ui.ACCENT, true);
+        state.setPadding(Ui.dp(c, 10), 0, 0, 0);
+        top.addView(state);
+        addView(top);
+        title = Ui.text(c, v.title, 22, Ui.TEXT, true);
+        title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        title.setPadding(0, Ui.dp(c, 4), 0, 0);
+        addView(title);
+        sub = Ui.text(c, Ui.join(v.channelName, Ui.when(c, v.startedAt), v.category), 15, Ui.MUTED, false);
+        sub.setPadding(0, Ui.dp(c, 2), 0, Ui.dp(c, 14));
+        addView(sub);
+
+        bar = new FrameLayout(c);
+        bar.setBackground(Ui.rounded(0x55FFFFFF, Ui.dp(c, 3)));
+        fill = new View(c);
+        fill.setBackground(Ui.rounded(Ui.ACCENT, Ui.dp(c, 3)));
+        bar.addView(fill, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
+        seek = new View(c);
+        seek.setBackground(Ui.rounded(0xFFFFFFFF, Ui.dp(c, 2)));
+        seek.setVisibility(GONE);
+        bar.addView(seek, new FrameLayout.LayoutParams(Ui.dp(c, 4), ViewGroup.LayoutParams.MATCH_PARENT));
+        addView(bar, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(c, 6)));
+
+        LinearLayout times = new LinearLayout(c);
+        times.setPadding(0, Ui.dp(c, 8), 0, 0);
+        left = Ui.text(c, "", 15, Ui.TEXT, true);
+        times.addView(left, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        times.addView(Ui.text(c, hintText, 13, Ui.MUTED, false));
+        right = Ui.text(c, "", 15, Ui.TEXT, true);
+        right.setGravity(Gravity.END);
+        times.addView(right, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        addView(times);
+    }
+
+    void setTitle(String t) {
+        title.setText(t);
+    }
+
+    /** pending < 0: no seek in progress. */
+    void update(long pos, long pending, long total, String stateText, String rightText) {
+        left.setText(Ui.clock(pending >= 0 ? pending : pos));
+        right.setText(rightText);
+        state.setText(stateText);
+        int w = bar.getWidth();
+        if (w <= 0 || total <= 0) return;
+        ViewGroup.LayoutParams lp = fill.getLayoutParams();
+        lp.width = (int) (w * Math.min(1f, Math.max(0, pos) / (float) total));
+        fill.setLayoutParams(lp);
+        if (pending >= 0) {
+            seek.setVisibility(VISIBLE);
+            seek.setTranslationX(w * Math.min(1f, pending / (float) total) - seek.getWidth() / 2f);
+        } else {
+            seek.setVisibility(GONE);
+        }
+    }
+}

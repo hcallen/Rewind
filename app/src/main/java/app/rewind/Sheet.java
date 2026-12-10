@@ -1,0 +1,276 @@
+package app.rewind;
+
+import android.app.Activity;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Options panel that slides in on the right over whatever is showing: a title, a hint line,
+ * and rows of choices (icon, name, current value). Up/Down move, OK chooses, Left or Back closes.
+ * Activities call {@link #key} first in dispatchKeyEvent so the panel gets the remote's keys.
+ */
+final class Sheet extends FrameLayout {
+    static final class Row {
+        final String title, value;
+        final Runnable action;
+        final boolean keepOpen;
+
+        Row(String title, String value, Runnable action, boolean keepOpen) {
+            this.title = title;
+            this.value = value;
+            this.action = action;
+            this.keepOpen = keepOpen;
+        }
+    }
+
+    /** Builds the rows; called again after a row that keeps the panel open, so values stay current. */
+    interface Rows {
+        void fill(List<Row> rows);
+    }
+
+    private final Activity a;
+    private final Rows source;
+    private final LinearLayout list;
+    private final ScrollView scroll;
+    private final LinearLayout panel;
+    private android.widget.EditText search;
+    private final List<Row> rows = new ArrayList<>();
+    private Runnable onClose;
+    private int focus;
+
+    private Sheet(Activity a, String title, Rows source) {
+        super(a);
+        this.a = a;
+        this.source = source;
+        setBackgroundColor(0x55000000);
+        setClickable(true);
+
+        panel = new LinearLayout(a);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = Ui.rounded(0xF2121619, Ui.dp(a, 12));
+        bg.setStroke(Ui.dp(a, 1), 0x445EE37A);
+        panel.setBackground(bg);
+        panel.setPadding(Ui.dp(a, 20), Ui.dp(a, 22), Ui.dp(a, 20), Ui.dp(a, 20));
+        TextView t = Ui.text(a, title, 20, Ui.TEXT, true);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        panel.addView(t);
+        TextView sub = Ui.text(a, "OK  choose  ·  ◀ or BACK  close", 12, Ui.MUTED, false);
+        sub.setPadding(0, Ui.dp(a, 3), 0, Ui.dp(a, 14));
+        panel.addView(sub);
+        list = new LinearLayout(a);
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll = new ScrollView(a);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setFocusable(false);
+        scroll.addView(list);
+        panel.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
+        LayoutParams lp = new LayoutParams(Ui.dp(a, 370), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END);
+        lp.setMargins(Ui.dp(a, 24), Ui.dp(a, 24), Ui.dp(a, 24), Ui.dp(a, 24));
+        addView(panel, lp);
+    }
+
+    static Sheet show(Activity a, String title, Rows rows) {
+        close(a);
+        Sheet s = new Sheet(a, title, rows);
+        ViewGroup content = a.findViewById(android.R.id.content);
+        content.addView(s, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        s.refill(0);
+        return s;
+    }
+
+    Sheet onClose(Runnable r) {
+        onClose = r;
+        return this;
+    }
+
+    /** Adds a search box above the rows; onChange gets the text as it is typed. */
+    Sheet search(String hint, java.util.function.Consumer<String> onChange) {
+        search = new android.widget.EditText(a);
+        search.setHint(hint);
+        search.setHintTextColor(Ui.MUTED);
+        search.setTextColor(Ui.TEXT);
+        search.setTextSize(15);
+        search.setSingleLine(true);
+        search.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        StateListDrawable bg = new StateListDrawable();
+        GradientDrawable on = Ui.rounded(0xFF1B2023, Ui.dp(a, 10));
+        on.setStroke(Ui.dp(a, 3), Ui.ACCENT);
+        bg.addState(new int[]{android.R.attr.state_focused}, on);
+        bg.addState(new int[]{}, Ui.rounded(0xFF1B2023, Ui.dp(a, 10)));
+        search.setBackground(bg);
+        search.setPadding(Ui.dp(a, 14), Ui.dp(a, 10), Ui.dp(a, 14), Ui.dp(a, 10));
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence x, int b, int c, int d) {}
+            @Override public void onTextChanged(CharSequence x, int b, int c, int d) {}
+            @Override public void afterTextChanged(android.text.Editable e) {
+                onChange.accept(e.toString().trim());
+            }
+        });
+        search.setOnEditorActionListener((v, id, e) -> {
+            if (!rows.isEmpty()) setFocus(0);
+            return false;
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = Ui.dp(a, 10);
+        panel.addView(search, 2, lp);
+        return this;
+    }
+
+    /** Rebuilds the rows (new data arrived), keeping the place. */
+    void refresh() {
+        if (getParent() == null) return;
+        boolean inSearch = search != null && search.hasFocus();
+        refill(focus);
+        if (inSearch) search.requestFocus();
+    }
+
+    static Sheet current(Activity a) {
+        ViewGroup content = a.findViewById(android.R.id.content);
+        if (content == null) return null;
+        for (int i = content.getChildCount() - 1; i >= 0; i--) {
+            if (content.getChildAt(i) instanceof Sheet) return (Sheet) content.getChildAt(i);
+        }
+        return null;
+    }
+
+    static boolean isOpen(Activity a) {
+        return current(a) != null;
+    }
+
+    static void close(Activity a) {
+        Sheet s = current(a);
+        if (s != null) s.dismiss();
+    }
+
+    void dismiss() {
+        if (getParent() == null) return;
+        ((ViewGroup) getParent()).removeView(this);
+        if (onClose != null) onClose.run();
+    }
+
+    private void refill(int focusIndex) {
+        rows.clear();
+        source.fill(rows);
+        list.removeAllViews();
+        for (Row r : rows) list.addView(rowView(r), rowParams());
+        if (rows.isEmpty()) {
+            if (search == null) dismiss();
+            else search.requestFocus();
+            return;
+        }
+        setFocus(Math.max(0, Math.min(focusIndex, rows.size() - 1)));
+    }
+
+    private LinearLayout.LayoutParams rowParams() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = Ui.dp(a, 6);
+        return lp;
+    }
+
+    private View rowView(Row r) {
+        LinearLayout row = new LinearLayout(a);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(Ui.dp(a, 14), Ui.dp(a, 11), Ui.dp(a, 14), Ui.dp(a, 11));
+        StateListDrawable bg = new StateListDrawable();
+        GradientDrawable on = Ui.rounded(0x405EE37A, Ui.dp(a, 10));
+        on.setStroke(Ui.dp(a, 3), Ui.ACCENT);
+        bg.addState(new int[]{android.R.attr.state_focused}, on);
+        bg.addState(new int[]{}, Ui.rounded(0xFF1B2023, Ui.dp(a, 10)));
+        row.setBackground(bg);
+        row.setFocusable(true);
+        TextView t = Ui.text(a, r.title, 15, Ui.TEXT, true);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(t);
+        if (r.value != null && !r.value.isEmpty()) {
+            TextView v = Ui.text(a, r.value, 12, Ui.ACCENT, true);
+            v.setMaxLines(2);
+            v.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(v);
+        }
+        row.setOnClickListener(v -> choose(rows.indexOf(r)));
+        return row;
+    }
+
+    private void setFocus(int i) {
+        focus = i;
+        View v = list.getChildAt(i);
+        if (v != null) v.requestFocus();
+    }
+
+    private void choose(int i) {
+        if (i < 0 || i >= rows.size()) return;
+        Row r = rows.get(i);
+        if (r.keepOpen) {
+            r.action.run();
+            if (getParent() != null) refill(i);
+        } else {
+            dismiss();
+            r.action.run();
+        }
+    }
+
+    /** Call first from Activity.dispatchKeyEvent; true when the panel used the key. */
+    static boolean key(Activity a, KeyEvent e) {
+        Sheet s = current(a);
+        if (s == null) return false;
+        int k = e.getKeyCode();
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        if (s.search != null && s.search.hasFocus()) {
+            // Typing in the search box: Down goes to the results; Back closes; the rest is the box's.
+            if (k == KeyEvent.KEYCODE_DPAD_DOWN) {
+                if (down && !s.rows.isEmpty()) s.setFocus(0);
+                return true;
+            }
+            if (k == KeyEvent.KEYCODE_BACK) {
+                if (down && e.getRepeatCount() == 0) s.dismiss();
+                return true;
+            }
+            if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT) return true;
+            a.getWindow().superDispatchKeyEvent(e); // OK opens the keyboard, typing goes in the box
+            return true;
+        }
+        if (k == KeyEvent.KEYCODE_DPAD_UP && s.focus == 0 && s.search != null) {
+            if (down) s.search.requestFocus();
+            return true;
+        }
+        switch (k) {
+            case KeyEvent.KEYCODE_BACK:
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_MENU:
+                if (down && e.getRepeatCount() == 0) s.dismiss();
+                return true;
+            case KeyEvent.KEYCODE_DPAD_UP:
+                if (down) s.setFocus(Math.max(0, s.focus - 1));
+                return true;
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                if (down) s.setFocus(Math.min(s.rows.size() - 1, s.focus + 1));
+                return true;
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+                // Act on release, so the press that opened the panel (a long press) doesn't also choose.
+                if (!down && e.getRepeatCount() == 0 && !e.isCanceled() && s.armed) s.choose(s.focus);
+                if (down && e.getRepeatCount() == 0) s.armed = true;
+                return true;
+            default:
+                return true; // nothing underneath reacts while the panel is open
+        }
+    }
+
+    private boolean armed;
+}

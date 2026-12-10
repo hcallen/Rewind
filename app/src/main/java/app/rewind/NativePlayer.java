@@ -1,0 +1,581 @@
+package app.rewind;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.common.Timeline;
+import androidx.media3.common.VideoSize;
+import androidx.media3.exoplayer.ExoPlayer;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * The app's own player (ExoPlayer) for streams it can play directly: Kick and Rumble live, and
+ * Rumble's past streams. A Rumble stream still in progress is played from its recording window,
+ * so it can be watched from the start, saved, and followed right up to live.
+ */
+public class NativePlayer extends Activity {
+    private static final long LIVE_OVERLAY_MS = 6000;
+    private static final long OVERLAY_MS = 4000;
+    private static final long SAVE_EVERY_MS = 5000;
+    private static final long SEEK_APPLY_MS = 700;
+
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private Store store;
+    private ImageLoader images;
+
+    private Channel channel; // live mode
+    private Video video;     // video mode
+    private long startMs;
+
+    private ExoPlayer player;
+    private FrameLayout root;
+    private SurfaceView surface;
+    private ProgressBar spinner;
+    private TextView message;
+    private LiveBar liveBar;
+    private SeekBar seekBar;
+    private int retries;
+
+    private boolean startApplied;
+    private long pendingSeekMs = -1;
+    private long lastSave;
+    private boolean centerLongPressed;
+
+    private final Runnable hideOverlay = () -> {
+        if (liveBar != null) liveBar.setVisibility(View.GONE);
+        if (seekBar != null && player != null && player.getPlayWhenReady() && pendingSeekMs < 0) seekBar.setVisibility(View.GONE);
+    };
+    private final Runnable applySeek = () -> {
+        if (pendingSeekMs < 0) return;
+        seekStream(pendingSeekMs);
+        pendingSeekMs = -1;
+        updateSeekBar();
+        scheduleHide();
+    };
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            main.postDelayed(this, 1000);
+            if (video == null || player == null) return;
+            if (startApplied && SystemClock.uptimeMillis() - lastSave > SAVE_EVERY_MS) save();
+            if (seekBar.getVisibility() == View.VISIBLE) updateSeekBar();
+        }
+    };
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        Channel c = (Channel) intent.getSerializableExtra(WebPlayer.EXTRA_CHANNEL);
+        if (c != null && video == null) {
+            // Back from "From the start": rejoin live.
+            channel = c;
+            retries = 0;
+            player.stop();
+            loadLive();
+        }
+    }
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        Provider.init(this);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        store = new Store(this);
+        images = new ImageLoader();
+        channel = (Channel) getIntent().getSerializableExtra(WebPlayer.EXTRA_CHANNEL);
+        video = (Video) getIntent().getSerializableExtra(WebPlayer.EXTRA_VIDEO);
+        startMs = getIntent().getLongExtra(WebPlayer.EXTRA_START_MS, 0);
+        if (channel == null && video == null) {
+            finish();
+            return;
+        }
+
+        root = new FrameLayout(this);
+        root.setBackgroundColor(0xFF000000);
+        surface = new SurfaceView(this);
+        root.addView(surface, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+        spinner = new ProgressBar(this);
+        root.addView(spinner, new FrameLayout.LayoutParams(Ui.dp(this, 64), Ui.dp(this, 64), Gravity.CENTER));
+        message = Ui.text(this, "", 18, Ui.TEXT, false);
+        message.setGravity(Gravity.CENTER);
+        message.setVisibility(View.GONE);
+        root.addView(message, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+
+        FrameLayout.LayoutParams bottom = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        if (video == null) {
+            liveBar = new LiveBar(this, images, store, this::watchFromStart, this::multiView, this::showOverlay);
+            liveBar.setVisibility(View.GONE);
+            root.addView(liveBar, bottom);
+        } else {
+            seekBar = new SeekBar(this, video, "OK pause · ◀ ▶ seek · hold OK for options");
+            seekBar.setVisibility(View.GONE);
+            root.addView(seekBar, bottom);
+        }
+        setContentView(root);
+
+        player = new ExoPlayer.Builder(this).build();
+        player.setVideoSurfaceView(surface);
+        player.setPlayWhenReady(true);
+        player.addListener(new Player.Listener() {
+            @Override
+            public void onPlaybackStateChanged(int state) {
+                spinner.setVisibility(state == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
+                if (state == Player.STATE_READY) {
+                    retries = 0;
+                    message.setVisibility(View.GONE);
+                    if (video != null && !startApplied) {
+                        startApplied = true;
+                        if (video.live) seekStream(startMs);
+                        showOverlay();
+                    }
+                }
+                if (state == Player.STATE_ENDED) {
+                    if (video == null) showMessage("The stream has ended.");
+                    else {
+                        save();
+                        showOverlay();
+                    }
+                }
+            }
+
+            @Override
+            public void onIsPlayingChanged(boolean playing) {
+                if (seekBar == null) return;
+                if (!playing) {
+                    seekBar.setVisibility(View.VISIBLE);
+                    main.removeCallbacks(hideOverlay);
+                    updateSeekBar();
+                } else scheduleHide();
+            }
+
+            @Override
+            public void onPlayerError(PlaybackException error) {
+                // Live playlists sometimes fall behind; reload a few times before giving up.
+                if (retries++ < 3) {
+                    main.postDelayed(() -> {
+                        if (video == null) loadLive();
+                        else {
+                            long at = startApplied ? streamPos() : startMs;
+                            startMs = at;
+                            startApplied = false;
+                            playVideo();
+                        }
+                    }, 1500);
+                } else {
+                    showMessage("Playback stopped: " + error.getErrorCodeName() + "\nPress OK to try again.");
+                }
+            }
+
+            @Override
+            public void onVideoSizeChanged(VideoSize size) {
+                fitVideo(size);
+            }
+        });
+        if (video == null) loadLive();
+        else playVideo();
+        main.postDelayed(tick, 1000);
+    }
+
+    // ---------------- live ----------------
+
+    private void loadLive() {
+        spinner.setVisibility(View.VISIBLE);
+        message.setVisibility(View.GONE);
+        final Channel c0 = channel;
+        io.execute(() -> {
+            Channel c = null;
+            Exception err = null;
+            try {
+                c = Provider.of(c0.service).channel(c0.id);
+            } catch (Exception e) {
+                err = e;
+            }
+            final Channel ch = c;
+            final Exception error = err;
+            main.post(() -> {
+                if (isFinishing()) return;
+                if (ch == null) {
+                    showMessage("Couldn't load the stream (" + (error == null ? "" : error.getMessage()) + ").\nPress OK to try again.");
+                    return;
+                }
+                channel = ch;
+                liveBar.show(ch);
+                if (!ch.live || ch.playUrl.isEmpty()) {
+                    showMessage(ch.name + " is offline.");
+                    showOverlay();
+                    return;
+                }
+                player.setMediaItem(hls(ch.playUrl));
+                player.prepare();
+                player.play();
+                if (retries == 0) showOverlay();
+            });
+        });
+    }
+
+    private static MediaItem hls(String url) {
+        return new MediaItem.Builder().setUri(Uri.parse(url)).setMimeType(MimeTypes.APPLICATION_M3U8).build();
+    }
+
+    /** Live: watch this with up to three more streams. */
+    private void multiView() {
+        if (channel == null) return;
+        MultiView.open(this, channel);
+        finish();
+    }
+
+    /** Live: options panel (Menu or hold OK). */
+    private void liveOptions() {
+        if (channel == null) return;
+        main.removeCallbacks(hideOverlay);
+        Sheet.show(this, channel.name, rows -> {
+            if (channel.live) rows.add(new Sheet.Row("⏮  Watch from the start", "The stream so far, saved as you go", this::watchFromStart, false));
+            if (channel.live) rows.add(new Sheet.Row("➕  Add stream", "Watch up to 4 streams at once", this::multiView, false));
+            rows.add(new Sheet.Row("🎞  Past streams", null, () -> ChannelActivity.open(this, channel), false));
+            if (!store.isAccountFollowed(channel)) {
+                boolean fol = store.isFollowed(channel);
+                rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
+                    if (store.isFollowed(channel)) store.unfollow(channel);
+                    else store.follow(channel);
+                    liveBar.show(channel);
+                }, true));
+            }
+        });
+    }
+
+    private void watchFromStart() {
+        player.pause();
+        Ui.watchFromStart(this, channel, store, io, main);
+    }
+
+    // ---------------- video ----------------
+
+    private void playVideo() {
+        spinner.setVisibility(View.VISIBLE);
+        message.setVisibility(View.GONE);
+        if (video.playUrl.isEmpty()) {
+            showMessage("This video can't be played.");
+            return;
+        }
+        if (video.live) player.setMediaItem(hls(video.playUrl));
+        else player.setMediaItem(hls(video.playUrl), startMs);
+        player.prepare();
+        player.play();
+    }
+
+    /** For a stream in progress: where the player's window starts, measured from the start of the stream. */
+    private long windowOffset() {
+        if (!video.live || player.getCurrentTimeline().isEmpty()) return 0;
+        Timeline.Window w = player.getCurrentTimeline().getWindow(player.getCurrentMediaItemIndex(), new Timeline.Window());
+        if (w.windowStartTimeMs != C.TIME_UNSET && video.startedAt > 0) return Math.max(0, w.windowStartTimeMs - video.startedAt);
+        long winDur = w.getDurationMs();
+        return winDur == C.TIME_UNSET ? 0 : Math.max(0, liveEdgeMs() - winDur);
+    }
+
+    private long liveEdgeMs() {
+        return video.startedAt > 0 ? System.currentTimeMillis() - video.startedAt : player.getDuration();
+    }
+
+    /** Position in the stream (from its start). */
+    private long streamPos() {
+        return windowOffset() + Math.max(0, player.getCurrentPosition());
+    }
+
+    private long streamDur() {
+        if (video.live) return Math.max(liveEdgeMs(), streamPos());
+        long d = player.getDuration();
+        return d == C.TIME_UNSET ? video.durationMs : d;
+    }
+
+    private void seekStream(long ms) {
+        if (!video.live) {
+            player.seekTo(Math.max(0, ms));
+            return;
+        }
+        long off = windowOffset();
+        if (ms < off) {
+            Toast.makeText(this, "Rumble keeps the last " + Ui.clock(liveEdgeMs() - off) + " of a live stream; starting at the earliest point.", Toast.LENGTH_LONG).show();
+        }
+        player.seekTo(Math.max(0, ms - off));
+    }
+
+    private boolean atLiveEdge() {
+        return video.live && player.isCurrentMediaItemLive() && player.getCurrentLiveOffset() != C.TIME_UNSET
+                && player.getCurrentLiveOffset() < 60_000;
+    }
+
+    private void save() {
+        if (video == null || !startApplied) return;
+        long dur = streamDur();
+        if (dur <= 0) return;
+        lastSave = SystemClock.uptimeMillis();
+        video.durationMs = dur;
+        boolean done = player.getPlaybackState() == Player.STATE_ENDED && !video.live;
+        store.save(video, done ? dur : streamPos(), dur);
+    }
+
+    private void updateSeekBar() {
+        if (seekBar == null) return;
+        long pos = streamPos(), dur = streamDur();
+        boolean playing = player.isPlaying();
+        String state = pendingSeekMs >= 0 ? (pendingSeekMs > pos ? "▶▶ " : "◀◀ ") + Ui.clock(Math.abs(pendingSeekMs - pos))
+                : atLiveEdge() ? "LIVE" : video.live && playing ? "LIVE · " + Ui.clock(liveEdgeMs() - pos) + " behind"
+                : player.getPlaybackState() == Player.STATE_ENDED ? "FINISHED" : !playing && startApplied ? "PAUSED" : "";
+        seekBar.update(pos, pendingSeekMs, dur, state, video.live ? Ui.clock(liveEdgeMs()) + " so far" : Ui.clock(dur));
+    }
+
+    private void nudge(long delta) {
+        if (!startApplied) return;
+        long base = pendingSeekMs >= 0 ? pendingSeekMs : streamPos();
+        long max = video.live ? liveEdgeMs() - 10_000 : streamDur() - 1000;
+        pendingSeekMs = Math.max(video.live ? windowOffset() : 0, Math.min(max, base + delta));
+        seekBar.setVisibility(View.VISIBLE);
+        main.removeCallbacks(hideOverlay);
+        updateSeekBar();
+        main.removeCallbacks(applySeek);
+        main.postDelayed(applySeek, SEEK_APPLY_MS);
+    }
+
+    private void togglePlay() {
+        if (player.getPlaybackState() == Player.STATE_ENDED) {
+            seekStream(0);
+            player.play();
+            return;
+        }
+        if (player.getPlayWhenReady()) {
+            player.pause();
+            save();
+        } else player.play();
+    }
+
+    private void showOptions() {
+        centerLongPressed = false; // the release of this press goes to the panel
+        main.removeCallbacks(hideOverlay);
+        Sheet.show(this, video.title.isEmpty() ? "Video" : video.title, rows -> {
+            rows.add(new Sheet.Row(player.getPlayWhenReady() ? "⏸  Pause" : "▶  Play", null, this::togglePlay, false));
+            rows.add(new Sheet.Row("⏪  Back 10 minutes", null, () -> nudge(-10 * 60_000), false));
+            rows.add(new Sheet.Row(video.live ? "⏩  Skip ahead 10 minutes" : "⏩  Forward 10 minutes", null, () -> nudge(10 * 60_000), false));
+            if (video.live) rows.add(new Sheet.Row("🔴  Jump to live", null, () -> {
+                player.seekToDefaultPosition();
+                player.play();
+            }, false));
+            rows.add(new Sheet.Row("⏮  Start from the beginning", null, () -> {
+                seekStream(0);
+                player.play();
+            }, false));
+            rows.add(new Sheet.Row("✓  Mark as watched and close", null, () -> {
+                store.markWatched(video);
+                startApplied = false; // keep the watched mark
+                finish();
+            }, false));
+            rows.add(new Sheet.Row("👤  " + video.channelName, "Open the channel", () -> ChannelActivity.open(this, Ui.channelOf(video)), false));
+        }).onClose(this::scheduleHide);
+    }
+
+    // ---------------- overlay ----------------
+
+    private void showOverlay() {
+        if (liveBar != null) {
+            if (channel == null) return;
+            boolean wasHidden = liveBar.getVisibility() != View.VISIBLE;
+            liveBar.setVisibility(View.VISIBLE);
+            if (wasHidden) liveBar.focusFirst();
+            main.removeCallbacks(hideOverlay);
+            if (channel.live) main.postDelayed(hideOverlay, LIVE_OVERLAY_MS);
+            return;
+        }
+        seekBar.setVisibility(View.VISIBLE);
+        updateSeekBar();
+        scheduleHide();
+    }
+
+    private void scheduleHide() {
+        main.removeCallbacks(hideOverlay);
+        main.postDelayed(hideOverlay, OVERLAY_MS);
+    }
+
+    private void showMessage(String s) {
+        spinner.setVisibility(View.GONE);
+        message.setText(s);
+        message.setVisibility(View.VISIBLE);
+    }
+
+    private void fitVideo(VideoSize s) {
+        if (s.width == 0 || s.height == 0) return;
+        float ratio = s.width * s.pixelWidthHeightRatio / s.height;
+        int w = root.getWidth(), h = root.getHeight();
+        if (w == 0 || h == 0) return;
+        int vw = w, vh = Math.round(w / ratio);
+        if (vh > h) {
+            vh = h;
+            vw = Math.round(h * ratio);
+        }
+        surface.setLayoutParams(new FrameLayout.LayoutParams(vw, vh, Gravity.CENTER));
+    }
+
+    // ---------------- keys ----------------
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        if (Sheet.key(this, e)) return true;
+        if (video != null) return videoKey(e) || super.dispatchKeyEvent(e);
+        if (e.getAction() == KeyEvent.ACTION_DOWN) {
+            int k = e.getKeyCode();
+            boolean visible = liveBar.getVisibility() == View.VISIBLE;
+            if (k == KeyEvent.KEYCODE_BACK && visible && channel != null && channel.live) {
+                main.removeCallbacks(hideOverlay);
+                liveBar.setVisibility(View.GONE);
+                return true;
+            }
+            if (k == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || k == KeyEvent.KEYCODE_MEDIA_PLAY || k == KeyEvent.KEYCODE_MEDIA_PAUSE) {
+                if (player.isPlaying()) player.pause();
+                else {
+                    // Rejoin the live edge after a pause.
+                    player.seekToDefaultPosition();
+                    player.play();
+                }
+                return true;
+            }
+            if (k == KeyEvent.KEYCODE_MENU) {
+                if (e.getRepeatCount() == 0) liveOptions();
+                return true;
+            }
+            if (!visible && (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER
+                    || k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN
+                    || k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+                if (message.getVisibility() == View.VISIBLE && (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER)) {
+                    retries = 0;
+                    loadLive();
+                    return true;
+                }
+                showOverlay();
+                return true;
+            }
+            if (visible) showOverlay(); // keep it up while moving between buttons
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
+    private boolean videoKey(KeyEvent e) {
+        int k = e.getKeyCode();
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        switch (k) {
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+                if (down) {
+                    if (e.getRepeatCount() > 0 && !centerLongPressed) {
+                        centerLongPressed = true;
+                        showOptions();
+                    }
+                } else {
+                    if (!centerLongPressed) {
+                        if (message.getVisibility() == View.VISIBLE) {
+                            retries = 0;
+                            playVideo();
+                        } else togglePlay();
+                    }
+                    centerLongPressed = false;
+                }
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                if (down && e.getRepeatCount() == 0) {
+                    if (k == KeyEvent.KEYCODE_MEDIA_PLAY && player.getPlayWhenReady()) return true;
+                    if (k == KeyEvent.KEYCODE_MEDIA_PAUSE && !player.getPlayWhenReady()) return true;
+                    togglePlay();
+                }
+                return true;
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+                if (down) {
+                    int rc = e.getRepeatCount();
+                    long step = rc < 6 ? 10_000 : rc < 20 ? 30_000 : 120_000;
+                    nudge(k == KeyEvent.KEYCODE_DPAD_LEFT ? -step : step);
+                }
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_REWIND:
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                if (down) nudge(k == KeyEvent.KEYCODE_MEDIA_REWIND ? -60_000 : 60_000);
+                return true;
+            case KeyEvent.KEYCODE_DPAD_UP:
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                if (down) showOverlay();
+                return true;
+            case KeyEvent.KEYCODE_MENU:
+                if (down && e.getRepeatCount() == 0) showOptions();
+                return true;
+            case KeyEvent.KEYCODE_BACK:
+                if (down && e.getRepeatCount() == 0) {
+                    if (pendingSeekMs >= 0) {
+                        main.removeCallbacks(applySeek);
+                        pendingSeekMs = -1;
+                        updateSeekBar();
+                        scheduleHide();
+                    } else if (seekBar.getVisibility() == View.VISIBLE && player.getPlayWhenReady()) {
+                        seekBar.setVisibility(View.GONE);
+                    } else finish();
+                }
+                return true;
+        }
+        return false;
+    }
+
+    // ---------------- lifecycle ----------------
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (player != null && video == null && channel != null && channel.live) {
+            player.seekToDefaultPosition();
+            player.play();
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (player == null) return;
+        if (pendingSeekMs >= 0) {
+            main.removeCallbacks(applySeek);
+            applySeek.run();
+        }
+        save();
+        player.pause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        main.removeCallbacksAndMessages(null);
+        io.shutdownNow();
+        if (images != null) images.shutdown();
+        if (player != null) player.release();
+        super.onDestroy();
+    }
+}

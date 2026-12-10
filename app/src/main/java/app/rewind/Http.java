@@ -1,0 +1,140 @@
+package app.rewind;
+
+import org.json.JSONException;
+import org.json.JSONTokener;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+
+final class Http {
+    static final String UA = "Rewind/" + BuildConfig.VERSION_NAME + " (Android TV)";
+
+    private Http() {}
+
+    static final class HttpError extends IOException {
+        final int code;
+        final String body;
+
+        HttpError(int code, String body) {
+            super("HTTP " + code);
+            this.code = code;
+            this.body = body == null ? "" : body;
+        }
+    }
+
+    private static HttpURLConnection open(String url, Map<String, String> headers, String method, byte[] body, String contentType) throws IOException {
+        String u = url;
+        for (int i = 0; i < 6; i++) {
+            HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setInstanceFollowRedirects(false);
+            c.setRequestProperty("User-Agent", UA);
+            c.setRequestProperty("Accept", "application/json, text/html;q=0.9, */*;q=0.5");
+            if (headers != null) for (Map.Entry<String, String> h : headers.entrySet()) c.setRequestProperty(h.getKey(), h.getValue());
+            if (body != null) {
+                c.setRequestMethod(method);
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", contentType);
+                try (OutputStream out = c.getOutputStream()) {
+                    out.write(body);
+                }
+            }
+            int code = c.getResponseCode();
+            if (code >= 300 && code < 400 && body == null) {
+                String loc = c.getHeaderField("Location");
+                c.disconnect();
+                if (loc == null) throw new IOException("Redirect without location");
+                u = new URL(new URL(u), loc).toString();
+                continue;
+            }
+            if (code >= 400) {
+                String err = "";
+                try (InputStream in = c.getErrorStream()) {
+                    if (in != null) err = new String(readAll(in, 64 * 1024), StandardCharsets.UTF_8);
+                } catch (IOException ignored) {
+                }
+                c.disconnect();
+                throw new HttpError(code, err);
+            }
+            return c;
+        }
+        throw new IOException("Too many redirects");
+    }
+
+    private static byte[] readAll(InputStream in, int maxBytes) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[16384];
+        int n, total = 0;
+        while ((n = in.read(buf)) > 0) {
+            total += n;
+            if (total > maxBytes) throw new IOException("Response too large");
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
+
+    static byte[] getBytes(String url, int maxBytes) throws IOException {
+        return getBytes(url, maxBytes, null);
+    }
+
+    static byte[] getBytes(String url, int maxBytes, Map<String, String> headers) throws IOException {
+        HttpURLConnection c = open(url, headers, "GET", null, null);
+        try (InputStream in = c.getInputStream()) {
+            return readAll(in, maxBytes);
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    static String getString(String url, Map<String, String> headers) throws IOException {
+        return new String(getBytes(url, 12 * 1024 * 1024, headers), StandardCharsets.UTF_8);
+    }
+
+    /** Returns a JSONObject or JSONArray. */
+    static Object getJson(String url) throws IOException {
+        return getJson(url, null);
+    }
+
+    static Object getJson(String url, Map<String, String> headers) throws IOException {
+        return parse(getString(url, headers));
+    }
+
+    /** POSTs a form and returns the JSON reply. */
+    static Object postForm(String url, Map<String, String> form) throws IOException {
+        StringBuilder b = new StringBuilder();
+        for (Map.Entry<String, String> e : form.entrySet()) {
+            if (b.length() > 0) b.append('&');
+            b.append(enc(e.getKey())).append('=').append(enc(e.getValue()));
+        }
+        HttpURLConnection c = open(url, null, "POST", b.toString().getBytes(StandardCharsets.UTF_8), "application/x-www-form-urlencoded");
+        try (InputStream in = c.getInputStream()) {
+            return parse(new String(readAll(in, 1024 * 1024), StandardCharsets.UTF_8));
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    static Object parse(String s) throws IOException {
+        try {
+            return new JSONTokener(s).nextValue();
+        } catch (JSONException e) {
+            throw new IOException("Bad response");
+        }
+    }
+
+    static String enc(String s) {
+        try {
+            return URLEncoder.encode(s, StandardCharsets.UTF_8.name()).replace("+", "%20");
+        } catch (Exception e) {
+            return s;
+        }
+    }
+}

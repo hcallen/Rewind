@@ -1,0 +1,674 @@
+package app.rewind;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.common.VideoSize;
+import androidx.media3.exoplayer.ExoPlayer;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+/**
+ * Up to four live streams at once, from any mix of services. The highlighted stream has the sound.
+ * Arrows pick a stream, OK changes it, hold OK for options, Back keeps the highlighted one full screen.
+ */
+public class MultiView extends Activity {
+    static final String EXTRA_CHANNEL = "channel";
+    private static final int MAX = 4;
+    private static final long HUD_MS = 5000;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService io = Executors.newFixedThreadPool(3);
+    private Store store;
+    private FrameLayout root;
+    private final List<Pane> panes = new ArrayList<>();
+    private int active;
+    private int lastTop; // 3 streams: which top one Up goes back to
+    private TextView hint;
+    private boolean longPressed;
+
+    /** Live streams to pick from, kept for a couple of minutes. */
+    private static List<Channel> liveCache;
+    private static long liveCachedAt;
+
+    static void open(Activity a, Channel c) {
+        a.startActivity(new Intent(a, MultiView.class).putExtra(EXTRA_CHANNEL, c));
+    }
+
+    private final Runnable hideHud = () -> {
+        hint.setVisibility(View.GONE);
+        for (Pane p : panes) p.badge.setVisibility(View.GONE);
+    };
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        Provider.init(this);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        store = new Store(this);
+        root = new FrameLayout(this);
+        root.setBackgroundColor(0xFF000000);
+        hint = Ui.text(this, "◀ ▲ ▼ ▶  pick stream      OK  change stream      Hold OK  options      BACK  exit multi-view", 13, 0xFFD0D7DE, false);
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(Ui.dp(this, 24), Ui.dp(this, 16), Ui.dp(this, 24), Ui.dp(this, 16));
+        hint.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xE6000000, 0x00000000}));
+        root.addView(hint, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+        setContentView(root);
+        root.addOnLayoutChangeListener((v, l, t, r, bt, ol, ot, or, ob) -> {
+            if (r - l != or - ol || bt - t != ob - ot) layout();
+        });
+
+        Channel first = (Channel) getIntent().getSerializableExtra(EXTRA_CHANNEL);
+        if (first != null) addPane(first);
+        // Straight to choosing the second stream.
+        main.postDelayed(() -> pick(true), 300);
+    }
+
+    // ---------------- panes ----------------
+
+    private final class Pane {
+        final FrameLayout box = new FrameLayout(MultiView.this);
+        final TextView badge = Ui.text(MultiView.this, "", 14, 0xFFFFFFFF, true);
+        final ProgressBar spinner = new ProgressBar(MultiView.this);
+        final TextView status = Ui.text(MultiView.this, "", 13, Ui.TEXT, false);
+        SurfaceView surface;
+        ExoPlayer player;
+        WebView web;
+        Channel ch;
+        boolean muted = true;
+        boolean retried;
+        int videoW, videoH;
+        float par = 1f;
+        int gen;
+
+        Pane() {
+            box.setBackgroundColor(0xFF000000);
+            box.addView(spinner, new FrameLayout.LayoutParams(Ui.dp(MultiView.this, 36), Ui.dp(MultiView.this, 36), Gravity.CENTER));
+            status.setGravity(Gravity.CENTER);
+            status.setPadding(Ui.dp(MultiView.this, 12), Ui.dp(MultiView.this, 6), Ui.dp(MultiView.this, 12), Ui.dp(MultiView.this, 6));
+            status.setBackground(Ui.rounded(0xCC000000, Ui.dp(MultiView.this, 6)));
+            status.setVisibility(View.GONE);
+            box.addView(status, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+            badge.setSingleLine(true);
+            badge.setEllipsize(TextUtils.TruncateAt.END);
+            badge.setMaxWidth(Ui.dp(MultiView.this, 340));
+            badge.setPadding(Ui.dp(MultiView.this, 12), Ui.dp(MultiView.this, 6), Ui.dp(MultiView.this, 12), Ui.dp(MultiView.this, 6));
+            FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
+            blp.setMargins(Ui.dp(MultiView.this, 10), Ui.dp(MultiView.this, 10), Ui.dp(MultiView.this, 10), Ui.dp(MultiView.this, 10));
+            box.addView(badge, blp);
+            root.addView(box, 0, new FrameLayout.LayoutParams(1, 1, Gravity.TOP | Gravity.START));
+        }
+
+        void play(Channel c) {
+            if (c != ch) retried = false;
+            stop();
+            ch = c;
+            int g = ++gen;
+            spinner.setVisibility(View.VISIBLE);
+            status.setVisibility(View.GONE);
+            boolean nativePlay = c.service == Service.KICK || c.service == Service.RUMBLE;
+            boolean needInfo = nativePlay ? c.playUrl.isEmpty() : c.service == Service.YOUTUBE && c.liveVideoId.isEmpty();
+            if (!needInfo) {
+                start(c);
+                return;
+            }
+            io.execute(() -> {
+                Channel full = null;
+                try {
+                    full = Provider.of(c.service).channel(c.id);
+                } catch (Exception ignored) {
+                }
+                final Channel f = full;
+                main.post(() -> {
+                    if (g != gen || isFinishing()) return;
+                    if (f == null || !f.live) {
+                        fail(c.name + (f == null ? ": couldn't load" : " is offline"));
+                        return;
+                    }
+                    ch = f;
+                    start(f);
+                });
+            });
+        }
+
+        @SuppressLint("SetJavaScriptEnabled")
+        private void start(Channel c) {
+            if (c.service == Service.KICK || c.service == Service.RUMBLE) {
+                surface = new SurfaceView(MultiView.this);
+                box.addView(surface, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+                player = new ExoPlayer.Builder(MultiView.this).build();
+                player.setVideoSurfaceView(surface);
+                capQuality();
+                player.setVolume(muted ? 0f : 1f);
+                player.addListener(new Player.Listener() {
+                    @Override
+                    public void onPlaybackStateChanged(int state) {
+                        spinner.setVisibility(state == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
+                        if (state == Player.STATE_ENDED) fail(ch.name + ": the stream has ended");
+                    }
+
+                    @Override
+                    public void onPlayerError(PlaybackException error) {
+                        if (!retried) {
+                            retried = true;
+                            Channel again = ch;
+                            again.playUrl = ""; // fetch a fresh link
+                            play(again);
+                            return;
+                        }
+                        fail(ch.name + ": " + (error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+                                ? "this stream can't be played here" : "playback stopped"));
+                    }
+
+                    @Override
+                    public void onVideoSizeChanged(VideoSize size) {
+                        videoW = size.width;
+                        videoH = size.height;
+                        par = size.pixelWidthHeightRatio > 0 ? size.pixelWidthHeightRatio : 1f;
+                        fit();
+                    }
+                });
+                player.setMediaItem(new MediaItem.Builder().setUri(Uri.parse(c.playUrl)).setMimeType(MimeTypes.APPLICATION_M3U8).build());
+                player.prepare();
+                player.play();
+            } else {
+                web = new WebView(MultiView.this);
+                web.setBackgroundColor(0xFF000000);
+                web.setFocusable(false);
+                WebSettings s = web.getSettings();
+                s.setJavaScriptEnabled(true);
+                s.setDomStorageEnabled(true);
+                s.setMediaPlaybackRequiresUserGesture(false);
+                web.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public void onPageFinished(WebView view, String url) {
+                        main.postDelayed(() -> spinner.setVisibility(View.GONE), 2500);
+                    }
+                });
+                web.setWebChromeClient(new WebChromeClient() {
+                    @Override
+                    public Bitmap getDefaultVideoPoster() {
+                        return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+                    }
+                });
+                box.addView(web, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                String html = c.service == Service.TWITCH ? Embed.twitch(J.first(c.login, c.name), null, 0, muted)
+                        : Embed.youtube(c.liveVideoId, 0, true, muted);
+                web.loadDataWithBaseURL(Embed.BASE, html, "text/html", "utf-8", null);
+            }
+            styleBadges();
+        }
+
+        void fail(String msg) {
+            spinner.setVisibility(View.GONE);
+            status.setText(msg + "\nOK to choose another");
+            status.setVisibility(View.VISIBLE);
+        }
+
+        void setMuted(boolean m) {
+            muted = m;
+            if (player != null) player.setVolume(m ? 0f : 1f);
+            if (web != null) web.evaluateJavascript("window.__rw&&window.__rw.mute(" + m + ")", null);
+        }
+
+        void capQuality() {
+            if (player == null) return;
+            // Several streams decoding at once: keep each to 540p so the TV stays smooth.
+            player.setTrackSelectionParameters(panes.size() >= 3
+                    ? player.getTrackSelectionParameters().buildUpon().setMaxVideoSize(960, 540).build()
+                    : player.getTrackSelectionParameters().buildUpon().clearVideoSizeConstraints().build());
+        }
+
+        void fit() {
+            if (surface == null) return;
+            int pad = box.getPaddingLeft() * 2;
+            int cw = box.getWidth() - pad, chh = box.getHeight() - pad;
+            int w = ViewGroup.LayoutParams.MATCH_PARENT, h = ViewGroup.LayoutParams.MATCH_PARENT;
+            if (videoW > 0 && videoH > 0 && cw > 0 && chh > 0) {
+                float aspect = videoW * par / videoH;
+                if ((float) cw / chh > aspect) {
+                    h = chh;
+                    w = Math.round(chh * aspect);
+                } else {
+                    w = cw;
+                    h = Math.round(cw / aspect);
+                }
+            }
+            surface.setLayoutParams(new FrameLayout.LayoutParams(w, h, Gravity.CENTER));
+        }
+
+        void stop() {
+            gen++;
+            if (player != null) {
+                player.release();
+                player = null;
+            }
+            if (surface != null) {
+                box.removeView(surface);
+                surface = null;
+            }
+            if (web != null) {
+                box.removeView(web);
+                web.loadUrl("about:blank");
+                web.destroy();
+                web = null;
+            }
+            videoW = videoH = 0;
+        }
+
+        void pause(boolean p) {
+            if (player != null) {
+                if (p) player.pause();
+                else {
+                    player.seekToDefaultPosition();
+                    player.play();
+                }
+            }
+            if (web != null) {
+                if (p) web.onPause();
+                else web.onResume();
+            }
+        }
+    }
+
+    private void addPane(Channel c) {
+        Pane p = new Pane();
+        panes.add(p);
+        active = panes.size() - 1;
+        for (Pane x : panes) x.capQuality();
+        layout();
+        applySound();
+        p.play(c);
+        showHud();
+    }
+
+    private void removeActive() {
+        if (panes.size() <= 1) {
+            finish();
+            return;
+        }
+        if (panes.size() == 2) {
+            // Two streams: removing one keeps the other full screen.
+            active = 1 - active;
+            exitKeeping();
+            return;
+        }
+        Pane p = panes.remove(active);
+        p.stop();
+        root.removeView(p.box);
+        if (active >= panes.size()) active = panes.size() - 1;
+        for (Pane x : panes) x.capQuality();
+        layout();
+        applySound();
+        showHud();
+    }
+
+    /** Leaves multi-view, carrying on with the highlighted stream full screen. */
+    private void exitKeeping() {
+        Pane p = panes.isEmpty() ? null : panes.get(active);
+        if (p != null && p.ch != null) Ui.openLive(this, p.ch);
+        finish();
+    }
+
+    private void applySound() {
+        for (int i = 0; i < panes.size(); i++) panes.get(i).setMuted(i != active);
+        styleBadges();
+    }
+
+    private void layout() {
+        int rw = Math.max(2, root.getWidth()), rh = Math.max(2, root.getHeight());
+        int hw = rw / 2, hh = rh / 2, n = panes.size();
+        int[][] r;
+        if (n <= 1) r = new int[][]{{0, 0, rw, rh}};
+        else if (n == 2) r = new int[][]{{0, 0, hw, rh}, {hw, 0, rw - hw, rh}};
+        else if (n == 3) r = new int[][]{{0, 0, hw, hh}, {hw, 0, rw - hw, hh}, {hw / 2, hh, hw, rh - hh}};
+        else r = new int[][]{{0, 0, hw, hh}, {hw, 0, rw - hw, hh}, {0, hh, hw, rh - hh}, {hw, hh, rw - hw, rh - hh}};
+        int pad = Ui.dp(this, 3);
+        for (int i = 0; i < n; i++) {
+            Pane p = panes.get(i);
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) p.box.getLayoutParams();
+            lp.leftMargin = r[i][0];
+            lp.topMargin = r[i][1];
+            lp.width = r[i][2];
+            lp.height = r[i][3];
+            lp.gravity = Gravity.TOP | Gravity.START;
+            p.box.setLayoutParams(lp);
+            GradientDrawable bg = Ui.rounded(0xFF000000, Ui.dp(this, 4));
+            bg.setStroke(i == active ? pad : Ui.dp(this, 1), i == active ? Ui.ACCENT : 0xFF243042);
+            p.box.setBackground(n > 1 ? bg : null);
+            p.box.setPadding(n > 1 ? pad : 0, n > 1 ? pad : 0, n > 1 ? pad : 0, n > 1 ? pad : 0);
+            p.box.post(p::fit);
+        }
+    }
+
+    private void styleBadges() {
+        for (int i = 0; i < panes.size(); i++) {
+            Pane p = panes.get(i);
+            boolean on = i == active;
+            p.badge.setText((on ? "🔊  " : "🔇  ") + (p.ch == null ? "" : p.ch.name + "  ·  " + p.ch.service.label));
+            p.badge.setTextColor(on ? 0xFFFFFFFF : Ui.MUTED);
+            GradientDrawable bg = Ui.rounded(on ? 0xD91E3A28 : 0xCC0D1117, Ui.dp(this, 8));
+            bg.setStroke(Ui.dp(this, 1), on ? Ui.ACCENT : 0x33FFFFFF);
+            p.badge.setBackground(bg);
+        }
+    }
+
+    private void showHud() {
+        styleBadges();
+        hint.setVisibility(View.VISIBLE);
+        for (Pane p : panes) p.badge.setVisibility(p.ch == null ? View.GONE : View.VISIBLE);
+        main.removeCallbacks(hideHud);
+        main.postDelayed(hideHud, HUD_MS);
+    }
+
+    private void setActive(int i) {
+        active = i;
+        layout();
+        applySound();
+        showHud();
+    }
+
+    /** dir: 0 up, 1 right, 2 down, 3 left. */
+    private void move(int dir) {
+        int n = panes.size(), cur = active, next = cur;
+        if (n == 2) {
+            if (dir == 1) next = 1;
+            else if (dir == 3) next = 0;
+        } else if (n == 3) {
+            if (cur == 0) {
+                if (dir == 1) next = 1;
+                else if (dir == 2) { lastTop = 0; next = 2; }
+            } else if (cur == 1) {
+                if (dir == 3) next = 0;
+                else if (dir == 2) { lastTop = 1; next = 2; }
+            } else {
+                if (dir == 0) next = lastTop;
+                else if (dir == 3) next = 0;
+                else if (dir == 1) next = 1;
+            }
+        } else if (n == 4) {
+            int row = cur / 2, col = cur % 2;
+            if (dir == 0) row = 0;
+            else if (dir == 2) row = 1;
+            else if (dir == 3) col = 0;
+            else col = 1;
+            next = row * 2 + col;
+        }
+        if (next != cur) setActive(next);
+        else showHud();
+    }
+
+    // ---------------- choosing streams ----------------
+
+    /** Picks a live stream: for a new pane (add) or to replace the highlighted one. */
+    private void pick(boolean add) {
+        if (add && panes.size() >= MAX) return;
+        List<Channel> cached = liveCache != null && System.currentTimeMillis() - liveCachedAt < 120_000 ? liveCache : null;
+        if (cached != null) {
+            showPicker(cached, add);
+            return;
+        }
+        Toast.makeText(this, "Finding live streams…", Toast.LENGTH_SHORT).show();
+        io.execute(() -> {
+            List<Channel> list = loadLive(store);
+            main.post(() -> {
+                if (isFinishing()) return;
+                liveCache = list;
+                liveCachedAt = System.currentTimeMillis();
+                showPicker(list, add);
+            });
+        });
+    }
+
+    /** Followed channels that are live, then what's live now; every service mixed. */
+    static List<Channel> loadLive(Store store) {
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        Map<Service, List<Store.Followed>> byService = new LinkedHashMap<>();
+        for (Store.Followed f : store.allFollowed()) {
+            if (!Provider.of(f.service).ready()) continue;
+            List<Store.Followed> l = byService.get(f.service);
+            if (l == null) byService.put(f.service, l = new ArrayList<>());
+            l.add(f);
+        }
+        List<Future<List<Channel>>> followed = new ArrayList<>();
+        for (Map.Entry<Service, List<Store.Followed>> e : byService.entrySet()) {
+            followed.add(pool.submit(() -> Provider.of(e.getKey()).refresh(e.getValue())));
+        }
+        List<Future<List<Channel>>> live = new ArrayList<>();
+        for (Provider p : Provider.readyOnes()) live.add(pool.submit(p::liveNow));
+        List<Channel> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        List<Channel> fl = new ArrayList<>();
+        for (Future<List<Channel>> f : followed) {
+            try {
+                for (Channel c : f.get()) if (c.live) fl.add(c);
+            } catch (Exception ignored) {
+            }
+        }
+        Collections.sort(fl, (a, b) -> Long.compare(b.viewers, a.viewers));
+        for (Channel c : fl) if (seen.add(c.key().toLowerCase())) {
+            c.bio = "following"; // marks it in the list below
+            out.add(c);
+        }
+        List<List<Channel>> lists = new ArrayList<>();
+        for (Future<List<Channel>> f : live) {
+            try {
+                lists.add(f.get());
+            } catch (Exception ignored) {
+            }
+        }
+        for (int i = 0; ; i++) {
+            boolean any = false;
+            for (List<Channel> l : lists) if (i < l.size()) {
+                any = true;
+                Channel c = l.get(i);
+                if (seen.add(c.key().toLowerCase())) {
+                    c.bio = "";
+                    out.add(c);
+                }
+            }
+            if (!any) break;
+        }
+        pool.shutdown();
+        return out;
+    }
+
+    // Picker state: text typed, service shown (null = all), and search results for the text.
+    private String query = "";
+    private Service filter;
+    private List<Channel> found = new ArrayList<>();
+    private int searchGen;
+    private Sheet picker;
+    private final Runnable runSearch = this::search;
+
+    private void showPicker(List<Channel> list, boolean add) {
+        query = "";
+        found = new ArrayList<>();
+        Set<String> showing = new HashSet<>();
+        for (Pane p : panes) if (p.ch != null) showing.add(p.ch.key().toLowerCase());
+        picker = Sheet.show(this, add ? "Add a stream" : "Change stream", rows -> {
+            List<Service> services = new ArrayList<>();
+            for (Provider p : Provider.readyOnes()) services.add(p.service());
+            rows.add(new Sheet.Row("🔀  Service", filter == null ? "All services" : filter.label, () -> {
+                int i = filter == null ? -1 : services.indexOf(filter);
+                filter = i + 1 >= services.size() ? null : services.get(i + 1);
+                main.removeCallbacks(runSearch);
+                if (!query.isEmpty()) main.post(runSearch);
+            }, true));
+            String q = query.toLowerCase();
+            Set<String> added = new HashSet<>(showing);
+            List<Channel> all = new ArrayList<>(list);
+            all.addAll(found);
+            for (Channel c : all) {
+                if (filter != null && c.service != filter) continue;
+                if (!q.isEmpty() && !c.name.toLowerCase().contains(q) && !c.login.toLowerCase().contains(q)) continue;
+                if (!added.add(c.key().toLowerCase())) continue;
+                String title = ("following".equals(c.bio) ? "★  " : "") + c.name + "  ·  " + c.service.label;
+                String value = c.live ? Ui.join(c.viewers > 0 ? Ui.count(c.viewers) + " watching" : "Live", c.liveTitle) : "Offline";
+                rows.add(new Sheet.Row(title, value, () -> {
+                    if (!c.live && found.contains(c)) {
+                        // Search results don't always know; check before giving it a pane.
+                        Toast.makeText(this, c.name + " doesn't seem to be live; trying anyway…", Toast.LENGTH_SHORT).show();
+                    }
+                    if (add) addPane(c);
+                    else panes.get(active).play(c);
+                    showHud();
+                }, false));
+            }
+        }).search("Search streamers on every service", text -> {
+            query = text;
+            main.removeCallbacks(runSearch);
+            picker.refresh(); // instant: matching live streams
+            if (!text.isEmpty()) main.postDelayed(runSearch, 450);
+        });
+    }
+
+    /** Looks the typed name up on each service (or the chosen one). */
+    private void search() {
+        final String q = query;
+        final int gen = ++searchGen;
+        List<Provider> ps = new ArrayList<>();
+        for (Provider p : Provider.readyOnes()) if (filter == null || p.service() == filter) ps.add(p);
+        io.execute(() -> {
+            List<Future<List<Channel>>> fs = new ArrayList<>();
+            ExecutorService pool = Executors.newFixedThreadPool(4);
+            for (Provider p : ps) fs.add(pool.submit(() -> p.search(q)));
+            List<List<Channel>> lists = new ArrayList<>();
+            for (Future<List<Channel>> f : fs) {
+                try {
+                    lists.add(f.get());
+                } catch (Exception ignored) {
+                }
+            }
+            pool.shutdown();
+            List<Channel> live = new ArrayList<>(), off = new ArrayList<>();
+            for (int i = 0; ; i++) {
+                boolean any = false;
+                for (List<Channel> l : lists) if (i < l.size()) {
+                    any = true;
+                    Channel c = l.get(i);
+                    c.bio = "";
+                    (c.live ? live : off).add(c);
+                }
+                if (!any) break;
+            }
+            live.addAll(off);
+            main.post(() -> {
+                if (gen != searchGen || picker == null) return;
+                found = live;
+                picker.refresh();
+            });
+        });
+    }
+
+    private void showOptions() {
+        Pane p = panes.isEmpty() ? null : panes.get(active);
+        Sheet.show(this, "Multi-view", rows -> {
+            rows.add(new Sheet.Row("📺  Change stream", "Followed and live channels, every service", () -> pick(false), false));
+            if (panes.size() < MAX) rows.add(new Sheet.Row("➕  Add stream", panes.size() + " of " + MAX + " streams", () -> pick(true), false));
+            if (panes.size() > 1) rows.add(new Sheet.Row("➖  Remove this stream", null, this::removeActive, false));
+            if (p != null && p.ch != null) {
+                Channel c = p.ch;
+                rows.add(new Sheet.Row("⛶  Watch this one full screen", c.name, this::exitKeeping, false));
+                rows.add(new Sheet.Row("⏮  Watch from the start", c.name, () -> Ui.watchFromStart(this, c, store, io, main), false));
+                boolean fol = store.isFollowed(c);
+                if (!store.isAccountFollowed(c)) rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", c.name, () -> {
+                    if (fol) store.unfollow(c);
+                    else store.follow(c);
+                }, true));
+            }
+            rows.add(new Sheet.Row("✕  Exit multi-view", null, this::exitKeeping, false));
+        });
+    }
+
+    // ---------------- keys & lifecycle ----------------
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        if (Sheet.key(this, e)) return true;
+        int k = e.getKeyCode();
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        switch (k) {
+            case KeyEvent.KEYCODE_DPAD_UP:
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+                if (down) move(k == KeyEvent.KEYCODE_DPAD_UP ? 0 : k == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : k == KeyEvent.KEYCODE_DPAD_DOWN ? 2 : 3);
+                return true;
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+                if (down) {
+                    if (e.getRepeatCount() > 0 && !longPressed) {
+                        longPressed = true;
+                        showOptions();
+                        longPressed = false; // the release goes to the panel
+                    }
+                } else if (!e.isCanceled()) {
+                    pick(false);
+                }
+                return true;
+            case KeyEvent.KEYCODE_MENU:
+                if (down && e.getRepeatCount() == 0) showOptions();
+                return true;
+            case KeyEvent.KEYCODE_BACK:
+                if (down && e.getRepeatCount() == 0) exitKeeping();
+                return true;
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        for (Pane p : panes) p.pause(true);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        for (Pane p : panes) p.pause(false);
+    }
+
+    @Override
+    protected void onDestroy() {
+        main.removeCallbacksAndMessages(null);
+        io.shutdownNow();
+        for (Pane p : panes) p.stop();
+        super.onDestroy();
+    }
+}

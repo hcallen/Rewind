@@ -1,0 +1,177 @@
+package app.rewind;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+import android.widget.GridLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Future;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Find channels by name. */
+public class SearchActivity extends Activity {
+    private static final int COLUMNS = 5;
+    private final ExecutorService io = Executors.newFixedThreadPool(2);
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private ImageLoader images;
+    private EditText field;
+    private GridLayout grid;
+    private TextView status;
+    private int generation;
+    private final Runnable runSearch = this::search;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        Provider.init(this);
+        Ui.fullScreenBg(this);
+        images = new ImageLoader();
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(Ui.dp(this, 48), Ui.dp(this, 28), Ui.dp(this, 48), Ui.dp(this, 40));
+        col.setClipChildren(false);
+        scroll.addView(col);
+
+        field = new EditText(this);
+        field.setHint("Search channels");
+        field.setHintTextColor(Ui.MUTED);
+        field.setTextColor(Ui.TEXT);
+        field.setTextSize(22);
+        field.setSingleLine(true);
+        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        field.setBackground(Ui.rounded(Ui.CARD, Ui.dp(this, 10)));
+        field.setPadding(Ui.dp(this, 18), Ui.dp(this, 12), Ui.dp(this, 18), Ui.dp(this, 12));
+        field.setOnEditorActionListener((v, id, e) -> {
+            if (id == EditorInfo.IME_ACTION_SEARCH || id == EditorInfo.IME_ACTION_DONE
+                    || (e != null && e.getKeyCode() == KeyEvent.KEYCODE_ENTER && e.getAction() == KeyEvent.ACTION_DOWN)) {
+                main.removeCallbacks(runSearch);
+                search();
+                hideKeyboard();
+                if (grid.getChildCount() > 0) grid.getChildAt(0).requestFocus();
+                return true;
+            }
+            return false;
+        });
+        field.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) {
+                main.removeCallbacks(runSearch);
+                main.postDelayed(runSearch, 450);
+            }
+        });
+        col.addView(field);
+
+        status = Ui.message(this, "Type a channel name.");
+        status.setPadding(Ui.dp(this, 4), Ui.dp(this, 16), 0, Ui.dp(this, 8));
+        col.addView(status);
+        grid = new GridLayout(this);
+        grid.setColumnCount(COLUMNS);
+        grid.setClipChildren(false);
+        col.addView(grid);
+
+        setContentView(scroll);
+        field.requestFocus();
+    }
+
+    @Override
+    protected void onDestroy() {
+        io.shutdownNow();
+        images.shutdown();
+        super.onDestroy();
+    }
+
+    private void hideKeyboard() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(field.getWindowToken(), 0);
+    }
+
+    private void search() {
+        final String q = field.getText().toString().trim();
+        final int gen = ++generation;
+        if (q.isEmpty()) {
+            grid.removeAllViews();
+            status.setText("Type a channel name.");
+            return;
+        }
+        status.setText("Searching…");
+        List<Provider> providers = Provider.readyOnes();
+        io.execute(() -> {
+            ExecutorService pool = Executors.newFixedThreadPool(4);
+            List<Future<List<Channel>>> fs = new ArrayList<>();
+            for (Provider p : providers) fs.add(pool.submit(() -> p.search(q)));
+            List<List<Channel>> lists = new ArrayList<>();
+            List<String> errors = new ArrayList<>();
+            for (int i = 0; i < fs.size(); i++) {
+                try {
+                    lists.add(fs.get(i).get());
+                } catch (Exception e) {
+                    Throwable c = e.getCause() != null ? e.getCause() : e;
+                    errors.add(providers.get(i).service().label + " (" + c.getMessage() + ")");
+                }
+            }
+            pool.shutdown();
+            // Mix the services: best match of each in turn.
+            List<Channel> res = new ArrayList<>();
+            for (int i = 0; ; i++) {
+                boolean any = false;
+                for (List<Channel> l : lists) if (i < l.size()) {
+                    res.add(l.get(i));
+                    any = true;
+                }
+                if (!any) break;
+            }
+            main.post(() -> {
+                if (gen != generation || isFinishing()) return;
+                grid.removeAllViews();
+                String err = errors.isEmpty() ? "" : " · couldn't search " + Ui.join(errors.toArray(new String[0]));
+                status.setText((res.isEmpty() ? "No channels found." : "Channels") + err);
+                float density = getResources().getDisplayMetrics().density;
+                int availDp = Math.round(getResources().getDisplayMetrics().widthPixels / density) - 96;
+                int w = Math.min(Ui.CHANNEL_W + 20, availDp / COLUMNS - 16);
+                for (Channel c : res) {
+                    String st = c.live ? "LIVE" : (c.followers > 0 ? Ui.count(c.followers) + " followers" : "");
+                    LinearLayout card = Ui.channelCard(this, images, c.service, c.name, c.avatar, c.live, st);
+                    card.setOnClickListener(v -> ChannelActivity.open(this, c));
+                    GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
+                    lp.width = Ui.dp(this, w);
+                    lp.setMargins(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
+                    grid.addView(card, lp);
+                }
+            });
+        });
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        // From the first row of results, Up goes back to the search field.
+        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP) {
+            View f = getCurrentFocus();
+            if (f != null && f.getParent() == grid && grid.indexOfChild(f) < COLUMNS) {
+                field.requestFocus();
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(e);
+    }
+}

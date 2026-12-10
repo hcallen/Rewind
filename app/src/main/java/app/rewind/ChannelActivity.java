@@ -1,0 +1,248 @@
+package app.rewind;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.GridLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** One channel: watch live, follow, and its past streams with where you left off. */
+public class ChannelActivity extends Activity {
+    static final String EXTRA_CHANNEL = "channel";
+    private static final int COLUMNS = 3;
+
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private ImageLoader images;
+    private Store store;
+
+    private Channel channel;
+    private List<Video> videos;
+    private LinearLayout header;
+    private GridLayout grid;
+    private TextView status;
+    private String focusId;
+
+    static void open(Context c, Channel ch) {
+        c.startActivity(new Intent(c, ChannelActivity.class).putExtra(EXTRA_CHANNEL, ch));
+    }
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        Provider.init(this);
+        Ui.fullScreenBg(this);
+        images = new ImageLoader();
+        store = new Store(this);
+        channel = (Channel) getIntent().getSerializableExtra(EXTRA_CHANNEL);
+        if (channel == null) {
+            finish();
+            return;
+        }
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setFillViewport(true);
+        scroll.setFocusable(false);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(Ui.dp(this, 40), Ui.dp(this, 28), Ui.dp(this, 40), Ui.dp(this, 40));
+        col.setClipChildren(false);
+        scroll.addView(col);
+
+        header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 8), Ui.dp(this, 12));
+        col.addView(header);
+
+        TextView title = Ui.text(this, "Past streams", 22, Ui.TEXT, true);
+        title.setPadding(Ui.dp(this, 8), Ui.dp(this, 12), 0, Ui.dp(this, 4));
+        col.addView(title);
+        status = Ui.message(this, "Loading…");
+        status.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), 0, 0);
+        col.addView(status);
+        grid = new GridLayout(this);
+        grid.setColumnCount(COLUMNS);
+        grid.setClipChildren(false);
+        col.addView(grid);
+
+        setContentView(scroll);
+        fillHeader(); // what we know already, while the rest loads
+        header.findViewWithTag("primary").requestFocus();
+        load();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (videos == null) return;
+        fillGrid(); // positions may have changed while watching
+        View f = getCurrentFocus();
+        int idx = f != null && f.getParent() == header ? header.indexOfChild(f) : -1;
+        fillHeader();
+        if (idx >= 0 && idx < header.getChildCount()) header.getChildAt(idx).requestFocus();
+    }
+
+    @Override
+    protected void onDestroy() {
+        io.shutdownNow();
+        images.shutdown();
+        super.onDestroy();
+    }
+
+    private void load() {
+        Provider p = Provider.of(channel.service);
+        if (!p.ready()) {
+            status.setText(p.notReadyReason());
+            return;
+        }
+        final Channel known = channel;
+        io.execute(() -> {
+            Channel c = null;
+            List<Video> v = null;
+            Exception err = null;
+            try {
+                c = p.channel(known.id);
+                if (c.liveVideoId.isEmpty()) c.liveVideoId = known.liveVideoId;
+                v = p.videos(c);
+            } catch (Exception e) {
+                err = e;
+            }
+            final Channel ch = c;
+            final List<Video> vs = v;
+            final Exception error = err;
+            main.post(() -> {
+                if (isFinishing()) return;
+                if (ch == null) {
+                    status.setText("Couldn't load this channel (" + error.getMessage() + ").");
+                    return;
+                }
+                boolean headerFocused = getCurrentFocus() == null || getCurrentFocus().getParent() == header;
+                channel = ch;
+                store.refreshFollowed(ch);
+                videos = vs;
+                fillHeader();
+                if (headerFocused) header.findViewWithTag("primary").requestFocus();
+                if (vs == null) {
+                    status.setText("Couldn't load past streams (" + error.getMessage() + ").");
+                    return;
+                }
+                fillGrid();
+            });
+        });
+    }
+
+    private void fillHeader() {
+        header.removeAllViews();
+        Channel c = channel;
+        header.addView(Ui.avatarView(this, images, c.name, c.avatar, 96, c.live));
+
+        LinearLayout info = new LinearLayout(this);
+        info.setOrientation(LinearLayout.VERTICAL);
+        info.setPadding(Ui.dp(this, 20), 0, Ui.dp(this, 20), 0);
+        LinearLayout nameRow = new LinearLayout(this);
+        nameRow.setGravity(Gravity.CENTER_VERTICAL);
+        nameRow.addView(Ui.text(this, c.name, 28, Ui.TEXT, true));
+        nameRow.addView(Ui.serviceChip(this, c.service, 12), Ui.gap(this));
+        info.addView(nameRow);
+        String line = c.live ? Ui.join("LIVE", c.liveCategory, c.viewers > 0 ? Ui.count(c.viewers) + " watching" : null)
+                : Ui.join(c.followers > 0 ? Ui.count(c.followers) + " followers" : null, videos != null ? "Offline" : null);
+        info.addView(Ui.text(this, line, 15, c.live ? Ui.LIVE : Ui.MUTED, c.live));
+        String desc = c.live ? c.liveTitle : c.bio;
+        if (!desc.isEmpty()) {
+            TextView d = Ui.text(this, desc, 14, Ui.MUTED, false);
+            d.setMaxLines(2);
+            d.setEllipsize(TextUtils.TruncateAt.END);
+            info.addView(d);
+        }
+        header.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+
+        boolean primarySet = false;
+        if (c.live) {
+            TextView watch = Ui.button(this, "Watch live");
+            watch.setTag("primary");
+            primarySet = true;
+            watch.setOnClickListener(v -> Ui.openLive(this, c));
+            header.addView(watch);
+            Video rec = liveVideo();
+            if (rec != null) {
+                Store.Progress p = store.get(rec);
+                TextView start = Ui.button(this, p != null && p.resumable() ? "Resume at " + Ui.clock(p.positionMs) : "From the start");
+                start.setOnClickListener(v -> Ui.openVideo(this, rec, store));
+                header.addView(start, Ui.gap(this));
+            }
+        }
+        TextView follow = Ui.followButton(this, store, c, null);
+        if (!primarySet) follow.setTag("primary");
+        header.addView(follow, c.live ? Ui.gap(this) : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        if (Sheet.key(this, e)) return true;
+        // Down from the buttons at the top always goes to the first past stream.
+        if (e.getAction() == android.view.KeyEvent.ACTION_DOWN && e.getKeyCode() == android.view.KeyEvent.KEYCODE_DPAD_DOWN) {
+            View f = getCurrentFocus();
+            if (f != null && f.getParent() == header && grid.getChildCount() > 0) {
+                grid.getChildAt(0).requestFocus();
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(e);
+    }
+
+    private Video liveVideo() {
+        if (videos != null) for (Video v : videos) if (v.live) return v;
+        return null;
+    }
+
+    private void fillGrid() {
+        View f = getCurrentFocus();
+        if (f != null && f.getTag() instanceof String && ((String) f.getTag()).startsWith("v:")) {
+            focusId = ((String) f.getTag()).substring(2);
+        }
+        grid.removeAllViews();
+        if (videos.isEmpty()) {
+            status.setVisibility(View.VISIBLE);
+            status.setText(channel.hasPastStreams ? "No past streams yet." : "This channel doesn't keep past streams.");
+            return;
+        }
+        status.setVisibility(View.GONE);
+        float density = getResources().getDisplayMetrics().density;
+        int availDp = Math.round(getResources().getDisplayMetrics().widthPixels / density) - 80;
+        int cardWdp = availDp / COLUMNS - 16;
+        View toFocus = null;
+        for (Video v : videos) {
+            Store.Progress p = store.getFor(v);
+            float frac = p == null ? 0 : p.fraction();
+            LinearLayout card = Ui.wideCard(this, cardWdp, images, v.thumb, v.live ? "LIVE" : Ui.clock(v.durationMs), v.live ? Ui.LIVE : 0xCC000000, frac,
+                    v.title, Ui.videoSubtitle(this, v, p));
+            card.setTag("v:" + v.id);
+            card.setOnClickListener(x -> Ui.openVideo(this, v, store));
+            card.setOnLongClickListener(x -> {
+                Ui.videoOptions(this, v, store, this::fillGrid);
+                return true;
+            });
+            GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
+            lp.width = Ui.dp(this, cardWdp);
+            lp.setMargins(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
+            grid.addView(card, lp);
+            if (v.id.equals(focusId)) toFocus = card;
+        }
+        if (toFocus != null) toFocus.requestFocus();
+    }
+}

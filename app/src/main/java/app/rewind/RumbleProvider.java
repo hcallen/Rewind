@@ -1,0 +1,286 @@
+package app.rewind;
+
+import android.content.SharedPreferences;
+import android.webkit.CookieManager;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Rumble, read from rumble.com's own pages. Channel pages carry their video list as JSON,
+ * including direct HLS URLs, so Rumble plays in the app's own player (live with a DVR window).
+ * Channel id = page path ("c/name" or "user/name"). Video id = permalink ("v7abcde").
+ */
+final class RumbleProvider extends Provider {
+    static final String SITE = "https://rumble.com";
+
+    private static final Pattern JSON_BLOB = Pattern.compile("<script type=\"application/json\">\\s*(\\{\"items\".*?)\\s*</script>", Pattern.DOTALL);
+    private static final Pattern ITEM = Pattern.compile("data-video-id=\"\\d+\"(.*?)(?=data-video-id=\"\\d+\"|$)", Pattern.DOTALL);
+    private static final Pattern HREF_VIDEO = Pattern.compile("href=\"/(v[a-z0-9]+)-[^\"]*\\.html");
+    private static final Pattern TITLE = Pattern.compile("<h3[^>]*title=\"([^\"]*)\"");
+    private static final Pattern THUMB = Pattern.compile("class=\"thumbnail__image[^\"]*\"[^>]*?src=\"([^\"]+)\"", Pattern.DOTALL);
+    private static final Pattern CH_HREF = Pattern.compile("class=\"channel__link[^\"]*\"\\s*href=\"/((?:c|user)/[^\"?]+)", Pattern.DOTALL);
+    private static final Pattern CH_NAME = Pattern.compile("class=\"channel__name[^\"]*\"\\s*title=\"([^\"]*)\"");
+    private static final Pattern CH_AVATAR = Pattern.compile("class=\"channel__image\"\\s*src=\"([^\"]+)\"");
+    private static final Pattern VIEWERS = Pattern.compile("videostream__number\">\\s*([0-9.,KMkm]+)");
+    private static final Pattern ARTICLE = Pattern.compile("<article(.*?)</article>", Pattern.DOTALL);
+    private static final Pattern ART_HREF = Pattern.compile("href=\"/((?:c|user)/[^\"?]+)");
+    private static final Pattern ART_NAME = Pattern.compile("<span class=\"block truncate\">([^<]*)</span>");
+    private static final Pattern ART_FOLLOWERS = Pattern.compile("([0-9,.]+[KkMm]?)(?:&nbsp;|\\s)*Followers");
+
+    @Override
+    Service service() {
+        return Service.RUMBLE;
+    }
+
+    private static Map<String, String> cookies() {
+        String c = CookieManager.getInstance().getCookie(SITE);
+        if (c == null || c.isEmpty()) return null;
+        Map<String, String> h = new HashMap<>();
+        h.put("Cookie", c);
+        return h;
+    }
+
+    private static String page(String path) throws IOException {
+        return Http.getString(SITE + "/" + path, cookies());
+    }
+
+    @Override
+    List<Channel> liveNow() throws IOException {
+        String s = page("browse/live");
+        List<Channel> out = new ArrayList<>();
+        Matcher m = ITEM.matcher(s);
+        while (m.find() && out.size() < 30) {
+            String b = m.group(1);
+            if (!b.contains("--live")) continue;
+            Channel c = new Channel();
+            c.service = Service.RUMBLE;
+            c.id = find(CH_HREF, b);
+            if (c.id.isEmpty()) continue;
+            c.login = c.id;
+            c.name = J.html(find(CH_NAME, b));
+            if (c.name.isEmpty()) c.name = c.id.substring(c.id.indexOf('/') + 1);
+            c.avatar = find(CH_AVATAR, b);
+            c.live = true;
+            c.liveVideoId = find(HREF_VIDEO, b);
+            c.liveTitle = J.html(find(TITLE, b));
+            c.liveThumb = find(THUMB, b);
+            c.viewers = J.count(find(VIEWERS, b));
+            boolean dup = false;
+            for (Channel x : out) if (x.id.equalsIgnoreCase(c.id)) dup = true;
+            if (!dup) out.add(c);
+        }
+        return out;
+    }
+
+    /** The JSON list a channel page carries, or an empty list. */
+    private static JSONArray items(String path) throws IOException {
+        String s = page(path);
+        Matcher m = JSON_BLOB.matcher(s);
+        if (!m.find()) return new JSONArray();
+        try {
+            JSONArray a = new JSONObject(m.group(1)).optJSONArray("items");
+            return a == null ? new JSONArray() : a;
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+    }
+
+    @Override
+    Channel channel(String path) throws IOException {
+        Channel c = new Channel();
+        c.service = Service.RUMBLE;
+        c.id = path;
+        c.login = path;
+        c.name = path.substring(path.indexOf('/') + 1);
+        JSONArray live = items(path + "/livestreams");
+        JSONObject by = null;
+        for (int i = 0; i < live.length(); i++) {
+            JSONObject it = live.optJSONObject(i);
+            if (it == null) continue;
+            if (by == null) by = it.optJSONObject("by");
+            if (it.optBoolean("live") && !c.live) {
+                c.live = true;
+                c.liveTitle = J.str(it, "title");
+                c.viewers = it.optLong("watching_now");
+                c.liveThumb = J.str(it, "thumb");
+                c.liveVideoId = J.str(it, "permalink_id");
+                c.liveStartedAt = J.utc(J.first(J.str(it, "live_streamed_on"), J.str(it, "upload_date")));
+                c.playUrl = hls(it);
+            }
+        }
+        if (by == null) {
+            JSONArray vids = items(path + "/videos");
+            if (vids.length() > 0) by = vids.optJSONObject(0).optJSONObject("by");
+        }
+        if (by != null) {
+            c.name = J.first(J.str(by, "name"), c.name);
+            c.avatar = J.str(by, "thumb");
+            c.followers = by.optLong("followers");
+        }
+        return c;
+    }
+
+    @Override
+    List<Video> videos(Channel ch) throws IOException {
+        Map<String, Video> byId = new LinkedHashMap<>();
+        for (String tab : new String[]{"/livestreams", "/videos"}) {
+            JSONArray a;
+            try {
+                a = items(ch.id + tab);
+            } catch (IOException e) {
+                continue;
+            }
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject it = a.optJSONObject(i);
+                if (it == null || it.optBoolean("is_short") || it.optBoolean("live_placeholder")) continue;
+                Video v = video(it, ch);
+                if (v.id.isEmpty() || v.playUrl.isEmpty() || byId.containsKey(v.id)) continue;
+                byId.put(v.id, v);
+            }
+        }
+        List<Video> out = new ArrayList<>(byId.values());
+        Collections.sort(out, (x, y) -> x.live != y.live ? (x.live ? -1 : 1) : Long.compare(y.startedAt, x.startedAt));
+        return out;
+    }
+
+    private static Video video(JSONObject it, Channel ch) {
+        Video v = new Video();
+        v.service = Service.RUMBLE;
+        v.id = J.str(it, "permalink_id");
+        v.title = J.str(it, "title");
+        v.live = it.optBoolean("live");
+        v.startedAt = J.utc(J.first(J.str(it, "live_streamed_on"), J.str(it, "upload_date")));
+        v.durationMs = v.live ? Math.max(0, System.currentTimeMillis() - v.startedAt) : it.optLong("duration") * 1000;
+        v.thumb = J.str(it, "thumb");
+        v.playUrl = hls(it);
+        v.channelId = ch.id;
+        v.channelLogin = ch.login;
+        v.channelName = ch.name;
+        v.avatar = ch.avatar;
+        return v;
+    }
+
+    private static String hls(JSONObject it) {
+        JSONArray vs = it.optJSONArray("videos");
+        if (vs == null) return "";
+        String any = "";
+        for (int i = 0; i < vs.length(); i++) {
+            JSONObject x = vs.optJSONObject(i);
+            if (x == null) continue;
+            String u = J.str(x, "url");
+            if ("hls".equals(J.str(x, "type"))) return u;
+            if (any.isEmpty()) any = u;
+        }
+        return any;
+    }
+
+    @Override
+    Video liveRecording(Channel c) throws IOException {
+        Channel fresh = c.playUrl.isEmpty() ? channel(c.id) : c;
+        if (!fresh.live || fresh.playUrl.isEmpty() || fresh.liveVideoId.isEmpty()) return null;
+        Video v = new Video();
+        v.service = Service.RUMBLE;
+        v.id = fresh.liveVideoId;
+        v.title = fresh.liveTitle;
+        v.live = true;
+        v.startedAt = fresh.liveStartedAt;
+        v.durationMs = v.startedAt > 0 ? System.currentTimeMillis() - v.startedAt : 0;
+        v.thumb = fresh.liveThumb;
+        v.playUrl = fresh.playUrl;
+        v.channelId = fresh.id;
+        v.channelLogin = fresh.login;
+        v.channelName = fresh.name;
+        v.avatar = fresh.avatar;
+        return v;
+    }
+
+    @Override
+    List<Channel> search(String q) throws IOException {
+        String s = page("search/channel?q=" + Http.enc(q));
+        List<Channel> out = new ArrayList<>();
+        Matcher m = ARTICLE.matcher(s);
+        while (m.find()) {
+            String b = m.group(1);
+            Channel c = new Channel();
+            c.service = Service.RUMBLE;
+            c.id = find(ART_HREF, b);
+            if (c.id.isEmpty()) continue;
+            c.login = c.id;
+            c.name = J.html(find(ART_NAME, b));
+            if (c.name.isEmpty()) c.name = c.id.substring(c.id.indexOf('/') + 1);
+            c.followers = J.count(find(ART_FOLLOWERS, b));
+            out.add(c);
+        }
+        return out;
+    }
+
+    // ---------------- account (signed in on rumble.com inside the app) ----------------
+
+    private SharedPreferences prefs() {
+        return app.getSharedPreferences("rumble", 0);
+    }
+
+    @Override
+    boolean signedIn() {
+        return prefs().getBoolean("signedIn", false) && cookies() != null;
+    }
+
+    /** Called by the sign-in screen: true once rumble.com shows the account's subscriptions page. */
+    boolean checkSignedIn() {
+        try {
+            String s = Http.getString(SITE + "/account/subscriptions", cookies());
+            boolean ok = !s.contains("login.php") || s.contains("/c/") || s.contains("/user/");
+            if (ok && !s.contains("name=\"password\"")) {
+                prefs().edit().putBoolean("signedIn", true).apply();
+                return true;
+            }
+        } catch (IOException ignored) {
+        }
+        return false;
+    }
+
+    @Override
+    void signOut() {
+        prefs().edit().clear().apply();
+        WebLogin.clearCookies(SITE);
+    }
+
+    @Override
+    List<Store.Followed> accountFollows() throws IOException {
+        if (!signedIn()) return new ArrayList<>();
+        String s = Http.getString(SITE + "/account/subscriptions", cookies());
+        // Channel links with their names, as listed on the subscriptions page.
+        Matcher m = Pattern.compile("href=\"/((?:c|user)/[^\"?/]+)\"[^>]*>(.*?)</a>", Pattern.DOTALL).matcher(s);
+        Map<String, Store.Followed> out = new LinkedHashMap<>();
+        while (m.find()) {
+            String path = m.group(1);
+            String name = J.html(m.group(2).replaceAll("<[^>]+>", " ").replaceAll("\\s+", " "));
+            Store.Followed f = out.get(path.toLowerCase());
+            if (f == null) {
+                f = new Store.Followed();
+                f.service = Service.RUMBLE;
+                f.id = path;
+                f.name = path.substring(path.indexOf('/') + 1);
+                out.put(path.toLowerCase(), f);
+            }
+            if (!name.isEmpty() && name.length() < 80) f.name = name;
+        }
+        return new ArrayList<>(out.values());
+    }
+
+    private static String find(Pattern p, String s) {
+        Matcher m = p.matcher(s);
+        return m.find() ? m.group(1) : "";
+    }
+}

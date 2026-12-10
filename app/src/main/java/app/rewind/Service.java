@@ -1,0 +1,27 @@
+package app.rewind;
+
+/** The streaming sites Rewind mixes together. */
+enum Service {
+    KICK("Kick", 0xFF53FC18, 0xFF0B0D0E),
+    TWITCH("Twitch", 0xFF9146FF, 0xFFFFFFFF),
+    YOUTUBE("YouTube", 0xFFFF0033, 0xFFFFFFFF),
+    RUMBLE("Rumble", 0xFF85C742, 0xFF0B0D0E);
+
+    final String label;
+    final int color;
+    final int textColor;
+
+    Service(String label, int color, int textColor) {
+        this.label = label;
+        this.color = color;
+        this.textColor = textColor;
+    }
+
+    static Service of(String name) {
+        try {
+            return valueOf(name);
+        } catch (Exception e) {
+            return KICK;
+        }
+    }
+}

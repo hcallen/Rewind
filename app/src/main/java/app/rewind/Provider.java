@@ -1,0 +1,96 @@
+package app.rewind;
+
+import android.content.Context;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+
+/** What Rewind needs from each streaming site. */
+abstract class Provider {
+    abstract Service service();
+
+    /** Usable right now (set up, and signed in where the site requires it). */
+    boolean ready() {
+        return true;
+    }
+
+    /** Why it isn't ready, for the Accounts screen. */
+    String notReadyReason() {
+        return "";
+    }
+
+    abstract List<Channel> liveNow() throws IOException;
+
+    /** Full channel info, including live status. */
+    abstract Channel channel(String id) throws IOException;
+
+    /** Past streams / videos, newest first; the stream in progress (if any) first and marked live. */
+    abstract List<Video> videos(Channel c) throws IOException;
+
+    abstract List<Channel> search(String q) throws IOException;
+
+    /** The recording of the channel's current stream, to watch from the start; null if there isn't one. */
+    Video liveRecording(Channel c) throws IOException {
+        return null;
+    }
+
+    /** Live status for followed channels. Returns only those it could load. */
+    List<Channel> refresh(List<Store.Followed> list) throws IOException {
+        List<Channel> out = new ArrayList<>();
+        for (Store.Followed f : list) {
+            try {
+                out.add(channel(f.id));
+            } catch (IOException ignored) {
+            }
+        }
+        return out;
+    }
+
+    /** Channels the signed-in account follows; empty when not signed in. */
+    List<Store.Followed> accountFollows() throws IOException {
+        return Collections.emptyList();
+    }
+
+    boolean signedIn() {
+        return false;
+    }
+
+    void signOut() {}
+
+    /** Chat replay for past streams, or null if the site doesn't offer it. */
+    ChatSource chat(Video v) {
+        return null;
+    }
+
+    // ---------------- registry ----------------
+
+    private static final Map<Service, Provider> all = new EnumMap<>(Service.class);
+    static Context app;
+
+    static synchronized void init(Context c) {
+        if (app != null) return;
+        app = c.getApplicationContext();
+        all.put(Service.KICK, new KickProvider());
+        all.put(Service.TWITCH, new TwitchProvider());
+        all.put(Service.YOUTUBE, new YouTubeProvider());
+        all.put(Service.RUMBLE, new RumbleProvider());
+    }
+
+    static Provider of(Service s) {
+        return all.get(s);
+    }
+
+    static List<Provider> readyOnes() {
+        List<Provider> out = new ArrayList<>();
+        for (Provider p : all.values()) if (p.ready()) out.add(p);
+        return out;
+    }
+
+    static List<Provider> list() {
+        return new ArrayList<>(all.values());
+    }
+}

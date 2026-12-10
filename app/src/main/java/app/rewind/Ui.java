@@ -1,0 +1,424 @@
+package app.rewind;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Outline;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.text.TextUtils;
+import android.text.format.DateUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.util.Locale;
+
+/** Shared look: colours, cards and rows built in code (no XML layouts). */
+final class Ui {
+    static final int BG = 0xFF0E1012;
+    static final int CARD = 0xFF1B1F22;
+    static final int CARD_FOCUS = 0xFF2A3035;
+    static final int ACCENT = 0xFF5EE37A;
+    static final int TEXT = 0xFFF2F4F5;
+    static final int MUTED = 0xFF9AA3A8;
+    static final int LIVE = 0xFFE5383B;
+
+    static final int WIDE_W = 216; // dp, 16:9 cards
+    static final int CHANNEL_W = 136; // dp, round avatar cards
+
+    private Ui() {}
+
+    static int dp(Context c, float v) {
+        return Math.round(v * c.getResources().getDisplayMetrics().density);
+    }
+
+    static TextView text(Context c, String s, float sp, int color, boolean bold) {
+        TextView t = new TextView(c);
+        t.setText(s);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
+        return t;
+    }
+
+    static GradientDrawable rounded(int color, float radiusPx) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(radiusPx);
+        return g;
+    }
+
+    /** Card background that shows an accent ring when focused. */
+    static StateListDrawable cardBg(Context c) {
+        GradientDrawable focused = rounded(CARD_FOCUS, dp(c, 10));
+        focused.setStroke(dp(c, 3), ACCENT);
+        StateListDrawable s = new StateListDrawable();
+        s.addState(new int[]{android.R.attr.state_focused}, focused);
+        s.addState(new int[]{}, rounded(CARD, dp(c, 10)));
+        return s;
+    }
+
+    static void makeFocusable(View v) {
+        v.setFocusable(true);
+        v.setFocusableInTouchMode(false);
+        v.setClickable(true);
+        v.setOnFocusChangeListener((view, has) -> view.animate().scaleX(has ? 1.06f : 1f).scaleY(has ? 1.06f : 1f).setDuration(120).start());
+    }
+
+    static TextView button(Context c, String label) {
+        TextView b = text(c, label, 14, TEXT, true);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(c, 18), dp(c, 8), dp(c, 18), dp(c, 8));
+        GradientDrawable focused = rounded(ACCENT, dp(c, 22));
+        StateListDrawable s = new StateListDrawable();
+        s.addState(new int[]{android.R.attr.state_focused}, focused);
+        s.addState(new int[]{}, rounded(0xFF2A3035, dp(c, 22)));
+        b.setBackground(s);
+        b.setFocusable(true);
+        b.setClickable(true);
+        b.setOnFocusChangeListener((v, has) -> ((TextView) v).setTextColor(has ? 0xFF0B0D0E : TEXT));
+        return b;
+    }
+
+    /** A titled horizontal row. Cards go into the returned LinearLayout. */
+    static LinearLayout row(Context c, LinearLayout parent, String title) {
+        TextView t = text(c, title, 18, TEXT, true);
+        t.setPadding(dp(c, 48), dp(c, 12), 0, dp(c, 2));
+        parent.addView(t);
+        HorizontalScrollView hs = new HorizontalScrollView(c);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.setClipToPadding(false);
+        hs.setClipChildren(false);
+        hs.setPadding(dp(c, 40), dp(c, 6), dp(c, 40), dp(c, 6));
+        LinearLayout items = new LinearLayout(c);
+        items.setOrientation(LinearLayout.HORIZONTAL);
+        items.setClipChildren(false);
+        hs.addView(items);
+        parent.addView(hs);
+        items.setTag(t); // title, so callers can hide an empty row
+        return items;
+    }
+
+    static void setRowVisible(LinearLayout items, boolean visible) {
+        int vis = visible ? View.VISIBLE : View.GONE;
+        ((View) items.getParent()).setVisibility(vis);
+        if (items.getTag() instanceof View) ((View) items.getTag()).setVisibility(vis);
+    }
+
+    static LinearLayout.LayoutParams cardParams(Context c, int widthDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(c, widthDp), ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(dp(c, 6), dp(c, 6), dp(c, 6), dp(c, 6));
+        return lp;
+    }
+
+    /** 16:9 card: picture, optional badge, optional progress bar, two lines of text. */
+    static LinearLayout wideCard(Context c, ImageLoader images, String imageUrl, String badge, int badgeColor,
+                                 float progress, String title, String subtitle) {
+        return wideCard(c, WIDE_W, images, imageUrl, badge, badgeColor, progress, title, subtitle);
+    }
+
+    static LinearLayout wideCard(Context c, int widthDp, ImageLoader images, String imageUrl, String badge, int badgeColor,
+                                 float progress, String title, String subtitle) {
+        LinearLayout card = new LinearLayout(c);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(cardBg(c));
+        card.setPadding(dp(c, 5), dp(c, 5), dp(c, 5), dp(c, 8));
+        makeFocusable(card);
+
+        int w = dp(c, widthDp - 10);
+        if (imageUrl == null) {
+            // Text-only card (hints, "More").
+            card.setMinimumHeight(dp(c, 90));
+            card.setGravity(Gravity.CENTER_VERTICAL);
+        } else {
+        FrameLayout pic = new FrameLayout(c);
+        pic.setBackground(rounded(0xFF101315, dp(c, 6)));
+        pic.setClipToOutline(true);
+        ImageView iv = new ImageView(c);
+        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        pic.addView(iv, new FrameLayout.LayoutParams(w, w * 9 / 16));
+        if (!imageUrl.isEmpty()) images.load(imageUrl, iv, dp(c, 240));
+        if (badge != null && !badge.isEmpty()) {
+            TextView b = text(c, badge, 10, Color.WHITE, true);
+            b.setBackground(rounded(badgeColor, dp(c, 4)));
+            b.setPadding(dp(c, 6), dp(c, 2), dp(c, 6), dp(c, 2));
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.END);
+            lp.setMargins(0, 0, dp(c, 6), dp(c, 8));
+            pic.addView(b, lp);
+        }
+        if (progress > 0) {
+            View track = new View(c);
+            track.setBackgroundColor(0x99000000);
+            pic.addView(track, new FrameLayout.LayoutParams(w, dp(c, 5), Gravity.BOTTOM));
+            View bar = new View(c);
+            bar.setBackgroundColor(ACCENT);
+            pic.addView(bar, new FrameLayout.LayoutParams(Math.max(dp(c, 4), Math.round(w * Math.min(1f, progress))), dp(c, 5), Gravity.BOTTOM | Gravity.START));
+        }
+        card.addView(pic);
+        }
+
+        TextView t = text(c, title, 13, TEXT, true);
+        t.setMaxLines(2);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        t.setPadding(dp(c, 4), dp(c, 8), dp(c, 4), 0);
+        card.addView(t, new LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView s = text(c, subtitle, 11, MUTED, false);
+            s.setMaxLines(1);
+            s.setEllipsize(TextUtils.TruncateAt.END);
+            s.setPadding(dp(c, 4), dp(c, 2), dp(c, 4), 0);
+            card.addView(s, new LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        return card;
+    }
+
+    /** Round avatar (or initial) with a name and a status line. */
+    /** Round channel card with the service's badge under the picture. */
+    static LinearLayout channelCard(Context c, ImageLoader images, Service s, String name, String avatar, boolean live, String status) {
+        LinearLayout card = channelCard(c, images, name, avatar, live, status);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(c, 6);
+        card.addView(serviceChip(c, s, 9), 1, lp);
+        return card;
+    }
+
+    static LinearLayout channelCard(Context c, ImageLoader images, String name, String avatar, boolean live, String status) {
+        LinearLayout card = new LinearLayout(c);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setBackground(cardBg(c));
+        card.setPadding(dp(c, 8), dp(c, 14), dp(c, 8), dp(c, 12));
+        makeFocusable(card);
+        card.addView(avatarView(c, images, name, avatar, 80, live));
+        TextView n = text(c, name, 13, TEXT, true);
+        n.setGravity(Gravity.CENTER);
+        n.setSingleLine(true);
+        n.setEllipsize(TextUtils.TruncateAt.END);
+        n.setPadding(0, dp(c, 10), 0, 0);
+        card.addView(n, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView s = text(c, status, 11, live ? LIVE : MUTED, live);
+        s.setGravity(Gravity.CENTER);
+        s.setMaxLines(2);
+        s.setEllipsize(TextUtils.TruncateAt.END);
+        card.addView(s, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return card;
+    }
+
+    static FrameLayout avatarView(Context c, ImageLoader images, String name, String avatar, int sizeDp, boolean liveRing) {
+        int size = dp(c, sizeDp);
+        FrameLayout f = new FrameLayout(c);
+        GradientDrawable ring = new GradientDrawable();
+        ring.setShape(GradientDrawable.OVAL);
+        ring.setColor(0xFF2D3439);
+        if (liveRing) ring.setStroke(dp(c, 3), LIVE);
+        f.setBackground(ring);
+        int pad = liveRing ? dp(c, 5) : 0;
+        f.setPadding(pad, pad, pad, pad);
+        TextView initial = text(c, name.isEmpty() ? "?" : name.substring(0, 1).toUpperCase(Locale.ROOT), sizeDp / 2.6f, TEXT, true);
+        initial.setGravity(Gravity.CENTER);
+        f.addView(initial, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        ImageView iv = new ImageView(c);
+        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        iv.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setOval(0, 0, view.getWidth(), view.getHeight());
+            }
+        });
+        iv.setClipToOutline(true);
+        f.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (avatar != null && !avatar.isEmpty()) images.load(avatar, iv, size);
+        f.setLayoutParams(new LinearLayout.LayoutParams(size, size));
+        return f;
+    }
+
+    static TextView message(Context c, String s) {
+        TextView t = text(c, s, 14, MUTED, false);
+        t.setPadding(dp(c, 48), dp(c, 8), dp(c, 48), dp(c, 8));
+        return t;
+    }
+
+    // ---------------- formatting ----------------
+
+    static String clock(long ms) {
+        long s = Math.max(0, ms / 1000);
+        long h = s / 3600, m = (s / 60) % 60, sec = s % 60;
+        return h > 0 ? String.format(Locale.US, "%d:%02d:%02d", h, m, sec) : String.format(Locale.US, "%d:%02d", m, sec);
+    }
+
+    static String count(long n) {
+        if (n >= 1_000_000) return String.format(Locale.US, "%.1fM", n / 1e6);
+        if (n >= 10_000) return (n / 1000) + "K";
+        if (n >= 1000) return String.format(Locale.US, "%.1fK", n / 1e3);
+        return String.valueOf(n);
+    }
+
+    static String when(Context c, long epochMs) {
+        if (epochMs <= 0) return "";
+        return DateUtils.getRelativeTimeSpanString(epochMs, System.currentTimeMillis(), DateUtils.DAY_IN_MILLIS,
+                DateUtils.FORMAT_ABBREV_MONTH).toString();
+    }
+
+    static String join(String... parts) {
+        StringBuilder b = new StringBuilder();
+        for (String p : parts) {
+            if (p == null || p.isEmpty()) continue;
+            if (b.length() > 0) b.append(" · ");
+            b.append(p);
+        }
+        return b.toString();
+    }
+
+    /** Subtitle under a past-stream card, including where you left off. */
+    static String videoSubtitle(Context c, Video v, Store.Progress p) {
+        if (v.live) {
+            return p != null && p.resumable() ? join("Live now", "you're at " + clock(p.positionMs)) : join("Live now · watch from the start", v.category);
+        }
+        if (p != null && p.finished()) return join("Watched", when(c, v.startedAt), v.category);
+        if (p != null && p.resumable()) return join(clock(p.durationMs - p.positionMs) + " left", when(c, v.startedAt));
+        return join(when(c, v.startedAt), v.category);
+    }
+
+    // ---------------- service badges ----------------
+
+    static TextView serviceChip(Context c, Service s, float sp) {
+        TextView t = text(c, s.label, sp, s.textColor, true);
+        t.setBackground(rounded(s.color, dp(c, 4)));
+        t.setPadding(dp(c, 6), dp(c, 1), dp(c, 6), dp(c, 1));
+        return t;
+    }
+
+    /** Puts the service's badge in the top-left corner of a card's picture. */
+    static <T extends View> T tag(T card, Service s) {
+        if (!(card instanceof ViewGroup) || ((ViewGroup) card).getChildCount() == 0) return card;
+        View first = ((ViewGroup) card).getChildAt(0);
+        if (!(first instanceof FrameLayout)) return card;
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
+        lp.setMargins(dp(card.getContext(), 4), dp(card.getContext(), 4), 0, 0);
+        ((FrameLayout) first).addView(serviceChip(card.getContext(), s, 9), lp);
+        return card;
+    }
+
+    static LinearLayout.LayoutParams gap(Context c) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(c, 12);
+        return lp;
+    }
+
+    // ---------------- playing ----------------
+
+    /** Opens a video; if there is a saved position, asks whether to resume. */
+    static void openVideo(Activity a, Video v, Store store) {
+        Store.Progress p = store.get(v);
+        if (p != null && p.resumable()) {
+            Sheet.show(a, v.title.isEmpty() ? "Video" : v.title, rows -> {
+                rows.add(new Sheet.Row("▶  Resume", "From " + clock(p.positionMs), () -> startVideo(a, v, p.positionMs), false));
+                rows.add(new Sheet.Row("⏮  Start from the beginning", null, () -> startVideo(a, v, 0), false));
+            });
+        } else {
+            startVideo(a, v, 0);
+        }
+    }
+
+    /** Rumble plays in the app's own player; the others in their site's player. */
+    static void startVideo(Activity a, Video v, long startMs) {
+        Class<?> cls = v.service == Service.RUMBLE ? NativePlayer.class : WebPlayer.class;
+        Intent i = new Intent(a, cls);
+        i.putExtra(WebPlayer.EXTRA_VIDEO, v);
+        i.putExtra(WebPlayer.EXTRA_START_MS, startMs);
+        a.startActivity(i);
+    }
+
+    /** Live: Kick and Rumble in the app's own player; Twitch and YouTube in their site's player. */
+    static void openLive(Activity a, Channel c) {
+        Class<?> cls = c.service == Service.KICK || c.service == Service.RUMBLE ? NativePlayer.class : WebPlayer.class;
+        a.startActivity(new Intent(a, cls).putExtra(WebPlayer.EXTRA_CHANNEL, c));
+    }
+
+    /** Back to a live player already open underneath (after "From the start"), or a new one. */
+    static void openLiveReusing(Activity a, Channel c) {
+        Class<?> cls = c.service == Service.KICK || c.service == Service.RUMBLE ? NativePlayer.class : WebPlayer.class;
+        a.startActivity(new Intent(a, cls).putExtra(WebPlayer.EXTRA_CHANNEL, c)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+    }
+
+    /** Fetches the recording of a live stream and opens it from the start (or where you left off). */
+    static void watchFromStart(Activity a, Channel c, Store store, java.util.concurrent.ExecutorService io, android.os.Handler main) {
+        io.execute(() -> {
+            Video rec = null;
+            try {
+                rec = Provider.of(c.service).liveRecording(c);
+            } catch (Exception ignored) {
+            }
+            final Video v = rec;
+            main.post(() -> {
+                if (a.isFinishing()) return;
+                if (v == null) {
+                    android.widget.Toast.makeText(a, "This stream's recording isn't available.", android.widget.Toast.LENGTH_LONG).show();
+                    return;
+                }
+                openVideo(a, v, store);
+            });
+        });
+    }
+
+    static Channel channelOf(Video v) {
+        Channel c = new Channel();
+        c.service = v.service;
+        c.id = v.channelId;
+        c.login = v.channelLogin;
+        c.name = v.channelName;
+        c.avatar = v.avatar;
+        return c;
+    }
+
+    /** Hold OK on a video: start over, mark watched, forget the position, open the channel. */
+    static void videoOptions(Activity a, Video v, Store store, Runnable changed) {
+        Sheet.show(a, v.title.isEmpty() ? "Video" : v.title, rows -> {
+            Store.Progress p = store.get(v);
+            rows.add(new Sheet.Row("⏮  Play from the beginning", null, () -> startVideo(a, v, 0), false));
+            if (p != null && p.resumable()) rows.add(new Sheet.Row("▶  Resume", "From " + clock(p.positionMs), () -> startVideo(a, v, p.positionMs), false));
+            if (p == null || !p.finished()) rows.add(new Sheet.Row("✓  Mark as watched", null, () -> {
+                store.markWatched(v);
+                changed.run();
+            }, false));
+            if (p != null) rows.add(new Sheet.Row("✕  Forget my position", null, () -> {
+                store.clear(v);
+                changed.run();
+            }, false));
+            rows.add(new Sheet.Row("👤  " + v.channelName, "Open the channel", () -> ChannelActivity.open(a, channelOf(v)), false));
+        });
+    }
+
+    /** Follow / Following button; channels followed on a signed-in account show as such. */
+    static TextView followButton(Activity a, Store store, Channel c, Runnable onChange) {
+        TextView b = button(a, "");
+        Runnable label = () -> b.setText(store.isFollowed(c) ? "Following ✓"
+                : store.isAccountFollowed(c) ? "Followed on " + c.service.label + " ✓" : "Follow");
+        label.run();
+        b.setOnClickListener(v -> {
+            if (store.isFollowed(c)) store.unfollow(c);
+            else if (store.isAccountFollowed(c)) {
+                android.widget.Toast.makeText(a, "You follow " + c.name + " on your " + c.service.label + " account; change that on " + c.service.label + ".", android.widget.Toast.LENGTH_LONG).show();
+                return;
+            } else store.follow(c);
+            label.run();
+            if (onChange != null) onChange.run();
+        });
+        return b;
+    }
+
+    static void fullScreenBg(Activity a) {
+        a.getWindow().setBackgroundDrawable(new ColorDrawable(BG));
+    }
+}
