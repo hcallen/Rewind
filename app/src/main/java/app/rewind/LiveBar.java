@@ -62,19 +62,18 @@ final class LiveBar extends LinearLayout {
         buttons.setGravity(Gravity.CENTER_VERTICAL);
         buttons.setPadding(0, Ui.dp(a, 14), 0, 0);
         first = null;
+        TextView add = Ui.button(a, "+ Add stream");
+        add.setOnClickListener(v -> multi.run());
+        buttons.addView(add);
+        first = add;
         if (c.live) {
-            TextView add = Ui.button(a, "+ Add stream");
-            add.setOnClickListener(v -> multi.run());
-            buttons.addView(add);
-            first = add;
             TextView start = Ui.button(a, "From the start");
             start.setOnClickListener(v -> fromStart.run());
             buttons.addView(start, Ui.gap(a));
         }
         TextView past = Ui.button(a, "Past streams");
         past.setOnClickListener(v -> ChannelActivity.open(a, c));
-        buttons.addView(past, first == null ? new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT) : Ui.gap(a));
-        if (first == null) first = past;
+        buttons.addView(past, Ui.gap(a));
         buttons.addView(Ui.followButton(a, store, c, touched), Ui.gap(a));
         addView(buttons);
     }

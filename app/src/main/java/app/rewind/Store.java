@@ -152,6 +152,7 @@ final class Store {
             o.put("category", v.category);
             o.put("play", v.playUrl);
             progress.edit().putString(v.key(), o.toString()).apply();
+            if (!v.live && durationMs - positionMs < FINISHED_REMAINING_MS) removeWatchLater(v);
         } catch (JSONException ignored) {
         }
     }
@@ -535,5 +536,245 @@ final class Store {
         } catch (JSONException ignored) {
         }
         follows.edit().putString("groups", a.toString()).apply();
+    }
+
+    // ---------------- recent searches ----------------
+
+    List<String> recentSearches() {
+        List<String> out = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(settings.getString("recentSearches", "[]"));
+            for (int i = 0; i < a.length(); i++) {
+                String s = a.optString(i, "").trim();
+                if (!s.isEmpty()) out.add(s);
+            }
+        } catch (JSONException ignored) {
+        }
+        return out;
+    }
+
+    void addSearch(String query) {
+        String q = query == null ? "" : query.trim();
+        if (q.length() < 2) return;
+        List<String> all = recentSearches();
+        for (int i = all.size() - 1; i >= 0; i--) if (all.get(i).equalsIgnoreCase(q)) all.remove(i);
+        all.add(0, q);
+        while (all.size() > 12) all.remove(all.size() - 1);
+        writeSearches(all);
+    }
+
+    void removeSearch(String query) {
+        List<String> all = recentSearches();
+        for (int i = all.size() - 1; i >= 0; i--) if (all.get(i).equalsIgnoreCase(query)) all.remove(i);
+        writeSearches(all);
+    }
+
+    void clearSearches() {
+        settings.edit().remove("recentSearches").apply();
+    }
+
+    private void writeSearches(List<String> list) {
+        JSONArray a = new JSONArray();
+        for (String s : list) a.put(s);
+        settings.edit().putString("recentSearches", a.toString()).apply();
+    }
+
+    // ---------------- recently watched streamers ----------------
+
+    List<Channel> recentChannels() {
+        List<Channel> out = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(settings.getString("recentChannels", "[]"));
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                Channel c = new Channel();
+                c.service = Service.of(o.optString("service", "KICK"));
+                c.id = o.optString("id", "");
+                c.login = o.optString("login", c.id);
+                c.name = o.optString("name", c.id);
+                c.avatar = o.optString("avatar", "");
+                if (!c.id.isEmpty()) out.add(c);
+            }
+        } catch (JSONException ignored) {
+        }
+        return out;
+    }
+
+    void recordWatched(Channel c) {
+        if (c == null || c.id.isEmpty()) return;
+        List<Channel> all = recentChannels();
+        String existingAvatar = "";
+        String existingName = "";
+        for (int i = all.size() - 1; i >= 0; i--) {
+            if (all.get(i).key().equalsIgnoreCase(c.key())) {
+                existingAvatar = all.get(i).avatar;
+                existingName = all.get(i).name;
+                all.remove(i);
+            }
+        }
+        Channel copy = new Channel();
+        copy.service = c.service;
+        copy.id = c.id;
+        copy.login = c.login.isEmpty() ? c.id : c.login;
+        copy.name = c.name.isEmpty() ? (existingName.isEmpty() ? c.id : existingName) : c.name;
+        copy.avatar = c.avatar.isEmpty() ? existingAvatar : c.avatar;
+        all.add(0, copy);
+        while (all.size() > 16) all.remove(all.size() - 1);
+        writeRecentChannels(all);
+    }
+
+    void removeRecentChannel(Channel c) {
+        if (c == null) return;
+        List<Channel> all = recentChannels();
+        for (int i = all.size() - 1; i >= 0; i--) {
+            if (all.get(i).key().equalsIgnoreCase(c.key())) all.remove(i);
+        }
+        writeRecentChannels(all);
+    }
+
+    void clearRecentChannels() {
+        settings.edit().remove("recentChannels").apply();
+    }
+
+    private void writeRecentChannels(List<Channel> list) {
+        JSONArray a = new JSONArray();
+        try {
+            for (Channel c : list) {
+                JSONObject o = new JSONObject();
+                o.put("service", c.service.name());
+                o.put("id", c.id);
+                o.put("login", c.login);
+                o.put("name", c.name);
+                o.put("avatar", c.avatar);
+                a.put(o);
+            }
+        } catch (JSONException ignored) {
+        }
+        settings.edit().putString("recentChannels", a.toString()).apply();
+    }
+
+    // ---------------- watch later queue ----------------
+
+    List<Video> watchLater() {
+        List<Video> out = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(settings.getString("watchLater", "[]"));
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                Video v = new Video();
+                v.service = Service.of(o.optString("service", "KICK"));
+                v.id = o.optString("id", "");
+                v.title = o.optString("title", "");
+                v.channelId = o.optString("cid", "");
+                v.channelLogin = o.optString("clogin", v.channelId);
+                v.channelName = o.optString("name", "");
+                v.avatar = o.optString("avatar", "");
+                v.thumb = o.optString("thumb", "");
+                v.startedAt = o.optLong("started");
+                v.durationMs = o.optLong("dur");
+                v.category = o.optString("category", "");
+                v.playUrl = o.optString("play", "");
+                if (!v.id.isEmpty()) out.add(v);
+            }
+        } catch (JSONException ignored) {
+        }
+        return out;
+    }
+
+    boolean inWatchLater(Video v) {
+        if (v == null || v.id.isEmpty()) return false;
+        for (Video x : watchLater()) if (x.key().equalsIgnoreCase(v.key())) return true;
+        return false;
+    }
+
+    void addWatchLater(Video v) {
+        if (v == null || v.id.isEmpty()) return;
+        List<Video> all = watchLater();
+        for (int i = all.size() - 1; i >= 0; i--) if (all.get(i).key().equalsIgnoreCase(v.key())) all.remove(i);
+        all.add(0, v);
+        while (all.size() > 40) all.remove(all.size() - 1);
+        writeWatchLater(all);
+    }
+
+    void removeWatchLater(Video v) {
+        if (v == null || v.id.isEmpty()) return;
+        List<Video> all = watchLater();
+        boolean changed = false;
+        for (int i = all.size() - 1; i >= 0; i--) {
+            if (all.get(i).key().equalsIgnoreCase(v.key())) {
+                all.remove(i);
+                changed = true;
+            }
+        }
+        if (changed) writeWatchLater(all);
+    }
+
+    private void writeWatchLater(List<Video> list) {
+        JSONArray a = new JSONArray();
+        try {
+            for (Video v : list) {
+                JSONObject o = new JSONObject();
+                o.put("service", v.service.name());
+                o.put("id", v.id);
+                o.put("title", v.title);
+                o.put("cid", v.channelId);
+                o.put("clogin", v.channelLogin);
+                o.put("name", v.channelName);
+                o.put("avatar", v.avatar);
+                o.put("thumb", v.thumb);
+                o.put("started", v.startedAt);
+                o.put("dur", v.durationMs);
+                o.put("category", v.category);
+                o.put("play", v.playUrl);
+                a.put(o);
+            }
+        } catch (JSONException ignored) {
+        }
+        settings.edit().putString("watchLater", a.toString()).apply();
+    }
+
+    // ---------------- video bookmarks ----------------
+
+    List<Long> bookmarks(Video v) {
+        List<Long> out = new ArrayList<>();
+        if (v == null || v.id.isEmpty()) return out;
+        try {
+            JSONObject all = new JSONObject(settings.getString("bookmarks", "{}"));
+            JSONArray a = all.optJSONArray(v.key());
+            if (a != null) for (int i = 0; i < a.length(); i++) out.add(a.getLong(i));
+            Collections.sort(out);
+        } catch (JSONException ignored) {
+        }
+        return out;
+    }
+
+    void addBookmark(Video v, long posMs) {
+        if (v == null || v.id.isEmpty() || posMs < 0) return;
+        List<Long> list = bookmarks(v);
+        for (Long x : list) if (Math.abs(x - posMs) < 5000) return; // avoid near-duplicates
+        list.add(posMs);
+        Collections.sort(list);
+        writeBookmarks(v, list);
+    }
+
+    void removeBookmark(Video v, long posMs) {
+        if (v == null || v.id.isEmpty()) return;
+        List<Long> list = bookmarks(v);
+        list.remove(posMs);
+        writeBookmarks(v, list);
+    }
+
+    private void writeBookmarks(Video v, List<Long> list) {
+        try {
+            JSONObject all = new JSONObject(settings.getString("bookmarks", "{}"));
+            if (list.isEmpty()) all.remove(v.key());
+            else {
+                JSONArray a = new JSONArray();
+                for (Long ms : list) a.put(ms);
+                all.put(v.key(), a);
+            }
+            settings.edit().putString("bookmarks", all.toString()).apply();
+        } catch (JSONException ignored) {
+        }
     }
 }

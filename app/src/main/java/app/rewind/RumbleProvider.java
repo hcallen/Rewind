@@ -33,6 +33,8 @@ final class RumbleProvider extends Provider {
     private static final Pattern ART_HREF = Pattern.compile("href=\"/((?:c|user)/[^\"?]+)");
     private static final Pattern ART_NAME = Pattern.compile("<span class=\"block truncate\">([^<]*)</span>");
     private static final Pattern ART_FOLLOWERS = Pattern.compile("([0-9,.]+[KkMm]?)(?:&nbsp;|\\s)*Followers");
+    private static final Pattern ART_AVATAR_ID = Pattern.compile("user-image--img--id-(\\d+)");
+    private static final Pattern CSS_AVATAR = Pattern.compile("i\\.user-image--img--id-(\\d+)\\s*\\{[^}]*background-image:\\s*url\\(([^)]+)\\)", Pattern.DOTALL);
 
     @Override
     Service service() {
@@ -235,6 +237,12 @@ final class RumbleProvider extends Provider {
     @Override
     List<Channel> search(String q) throws IOException {
         String s = page("search/channel?q=" + Http.enc(q));
+        Map<String, String> avatars = new LinkedHashMap<>();
+        Matcher am = CSS_AVATAR.matcher(s);
+        while (am.find()) {
+            String u = am.group(2).trim().replaceAll("^['\"]|['\"]$", "");
+            if (!u.isEmpty()) avatars.put(am.group(1), u);
+        }
         List<Channel> out = new ArrayList<>();
         Matcher m = ARTICLE.matcher(s);
         while (m.find()) {
@@ -246,6 +254,8 @@ final class RumbleProvider extends Provider {
             c.login = c.id;
             c.name = J.html(find(ART_NAME, b));
             if (c.name.isEmpty()) c.name = c.id.substring(c.id.indexOf('/') + 1);
+            String avId = find(ART_AVATAR_ID, b);
+            if (!avId.isEmpty() && avatars.containsKey(avId)) c.avatar = avatars.get(avId);
             c.followers = J.count(find(ART_FOLLOWERS, b));
             out.add(c);
         }

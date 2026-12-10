@@ -61,6 +61,9 @@ public class NativePlayer extends Activity {
     private LiveBar liveBar;
     private SeekBar seekBar;
     private LiveChat liveChat;
+    private TextView statsView;
+    private boolean showStats;
+    private FrameLayout dimOverlay;
     private VideoSize lastSize;
     private float speed = 1f;
     private boolean catchUp;
@@ -86,7 +89,9 @@ public class NativePlayer extends Activity {
         @Override
         public void run() {
             main.postDelayed(this, 1000);
-            if (video == null || player == null) return;
+            if (player == null) return;
+            if (showStats && statsView != null) updateStats();
+            if (video == null) return;
             if (startApplied && SystemClock.uptimeMillis() - lastSave > SAVE_EVERY_MS) save();
             if (catchUp && video.live && atLiveEdge()) {
                 catchUp = false;
@@ -148,13 +153,25 @@ public class NativePlayer extends Activity {
             liveChat = new LiveChat(this, io, main);
             liveChat.attach(outer, root);
             liveBar = new LiveBar(this, images, store, this::watchFromStart, this::multiView, this::showOverlay);
+            liveBar.show(channel);
             liveBar.setVisibility(View.GONE);
             root.addView(liveBar, bottom);
         } else {
             seekBar = new SeekBar(this, video, "OK pause · ◀ ▶ seek · hold OK for options");
+            seekBar.setBookmarks(store.bookmarks(video));
             seekBar.setVisibility(View.GONE);
             root.addView(seekBar, bottom);
         }
+        statsView = Ui.text(this, "", 12, 0xFFE6EDF3, false);
+        statsView.setBackground(Ui.rounded(0xCC0D1117, Ui.dp(this, 8)));
+        statsView.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
+        statsView.setVisibility(View.GONE);
+        FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
+        slp.setMargins(Ui.dp(this, 20), Ui.dp(this, 20), 0, 0);
+        root.addView(statsView, slp);
+
+        dimOverlay = Ui.dimOverlay(this, video != null ? video.title : channel.name);
+        outer.addView(dimOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(outer);
 
         player = new ExoPlayer.Builder(this).build();
@@ -217,8 +234,13 @@ public class NativePlayer extends Activity {
                 fitVideo(size);
             }
         });
-        if (video == null) loadLive();
-        else playVideo();
+        if (video == null) {
+            store.recordWatched(channel);
+            loadLive();
+        } else {
+            store.recordWatched(Ui.channelOf(video));
+            playVideo();
+        }
         main.postDelayed(tick, 1000);
     }
 
@@ -245,6 +267,7 @@ public class NativePlayer extends Activity {
                     return;
                 }
                 channel = ch;
+                store.recordWatched(ch);
                 liveBar.show(ch);
                 if (liveChat != null) liveChat.show(ch, store.liveChat());
                 if (!ch.live || ch.playUrl.isEmpty()) {
@@ -280,12 +303,19 @@ public class NativePlayer extends Activity {
         centerLongPressed = false;
         main.removeCallbacks(hideOverlay);
         Sheet.show(this, channel.name, rows -> {
-            if (channel.live) rows.add(new Sheet.Row("➕  Add stream", "Watch up to 4 streams at once", this::multiView, false));
+            rows.add(new Sheet.Row("➕  Add stream", "Watch up to 4 streams at once", this::multiView, false));
+            rows.add(new Sheet.Row("⚡  Switch channel", "Zap to another live stream (or CH+ / CH-)", () -> MultiView.pickToSwitch(this, channel, store, main), false));
             if (channel.live) rows.add(new Sheet.Row("⏮  Watch from the start", "The stream so far, saved as you go", this::watchFromStart, false));
             rows.add(new Sheet.Row("🎞  Past streams", null, () -> ChannelActivity.open(this, channel), false));
             if (channel.live) rows.add(new Sheet.Row("💬  Live chat", store.liveChat() ? "Shown" : "Hidden", () -> {
                 store.setLiveChat(!store.liveChat());
                 liveChat.show(channel, store.liveChat());
+            }, true));
+            rows.add(new Sheet.Row("🌑  Dim screen (audio only)", "Keep listening with a black screen", () -> dimOverlay.setVisibility(View.VISIBLE), false));
+            rows.add(new Sheet.Row("📊  Stream info", showStats ? "Shown" : "Hidden", () -> {
+                showStats = !showStats;
+                statsView.setVisibility(showStats ? View.VISIBLE : View.GONE);
+                if (showStats) updateStats();
             }, true));
             rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), SleepTimer::next, true));
             if (!store.isAccountFollowed(channel)) {
@@ -297,6 +327,30 @@ public class NativePlayer extends Activity {
                 }, true));
             }
         });
+    }
+
+    private void updateStats() {
+        if (player == null || statsView == null) return;
+        androidx.media3.common.Format vf = player.getVideoFormat();
+        androidx.media3.common.Format af = player.getAudioFormat();
+        StringBuilder b = new StringBuilder();
+        if (vf != null) {
+            b.append(vf.width).append('×').append(vf.height);
+            if (vf.frameRate > 0) b.append(" · ").append(Math.round(vf.frameRate)).append(" fps");
+            if (vf.bitrate > 0) b.append(" · ").append(String.format(java.util.Locale.US, "%.1f Mbps", vf.bitrate / 1_000_000f));
+            if (vf.codecs != null && !vf.codecs.isEmpty()) b.append('\n').append("Video: ").append(vf.codecs);
+        }
+        if (af != null && af.sampleRate > 0) {
+            if (b.length() > 0) b.append('\n');
+            b.append("Audio: ").append(af.sampleRate / 1000).append(" kHz");
+            if (af.bitrate > 0) b.append(" · ").append(af.bitrate / 1000).append(" kbps");
+        }
+        long bufSec = Math.max(0, (player.getBufferedPosition() - player.getCurrentPosition()) / 1000);
+        if (b.length() > 0) b.append('\n');
+        b.append("Buffer: ").append(bufSec).append(" s");
+        long offset = player.getCurrentLiveOffset();
+        if (offset != C.TIME_UNSET && offset >= 0) b.append(" · Live delay: ").append(offset / 1000).append(" s");
+        statsView.setText(b.toString());
     }
 
     private void watchFromStart() {
@@ -440,6 +494,23 @@ public class NativePlayer extends Activity {
                 setSpeed(catchUp ? 1.5f : 1f);
             }, true));
             rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), SleepTimer::next, true));
+            long at = streamPos();
+            rows.add(new Sheet.Row("🔖  Bookmark this spot", "Save " + Ui.clock(at), () -> {
+                store.addBookmark(video, at);
+                seekBar.setBookmarks(store.bookmarks(video));
+                Toast.makeText(this, "Bookmarked at " + Ui.clock(at), Toast.LENGTH_SHORT).show();
+            }, false));
+            List<Long> bms = store.bookmarks(video);
+            if (!bms.isEmpty()) rows.add(new Sheet.Row("📑  Bookmarks (" + bms.size() + ")", "Jump to a saved spot", () -> Ui.bookmarksSheet(this, video, store, ms -> {
+                seekStream(ms);
+                updateSeekBar();
+            }, () -> seekBar.setBookmarks(store.bookmarks(video))), false));
+            rows.add(new Sheet.Row("🌑  Dim screen (audio only)", "Keep listening with a black screen", () -> dimOverlay.setVisibility(View.VISIBLE), false));
+            rows.add(new Sheet.Row("📊  Stream info", showStats ? "Shown" : "Hidden", () -> {
+                showStats = !showStats;
+                statsView.setVisibility(showStats ? View.VISIBLE : View.GONE);
+                if (showStats) updateStats();
+            }, true));
             rows.add(new Sheet.Row("✓  Mark as watched and close", null, () -> {
                 store.markWatched(video);
                 startApplied = false; // keep the watched mark
@@ -494,6 +565,10 @@ public class NativePlayer extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        if (dimOverlay != null && dimOverlay.getVisibility() == View.VISIBLE) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN) dimOverlay.setVisibility(View.GONE);
+            return true;
+        }
         if (Sheet.key(this, e)) return true;
         if (video != null) return videoKey(e) || super.dispatchKeyEvent(e);
         int k = e.getKeyCode();
@@ -540,6 +615,10 @@ public class NativePlayer extends Activity {
             }
             if (k == KeyEvent.KEYCODE_MENU) {
                 if (e.getRepeatCount() == 0) liveOptions();
+                return true;
+            }
+            if (k == KeyEvent.KEYCODE_CHANNEL_UP || k == KeyEvent.KEYCODE_CHANNEL_DOWN) {
+                if (e.getRepeatCount() == 0) MultiView.zap(this, channel, k == KeyEvent.KEYCODE_CHANNEL_UP ? 1 : -1, store, main);
                 return true;
             }
             if (!visible && (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN

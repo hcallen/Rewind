@@ -10,12 +10,18 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-/** The bottom overlay of a video: state, title, progress bar with seek marker, times. */
+import java.util.ArrayList;
+import java.util.List;
+
+/** The bottom overlay of a video: state, title, progress bar with seek marker, bookmark ticks, times. */
 final class SeekBar extends LinearLayout {
     private final TextView state, title, sub, left, right;
     private final FrameLayout bar;
     private final View fill, seek;
     private final Heat heat;
+    private final List<View> markViews = new ArrayList<>();
+    private List<Long> marks = new ArrayList<>();
+    private long lastTotal;
 
     SeekBar(Context c, Video v, String hintText) {
         super(c);
@@ -77,6 +83,28 @@ final class SeekBar extends LinearLayout {
         title.setText(t);
     }
 
+    /** Saved bookmark timestamps in ms, drawn as gold ticks along the seek bar. */
+    void setBookmarks(List<Long> times) {
+        marks = times == null ? new ArrayList<>() : new ArrayList<>(times);
+        drawMarks(lastTotal);
+    }
+
+    private void drawMarks(long total) {
+        for (View v : markViews) bar.removeView(v);
+        markViews.clear();
+        int w = bar.getWidth();
+        if (w <= 0 || total <= 0 || marks.isEmpty()) return;
+        int tickW = Ui.dp(getContext(), 4);
+        for (Long ms : marks) {
+            View tick = new View(getContext());
+            tick.setBackground(Ui.rounded(0xFFFFD166, Ui.dp(getContext(), 2)));
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(tickW, ViewGroup.LayoutParams.MATCH_PARENT);
+            lp.leftMargin = Math.max(0, Math.min(w - tickW, Math.round(w * Math.min(1f, ms / (float) total)) - tickW / 2));
+            bar.addView(tick, lp);
+            markViews.add(tick);
+        }
+    }
+
     /** pending < 0: no seek in progress. */
     void update(long pos, long pending, long total, String stateText, String rightText) {
         left.setText(Ui.clock(pending >= 0 ? pending : pos));
@@ -84,6 +112,10 @@ final class SeekBar extends LinearLayout {
         state.setText(stateText);
         int w = bar.getWidth();
         if (w <= 0 || total <= 0) return;
+        if (total != lastTotal || (markViews.isEmpty() && !marks.isEmpty())) {
+            lastTotal = total;
+            drawMarks(total);
+        }
         ViewGroup.LayoutParams lp = fill.getLayoutParams();
         lp.width = (int) (w * Math.min(1f, Math.max(0, pos) / (float) total));
         fill.setLayoutParams(lp);

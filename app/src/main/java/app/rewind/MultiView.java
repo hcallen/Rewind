@@ -62,6 +62,7 @@ public class MultiView extends Activity {
     private int active;
     private int mainPane;
     private boolean focusLayout;
+    private boolean allMuted;
     private TextView hint;
     private boolean longPressed;
 
@@ -80,27 +81,54 @@ public class MultiView extends Activity {
         a.startActivity(new Intent(a, MultiView.class).putExtra(EXTRA_CHANNELS, pair));
     }
 
-    /** WorldTV-style: opens the right-side stream picker over a full-screen stream without interrupting it. */
-    static void pickToAdd(Activity a, Channel current, Store store, ExecutorService io, Handler main) {
+    /** Dedicated background pool for live-stream picker fetches so single-thread player executors never block. */
+    private static final ExecutorService pickerPool = Executors.newCachedThreadPool();
+
+    /** WorldTV-style: opens the right-side stream picker IMMEDIATELY over a full-screen stream without interrupting it. */
+    static void pickToAdd(Activity a, Channel current, Store store, ExecutorService unusedIo, Handler main) {
         if (current == null) return;
-        List<Channel> cached = liveCache != null && System.currentTimeMillis() - liveCachedAt < 120_000 ? liveCache : null;
+        List<Channel> cached = liveCache != null && System.currentTimeMillis() - liveCachedAt < 120_000 ? new ArrayList<>(liveCache) : null;
+        final List<Channel> initial = new ArrayList<>();
         if (cached != null) {
-            showAddSheet(a, current, cached, io, main);
-            return;
+            initial.addAll(cached);
+        } else {
+            // Show followed & recently watched channels immediately while live lists load in the background.
+            Set<String> seen = new HashSet<>();
+            for (Store.Followed f : store.allFollowed()) {
+                if (!Provider.usable(f.service)) continue;
+                Channel c = new Channel();
+                c.service = f.service;
+                c.id = f.id;
+                c.login = f.id;
+                c.name = f.name;
+                c.avatar = f.avatar;
+                c.bio = "following";
+                if (seen.add(c.key().toLowerCase())) initial.add(c);
+            }
+            for (Channel rc : store.recentChannels()) {
+                if (!Provider.usable(rc.service)) continue;
+                if (seen.add(rc.key().toLowerCase())) initial.add(rc);
+            }
         }
-        Toast.makeText(a, "Finding live streams…", Toast.LENGTH_SHORT).show();
-        io.execute(() -> {
-            List<Channel> list = loadLive(store);
-            main.post(() -> {
-                if (a.isFinishing()) return;
-                liveCache = list;
-                liveCachedAt = System.currentTimeMillis();
-                showAddSheet(a, current, list, io, main);
+        final boolean[] loading = {cached == null};
+        final List<Channel>[] listRef = new List[]{initial};
+        Sheet sheet = showAddSheet(a, current, listRef, loading, pickerPool, main);
+        if (cached == null) {
+            pickerPool.execute(() -> {
+                List<Channel> fresh = loadLive(store);
+                main.post(() -> {
+                    liveCache = fresh;
+                    liveCachedAt = System.currentTimeMillis();
+                    loading[0] = false;
+                    if (a.isFinishing() || sheet.getParent() == null) return;
+                    listRef[0] = fresh;
+                    sheet.refresh();
+                });
             });
-        });
+        }
     }
 
-    private static void showAddSheet(Activity a, Channel current, List<Channel> list, ExecutorService io, Handler main) {
+    private static Sheet showAddSheet(Activity a, Channel current, List<Channel>[] listRef, boolean[] loading, ExecutorService io, Handler main) {
         final String[] qRef = {""};
         final Service[] filterRef = {null};
         final List<Channel>[] foundRef = new List[]{new ArrayList<>()};
@@ -119,11 +147,11 @@ public class MultiView extends Activity {
                 List<List<Channel>> lists = new ArrayList<>();
                 for (Future<List<Channel>> fut : fs) {
                     try {
-                        lists.add(fut.get());
+                        lists.add(fut.get(6, java.util.concurrent.TimeUnit.SECONDS));
                     } catch (Exception ignored) {
                     }
                 }
-                pool.shutdown();
+                pool.shutdownNow();
                 List<Channel> live = new ArrayList<>(), off = new ArrayList<>();
                 for (int i = 0; ; i++) {
                     boolean any = false;
@@ -153,17 +181,21 @@ public class MultiView extends Activity {
                 main.removeCallbacks(runSearch);
                 if (!qRef[0].isEmpty()) main.post(runSearch);
             }, true));
+            if (loading[0] && qRef[0].isEmpty()) {
+                rows.add(new Sheet.Row("⏳  Loading live streams…", "Type above to search right away", () -> {}, true));
+            }
             String q = qRef[0].toLowerCase();
             Set<String> added = new HashSet<>();
             added.add(curKey);
-            List<Channel> all = new ArrayList<>(list);
+            List<Channel> all = new ArrayList<>(listRef[0]);
             all.addAll(foundRef[0]);
             for (Channel c : all) {
                 if (filterRef[0] != null && c.service != filterRef[0]) continue;
                 if (!q.isEmpty() && !c.name.toLowerCase().contains(q) && !c.login.toLowerCase().contains(q)) continue;
                 if (!added.add(c.key().toLowerCase())) continue;
                 String title = ("following".equals(c.bio) ? "★  " : "") + c.name + "  ·  " + c.service.label;
-                String value = c.live ? Ui.join(c.viewers > 0 ? Ui.count(c.viewers) + " watching" : "Live", c.liveTitle) : "Offline";
+                String value = c.live ? Ui.join(c.viewers > 0 ? Ui.count(c.viewers) + " watching" : "Live", c.liveTitle)
+                        : ("following".equals(c.bio) ? "Followed" : "Channel");
                 rows.add(new Sheet.Row(title, value, () -> {
                     openPair(a, current, c);
                     a.finish();
@@ -175,6 +207,7 @@ public class MultiView extends Activity {
             if (sheetRef[0] != null) sheetRef[0].refresh();
             if (!text.isEmpty()) main.postDelayed(runSearch, 450);
         });
+        return sheetRef[0];
     }
 
     static void openLineup(Activity a, Store.Lineup l) {
@@ -266,6 +299,7 @@ public class MultiView extends Activity {
             if (c != ch) retried = false;
             stop();
             ch = c;
+            store.recordWatched(c);
             int g = ++gen;
             spinner.setVisibility(View.VISIBLE);
             status.setVisibility(View.GONE);
@@ -289,6 +323,7 @@ public class MultiView extends Activity {
                         return;
                     }
                     ch = f;
+                    store.recordWatched(f);
                     start(f);
                 });
             });
@@ -492,7 +527,7 @@ public class MultiView extends Activity {
     }
 
     private void applySound() {
-        for (int i = 0; i < panes.size(); i++) panes.get(i).setMuted(i != active);
+        for (int i = 0; i < panes.size(); i++) panes.get(i).setMuted(allMuted || i != active);
         styleBadges();
     }
 
@@ -585,7 +620,7 @@ public class MultiView extends Activity {
         for (int i = 0; i < panes.size(); i++) {
             Pane p = panes.get(i);
             boolean on = i == active;
-            p.badge.setText((on ? "🔊  " : "🔇  ") + (p.ch == null ? "" : p.ch.name + "  ·  " + p.ch.service.label
+            p.badge.setText((on && !allMuted ? "🔊  " : "🔇  ") + (p.ch == null ? "" : p.ch.name + "  ·  " + p.ch.service.label
                     + "  ·  " + qualityName(p.quality()) + (p.qualityOverride >= 0 ? " ✱" : "")));
             p.badge.setTextColor(on ? 0xFFFFFFFF : Ui.MUTED);
             GradientDrawable bg = Ui.rounded(on ? 0xD91E3A28 : 0xCC0D1117, Ui.dp(this, 8));
@@ -675,7 +710,7 @@ public class MultiView extends Activity {
         List<Channel> fl = new ArrayList<>();
         for (Future<List<Channel>> f : followed) {
             try {
-                for (Channel c : f.get()) if (c.live) fl.add(c);
+                for (Channel c : f.get(6, java.util.concurrent.TimeUnit.SECONDS)) if (c.live) fl.add(c);
             } catch (Exception ignored) {
             }
         }
@@ -687,7 +722,7 @@ public class MultiView extends Activity {
         List<List<Channel>> lists = new ArrayList<>();
         for (Future<List<Channel>> f : live) {
             try {
-                lists.add(f.get());
+                lists.add(f.get(6, java.util.concurrent.TimeUnit.SECONDS));
             } catch (Exception ignored) {
             }
         }
@@ -703,7 +738,7 @@ public class MultiView extends Activity {
             }
             if (!any) break;
         }
-        pool.shutdown();
+        pool.shutdownNow();
         return out;
     }
 
@@ -830,6 +865,11 @@ public class MultiView extends Activity {
                 p.capQuality();
                 styleBadges();
             }, true));
+            rows.add(new Sheet.Row(allMuted ? "🔊  Unmute sound" : "🔇  Mute all streams", null, () -> {
+                allMuted = !allMuted;
+                applySound();
+                showHud();
+            }, true));
             rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), SleepTimer::next, true));
             if (p != null && p.ch != null) {
                 Channel c = p.ch;
@@ -900,6 +940,90 @@ public class MultiView extends Activity {
         });
     }
 
+    private int lineupIdx = -1;
+
+    private void cycleLineup(int dir) {
+        List<Store.Lineup> all = store.lineups();
+        if (all.isEmpty()) return;
+        lineupIdx = (lineupIdx + dir + all.size()) % all.size();
+        Store.Lineup l = all.get(lineupIdx);
+        Toast.makeText(this, "Line-up: " + l.name, Toast.LENGTH_SHORT).show();
+        loadLineup(l);
+    }
+
+    /** Opens a quick channel switcher over a live stream (or zaps directly to the next/prev live channel). */
+    static void pickToSwitch(Activity a, Channel current, Store store, Handler main) {
+        if (current == null) return;
+        List<Channel> cached = liveCache != null && System.currentTimeMillis() - liveCachedAt < 120_000 ? new ArrayList<>(liveCache) : null;
+        final List<Channel> initial = new ArrayList<>();
+        if (cached != null) {
+            initial.addAll(cached);
+        } else {
+            Set<String> seen = new HashSet<>();
+            for (Store.Followed f : store.allFollowed()) {
+                if (!Provider.usable(f.service)) continue;
+                Channel c = new Channel();
+                c.service = f.service;
+                c.id = f.id;
+                c.login = f.id;
+                c.name = f.name;
+                c.avatar = f.avatar;
+                c.bio = "following";
+                if (seen.add(c.key().toLowerCase())) initial.add(c);
+            }
+        }
+        final boolean[] loading = {cached == null};
+        final List<Channel>[] listRef = new List[]{initial};
+        final String curKey = current.key().toLowerCase();
+        Sheet sheet = Sheet.show(a, "Switch channel", rows -> {
+            if (loading[0]) rows.add(new Sheet.Row("⏳  Checking who's live…", null, () -> {}, true));
+            Set<String> seen = new HashSet<>();
+            seen.add(curKey);
+            for (Channel c : listRef[0]) {
+                if (!seen.add(c.key().toLowerCase())) continue;
+                String title = ("following".equals(c.bio) ? "★  " : "") + c.name + "  ·  " + c.service.label;
+                String value = c.live ? Ui.join(c.viewers > 0 ? Ui.count(c.viewers) + " watching" : "Live", c.liveTitle) : "Followed";
+                rows.add(new Sheet.Row(title, value, () -> {
+                    Ui.openLive(a, c);
+                    a.finish();
+                }, false));
+            }
+        });
+        if (cached == null) {
+            pickerPool.execute(() -> {
+                List<Channel> fresh = loadLive(store);
+                main.post(() -> {
+                    liveCache = fresh;
+                    liveCachedAt = System.currentTimeMillis();
+                    loading[0] = false;
+                    if (a.isFinishing() || sheet.getParent() == null) return;
+                    listRef[0] = fresh;
+                    sheet.refresh();
+                });
+            });
+        }
+    }
+
+    /** Zaps directly to the next (+1) or previous (-1) live stream in the cache (or opens the switcher if none cached yet). */
+    static void zap(Activity a, Channel current, int dir, Store store, Handler main) {
+        if (current == null) return;
+        List<Channel> live = new ArrayList<>();
+        if (liveCache != null && System.currentTimeMillis() - liveCachedAt < 180_000) {
+            for (Channel c : liveCache) if (c.live) live.add(c);
+        }
+        if (live.size() < 2) {
+            pickToSwitch(a, current, store, main);
+            return;
+        }
+        int idx = -1;
+        for (int i = 0; i < live.size(); i++) if (live.get(i).key().equalsIgnoreCase(current.key())) { idx = i; break; }
+        int next = idx < 0 ? 0 : (idx + dir + live.size()) % live.size();
+        Channel target = live.get(next);
+        Toast.makeText(a, target.name + " · " + target.service.label, Toast.LENGTH_SHORT).show();
+        Ui.openLive(a, target);
+        a.finish();
+    }
+
     private void loadLineup(Store.Lineup l) {
         for (Pane p : panes) {
             p.stop();
@@ -951,6 +1075,17 @@ public class MultiView extends Activity {
                 return true;
             case KeyEvent.KEYCODE_MENU:
                 if (down && e.getRepeatCount() == 0) showOptions();
+                return true;
+            case KeyEvent.KEYCODE_VOLUME_MUTE:
+                if (down && e.getRepeatCount() == 0) {
+                    allMuted = !allMuted;
+                    applySound();
+                    showHud();
+                }
+                return true;
+            case KeyEvent.KEYCODE_CHANNEL_UP:
+            case KeyEvent.KEYCODE_CHANNEL_DOWN:
+                if (down && e.getRepeatCount() == 0) cycleLineup(k == KeyEvent.KEYCODE_CHANNEL_UP ? 1 : -1);
                 return true;
             case KeyEvent.KEYCODE_BACK:
                 if (down && e.getRepeatCount() == 0) exitKeeping();
