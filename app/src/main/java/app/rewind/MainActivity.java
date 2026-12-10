@@ -91,11 +91,28 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        String shown = shownServices();
+        if (lastShown != null && !lastShown.equals(shown)) {
+            lastShown = shown;
+            fillContinue();
+            loadFollowing();
+            loadLive();
+            return;
+        }
+        lastShown = shown;
         fillContinue();
         if (!syncAccounts(false)) {
             if (System.currentTimeMillis() - lastFollowLoad > 60_000) loadFollowing();
             else fillFollowing();
         }
+    }
+
+    private String lastShown;
+
+    private static String shownServices() {
+        StringBuilder b = new StringBuilder();
+        for (Service s : Service.values()) if (Provider.shown(s)) b.append(s.name()).append(',');
+        return b.toString();
     }
 
     @Override
@@ -163,6 +180,7 @@ public class MainActivity extends Activity {
         boolean hadFocus = focused != null && isInside(focused, continueRow);
         continueRow.removeAllViews();
         List<Store.Progress> list = store.continueWatching();
+        list.removeIf(pr -> !Provider.shown(pr.video.service));
         Ui.setRowVisible(continueRow, !list.isEmpty());
         for (Store.Progress p : list) {
             Video v = p.video;
@@ -189,6 +207,7 @@ public class MainActivity extends Activity {
 
     private void fillFollowing() {
         List<Store.Followed> list = store.allFollowed();
+        list.removeIf(f -> !Provider.shown(f.service));
         View focused = getCurrentFocus();
         boolean hadFocus = focused != null && isInside(focused, followRow);
         followRow.removeAllViews();
@@ -233,10 +252,11 @@ public class MainActivity extends Activity {
         lastFollowLoad = System.currentTimeMillis();
         fillFollowing();
         List<Store.Followed> list = store.allFollowed();
+        list.removeIf(f -> !Provider.shown(f.service));
         if (list.isEmpty()) return;
         Map<Service, List<Store.Followed>> byService = new EnumMap<>(Service.class);
         for (Store.Followed f : list) {
-            if (!Provider.of(f.service).ready()) continue;
+            if (!Provider.usable(f.service)) continue;
             List<Store.Followed> l = byService.get(f.service);
             if (l == null) byService.put(f.service, l = new ArrayList<>());
             l.add(f);

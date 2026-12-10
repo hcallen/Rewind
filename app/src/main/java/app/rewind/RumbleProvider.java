@@ -239,9 +239,8 @@ final class RumbleProvider extends Provider {
     /** Called by the sign-in screen: true once rumble.com shows the account's subscriptions page. */
     boolean checkSignedIn() {
         try {
-            String s = Http.getString(SITE + "/account/subscriptions", cookies());
-            boolean ok = !s.contains("login.php") || s.contains("/c/") || s.contains("/user/");
-            if (ok && !s.contains("name=\"password\"")) {
+            // Signed out, Rumble sends this page on to its login page.
+            if (cookies() != null && Http.redirectOf(SITE + "/account/subscriptions", cookies()) == null) {
                 prefs().edit().putBoolean("signedIn", true).apply();
                 return true;
             }

@@ -94,6 +94,27 @@ final class Http {
         }
     }
 
+    /** Where url redirects to, or null when it answers directly. */
+    static String redirectOf(String url, Map<String, String> headers) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setInstanceFollowRedirects(false);
+            c.setRequestProperty("User-Agent", UA);
+            if (headers != null) for (Map.Entry<String, String> h : headers.entrySet()) c.setRequestProperty(h.getKey(), h.getValue());
+            int code = c.getResponseCode();
+            if (code >= 300 && code < 400) {
+                String loc = c.getHeaderField("Location");
+                return loc == null ? "" : loc;
+            }
+            if (code >= 400) throw new HttpError(code, "");
+            return null;
+        } finally {
+            c.disconnect();
+        }
+    }
+
     static String getString(String url, Map<String, String> headers) throws IOException {
         return new String(getBytes(url, 12 * 1024 * 1024, headers), StandardCharsets.UTF_8);
     }

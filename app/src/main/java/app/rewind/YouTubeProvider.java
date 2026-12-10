@@ -17,7 +17,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * YouTube, through the official YouTube Data API (sign in with a code on your phone).
+ * YouTube: through the official YouTube Data API when there is a key or a sign-in, otherwise from
+ * YouTube's public mobile pages and channel feeds ({@link YouTubeWeb}), so it works with no setup.
  * Channel id = "UC…" id; video id = YouTube video id. Live status of followed channels comes
  * from each channel's public feed plus one cheap batched API call, to stay well inside the daily quota.
  */
@@ -48,9 +49,43 @@ final class YouTubeProvider extends Provider {
         return !BuildConfig.GOOGLE_API_KEY.isEmpty();
     }
 
+    /** The official API can be used (a key, or signed in). */
+    private boolean useApi() {
+        return (auth().configured() && auth().signedIn()) || hasKey();
+    }
+
     @Override
     boolean ready() {
-        return (auth().configured() && auth().signedIn()) || hasKey();
+        return true;
+    }
+
+    /** Channels seen live lately: checked again on each refresh even without new videos. */
+    private final java.util.Set<String> seenLive = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    private final Map<String, YouTubeWeb.Page> pageCache = new HashMap<>();
+    private final Map<String, Long> pageCachedAt = new HashMap<>();
+
+    private YouTubeWeb.Page page(String id) throws IOException {
+        synchronized (pageCache) {
+            Long at = pageCachedAt.get(id);
+            if (at != null && System.currentTimeMillis() - at < 60_000) return pageCache.get(id);
+        }
+        YouTubeWeb.Page p = YouTubeWeb.channel(id, "streams");
+        if (p.videos.isEmpty() && !p.channel.live) {
+            // A channel that hasn't streamed: its uploads instead.
+            try {
+                YouTubeWeb.Page v = YouTubeWeb.channel(id, "videos");
+                p.videos.addAll(v.videos);
+                if (p.channel.name.isEmpty()) p.channel = v.channel;
+            } catch (IOException ignored) {
+            }
+        }
+        if (p.channel.live) seenLive.add(id);
+        else seenLive.remove(id);
+        synchronized (pageCache) {
+            pageCache.put(id, p);
+            pageCachedAt.put(id, System.currentTimeMillis());
+        }
+        return p;
     }
 
     @Override
@@ -164,6 +199,11 @@ final class YouTubeProvider extends Provider {
     synchronized List<Channel> liveNow() throws IOException {
         // A search costs 100 of the 10,000 daily quota units, so the list is kept for 20 minutes.
         if (liveCache != null && System.currentTimeMillis() - liveCachedAt < 20 * 60_000) return new ArrayList<>(liveCache);
+        if (!useApi()) {
+            liveCache = YouTubeWeb.liveNow();
+            liveCachedAt = System.currentTimeMillis();
+            return new ArrayList<>(liveCache);
+        }
         String region = Locale.getDefault().getCountry();
         JSONArray a = api("search?part=snippet&eventType=live&type=video&order=viewCount&maxResults=24"
                 + (region.length() == 2 ? "&regionCode=" + region : "")).optJSONArray("items");
@@ -182,6 +222,7 @@ final class YouTubeProvider extends Provider {
 
     @Override
     Channel channel(String id) throws IOException {
+        if (!useApi()) return page(id).channel;
         JSONArray a = api("channels?part=snippet,statistics&id=" + Http.enc(id)).optJSONArray("items");
         JSONObject ch = a == null ? null : a.optJSONObject(0);
         if (ch == null) throw new IOException("Channel not found");
@@ -226,6 +267,7 @@ final class YouTubeProvider extends Provider {
 
     @Override
     List<Video> videos(Channel ch) throws IOException {
+        if (!useApi()) return new ArrayList<>(page(ch.id).videos);
         String uploads = ch.id.startsWith("UC") ? "UU" + ch.id.substring(2) : "";
         List<String> ids = new ArrayList<>();
         if (!uploads.isEmpty()) {
@@ -269,7 +311,7 @@ final class YouTubeProvider extends Provider {
         v.id = fresh.liveVideoId;
         v.title = fresh.liveTitle;
         v.live = true;
-        v.startedAt = fresh.liveStartedAt;
+        v.startedAt = fresh.liveStartedAt > 0 ? fresh.liveStartedAt : YouTubeWeb.liveStartedAt(fresh.liveVideoId);
         v.durationMs = v.startedAt > 0 ? System.currentTimeMillis() - v.startedAt : 0;
         v.thumb = fresh.liveThumb;
         v.channelId = fresh.id;
@@ -281,6 +323,7 @@ final class YouTubeProvider extends Provider {
 
     @Override
     List<Channel> search(String q) throws IOException {
+        if (!useApi()) return YouTubeWeb.search(q);
         JSONArray a = api("search?part=snippet&type=channel&maxResults=15&q=" + Http.enc(q)).optJSONArray("items");
         List<Channel> out = new ArrayList<>();
         if (a == null) return out;
@@ -304,6 +347,7 @@ final class YouTubeProvider extends Provider {
 
     @Override
     List<Channel> refresh(List<Store.Followed> list) throws IOException {
+        if (!useApi()) return refreshWeb(list);
         // Newest 3 videos of each channel from its public feed, then one batched lookup for which are live.
         ExecutorService pool = Executors.newFixedThreadPool(6);
         Map<String, Future<List<String>>> feeds = new LinkedHashMap<>();
@@ -337,6 +381,53 @@ final class YouTubeProvider extends Provider {
         return out;
     }
 
+    /**
+     * Without the API: each channel's small public feed first; only channels with something new in
+     * the last three days (or live last time) get their page read to see whether they are live.
+     */
+    private List<Channel> refreshWeb(List<Store.Followed> list) {
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        long recent = System.currentTimeMillis() - 3 * 86_400_000L;
+        Map<String, Future<Long>> feeds = new LinkedHashMap<>();
+        for (Store.Followed f : list) if (!seenLive.contains(f.id)) feeds.put(f.id, pool.submit(() -> YouTubeWeb.newestInFeed(f.id)));
+        List<String> check = new ArrayList<>();
+        for (Store.Followed f : list) {
+            if (seenLive.contains(f.id)) {
+                check.add(f.id);
+                continue;
+            }
+            try {
+                if (feeds.get(f.id).get() > recent) check.add(f.id);
+            } catch (Exception ignored) {
+            }
+        }
+        if (check.size() > 15) check = check.subList(0, 15);
+        Map<String, Future<YouTubeWeb.Page>> pages = new HashMap<>();
+        for (String id : check) pages.put(id, pool.submit(() -> page(id)));
+        List<Channel> out = new ArrayList<>();
+        for (Store.Followed f : list) {
+            Channel c = null;
+            Future<YouTubeWeb.Page> fu = pages.get(f.id);
+            if (fu != null) {
+                try {
+                    c = fu.get().channel;
+                } catch (Exception ignored) {
+                }
+            }
+            if (c == null || !c.live) {
+                c = new Channel();
+                c.service = Service.YOUTUBE;
+                c.id = f.id;
+                c.login = f.id;
+            }
+            c.name = J.first(f.name, c.name);
+            c.avatar = J.first(f.avatar, c.avatar);
+            out.add(c);
+        }
+        pool.shutdown();
+        return out;
+    }
+
     @Override
     List<Store.Followed> accountFollows() throws IOException {
         if (!auth().signedIn()) return new ArrayList<>();
@@ -350,6 +441,7 @@ final class YouTubeProvider extends Provider {
         s = s.replaceFirst("[/?].*$", "");
         if (s.matches("UC[\\w-]{22}")) return s;
         if (!s.startsWith("@")) s = "@" + s;
+        if (!useApi()) return YouTubeWeb.resolve(s);
         JSONArray a = api("channels?part=id&forHandle=" + Http.enc(s)).optJSONArray("items");
         if (a == null || a.length() == 0) throw new IOException("No YouTube channel called " + s);
         return J.str(a.optJSONObject(0), "id");

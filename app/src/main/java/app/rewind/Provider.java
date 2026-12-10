@@ -84,9 +84,23 @@ abstract class Provider {
         return all.get(s);
     }
 
+    /** Services the viewer chose to see (Settings → Services); all of them by default. */
+    static boolean shown(Service s) {
+        return app == null || app.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("show_" + s.name(), true);
+    }
+
+    static void setShown(Service s, boolean on) {
+        app.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putBoolean("show_" + s.name(), on).apply();
+    }
+
+    /** Ready and shown: the services whose streams appear in lists, search and multi-view. */
+    static boolean usable(Service s) {
+        return shown(s) && of(s).ready();
+    }
+
     static List<Provider> readyOnes() {
         List<Provider> out = new ArrayList<>();
-        for (Provider p : all.values()) if (p.ready()) out.add(p);
+        for (Provider p : all.values()) if (p.ready() && shown(p.service())) out.add(p);
         return out;
     }
 

@@ -48,6 +48,15 @@ final class Store {
         settings.edit().putBoolean("chatClear", on).apply();
     }
 
+    /** Multi-view picture height for every stream: -1 automatic (by how many are on), 0 best, else e.g. 720. */
+    int multiQuality() {
+        return settings.getInt("mvQuality", -1);
+    }
+
+    void setMultiQuality(int h) {
+        settings.edit().putInt("mvQuality", h).apply();
+    }
+
     boolean hideEmoteOnly() {
         return settings.getBoolean("hideEmoteOnly", false);
     }

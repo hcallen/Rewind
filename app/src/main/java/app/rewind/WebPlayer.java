@@ -310,7 +310,8 @@ public class WebPlayer extends Activity {
         web.setLayoutParams(lp);
         if (overlay != null) {
             FrameLayout.LayoutParams olp = (FrameLayout.LayoutParams) overlay.getLayoutParams();
-            olp.rightMargin = lp.rightMargin;
+            // The title and bar stay clear of the chat, also when the chat sits over the video.
+            olp.rightMargin = on ? Ui.dp(this, CHAT_W) : 0;
             overlay.setLayoutParams(olp);
         }
     }
