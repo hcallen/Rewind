@@ -382,12 +382,19 @@ final class Ui {
         return c;
     }
 
-    /** Hold OK on a video: start over, mark watched, forget the position, open the channel. */
+    /** Hold OK on a video: start over, watch later, mark watched, forget position, open channel. */
     static void videoOptions(Activity a, Video v, Store store, Runnable changed) {
         Sheet.show(a, v.title.isEmpty() ? "Video" : v.title, rows -> {
             Store.Progress p = store.get(v);
             rows.add(new Sheet.Row("⏮  Play from the beginning", null, () -> startVideo(a, v, 0), false));
             if (p != null && p.resumable()) rows.add(new Sheet.Row("▶  Resume", "From " + clock(p.positionMs), () -> startVideo(a, v, p.positionMs), false));
+            boolean queued = store.inWatchLater(v);
+            if (!v.live) rows.add(new Sheet.Row(queued ? "✓  Remove from Watch later" : "🕒  Add to Watch later",
+                    queued ? "In your Watch later row on home" : "Save to Watch later on home", () -> {
+                if (queued) store.removeWatchLater(v);
+                else store.addWatchLater(v);
+                changed.run();
+            }, false));
             if (p == null || !p.finished()) rows.add(new Sheet.Row("✓  Mark as watched", null, () -> {
                 store.markWatched(v);
                 changed.run();
@@ -397,6 +404,48 @@ final class Ui {
                 changed.run();
             }, false));
             rows.add(new Sheet.Row("👤  " + v.channelName, "Open the channel", () -> ChannelActivity.open(a, channelOf(v)), false));
+        });
+    }
+
+    /** Pure-black OLED-friendly dim screen overlay for audio-only listening; any key wakes it. */
+    static FrameLayout dimOverlay(Context c, String label) {
+        FrameLayout f = new FrameLayout(c);
+        f.setBackgroundColor(0xFF000000);
+        LinearLayout box = new LinearLayout(c);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView title = text(c, label == null || label.isEmpty() ? "Audio playing" : label, 18, 0xFF555E66, true);
+        title.setGravity(Gravity.CENTER);
+        title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        box.addView(title);
+        TextView hint = text(c, "Screen dimmed · audio playing · press any key to wake", 13, 0xFF3E464D, false);
+        hint.setPadding(0, dp(c, 8), 0, 0);
+        box.addView(hint);
+        f.addView(box, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        f.setVisibility(View.GONE);
+        return f;
+    }
+
+    /** Saved timestamp bookmarks sheet for a past stream: jump to any spot or remove it. */
+    static void bookmarksSheet(Activity a, Video v, Store store, java.util.function.LongConsumer onJump, Runnable onChanged) {
+        Sheet.show(a, "Bookmarks", rows -> {
+            java.util.List<Long> bms = store.bookmarks(v);
+            for (Long ms : bms) {
+                rows.add(new Sheet.Row("🔖  Jump to " + clock(ms), null, () -> onJump.accept(ms), false));
+            }
+            if (!bms.isEmpty()) {
+                rows.add(new Sheet.Row("🗑  Remove a bookmark", null, () -> {
+                    Sheet.show(a, "Remove bookmark", del -> {
+                        for (Long ms : store.bookmarks(v)) {
+                            del.add(new Sheet.Row("🗑  " + clock(ms), null, () -> {
+                                store.removeBookmark(v, ms);
+                                if (onChanged != null) onChanged.run();
+                            }, true));
+                        }
+                    });
+                }, false));
+            }
         });
     }
 

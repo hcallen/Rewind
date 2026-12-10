@@ -104,6 +104,7 @@ public class WebPlayer extends Activity {
     private WebView ytChat;
     private boolean ytChatOk = true;
     private LiveChat liveChat;
+    private FrameLayout dimOverlay;
     private float speed = 1f;
     private boolean catchUp;
     private boolean heatAsked;
@@ -234,6 +235,7 @@ public class WebPlayer extends Activity {
 
         if (video != null) {
             overlay = new SeekBar(this, video, "OK pause · ◀ ▶ seek · hold OK for options");
+            overlay.setBookmarks(store.bookmarks(video));
             overlay.setVisibility(View.GONE);
             root.addView(overlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         } else {
@@ -255,8 +257,13 @@ public class WebPlayer extends Activity {
         hp.topMargin = Ui.dp(this, 16);
         root.addView(pageHint, hp);
 
+        dimOverlay = Ui.dimOverlay(this, video != null ? video.title : channel.name);
+        root.addView(dimOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         setContentView(root);
         applyChatLayout();
+        if (video != null) store.recordWatched(Ui.channelOf(video));
+        else if (channel != null) store.recordWatched(channel);
         openedAt = SystemClock.uptimeMillis();
         load(startMs);
         main.postDelayed(poll, POLL_MS);
@@ -293,10 +300,12 @@ public class WebPlayer extends Activity {
             try {
                 Channel fresh = Provider.of(c.service).channel(c.id);
                 if (fresh.liveVideoId.isEmpty()) fresh.liveVideoId = c.liveVideoId;
+                if (c.live && !fresh.live && !fresh.liveVideoId.isEmpty()) fresh.live = true;
                 if (fresh.login.isEmpty()) fresh.login = c.login;
                 main.post(() -> {
                     if (isFinishing()) return;
                     channel = fresh;
+                    store.recordWatched(fresh);
                     if (liveChat != null) {
                         liveChat.show(fresh, store.liveChat());
                         syncLiveBarMargin();
@@ -576,7 +585,8 @@ public class WebPlayer extends Activity {
         centerLongPressed = false;
         main.removeCallbacks(hideOverlay);
         Sheet.show(this, channel.name, rows -> {
-            if (channel.live) rows.add(new Sheet.Row("➕  Add stream", "Watch up to 4 streams at once", this::multiView, false));
+            rows.add(new Sheet.Row("➕  Add stream", "Watch up to 4 streams at once", this::multiView, false));
+            rows.add(new Sheet.Row("⚡  Switch channel", "Zap to another live stream (or CH+ / CH-)", () -> MultiView.pickToSwitch(this, channel, store, main), false));
             if (channel.live) rows.add(new Sheet.Row("⏮  Watch from the start", "The stream so far, saved as you go", this::watchFromStart, false));
             rows.add(new Sheet.Row("🎞  Past streams", null, () -> ChannelActivity.open(this, channel), false));
             if (channel.live) rows.add(new Sheet.Row("💬  Live chat", store.liveChat() ? "Shown" : "Hidden", () -> {
@@ -584,6 +594,7 @@ public class WebPlayer extends Activity {
                 liveChat.show(channel, store.liveChat());
                 syncLiveBarMargin();
             }, true));
+            rows.add(new Sheet.Row("🌑  Dim screen (audio only)", "Keep listening with a black screen", () -> dimOverlay.setVisibility(View.VISIBLE), false));
             rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), SleepTimer::next, true));
             if (!store.isAccountFollowed(channel)) {
                 boolean fol = store.isFollowed(channel);
@@ -700,6 +711,20 @@ public class WebPlayer extends Activity {
                 setSpeed(catchUp ? 1.5f : 1f);
             }, true));
             rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), SleepTimer::next, true));
+            long at = posMs;
+            rows.add(new Sheet.Row("🔖  Bookmark this spot", "Save " + Ui.clock(at), () -> {
+                store.addBookmark(video, at);
+                overlay.setBookmarks(store.bookmarks(video));
+                Toast.makeText(this, "Bookmarked at " + Ui.clock(at), Toast.LENGTH_SHORT).show();
+            }, false));
+            List<Long> bms = store.bookmarks(video);
+            if (!bms.isEmpty()) rows.add(new Sheet.Row("📑  Bookmarks (" + bms.size() + ")", "Jump to a saved spot", () -> Ui.bookmarksSheet(this, video, store, ms -> {
+                seekTo(ms);
+                posMs = ms;
+                positionTrusted = true;
+                updateOverlay();
+            }, () -> overlay.setBookmarks(store.bookmarks(video))), false));
+            rows.add(new Sheet.Row("🌑  Dim screen (audio only)", "Keep listening with a black screen", () -> dimOverlay.setVisibility(View.VISIBLE), false));
             if (chat != null || (ytChat != null && ytChatOk)) {
                 rows.add(new Sheet.Row("💬  Chat replay", store.chatVisible() ? "Shown" : "Hidden", () -> {
                     store.setChatVisible(!store.chatVisible());
@@ -761,6 +786,10 @@ public class WebPlayer extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        if (dimOverlay != null && dimOverlay.getVisibility() == View.VISIBLE) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN) dimOverlay.setVisibility(View.GONE);
+            return true;
+        }
         if (Sheet.key(this, e)) return true;
         if (pageMode) {
             if (pageKey(e)) return true;
@@ -872,6 +901,10 @@ public class WebPlayer extends Activity {
             if (e.getRepeatCount() > 0) return true;
             if (cover.getVisibility() == View.VISIBLE && SystemClock.uptimeMillis() - openedAt > 5000) setPageMode(true, false);
             else liveOptions();
+            return true;
+        }
+        if (k == KeyEvent.KEYCODE_CHANNEL_UP || k == KeyEvent.KEYCODE_CHANNEL_DOWN) {
+            if (e.getRepeatCount() == 0) MultiView.zap(this, channel, k == KeyEvent.KEYCODE_CHANNEL_UP ? 1 : -1, store, main);
             return true;
         }
         if (!visible && (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN

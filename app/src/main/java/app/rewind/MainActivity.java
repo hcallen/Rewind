@@ -23,7 +23,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
-/** Home: Continue watching, Following, Live now; every service mixed together. */
+/** Home: Continue watching, Live now & Past streams (followed channels), Following, groups and saved multi-views. */
 public class MainActivity extends Activity {
     private static final long ACCOUNT_SYNC_MS = 15 * 60 * 1000;
 
@@ -32,11 +32,16 @@ public class MainActivity extends Activity {
     private ImageLoader images;
     private Store store;
 
-    private LinearLayout continueRow, followRow, groupsCol, lineupsRow, liveRow;
+    private LinearLayout continueRow, watchLaterRow, liveRow, pastRow, followRow, groupsCol, recentRow, lineupsRow;
     private TextView liveStatus;
-    private boolean liveLoading;
+    private boolean followLoading;
     private boolean firstFocusDone;
     private long lastFollowLoad;
+    private String lastFollowKeys = "";
+    private long lastPastLoad;
+    private String lastPastKeys = "";
+    private int pastGen;
+    private List<Video> pastVideos = new ArrayList<>();
     private boolean syncing;
     /** Latest live status of followed channels, by Channel.key(). */
     private Map<String, Channel> fresh;
@@ -78,25 +83,31 @@ public class MainActivity extends Activity {
         header.addView(settings, Ui.gap(this));
         TextView refresh = Ui.button(this, "Refresh");
         refresh.setOnClickListener(v -> {
+            lastPastLoad = 0;
             syncAccounts(true);
-            loadLive();
         });
         header.addView(refresh, Ui.gap(this));
         col.addView(header);
 
         continueRow = Ui.row(this, col, "Continue watching");
+        watchLaterRow = Ui.row(this, col, "Watch later");
+        Ui.setRowVisible(watchLaterRow, false);
+        liveRow = Ui.row(this, col, "Live now");
+        liveStatus = Ui.message(this, "");
+        liveStatus.setVisibility(View.GONE);
+        col.addView(liveStatus);
+        pastRow = Ui.row(this, col, "Past streams");
+        Ui.setRowVisible(pastRow, false);
         followRow = Ui.row(this, col, "Following");
         groupsCol = new LinearLayout(this);
         groupsCol.setOrientation(LinearLayout.VERTICAL);
         groupsCol.setClipChildren(false);
         col.addView(groupsCol);
+        recentRow = Ui.row(this, col, "Recently watched");
+        Ui.setRowVisible(recentRow, false);
         lineupsRow = Ui.row(this, col, "Multi-view line-ups");
-        liveRow = Ui.row(this, col, "Live now");
-        liveStatus = Ui.message(this, "Loading…");
-        col.addView(liveStatus);
 
         setContentView(scroll);
-        loadLive();
     }
 
     @Override
@@ -105,19 +116,34 @@ public class MainActivity extends Activity {
         String shown = shownServices();
         if (lastShown != null && !lastShown.equals(shown)) {
             lastShown = shown;
+            lastPastLoad = 0;
             fillContinue();
+            fillWatchLater();
+            fillPast();
+            fillRecent();
             fillLineups();
             loadFollowing();
-            loadLive();
             return;
         }
         lastShown = shown;
         fillContinue();
+        fillWatchLater();
+        fillPast();
+        fillRecent();
         fillLineups();
         if (!syncAccounts(false)) {
-            if (System.currentTimeMillis() - lastFollowLoad > 60_000) loadFollowing();
-            else fillFollowing();
+            if (!followKeys().equals(lastFollowKeys) || System.currentTimeMillis() - lastFollowLoad > 60_000) loadFollowing();
+            else {
+                fillFollowing();
+                loadPast(false);
+            }
         }
+    }
+
+    private String followKeys() {
+        StringBuilder b = new StringBuilder();
+        for (Store.Followed f : store.allFollowed()) if (Provider.shown(f.service)) b.append(f.key().toLowerCase()).append(',');
+        return b.toString();
     }
 
     private String lastShown;
@@ -203,7 +229,10 @@ public class MainActivity extends Activity {
                     p.live ? Ui.LIVE : 0xCC000000, p.fraction(), v.title, sub), v.service);
             card.setOnClickListener(x -> Ui.startVideo(this, v, p.positionMs));
             card.setOnLongClickListener(x -> {
-                Ui.videoOptions(this, v, store, this::fillContinue);
+                Ui.videoOptions(this, v, store, () -> {
+                    fillContinue();
+                    fillWatchLater();
+                });
                 return true;
             });
             continueRow.addView(card, Ui.cardParams(this, Ui.WIDE_W));
@@ -216,16 +245,48 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ---------------- Following ----------------
+    // ---------------- Watch later ----------------
+
+    private void fillWatchLater() {
+        View focused = getCurrentFocus();
+        boolean hadFocus = focused != null && isInside(focused, watchLaterRow);
+        watchLaterRow.removeAllViews();
+        List<Video> list = store.watchLater();
+        list.removeIf(v -> !Provider.shown(v.service));
+        Ui.setRowVisible(watchLaterRow, !list.isEmpty());
+        for (Video v : list) {
+            Store.Progress p = store.getFor(v);
+            float frac = p == null ? 0 : p.fraction();
+            String sub = Ui.join(v.channelName, Ui.videoSubtitle(this, v, p));
+            LinearLayout card = Ui.tag(Ui.wideCard(this, images, v.thumb, Ui.clock(v.durationMs), 0xCC000000, frac, v.title, sub), v.service);
+            card.setOnClickListener(x -> Ui.openVideo(this, v, store));
+            card.setOnLongClickListener(x -> {
+                Ui.videoOptions(this, v, store, () -> {
+                    fillContinue();
+                    fillWatchLater();
+                    fillPast();
+                });
+                return true;
+            });
+            watchLaterRow.addView(card, Ui.cardParams(this, Ui.WIDE_W));
+        }
+        if (hadFocus && watchLaterRow.getChildCount() > 0) watchLaterRow.getChildAt(0).requestFocus();
+    }
+
+    // ---------------- Live now & Following ----------------
 
     private void fillFollowing() {
         List<Store.Followed> list = store.allFollowed();
         list.removeIf(f -> !Provider.shown(f.service));
         View focused = getCurrentFocus();
-        boolean hadFocus = focused != null && isInside(focused, followRow);
+        boolean hadLiveFocus = focused != null && isInside(focused, liveRow);
+        boolean hadFollowFocus = focused != null && isInside(focused, followRow);
+        liveRow.removeAllViews();
         followRow.removeAllViews();
         Ui.setRowVisible(followRow, true);
         if (list.isEmpty()) {
+            Ui.setRowVisible(liveRow, false);
+            liveStatus.setVisibility(View.GONE);
             LinearLayout hint = Ui.wideCard(this, images, null, null, 0, 0, "Follow channels to see them here",
                     "Search for a channel and choose Follow");
             hint.setOnClickListener(v -> startActivity(new Intent(this, SearchActivity.class)));
@@ -244,40 +305,64 @@ public class MainActivity extends Activity {
                 }
                 (c.live ? live : off).add(c);
             }
-            // Live channels first, busiest first; the rest keep the order they were followed in.
+            // Live now: only followed channels that are live right now, busiest first.
             Collections.sort(live, (a, b) -> Long.compare(b.viewers, a.viewers));
-            for (Channel c : live) addFollowedCard(followRow, c);
-            for (Channel c : off) addFollowedCard(followRow, c);
+            if (!live.isEmpty()) {
+                Ui.setRowVisible(liveRow, true);
+                liveStatus.setVisibility(View.GONE);
+                for (Channel c : live) addFollowedLiveCard(liveRow, c);
+            } else {
+                Ui.setRowVisible(liveRow, false);
+                if (liveRow.getTag() instanceof View) ((View) liveRow.getTag()).setVisibility(View.VISIBLE);
+                liveStatus.setVisibility(View.VISIBLE);
+                liveStatus.setText(followLoading && fresh == null ? "Checking who's live…" : "None of your followed channels are live right now.");
+            }
+            // Following: all followed channels (live ones first with live ring), click opens channel page.
+            for (Channel c : live) addChannelCard(followRow, c);
+            for (Channel c : off) addChannelCard(followRow, c);
         }
         fillGroups(list);
-        if (hadFocus && followRow.getChildCount() > 0) followRow.getChildAt(0).requestFocus();
-        else if (!firstFocusDone && followRow.getChildCount() > 0 && !list.isEmpty()) {
-            followRow.getChildAt(0).requestFocus();
-            firstFocusDone = true;
+        fillRecent();
+        if (hadLiveFocus && liveRow.getChildCount() > 0) liveRow.getChildAt(0).requestFocus();
+        else if (hadFollowFocus && followRow.getChildCount() > 0) followRow.getChildAt(0).requestFocus();
+        else if (!firstFocusDone) {
+            if (liveRow.getChildCount() > 0) {
+                liveRow.getChildAt(0).requestFocus();
+                firstFocusDone = true;
+            } else if (followRow.getChildCount() > 0) {
+                followRow.getChildAt(0).requestFocus();
+                firstFocusDone = true;
+            }
         }
     }
 
+    private void addFollowedLiveCard(LinearLayout row, Channel c) {
+        String sub = Ui.join(c.liveCategory, c.viewers > 0 ? Ui.count(c.viewers) + " watching" : null);
+        String title = c.name + ": " + c.liveTitle;
+        LinearLayout card = Ui.tag(Ui.wideCard(this, images, c.thumbUrl(), "LIVE", Ui.LIVE, 0, title, sub), c.service);
+        card.setOnClickListener(v -> Ui.openLive(this, c));
+        card.setOnLongClickListener(v -> {
+            followedOptions(c);
+            return true;
+        });
+        row.addView(card, Ui.cardParams(this, Ui.WIDE_W));
+    }
+
+    private void addChannelCard(LinearLayout row, Channel c) {
+        boolean known = fresh != null && Provider.of(c.service).ready();
+        String st = c.live ? Ui.join("LIVE", c.viewers > 0 ? Ui.count(c.viewers) : null) : (known ? "Offline" : "");
+        LinearLayout card = Ui.channelCard(this, images, c.service, c.name, c.avatar, c.live, st);
+        card.setOnClickListener(v -> ChannelActivity.open(this, c));
+        card.setOnLongClickListener(v -> {
+            followedOptions(c);
+            return true;
+        });
+        row.addView(card, Ui.cardParams(this, Ui.CHANNEL_W));
+    }
+
     private void addFollowedCard(LinearLayout row, Channel c) {
-        if (c.live) {
-            String sub = Ui.join(c.liveCategory, c.viewers > 0 ? Ui.count(c.viewers) + " watching" : null);
-            String title = c.name + ": " + c.liveTitle;
-            LinearLayout card = Ui.tag(Ui.wideCard(this, images, c.thumbUrl(), "LIVE", Ui.LIVE, 0, title, sub), c.service);
-            card.setOnClickListener(v -> Ui.openLive(this, c));
-            card.setOnLongClickListener(v -> {
-                followedOptions(c);
-                return true;
-            });
-            row.addView(card, Ui.cardParams(this, Ui.WIDE_W));
-        } else {
-            boolean known = fresh != null && Provider.of(c.service).ready();
-            LinearLayout card = Ui.channelCard(this, images, c.service, c.name, c.avatar, false, known ? "Offline" : "");
-            card.setOnClickListener(v -> ChannelActivity.open(this, c));
-            card.setOnLongClickListener(v -> {
-                followedOptions(c);
-                return true;
-            });
-            row.addView(card, Ui.cardParams(this, Ui.CHANNEL_W));
-        }
+        if (c.live) addFollowedLiveCard(row, c);
+        else addChannelCard(row, c);
     }
 
     private void followedOptions(Channel c) {
@@ -328,6 +413,47 @@ public class MainActivity extends Activity {
         if (hadFocus && groupsCol.getChildCount() > 1) groupsCol.requestFocus();
     }
 
+    private void fillRecent() {
+        View focused = getCurrentFocus();
+        boolean hadFocus = focused != null && isInside(focused, recentRow);
+        recentRow.removeAllViews();
+        List<Channel> list = store.recentChannels();
+        list.removeIf(c -> !Provider.shown(c.service));
+        Ui.setRowVisible(recentRow, !list.isEmpty());
+        for (Channel rc : list) {
+            Channel liveMatch = fresh == null ? null : fresh.get(rc.key().toLowerCase());
+            Channel c = liveMatch != null ? liveMatch : rc;
+            String st = c.live ? Ui.join("LIVE", c.viewers > 0 ? Ui.count(c.viewers) : null) : "";
+            LinearLayout card = Ui.channelCard(this, images, c.service, c.name, c.avatar, c.live, st);
+            card.setOnClickListener(v -> ChannelActivity.open(this, c));
+            card.setOnLongClickListener(v -> {
+                Sheet.show(this, c.name, rows -> {
+                    if (c.live) rows.add(new Sheet.Row("▶  Watch live", null, () -> Ui.openLive(this, c), false));
+                    rows.add(new Sheet.Row("👤  Open channel", "Past streams and info", () -> ChannelActivity.open(this, c), false));
+                    boolean fol = store.isFollowed(c);
+                    if (!store.isAccountFollowed(c)) {
+                        rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
+                            if (fol) store.unfollow(c);
+                            else store.follow(c);
+                            loadFollowing();
+                        }, false));
+                    }
+                    rows.add(new Sheet.Row("✕  Remove from recently watched", null, () -> {
+                        store.removeRecentChannel(c);
+                        fillRecent();
+                    }, false));
+                    rows.add(new Sheet.Row("🗑  Clear recently watched", null, () -> {
+                        store.clearRecentChannels();
+                        fillRecent();
+                    }, false));
+                });
+                return true;
+            });
+            recentRow.addView(card, Ui.cardParams(this, Ui.CHANNEL_W));
+        }
+        if (hadFocus && recentRow.getChildCount() > 0) recentRow.getChildAt(0).requestFocus();
+    }
+
     private void fillLineups() {
         View focused = getCurrentFocus();
         boolean hadFocus = focused != null && isInside(focused, lineupsRow);
@@ -360,10 +486,19 @@ public class MainActivity extends Activity {
 
     private void loadFollowing() {
         lastFollowLoad = System.currentTimeMillis();
-        fillFollowing();
+        lastFollowKeys = followKeys();
         List<Store.Followed> list = store.allFollowed();
         list.removeIf(f -> !Provider.shown(f.service));
-        if (list.isEmpty()) return;
+        if (list.isEmpty()) {
+            followLoading = false;
+            pastVideos.clear();
+            lastPastKeys = "";
+            fillFollowing();
+            fillPast();
+            return;
+        }
+        followLoading = true;
+        fillFollowing();
         Map<Service, List<Store.Followed>> byService = new EnumMap<>(Service.class);
         for (Store.Followed f : list) {
             if (!Provider.usable(f.service)) continue;
@@ -386,81 +521,104 @@ public class MainActivity extends Activity {
             }
             pool.shutdown();
             main.post(() -> {
+                followLoading = false;
                 if (isFinishing()) return;
                 for (Channel c : out.values()) store.refreshFollowed(c);
                 fresh = out;
                 fillFollowing();
+                loadPast(false);
             });
         });
     }
 
-    // ---------------- Live now ----------------
+    // ---------------- Past streams from followed channels ----------------
 
-    private void loadLive() {
-        if (liveLoading) return;
-        liveLoading = true;
-        liveStatus.setVisibility(liveRow.getChildCount() == 0 ? View.VISIBLE : View.GONE);
-        liveStatus.setText("Loading…");
-        List<Provider> providers = Provider.readyOnes();
+    private void fillPast() {
+        View focused = getCurrentFocus();
+        boolean hadFocus = focused != null && isInside(focused, pastRow);
+        pastRow.removeAllViews();
+        List<Video> shown = new ArrayList<>();
+        for (Video v : pastVideos) if (Provider.shown(v.service)) shown.add(v);
+        Ui.setRowVisible(pastRow, !shown.isEmpty());
+        for (Video v : shown) {
+            Store.Progress p = store.getFor(v);
+            float frac = p == null ? 0 : p.fraction();
+            String sub = Ui.join(v.channelName, Ui.videoSubtitle(this, v, p));
+            LinearLayout card = Ui.tag(Ui.wideCard(this, images, v.thumb, Ui.clock(v.durationMs), 0xCC000000, frac, v.title, sub), v.service);
+            card.setOnClickListener(x -> Ui.openVideo(this, v, store));
+            card.setOnLongClickListener(x -> {
+                Ui.videoOptions(this, v, store, () -> {
+                    fillContinue();
+                    fillWatchLater();
+                    fillPast();
+                });
+                return true;
+            });
+            pastRow.addView(card, Ui.cardParams(this, Ui.WIDE_W));
+        }
+        if (hadFocus && pastRow.getChildCount() > 0) pastRow.getChildAt(0).requestFocus();
+    }
+
+    private void loadPast(boolean force) {
+        List<Store.Followed> list = store.allFollowed();
+        list.removeIf(f -> !Provider.usable(f.service));
+        StringBuilder keys = new StringBuilder();
+        for (Store.Followed f : list) keys.append(f.key().toLowerCase()).append(',');
+        String keyStr = keys.toString();
+        if (list.isEmpty()) {
+            pastVideos.clear();
+            lastPastKeys = "";
+            fillPast();
+            return;
+        }
+        if (!force && keyStr.equals(lastPastKeys) && System.currentTimeMillis() - lastPastLoad < 5 * 60_000) {
+            fillPast();
+            return;
+        }
+        lastPastKeys = keyStr;
+        lastPastLoad = System.currentTimeMillis();
+        final int gen = ++pastGen;
+        final List<Channel> targets = new ArrayList<>();
+        for (int i = 0; i < list.size() && targets.size() < 16; i++) {
+            Store.Followed f = list.get(i);
+            Channel c = fresh == null ? null : fresh.get(f.key().toLowerCase());
+            if (c == null) {
+                c = new Channel();
+                c.service = f.service;
+                c.id = f.id;
+                c.login = f.id;
+                c.name = f.name;
+                c.avatar = f.avatar;
+            }
+            targets.add(c);
+        }
+        final int perChannel = targets.size() <= 4 ? 8 : 4;
         io.execute(() -> {
-            ExecutorService pool = Executors.newFixedThreadPool(4);
-            List<Future<List<Channel>>> fs = new ArrayList<>();
-            for (Provider p : providers) fs.add(pool.submit(p::liveNow));
-            List<List<Channel>> lists = new ArrayList<>();
-            List<String> errors = new ArrayList<>();
-            for (int i = 0; i < fs.size(); i++) {
+            ExecutorService pool = Executors.newFixedThreadPool(3);
+            List<Future<List<Video>>> fs = new ArrayList<>();
+            for (Channel c : targets) fs.add(pool.submit(() -> Provider.of(c.service).videos(c)));
+            List<Video> all = new ArrayList<>();
+            for (Future<List<Video>> f : fs) {
                 try {
-                    lists.add(fs.get(i).get());
-                } catch (Exception e) {
-                    Throwable c = e.getCause() != null ? e.getCause() : e;
-                    errors.add(providers.get(i).service().label + " (" + c.getMessage() + ")");
+                    int n = 0;
+                    for (Video v : f.get()) {
+                        if (v.live) continue;
+                        all.add(v);
+                        if (++n >= perChannel) break;
+                    }
+                } catch (Exception ignored) {
                 }
             }
             pool.shutdown();
-            // Mix the services: take the busiest remaining stream of each in turn.
-            List<Channel> mixed = new ArrayList<>();
-            for (int i = 0; ; i++) {
-                boolean any = false;
-                for (List<Channel> l : lists) {
-                    if (i < l.size()) {
-                        mixed.add(l.get(i));
-                        any = true;
-                    }
-                }
-                if (!any) break;
-            }
+            Collections.sort(all, (a, b) -> Long.compare(b.startedAt, a.startedAt));
+            if (all.size() > 24) all = new ArrayList<>(all.subList(0, 24));
+            final List<Video> out = all;
             main.post(() -> {
-                liveLoading = false;
-                if (isFinishing()) return;
-                View focused = getCurrentFocus();
-                boolean hadFocus = focused != null && isInside(focused, liveRow);
-                liveRow.removeAllViews();
-                for (Channel c : mixed) addLiveCard(liveRow, c, false);
-                if (mixed.isEmpty()) {
-                    liveStatus.setVisibility(View.VISIBLE);
-                    liveStatus.setText(errors.isEmpty() ? "No live streams found." : "Couldn't load live streams: " + Ui.join(errors.toArray(new String[0])) + ". Choose Refresh to try again.");
-                } else {
-                    liveStatus.setVisibility(View.GONE);
-                    if (!errors.isEmpty()) Toast.makeText(this, "Couldn't load live streams from " + Ui.join(errors.toArray(new String[0])), Toast.LENGTH_LONG).show();
-                }
-                if ((hadFocus || !firstFocusDone) && liveRow.getChildCount() > 0) {
-                    liveRow.getChildAt(0).requestFocus();
-                    firstFocusDone = true;
-                }
+                if (gen != pastGen || isFinishing()) return;
+                pastVideos = out;
+                fillPast();
             });
         });
-    }
-
-    private void addLiveCard(LinearLayout row, Channel c, boolean showName) {
-        String sub = Ui.join(showName ? null : c.name, c.liveCategory, c.viewers > 0 ? Ui.count(c.viewers) + " watching" : null);
-        String title = showName ? c.name + ": " + c.liveTitle : c.liveTitle;
-        LinearLayout card = Ui.tag(Ui.wideCard(this, images, c.thumbUrl(), "LIVE", Ui.LIVE, 0, title, sub), c.service);
-        card.setOnClickListener(v -> Ui.openLive(this, c));
-        card.setOnLongClickListener(v -> {
-            ChannelActivity.open(this, c);
-            return true;
-        });
-        row.addView(card, Ui.cardParams(this, Ui.WIDE_W));
     }
 
     @Override

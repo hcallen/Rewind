@@ -44,15 +44,15 @@ public class PhoneActivity extends Activity {
         LinearLayout right = new LinearLayout(this);
         right.setOrientation(LinearLayout.VERTICAL);
         right.setPadding(Ui.dp(this, 48), 0, 0, 0);
-        right.addView(Ui.text(this, "Use your phone", 28, Ui.TEXT, true));
-        TextView how = Ui.text(this, "Scan the code with your phone's camera, or open the address in a browser on the same network.", 15, Ui.MUTED, false);
+        right.addView(Ui.text(this, "Use your phone or computer", 28, Ui.TEXT, true));
+        TextView how = Ui.text(this, "Scan the code with your phone, or open the address on the left in any browser on your computer (same network).", 15, Ui.MUTED, false);
         how.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 14));
         right.addView(how);
         for (String s : new String[]{
                 "⌨  Type into the TV: searches, group names, line-up names",
                 "🔗  Open a Kick, Twitch, YouTube or Rumble link on the TV",
                 "🔎  Search on the TV",
-                "🔑  Enter your API keys for Twitch and YouTube sign-in",
+                "🔑  Paste your API keys for Twitch and YouTube (easiest from a computer)",
                 "💾  Back up Rewind, or restore it here or on another TV"}) {
             TextView t = Ui.text(this, s, 17, Ui.TEXT, false);
             t.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));

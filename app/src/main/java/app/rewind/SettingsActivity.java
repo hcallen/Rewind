@@ -129,10 +129,10 @@ public class SettingsActivity extends Activity {
         idx = toggle("Play the next past stream when one ends", store.autoNext(), on -> store.setAutoNext(on), idx);
         idx = toggle("Pop-up when a channel you follow goes live", Alerts.enabled(), Alerts::setEnabled, idx);
 
-        idx = heading("Your phone", "Type, open links, search, enter keys and back up Rewind from your phone.", idx);
-        idx = action("📱  Use your phone", "Shows a QR code to scan", () -> PhoneActivity.open(this), idx);
+        idx = heading("Phone & computer", "Type, open links, search, enter keys and back up Rewind from any browser on your network.", idx);
+        idx = action("📱  Open browser helper", "Shows QR code and address (http://<tv-ip>:13390/rewind)", () -> PhoneActivity.open(this), idx);
 
-        idx = heading("Your API keys", "For signing in to Twitch and YouTube. Enter them from your phone; they stay on this TV.", idx);
+        idx = heading("Your API keys", "For signing in to Twitch and YouTube. Open the address in a computer or phone browser to paste them in; they stay on this TV.", idx);
         boolean anyEntered = false;
         for (String k : Keys.ALL) {
             String state = Keys.get(k).isEmpty() ? "Not set" : Keys.entered(k) ? "Entered on this TV" : "Built into the app";
@@ -141,7 +141,7 @@ public class SettingsActivity extends Activity {
             t.setPadding(0, Ui.dp(this, 8), 0, 0);
             col.addView(t);
         }
-        idx = action("🔑  Enter keys from your phone", null, () -> PhoneActivity.open(this), idx);
+        idx = action("🔑  Enter keys from a computer or phone", null, () -> PhoneActivity.open(this), idx);
         if (anyEntered) idx = action("Remove the keys entered on this TV", null, () -> {
             for (String k : Keys.ALL) Keys.set(k, "");
             build();

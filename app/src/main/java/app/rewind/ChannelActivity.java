@@ -94,9 +94,9 @@ public class ChannelActivity extends Activity {
         if (videos == null) return;
         fillGrid(); // positions may have changed while watching
         View f = getCurrentFocus();
-        int idx = f != null && f.getParent() == header ? header.indexOfChild(f) : -1;
+        boolean inHeader = isInside(f, header);
         fillHeader();
-        if (idx >= 0 && idx < header.getChildCount()) header.getChildAt(idx).requestFocus();
+        if (inHeader) header.findViewWithTag("primary").requestFocus();
     }
 
     @Override
@@ -133,7 +133,7 @@ public class ChannelActivity extends Activity {
                     status.setText("Couldn't load this channel (" + error.getMessage() + ").");
                     return;
                 }
-                boolean headerFocused = getCurrentFocus() == null || getCurrentFocus().getParent() == header;
+                boolean headerFocused = getCurrentFocus() == null || isInside(getCurrentFocus(), header);
                 channel = ch;
                 store.refreshFollowed(ch);
                 videos = vs;
@@ -158,7 +158,10 @@ public class ChannelActivity extends Activity {
         info.setPadding(Ui.dp(this, 20), 0, Ui.dp(this, 20), 0);
         LinearLayout nameRow = new LinearLayout(this);
         nameRow.setGravity(Gravity.CENTER_VERTICAL);
-        nameRow.addView(Ui.text(this, c.name, 28, Ui.TEXT, true));
+        TextView nm = Ui.text(this, c.name, 26, Ui.TEXT, true);
+        nm.setSingleLine(true);
+        nm.setEllipsize(TextUtils.TruncateAt.END);
+        nameRow.addView(nm);
         nameRow.addView(Ui.serviceChip(this, c.service, 12), Ui.gap(this));
         info.addView(nameRow);
         String line = c.live ? Ui.join("LIVE", c.liveCategory, c.viewers > 0 ? Ui.count(c.viewers) + " watching" : null)
@@ -171,30 +174,35 @@ public class ChannelActivity extends Activity {
             d.setEllipsize(TextUtils.TruncateAt.END);
             info.addView(d);
         }
-        header.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        actions.setPadding(0, Ui.dp(this, 12), 0, 0);
         boolean primarySet = false;
         if (c.live) {
             TextView watch = Ui.button(this, "Watch live");
             watch.setTag("primary");
             primarySet = true;
             watch.setOnClickListener(v -> Ui.openLive(this, c));
-            header.addView(watch);
+            actions.addView(watch);
             Video rec = liveVideo();
             if (rec != null) {
                 Store.Progress p = store.get(rec);
                 TextView start = Ui.button(this, p != null && p.resumable() ? "Resume at " + Ui.clock(p.positionMs) : "From the start");
                 start.setOnClickListener(v -> Ui.openVideo(this, rec, store));
-                header.addView(start, Ui.gap(this));
+                actions.addView(start, Ui.gap(this));
             }
         }
         TextView follow = Ui.followButton(this, store, c, this::fillHeader);
         if (!primarySet) follow.setTag("primary");
-        header.addView(follow, c.live ? Ui.gap(this) : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        actions.addView(follow, c.live ? Ui.gap(this) : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         List<String> gs = store.groupsOf(c);
         TextView groups = Ui.button(this, gs.isEmpty() ? "Groups" : "Groups (" + gs.size() + ")");
         groups.setOnClickListener(v -> Ui.groupSheet(this, store, c, this::fillHeader));
-        header.addView(groups, Ui.gap(this));
+        actions.addView(groups, Ui.gap(this));
+        info.addView(actions);
+        header.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
     }
 
     @Override
@@ -203,12 +211,19 @@ public class ChannelActivity extends Activity {
         // Down from the buttons at the top always goes to the first past stream.
         if (e.getAction() == android.view.KeyEvent.ACTION_DOWN && e.getKeyCode() == android.view.KeyEvent.KEYCODE_DPAD_DOWN) {
             View f = getCurrentFocus();
-            if (f != null && f.getParent() == header && grid.getChildCount() > 0) {
+            if (isInside(f, header) && grid.getChildCount() > 0) {
                 grid.getChildAt(0).requestFocus();
                 return true;
             }
         }
         return super.dispatchKeyEvent(e);
+    }
+
+    private static boolean isInside(View v, View parent) {
+        for (View x = v; x != null; x = x.getParent() instanceof View ? (View) x.getParent() : null) {
+            if (x == parent) return true;
+        }
+        return false;
     }
 
     private Video liveVideo() {

@@ -277,8 +277,9 @@ final class KickProvider extends Provider {
         JSONObject u = ch.optJSONObject("user");
         if (u != null) {
             c.name = J.str(u, "username");
-            c.avatar = J.str(u, "profile_pic");
+            c.avatar = J.first(J.str(u, "profile_pic"), J.str(u, "profilePic"));
         }
+        if (c.avatar.isEmpty()) c.avatar = J.first(J.str(ch, "profile_pic"), J.str(ch, "profilePic"));
         if (c.name.isEmpty()) c.name = c.id;
         return c;
     }
