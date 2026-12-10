@@ -10,8 +10,7 @@ import android.content.SharedPreferences;
 final class Keys {
     static final String TWITCH_CLIENT_ID = "TWITCH_CLIENT_ID";
     static final String TWITCH_CLIENT_SECRET = "TWITCH_CLIENT_SECRET";
-    static final String GOOGLE_API_KEY = "GOOGLE_API_KEY";
-    static final String[] ALL = {TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET, GOOGLE_API_KEY};
+    static final String[] ALL = {TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET};
 
     private Keys() {
     }
@@ -35,18 +34,12 @@ final class Keys {
     }
 
     static String built(String name) {
-        switch (name) {
-            case TWITCH_CLIENT_ID: return BuildConfig.TWITCH_CLIENT_ID;
-            case GOOGLE_API_KEY: return BuildConfig.GOOGLE_API_KEY;
-            default: return "";
-        }
+        if (TWITCH_CLIENT_ID.equals(name)) return BuildConfig.TWITCH_CLIENT_ID;
+        return "";
     }
 
     static String label(String name) {
-        switch (name) {
-            case TWITCH_CLIENT_ID: return "Twitch client ID";
-            case TWITCH_CLIENT_SECRET: return "Twitch client secret";
-            default: return "YouTube API key (optional)";
-        }
+        if (TWITCH_CLIENT_SECRET.equals(name)) return "Twitch client secret";
+        return "Twitch client ID";
     }
 }

@@ -1,6 +1,6 @@
 # Rewind
 
-A lightweight Android TV / Google TV / Fire TV app for watching **Kick, Twitch, YouTube and Rumble** with a remote, all mixed together. It remembers where you stopped in every past stream, lets you watch a stream that's still live from its beginning, and plays up to four live streams at once. The whole app is under 1 MB.
+A lightweight Android TV / Google TV / Fire TV app for watching **Kick, Twitch, YouTube and Rumble** with a remote, all mixed together. It remembers where you stopped in every past stream, lets you watch a stream that's still live from its beginning, and plays up to four live streams at once. Everything stays on your TV with zero tracking, and the whole app is under 1 MB.
 
 ![A past Kick stream with its chat replayed beside it, over the video](docs/screenshots/chat-replay.jpg)
 
@@ -10,7 +10,7 @@ A lightweight Android TV / Google TV / Fire TV app for watching **Kick, Twitch, 
 | ![Adding a second stream directly over a full-screen live stream](docs/screenshots/add-stream.jpg) | ![Multi-view options: layout, saved line-ups, quality for all streams or just this one](docs/screenshots/multiview-options.jpg) |
 | ![The side menu open: Home, Search & browse, Stats, Phone & computer, Settings, Refresh and Jump to a home row](docs/screenshots/side-menu.jpg) | ![Search & browse: search box, Following only, language, service chips, categories and live streams on Kick](docs/screenshots/search.jpg) |
 | ![Past stream options with Kick chat activity heatmap on the seek bar, speed, and sleep timer](docs/screenshots/heatmap.jpg) | ![Live stream options: watch from the start, add a stream, past streams, live chat, sleep timer, follow](docs/screenshots/live-options.jpg) |
-| ![A channel page: live now, follow & groups buttons, and past streams](docs/screenshots/channel.jpg) | ![Phone & computer helper: QR code and address to type, send links, search, enter API keys, and back up Rewind](docs/screenshots/phone.jpg) |
+| ![A channel page: live now, follow & groups buttons, and past streams](docs/screenshots/channel.jpg) | ![Phone & computer helper: QR code and address to type, send links, search, enter your Twitch client ID, and back up Rewind](docs/screenshots/phone.jpg) |
 | ![Rewinding a live stream with the left button: 1:41 behind live](docs/screenshots/live-rewind.jpg) | ![Your stats: watch time today, this week, this month, all time, streak, last two weeks and services](docs/screenshots/stats.jpg) |
 | ![Settings: sections down the left, and Chat's position, size and replay settings on the right](docs/screenshots/settings.jpg) | ![The phone & computer page, laid out like Settings: send links or Watch later, remote D-pad, sleep timer, and following, Twitch, keys, stats and backup](docs/screenshots/web.jpg) |
 
@@ -26,13 +26,13 @@ A lightweight Android TV / Google TV / Fire TV app for watching **Kick, Twitch, 
 - **Chat on your phone**: turn on **Chat on your phone** in the options while watching live, and a small QR code sits in the corner of the stream; scan it to open the channel (in the Kick, Twitch or YouTube app if you have it) and join the chat while you watch on the TV. It stays on for every live stream until you turn it off.
 - **Open on your phone**: from the options while watching, show a QR code that opens the same stream on your phone, at the moment you're at.
 - **Channel zapping**: while watching a live stream full screen, press **CH+ / CH-** or choose **Switch channel** to surf live streams without returning to the home screen.
-- **Multi-view**: watch up to four live streams at once, from any mix of services, in **Grid** or **Focus** layout (one large main stream with the rest stacked beside it). Add streams instantly right over a full-screen live stream without interrupting it, pick from Following, Live now, or a search across every service, **mute all streams** in one tap, and **save line-ups** to reopen them together from the home screen, from the phone & computer page, inside multi-view, or by pressing **CH+ / CH-**. You can also turn on an optional **Watch together** card in Live now (Settings → Home screen) to launch up to 4 live followed channels in one click. The highlighted stream has the sound, quality adjusts automatically to how many streams are on (best with one, 720p with two, 540p with three or four), and you can choose a quality for all streams or for a single one.
+- **Multi-view**: watch up to four live streams at once, from any mix of services, in **Grid** or **Focus** layout (one large main stream with the rest stacked beside it). Add streams instantly right over a full-screen live stream without interrupting it, pick from Following, Live now, or a search across every service, **mute all streams** in one tap, and **save line-ups** to reopen them together from the home screen, inside multi-view, or by pressing **CH+ / CH-**. You can also turn on an optional **Watch together** card in Live now (Settings → Home screen) to launch up to 4 live followed channels in one click. The highlighted stream has the sound, quality adjusts automatically to how many streams are on (best with one, 720p with two, 540p with three or four), and you can choose a quality for all streams or for a single one.
 - **Live chat, chat replay & heatmap**: show live chat beside live streams, and chat replay beside past Kick and YouTube streams in step with playback (also after seeking). Past Kick streams show a **chat activity heatmap** along the seek bar so you can jump straight to busy moments. Put chat at the left or right side (the video makes room) or float it over the video in any corner, choose how much of the screen it takes, put Kick chat replay over the video with a clear background, and hide messages that are only emotes or emoji. All of these are in Settings → Chat and in the options while you watch.
 - **Following, past streams, follow groups & go-live alerts**: channels you follow appear in **Live now** when streaming and their recent past streams appear in **Past streams** right on the home screen (newest first, with progress bars and time left). Follow channels from search or their page, or **add a whole list at once**: type names separated by commas for each service in Settings or from your phone or computer, paste channel links, or import your YouTube subscriptions from Google Takeout (or a NewPipe, LibreTube or FreeTube export), Kick's followed list, or a saved Rumble subscriptions page. Names and pictures fill in automatically. Organise followed channels into custom **groups** that each appear as their own row on the home screen, and turn on optional go-live pop-up alerts in Settings.
 - **Search & browse**: one screen to search channels by name and browse live streams by category. Leave the box empty to pick a category, or type a game or topic to see matching channels and the live streams about it. Filter by service, show only channels you follow (and the categories they're live in now), and pick a stream language (Kick and Twitch say what language a stream is in). **Recent searches** are saved for quick repeat lookups.
 - **Side menu**: press ◀ at the left edge of the home screen (or Back) to open the menu: Home, Search & browse, Stats, Phone & computer, Settings, Refresh, and **Jump to** any row on the home screen. ▶ goes back to where you were.
 - **Recently watched**: Rewind keeps track of the last streamers you watched (live, past streams or multi-view) in a **Recently watched** row on the home screen, even if you haven't followed them yet.
-- **Phone & computer page**: open **Phone & computer** in the side menu and scan the QR code — or open `http://<tv-ip>:13390/rewind` in any browser on your computer or phone (same network). It's laid out like the TV's Settings, with a section for each part: **Home** (see what's playing on your TV and open it on your device, send a link, search, save to **Watch later**, use the on-screen D-pad remote or computer keyboard arrows, cycle the **Sleep timer**, and launch saved multi-view line-ups), **Following** (search, filter by service or group, manage follow groups, bulk hide/unfollow with undo), **Add channels** (by name or imported from other apps and sites), **Twitch** (add your client ID and **sign in with Twitch** right from the page), **Keys** (masked inputs with eye toggle and no browser password prompts), **Backup**, **Stats** and **About & updates**. The top shows which TV you're controlling, and if the TV stops answering the page shows how to reconnect and reconnects by itself.
+- **Phone & computer page & TV-to-TV Wi-Fi sync**: open **Phone & computer** in the side menu and scan the QR code — or open `http://<tv-ip>:13390/rewind` in any browser on your computer or phone (same network). It's laid out like the TV's Settings, with a section for each part: **Home & remote** (see what's playing on your TV and open it on your device, send a link, search, save to **Watch later**, use the on-screen D-pad remote or computer keyboard arrows, and cycle the **Sleep timer**), **Following** (search, filter by service or group, manage follow groups, bulk hide/unfollow with undo), **Add channels** (by name or imported from other apps and sites), **Twitch** (add your client ID, **sign in with Twitch**, and optionally sign in to the Twitch player for Turbo/ad-free playback), **Keys** (masked inputs with eye toggle and no browser password prompts), **Backup & sync** (automatically find other TVs running Rewind on your home Wi-Fi or Ethernet and copy follows, groups, settings, line-ups, stats and optionally API keys directly TV-to-TV with on-screen confirmation — sign-ins like Twitch stay private on each TV so you sign in separately on each device; also available in **Settings → Keys & phone → Sync with another TV**), **Stats** and **About & updates**. The top shows which TV you're controlling, and if the TV stops answering the page shows how to reconnect and reconnects by itself.
 - **Choose your services**: Settings → Services picks whose streams appear in Continue watching, Live now, Past streams, Following, Recently watched, search & browse and multi-view.
 - **Arrange the home screen**: Settings → Home screen puts the rows in the order you like and hides the ones you don't use. Past streams you haven't opened yet from the last day are marked **NEW**, and Live now can be ordered by most viewers, most recently started, or name.
 - **Your stats**: **Stats** in the side menu shows your watch time today, over the last 7 and 30 days and in total, your streak of days in a row, the last two weeks as a chart, time by service, live vs past vs multi-view, your most watched channels and categories, and the hours you watch most. Channel pages show how long you've watched that channel, a short recap of your week appears on the first visit of a new week, and an optional daily reminder pops up once you've watched a set number of hours. Stats stay on your TV and go into your backup.
@@ -85,11 +85,10 @@ Kick, YouTube and Rumble work right away, with no account and no setup; Twitch t
   2. On a computer or phone on the same network, open `http://192.168.1.50:13390/rewind` (keep Rewind open on the TV).
   3. Open **Keys**, paste the keys, and click **Save keys**. They're stored only on your TV, kept when Rewind updates, and can optionally be included in a backup to copy to another TV. **Show key values** (on the page, or in Settings → Keys & phone on the TV) shows what's saved.
 
-  If you build the APK yourself, the Twitch client ID and YouTube API key can also go in `~/.config/rewind/keys.properties`, outside the repository, so they're compiled into the app (then nobody using that APK has to enter a client ID; they just sign in to Twitch):
+  If you build the APK yourself, your Twitch client ID can also go in `~/.config/rewind/keys.properties`, outside the repository, so it's compiled into the app (then nobody using that APK has to enter a client ID; they just sign in to Twitch):
 
 ```properties
 TWITCH_CLIENT_ID=...
-GOOGLE_API_KEY=...
 ```
 
 ### Twitch setup
@@ -110,9 +109,7 @@ Twitch works through its official API with your own client ID and a quick sign-i
 
 The same steps are in the app: **Settings → Twitch → How to set up Twitch**, and on the page's Twitch section.
 
-### YouTube API key (optional)
-
-YouTube works without any key. To use the official YouTube Data API instead, in the <a href="https://console.cloud.google.com/" target="_blank" rel="noopener noreferrer">Google Cloud console</a> create a project, enable **YouTube Data API v3**, then *Credentials → Create credentials → API key*, and enter it as **YouTube API key** under **Keys** on the phone & computer page.
+If you have **Twitch Turbo** or channel subscriptions, you can also optionally sign in to the TV's Twitch player under **Settings → Twitch → Sign in to Twitch player** (or from the website's Twitch tab) so your Turbo and channel subs play ad-free. You can type your username and password from the phone & computer page's **Home & remote** tab with *Hide what I type* checked; cookies stay only on your TV.
 
 ## Installing
 
@@ -130,6 +127,14 @@ Or with adb: `adb install -r Rewind.apk`. New versions install over the old one 
 ./gradlew assembleRelease
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
+
+## Privacy
+
+Rewind does not track you and never sends your information anywhere. There are no ads, no analytics, no telemetry, and no Rewind servers.
+
+- **Everything stays on your TV**: your followed channels, follow groups, watch history, resume positions, Watch later queue, bookmarks, stats, settings, and API keys are stored locally on your device.
+- **Local-only companion page**: the phone & computer page (`http://<tv-ip>:13390/rewind`) runs directly on your TV over your home Wi-Fi network and is never sent through an external server.
+- **Direct connections only**: Rewind only connects directly to Kick, Twitch, YouTube and Rumble to load streams and channel data, and to GitHub when checking for app updates.
 
 ## License
 

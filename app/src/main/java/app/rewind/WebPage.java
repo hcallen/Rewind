@@ -73,6 +73,7 @@ final class WebPage {
                 .replace("{{NAMES}}", names())
                 .replace("{{IMPORT_OPTIONS}}", importOptions())
                 .replace("{{TWITCH}}", twitch(hasId, signed, secret, user))
+                .replace("{{TWITCH_TURBO}}", twitchTurbo())
                 .replace("{{GUIDE}}", TwitchGuide.html().replace("<details>", hasId ? "<details>" : "<details open>"))
                 .replace("{{KEYS}}", keyInputs())
                 .replace("{{KEYS_CHOICE}}", keysChoice(k))
@@ -137,6 +138,17 @@ final class WebPage {
         return b.append("</ol>").toString();
     }
 
+    private static String twitchTurbo() {
+        boolean on = TwitchPlayerLogin.signedIn();
+        return "<div id=twTurboDone" + (on ? "" : " hidden") + "><div class=grp>Ad-free (Twitch Turbo &amp; subs)</div><div class=card style='display:flex;align-items:center;gap:12px;flex-wrap:wrap'>"
+                + "<div style='flex:1;min-width:180px'><h2 style='color:var(--acc)'>✓ Ad-free player signed in</h2><p class=sub style='margin:2px 0 0'>Your Twitch Turbo and channel subscriptions apply to playback on this TV.</p></div>"
+                + "<button class=ghost style='margin:0' onclick=\"if(confirm('Sign out of the Twitch player on this TV?'))go('twitch/player-signout','','Signed out').then(pollNow)\">Sign out</button></div></div>"
+                + "<div id=twTurboWrap" + (on ? " hidden" : "") + "><div class=grp>Ad-free (Twitch Turbo &amp; subs)</div><div class=card><h2>Twitch Turbo &amp; ad-free playback</h2>"
+                + "<p class=sub>Optional: sign in to the TV's Twitch player once so your Twitch Turbo or channel subscriptions play ad-free. Once the sign-in screen opens on the TV, you can type your username, password (with <i>Hide what I type</i> checked) and 2FA code from the Home &amp; remote tab.</p>"
+                + "<div class=btns><button class='go tw' onclick=\"go('twitch/player-login','','Opened on the TV').then(function(){var b=$('twTypeBtn');if(b)b.hidden=false})\">Open Twitch player sign-in on TV</button>"
+                + "<a id=twTypeBtn class='b ghost' hidden href='#home' onclick=\"setTimeout(function(){$('v').focus()},80)\">⌨ Type on TV (Home) →</a></div></div></div>";
+    }
+
     private static String keyInputs() {
         StringBuilder b = new StringBuilder();
         for (String n : Keys.ALL) {
@@ -154,7 +166,7 @@ final class WebPage {
         List<String> set = new ArrayList<>();
         for (String n : Keys.ALL) if (Keys.entered(n)) set.add(Keys.label(n));
         if (set.isEmpty()) return "<p class=muted>No API keys are entered on this TV, so the backup has none to include.</p>";
-        return "<label class=check><input type=checkbox onchange=\"$('dl').href='" + k + "/backup'+(this.checked?'?keys=1':'')\"> Include my API keys ("
+        return "<label class=check><input type=checkbox id=bakKeys onchange=\"$('dl').href='" + k + "/backup'+(this.checked?'?keys=1':'')\"> Include my API keys ("
                 + esc(android.text.TextUtils.join(", ", set)) + ")</label>";
     }
 
@@ -252,13 +264,13 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 <div class=brand><img class=logo src='{{K}}/icon.png' alt='' onerror="this.style.visibility='hidden'">
 <div><b>Rewind</b><small>📺 {{DEVICE}}</small><small>{{MODEL}} · {{IP}}</small></div></div>
 <div class=hint><span class=dot></span><span id=cs>Connected</span></div>
-<nav><a href='#home'><i>🏠</i>Home</a><a href='#following'><i>👥</i>Following</a><a href='#channels'><i>＋</i>Add channels</a><a href='#twitch'><i>🟣</i>Twitch</a><a href='#keys'><i>🔑</i>Keys</a><a href='#backup'><i>💾</i>Backup</a><a href='#stats'><i>📊</i>Stats</a><a href='#about'><i>ℹ️</i>About &amp; updates</a></nav>
+<nav><a href='#home'><i>🏠</i>Home &amp; remote</a><a href='#following'><i>👥</i>Following</a><a href='#channels'><i>＋</i>Add channels</a><a href='#twitch'><i>🟣</i>Twitch</a><a href='#keys'><i>🔑</i>Keys</a><a href='#backup'><i>💾</i>Backup &amp; sync</a><a href='#stats'><i>📊</i>Stats</a><a href='#about'><i>ℹ️</i>About &amp; updates</a></nav>
 </aside><main>
 
-<section class=tab id=t_home><h1>Home</h1><p class=desc>Control Rewind on {{DEVICE}} from here. Pick a section on the left for the rest.</p>
+<section class=tab id=t_home><h1>Home &amp; remote</h1><p class=desc>Type text, send links, or control Rewind on {{DEVICE}} straight from here. Pick a section on the left for the rest.</p>
 <div id=nowBox class=card hidden><div style='display:flex;align-items:center;gap:10px;flex-wrap:wrap'><span class=sv id=nowBadge></span><b id=nowTitle style='flex:1;min-width:140px'></b><a id=nowOpen class='b ghost' target=_blank rel=noopener style='margin:0;padding:7px 12px;font-size:14px' hidden>Open here ↗</a></div><p class=muted id=nowSub style='margin:4px 0 0'></p></div>
-<div class=grp>Send to the TV</div>
-<div class=card><h2>Type, search or open a link</h2><p class=sub>Paste a link to open it, save a video to Watch later, or type a search. With a box highlighted on the TV, it types there.</p>
+<div class=grp>Send to {{DEVICE}}</div>
+<div class=card><h2>Type, search or open a link on the TV</h2><p class=sub>Type text into whatever box is open on the TV (searches, passwords, login screens), paste a stream link to open it, or save a video to Watch later.</p>
 <input id=v type=text placeholder='Link, search or text…' autocomplete=off autocapitalize=none autocorrect=off enterkeyhint=send>
 <div class=btns><button class=go onclick='sendSmart()'>Send</button><button onclick="sendAs('search')">Search</button><button onclick="sendAs('watchlater')">+ Watch later</button><button onclick="go('next','','Next box')">Next box ⇥</button><button onclick="go('enter','','Pressed Enter')">Enter ↵</button></div>
 <label class=check><input type=checkbox onchange="$('v').classList.toggle('masked',this.checked)"> Hide what I type (for passwords)</label></div>
@@ -269,19 +281,18 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 <span></span><button onclick="key('down')" aria-label=Down>▼</button><span></span></div>
 <div class=btns style='justify-content:center'><button onclick="key('back')">↩ Back</button><button onclick="key('play')">⏯ Play / pause</button><button onclick="key('menu')">☰ Options</button><button id=sleepBtn onclick='cycleSleep()'>🌙 Sleep: Off</button></div>
 <p class=muted style='text-align:center'>On a computer, the arrow keys, Enter and Backspace work too while you're not typing in a box.</p></div>
-<div id=luWrap hidden><div class=grp>Multi-view line-ups</div><div class=card><div class=btns id=luBtns style='margin-top:-8px'></div></div></div>
 <div class=grp>At a glance</div>
 <a class=rowi href='#following'><span><b>Following</b><small>See, group, hide and unfollow your channels</small></span><em>{{FOLLOWS}} ›</em></a>
 <a class=rowi href='#twitch'><span><b>Twitch</b><small>Client ID and sign-in</small></span><em class='{{TW_CLASS}}'>{{TW_STATE}} ›</em></a>
 <a class=rowi href='#stats'><span><b>Watched today</b><small>Your stats</small></span><em>{{TODAY}} ›</em></a>
-<a class=rowi href='#backup'><span><b>Backup</b><small>Save or restore follows, settings and stats</small></span><em>›</em></a>
+<a class=rowi href='#backup'><span><b>Backup &amp; sync</b><small>Sync with another TV on Wi-Fi, or save a backup</small></span><em>›</em></a>
 </section>
 
 <section class=tab id=t_following><h1>Following</h1><p class=desc>Everyone you follow on this TV. Organise channels into groups that each show as a row on the home screen; tick channels to change several at once.</p>
 <div class=card><input id=fq type=search placeholder='Search your channels…' oninput='renderF()' autocomplete=off autocapitalize=none><div class=chips id=fchips></div><div class=chips id=fgchips></div></div>
 <div class=grp id=fcount>Loading…</div>
 <div id=flist></div>
-<div id=fbulk class=bulk hidden><b id=fbn></b><button class=ghost onclick='selAll()'>Select all shown</button><select id=fbgrp onchange='addSelToGroup(this)'></select><button onclick='hideSel()'>Hide</button><button onclick="unF(Object.keys(fsel))">Unfollow</button><button class=ghost onclick='fsel={};renderF()'>Clear</button></div>
+<div id=fbulk class=bulk hidden><b id=fbn></b><button class=ghost onclick='selAll()'>Select all shown</button><select id=fbgrp onchange='addSelToGroup(this)'></select><span id=fbnew class=row hidden style='max-width:260px'><input type=text id=fbnewIn placeholder='Group name…' onkeydown='if(event.key=="Enter")saveBulkNewG()'><button class=go onclick='saveBulkNewG()'>Add</button></span><button onclick='hideSel()'>Hide</button><button onclick="unF(Object.keys(fsel))">Unfollow</button><button class=ghost onclick='fsel={};renderF()'>Clear</button></div>
 <div class=grp>Your groups</div>
 <div class=card><h2>Home screen groups</h2><p class=sub>Each group shows as its own row on the TV's home screen.</p>
 <div class=row><input type=text id=newGrp placeholder='New group name (e.g. Gaming, News)' autocomplete=off><button class=go onclick='createGrp()'>Create</button></div>
@@ -308,17 +319,23 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 <section class=tab id=t_twitch><h1>Twitch</h1><p class=desc>A one-time setup, about 5 minutes: add your Twitch client ID, then sign in with a short code at twitch.tv/activate. Your client ID stays on this TV.</p>
 <div class=grp>Set up</div>
 <div class=card>{{TWITCH}}</div>
+{{TWITCH_TURBO}}
 <div class=grp>Help</div>
 <div class=card><h2>How to get a client ID</h2>{{GUIDE}}</div>
 </section>
 
-<section class=tab id=t_keys><h1>Keys</h1><p class=desc>Twitch needs only your client ID, then a sign-in on the <a href='#twitch'>Twitch tab</a>. A YouTube API key is optional. Keys stay on this TV, also when Rewind updates. Saved keys show as dots: the eye shows or hides one. Clear a box to remove that key.</p>
+<section class=tab id=t_keys><h1>Keys</h1><p class=desc>Twitch needs only your client ID, then a sign-in on the <a href='#twitch'>Twitch tab</a>. Kick, YouTube and Rumble need no keys. Keys stay on this TV, also when Rewind updates. Saved keys show as dots: the eye shows or hides one. Clear a box to remove that key.</p>
 <div class=grp>Your API keys</div><div class=card><div id=kf>{{KEYS}}<div class=btns><button type=button class=go onclick='saveKeys()'>Save keys</button></div></div></div>
 </section>
 
-<section class=tab id=t_backup><h1>Backup</h1><p class=desc>Move Rewind to another TV, or keep a copy.</p>
+<section class=tab id=t_backup><h1>Backup &amp; sync</h1><p class=desc>Sync directly with another TV running Rewind on your Wi-Fi, or save a backup file.</p>
+<div class=grp>Sync with another TV</div>
+<div class=card><h2>Other TVs on your home network</h2><p class=sub>Works over Wi-Fi or Ethernet. Keep both TVs awake (not on a screensaver) with Rewind open on screen, then transfer follows, groups, settings, line-ups and stats directly TV-to-TV. Sign-ins (like Twitch and Twitch Turbo player) stay private on each TV, so you'll need to sign in again on the other TV.</p>
+<div class=btns><button class=go onclick='findPeers()'>🔎 Find other TVs</button></div>
+<label class=check><input type=checkbox id=syncKeys> Also transfer my API keys</label>
+<div id=peerList style='margin-top:10px'><p class=muted>Click Find other TVs to scan your home network.</p></div></div>
 <div class=grp>Save</div>
-<div class=card><h2>Download a backup</h2><p class=sub>Follows, places in streams, settings, saved multi-views and stats.</p>
+<div class=card><h2>Download a backup</h2><p class=sub>Follows, places in streams, settings, saved multi-views and stats. Sign-ins stay private on each TV and aren't included in backups.</p>
 <a class='b go' id=dl href='{{K}}/backup'>Download backup</a>{{KEYS_CHOICE}}</div>
 <div class=grp>Restore</div>
 <div class=card><h2>Restore</h2><p class=sub>From a backup of this TV or another one. Replaces what's on this TV.</p>
@@ -333,6 +350,8 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 <section class=tab id=t_about><h1>About &amp; updates</h1><p class=desc>Rewind {{VERSION}} · a lightweight TV app for Kick, Twitch, YouTube and Rumble.</p>
 <div class=grp>Updates</div>
 <div class=card><h2>Check for updates</h2><p class=sub>Looks for a newer Rewind on GitHub; your follows, settings and keys stay when it updates.</p><div class=btns><button class=go onclick="go('update','','Checking for updates on the TV')">Check on the TV</button></div></div>
+<div class=grp>Privacy</div>
+<div class=card><h2>Nothing is tracked or sent anywhere</h2><p class=sub style='margin:0'>Rewind has no ads, no analytics and no Rewind servers. Your follows, groups, watch history, resume positions, stats, settings and API keys stay on this TV. This page runs only on your local Wi-Fi, and Rewind only talks directly to Kick, Twitch, YouTube and Rumble (and GitHub when checking for updates).</p></div>
 <div class=grp>This TV</div>
 <div class=card><h2>{{DEVICE}}</h2><p class=sub>{{MODEL}} · {{IP}}</p><p class=muted>This page: <code>{{ADDR}}</code><br>It works while Rewind is open on the TV and your phone or computer is on the same Wi-Fi.</p>
 </div>
@@ -353,7 +372,7 @@ function go(a,x,ok){return fetch(K+'/'+a,{method:'POST',body:x}).then(function(r
 function tab(){var h=(location.hash||'#home').slice(1);if(!$('t_'+h))h='home';
  document.querySelectorAll('.tab').forEach(function(e){e.classList.toggle('on',e.id=='t_'+h)});
  document.querySelectorAll('nav a').forEach(function(a){a.classList.toggle('on',a.getAttribute('href')=='#'+h)});window.scrollTo(0,0);
- var on=document.querySelector('nav a.on');if(on&&innerWidth<=820)on.scrollIntoView({block:'nearest',inline:'center'});if(h=='following')loadF()}
+ var on=document.querySelector('nav a.on');if(on&&innerWidth<=820)on.scrollIntoView({block:'nearest',inline:'center'});if(h=='following')loadF();if(h=='backup')findPeers()}
 window.addEventListener('hashchange',tab);tab();
 function key(k){fetch(K+'/key',{method:'POST',body:k}).catch(lost)}
 document.addEventListener('keydown',function(e){var t=e.target.tagName;if(t=='INPUT'||t=='TEXTAREA'||t=='SELECT'||!$('t_home').classList.contains('on'))return;
@@ -370,9 +389,8 @@ function pollNow(){fetch(K+'/now',{cache:'no-store'}).then(function(r){return r.
   var bg=$('nowBadge');bg.textContent=o.live?'LIVE':o.service;bg.style.background=o.live?'#e03e3e':'var(--acc)';bg.style.color=o.live?'#fff':'var(--accd)';
   var op=$('nowOpen');op.hidden=!o.url;if(o.url)op.href=o.url}
  var sb=$('sleepBtn');if(sb)sb.textContent='🌙 Sleep: '+(o.sleep||'Off');
- var lw=$('luWrap'),lb=$('luBtns');
- if(lw&&lb){var ls=o.lineups||[];lw.hidden=!ls.length;
-  lb.innerHTML=ls.map(function(l){return "<button onclick=\\"go('lineup',this.dataset.n,'Opening '+this.dataset.n)\\" data-n=\\""+esc(l.name)+"\\">📺 "+esc(l.name)+" <small>("+l.count+")</small></button>"}).join('')}
+ var tw=$('twTurboWrap'),td=$('twTurboDone'),tb=$('twTypeBtn');if(typeof o.twitchPlayer=='boolean'){if(tw)tw.hidden=o.twitchPlayer;if(td)td.hidden=!o.twitchPlayer}
+ if(tb&&typeof o.twitchLoginOpen=='boolean')tb.hidden=!o.twitchLoginOpen;
 }).catch(function(){})}
 $('v').addEventListener('keydown',function(e){if(e.key=='Enter'){e.preventDefault();sendSmart()}});
 function keyState(){fetch(K+'/keys').then(function(r){return r.json()}).then(function(o){for(var n in o){var e=$('s_'+n);if(e)e.textContent=o[n]?'· '+o[n]:''}}).catch(function(){})}
@@ -387,19 +405,27 @@ function loadF(){fetch(K+'/follows',{cache:'no-store'}).then(function(r){return 
 function editF(body,done){return fetch(K+'/follows/edit',{method:'POST',body:JSON.stringify(body)}).then(function(r){return r.text()}).then(function(t){
  return fetch(K+'/follows',{cache:'no-store'}).then(function(r){return r.json()}).then(function(o){F=o;F.groups=F.groups||[];
   Object.keys(fsel).forEach(function(k){if(!F.follows.some(function(f){return f.key==k}))delete fsel[k]});renderF();if(done)done(t);else say(t)})}).catch(lost)}
+function setGrp(g){fgrp=g||'';renderF()}
+function togOpen(el){var k=kOf(el);fopen=fopen==k?'':k;renderF()}
+function keyNewG(ev,inp){if(ev.key=='Enter'){ev.preventDefault();addNewG(kOf(inp),inp)}}
+function saveBulkNewG(){var inp=$('fbnewIn'),g=(inp.value||'').trim();if(!g){say('Type a group name first');return}
+ inp.value='';$('fbnew').hidden=true;editF({action:'group_add',keys:Object.keys(fsel),group:g})}
 function renderF(){var q=($('fq').value||'').trim().toLowerCase(),n={};
  F.follows.forEach(function(f){n[f.service]=(n[f.service]||0)+1});
  var ch=[['','All',F.follows.length]];[['KICK','Kick'],['TWITCH','Twitch'],['YOUTUBE','YouTube'],['RUMBLE','Rumble']].forEach(function(s){if(n[s[0]])ch.push([s[0],s[1],n[s[0]]])});
  $('fchips').innerHTML=ch.map(function(c){return "<button class='chip"+(fsvc==c[0]?" on":"")+"' data-s='"+c[0]+"' onclick='fsvc=this.dataset.s;renderF()'>"+c[1]+" <small>"+c[2]+"</small></button>"}).join('');
  var gc=$('fgchips');
- if(F.groups.length){gc.hidden=false;gc.innerHTML="<button class='chip"+(!fgrp?" on":"")+"' onclick='fgrp=\\'\\';renderF()'>All groups</button>"
-  +F.groups.map(function(g){return "<button class='chip"+(fgrp==g.name?" on":"")+"' data-g=\\""+esc(g.name)+"\\" onclick='fgrp=this.dataset.g;renderF()'>📁 "+esc(g.name)+" <small>"+g.count+"</small></button>"}).join('')}
+ if(F.groups.length){gc.hidden=false;gc.innerHTML="<button class='chip"+(!fgrp?" on":"")+"' onclick='setGrp(this.dataset.g)' data-g=''>All groups</button>"
+  +F.groups.map(function(g){return "<button class='chip"+(fgrp==g.name?" on":"")+"' data-g=\\""+esc(g.name)+"\\" onclick='setGrp(this.dataset.g)'>📁 "+esc(g.name)+" <small>"+g.count+"</small></button>"}).join('')}
  else{gc.hidden=true;fgrp=''}
  var list=F.follows.filter(function(f){return(!fsvc||f.service==fsvc)&&(!fgrp||(f.groups||[]).indexOf(fgrp)>=0)&&(!q||f.name.toLowerCase().indexOf(q)>=0||f.id.toLowerCase().indexOf(q)>=0)})
   .sort(function(a,b){return a.name.toLowerCase()<b.name.toLowerCase()?-1:1});
  F.shown=list;
  $('fcount').textContent=list.length==F.follows.length?F.follows.length+(F.follows.length==1?' channel':' channels'):list.length+' of '+F.follows.length+' channels';
- $('flist').innerHTML=list.map(rowF).join('')||"<div class=card><p class=sub style='margin:0'>"+(F.follows.length?"No channels match.":"You're not following anyone yet. <a href='#channels'>Add channels</a>")+"</p></div>";
+ var emptyMsg=!F.follows.length?"You're not following anyone yet. <a href='#channels'>Add channels</a>"
+  :fgrp?"No channels in &ldquo;"+esc(fgrp)+"&rdquo; yet. <button class=ghost style='margin:0 0 0 8px;padding:6px 12px;font-size:14px' onclick='setGrp(this.dataset.g)' data-g=''>Show all channels</button>"
+  :"No channels match.";
+ $('flist').innerHTML=list.map(rowF).join('')||"<div class=card><p class=sub style='margin:0'>"+emptyMsg+"</p></div>";
  var sel=Object.keys(fsel).length;$('fbulk').hidden=!sel;$('fbn').textContent=sel+' selected';
  var bs=$('fbgrp');if(bs){bs.innerHTML="<option value=''>Add to group…</option>"+F.groups.map(function(g){return "<option value=\\""+esc(g.name)+"\\">"+esc(g.name)+"</option>"}).join('')+"<option value='__new__'>＋ New group…</option>"}
  var gl=$('fglist');if(gl){gl.innerHTML=F.groups.length?F.groups.map(function(g){return "<div class=gl><span><b>📁 "+esc(g.name)+"</b> <small>"+g.count+(g.count==1?" channel":" channels")+"</small></span><button class=ghost data-g=\\""+esc(g.name)+"\\" onclick='delGrp(this.dataset.g)'>Delete</button></div>"}).join(''):"<p class=muted>No groups yet. Create one above to add a custom row to the TV home screen.</p>"}
@@ -407,20 +433,21 @@ function renderF(){var q=($('fq').value||'').trim().toLowerCase(),n={};
 function rowF(f){var on=!!fsel[f.key],open=fopen==f.key,gs=f.groups||[];
  var gp=open?"<div class=gp><div class=chips>"+(F.groups.length?F.groups.map(function(g){var has=gs.indexOf(g.name)>=0;
   return "<button class='chip"+(has?" on":"")+"' data-g=\\""+esc(g.name)+"\\" onclick='togG(kOf(this),this.dataset.g,"+(has?"false":"true")+")'>"+(has?"✓ ":"＋ ")+esc(g.name)+"</button>"}).join(''):"<span class=muted>No groups yet — create one below</span>")
-  +"</div><div class=row><input type=text placeholder='New group name…' onkeydown='if(event.key==\\"Enter\\")addNewG(kOf(this),this)'><button onclick='addNewG(kOf(this),this.previousElementSibling)'>Add</button></div></div>":"";
+  +"</div><div class=row><input type=text placeholder='New group name…' onkeydown='keyNewG(event,this)'><button onclick='addNewG(kOf(this),this.previousElementSibling)'>Add</button></div></div>":"";
  return "<div class='fr"+(on?" sel":"")+"' data-k=\\""+esc(f.key)+"\\"><label class=fc><input type=checkbox"+(on?" checked":"")+" onchange='selF(kOf(this),this.checked)'></label>"
  +(f.avatar?"<img class=av src=\\""+esc(f.avatar)+"\\" alt='' referrerpolicy=no-referrer loading=lazy onerror=\\"this.outerHTML='<div class=av>"+esc(f.name.charAt(0).toUpperCase())+"</div>'\\">":"<div class=av>"+esc(f.name.charAt(0).toUpperCase())+"</div>")
  +"<div class=fm><b>"+esc(f.name)+"</b><span class=sv style='background:"+f.color+";color:"+f.text+"'>"+f.label+"</span>"+(f.hidden?"<span class=tag>hidden</span>":"")
  +gs.map(function(g){return "<span class=tag>📁 "+esc(g)+"</span>"}).join('')+"</div>"
- +"<div class=fa><button class=ghost onclick='fopen=fopen==kOf(this)?\\"\\":kOf(this);renderF()'>Groups"+(gs.length?" ("+gs.length+")":"")+"</button>"
+ +"<div class=fa><button class=ghost onclick='togOpen(this)'>Groups"+(gs.length?" ("+gs.length+")":"")+"</button>"
  +"<button class=ghost onclick=\\"editF({action:'open',keys:[kOf(this)]})\\">Open on TV</button><button class=ghost onclick=\\"editF({action:(F.follows.filter(function(f){return f.key==kOf(this)},this)[0]||{}).hidden?'unhide':'hide',keys:[kOf(this)]})\\">"+(f.hidden?"Show":"Hide")+"</button>"
  +"<button class=ghost onclick='unF([kOf(this)])'>Unfollow</button></div>"+gp+"</div>"}
 function togG(k,g,add){editF({action:add?'group_add':'group_remove',keys:[k],group:g})}
 function addNewG(k,inp){var g=(inp.value||'').trim();if(!g){say('Type a group name first');return}inp.value='';editF({action:'group_create',keys:[k],group:g})}
 function createGrp(){var e=$('newGrp'),g=(e.value||'').trim();if(!g){say('Type a group name first');return}e.value='';editF({action:'group_create',keys:[],group:g})}
 function delGrp(g){if(!confirm('Delete group "'+g+'"? Channels stay followed.'))return;if(fgrp==g)fgrp='';editF({action:'group_delete',group:g})}
-function addSelToGroup(sel){var g=sel.value;sel.value='';if(!g)return;if(g=='__new__'){g=(prompt('New group name:')||'').trim();if(!g)return}
- editF({action:'group_add',keys:Object.keys(fsel),group:g})}
+function addSelToGroup(sel){var g=sel.value;sel.value='';if(!g)return;
+ if(g=='__new__'){$('fbnew').hidden=false;$('fbnewIn').focus();return}
+ $('fbnew').hidden=true;editF({action:'group_add',keys:Object.keys(fsel),group:g})}
 function selF(k,on){if(on)fsel[k]=1;else delete fsel[k];renderF()}
 function selAll(){(F.shown||[]).forEach(function(f){fsel[f.key]=1});renderF()}
 function unF(keys){if(!keys.length)return;var items=F.follows.filter(function(f){return keys.indexOf(f.key)>=0});
@@ -433,6 +460,21 @@ function eye(n){var e=$('k_'+n);e.parentNode.classList.toggle('shown')}
 function saveId(){var v=$('twid').value.trim();if(!v){say('Paste your client ID first');return}
  fetch(K+'/keys',{method:'POST',body:'TWITCH_CLIENT_ID='+encodeURIComponent(v)}).then(function(){say('Client ID saved. Next: sign in.');setTimeout(function(){location.reload()},900)}).catch(lost)}
 function restore(){var file=$('f').files[0];if(!file){say('Choose a backup file first');return}var r=new FileReader();r.onload=function(){go('restore',r.result,'Restored')};r.readAsText(file)}
+function findPeers(){var el=$('peerList');if(!el)return;el.innerHTML="<p class=muted>Scanning your home network…</p>";
+ fetch(K+'/peers',{cache:'no-store'}).then(function(r){return r.json()}).then(function(list){
+  if(!list.length){el.innerHTML="<p class=muted>No other TVs running Rewind found. Make sure the other TV is awake (not on its screensaver) with Rewind open on screen, then try again.</p>";return}
+  el.innerHTML=list.map(function(p){return "<div class=gl><span><b>📺 "+esc(p.device)+"</b><br><small>"+esc(p.model)+" · "+esc(p.ip)+" · "+p.follows+(p.follows==1?" channel":" channels")+(p.groups?" · "+p.groups+(p.groups==1?" group":" groups"):"")+"</small></span>"
+   +"<div class=fa><button class=go data-ip=\\""+esc(p.ip)+"\\" data-p=\\""+p.port+"\\" data-n=\\""+esc(p.device)+"\\" onclick='syncTv(this,true)'>Send →</button>"
+   +"<button class=ghost data-ip=\\""+esc(p.ip)+"\\" data-p=\\""+p.port+"\\" data-n=\\""+esc(p.device)+"\\" onclick='syncTv(this,false)'>← Copy here</button>"
+   +"<a class='b ghost' style='margin:0;padding:8px 12px;font-size:14px' href='http://"+esc(p.ip)+":"+p.port+"/rewind' target=_blank rel=noopener>Open ↗</a></div></div>"}).join('');
+ }).catch(function(){el.innerHTML="<p class=muted>Couldn't scan the network.</p>"})}
+function syncTv(btn,push){var ip=btn.dataset.ip,port=+btn.dataset.p||13390,name=btn.dataset.n,keys=!!($('syncKeys')&&$('syncKeys').checked);
+ var msg=push?'Send this TV\\'s follows, groups, settings and stats to '+name+'?'+(keys?' (including API keys)':'')+'\\n\\n'+name+' will also ask to confirm on screen before replacing anything. Note: sign-ins (like Twitch) stay per-TV and will need to be signed in on '+name+'.'
+  :'Replace this TV\\'s follows, groups, settings and stats with '+name+'\\'s?'+(keys?' (including API keys)':'')+'\\n\\nNote: sign-ins (like Twitch) stay per-TV and will need to be signed in on this TV.';
+ if(!confirm(msg))return;
+ say(push?'Sent to '+name+' — confirm on that TV screen…':'Copying from '+name+'…');
+ fetch(K+'/sync',{method:'POST',body:JSON.stringify({dir:push?'push':'pull',ip:ip,port:port,keys:keys})}).then(function(r){return r.text()}).then(function(t){
+  say(t);if(!push&&t.indexOf('Copied')==0)setTimeout(function(){location.reload()},1200)}).catch(lost)}
 function addNames(svc){var e=$('n_'+svc),t=e.value.trim();if(!t){say('Type some names first');return}say('Adding…');go('import?service='+svc,t,'Added').then(function(){e.value=''})}
 function runImport(){var svc=$('impSvc').value,txt=$('imp').value.trim(),file=$('impFile').files[0];
  function send(d){say('Importing…');go('import?service='+encodeURIComponent(svc),d,'Imported').then(function(){$('imp').value='';$('impFile').value=''})}

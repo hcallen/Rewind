@@ -139,7 +139,7 @@ final class PhoneLink {
                 Socket c = s.accept();
                 POOL.execute(() -> {
                     try (Socket cc = c) {
-                        cc.setSoTimeout(15_000);
+                        cc.setSoTimeout(60_000);
                         handle(cc);
                     } catch (Exception ignored) {
                     }
@@ -187,8 +187,9 @@ final class PhoneLink {
         }
         String text = new String(body, 0, got, StandardCharsets.UTF_8);
         OutputStream out = c.getOutputStream();
-        if (method.equals("POST")) {
-            synchronized (EDITS) { // changes one at a time; pages and checks never wait for them
+        boolean syncCall = path.endsWith("/sync") || path.endsWith("/sync-offer");
+        if (method.equals("POST") && !syncCall) {
+            synchronized (EDITS) { // changes one at a time; pages, checks and interactive sync prompts never wait for them
                 respond(method, path, query, text, out);
             }
         } else respond(method, path, query, text, out);
@@ -218,6 +219,12 @@ final class PhoneLink {
             case "/status":
                 send(out, "200 OK", "text/plain; charset=utf-8", status);
                 return;
+            case "/hello":
+                send(out, "200 OK", "application/json; charset=utf-8", TvSync.hello().toString());
+                return;
+            case "/peers":
+                send(out, "200 OK", "application/json; charset=utf-8", TvSync.discoverJson().toString());
+                return;
             case "/now": {
                 JSONObject o = new JSONObject();
                 boolean watching = nowOwner != null && !nowTitle.isEmpty();
@@ -228,11 +235,8 @@ final class PhoneLink {
                 o.put("live", watching && nowLive);
                 o.put("url", watching ? nowUrl : "");
                 o.put("sleep", SleepTimer.label());
-                org.json.JSONArray ls = new org.json.JSONArray();
-                for (Store.Lineup l : new Store(Provider.app).lineups()) {
-                    ls.put(new JSONObject().put("name", l.name).put("count", l.channels.size()));
-                }
-                o.put("lineups", ls);
+                o.put("twitchPlayer", TwitchPlayerLogin.signedIn());
+                o.put("twitchLoginOpen", App.current() instanceof TwitchPlayerLogin);
                 send(out, "200 OK", "application/json; charset=utf-8", o.toString());
                 return;
             }
@@ -329,23 +333,6 @@ final class PhoneLink {
                 reply = "Sleep timer: " + lbl[0];
                 break;
             }
-            case "/lineup": {
-                String wanted = text.trim();
-                Store.Lineup match = null;
-                for (Store.Lineup l : new Store(Provider.app).lineups()) {
-                    if (l.name.equalsIgnoreCase(wanted)) {
-                        match = l;
-                        break;
-                    }
-                }
-                if (match == null) reply = "Line-up not found.";
-                else {
-                    Store.Lineup go = match;
-                    main.post(() -> MultiView.openChannels(Provider.app, go.channels, go.focus));
-                    reply = "Opening " + go.name + " on the TV";
-                }
-                break;
-            }
             case "/search":
                 main.post(() -> SearchActivity.open(Provider.app, text.trim()));
                 break;
@@ -366,7 +353,20 @@ final class PhoneLink {
             case "/twitch/signout":
                 WebTwitch.cancel();
                 ((TwitchProvider) Provider.of(Service.TWITCH)).signOut();
+                TwitchPlayerLogin.signOut();
                 reply = "Signed out of Twitch";
+                main.post(() -> {
+                    Activity a = App.current();
+                    if (a instanceof SettingsActivity) a.recreate();
+                });
+                break;
+            case "/twitch/player-login":
+                main.post(() -> TwitchPlayerLogin.open(Provider.app));
+                reply = "Opened Twitch player sign-in on the TV. Use Home here to type if you like.";
+                break;
+            case "/twitch/player-signout":
+                TwitchPlayerLogin.signOut();
+                reply = "Signed out of Twitch player";
                 main.post(() -> {
                     Activity a = App.current();
                     if (a instanceof SettingsActivity) a.recreate();
@@ -404,6 +404,34 @@ final class PhoneLink {
                     reply = "That file isn't a Rewind backup.";
                 }
                 break;
+            case "/sync-offer":
+                reply = TvSync.handleOffer(text);
+                break;
+            case "/sync":
+                try {
+                    JSONObject o = new JSONObject(text);
+                    String dir = o.optString("dir");
+                    String ip = o.optString("ip");
+                    int port = o.optInt("port", 13390);
+                    boolean withKeys = o.optBoolean("keys", false);
+                    if ("push".equals(dir)) {
+                        reply = TvSync.pushTo(ip, port, withKeys);
+                    } else if ("pull".equals(dir)) {
+                        reply = TvSync.pullFrom(ip, port, withKeys);
+                        if (reply.startsWith("Copied")) {
+                            main.post(() -> {
+                                toast("Synced from " + ip);
+                                Activity a = App.current();
+                                if (a != null) a.recreate();
+                            });
+                        }
+                    } else {
+                        reply = "Unknown sync direction.";
+                    }
+                } catch (Exception e) {
+                    reply = "Sync failed: " + e.getMessage();
+                }
+                break;
             default:
                 reply = "Not found";
         }
@@ -438,9 +466,13 @@ final class PhoneLink {
         Toast.makeText(Provider.app, s, Toast.LENGTH_SHORT).show();
     }
 
-    /** Typing from the phone: into the focused box, or a search. */
+    /** Typing from the phone: into the focused box, Twitch login WebView, or a search. */
     private static void type(String what, String text) {
         Activity a = App.current();
+        if (a instanceof TwitchPlayerLogin) {
+            ((TwitchPlayerLogin) a).typeFromPhone(what, text);
+            return;
+        }
         View f = a == null ? null : a.getCurrentFocus();
         if (f instanceof EditText) {
             EditText e = (EditText) f;
@@ -491,6 +523,11 @@ final class PhoneLink {
     // ---------------- helpers ----------------
 
     /** The TV's address on the home network (Wi-Fi or Ethernet). */
+    /** This page's port, e.g. 13390. */
+    static synchronized int port() {
+        return server != null && !server.isClosed() ? server.getLocalPort() : 13390;
+    }
+
     /** This page's address, e.g. http://192.168.1.199:13390/rewind. */
     static String address() {
         return url == null ? "" : url;

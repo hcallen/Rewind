@@ -52,14 +52,14 @@ public class PhoneActivity extends Activity {
                 "⌨  Type into the TV: searches, group names, line-up names",
                 "🔗  Open a Kick, Twitch, YouTube or Rumble link on the TV",
                 "🔎  Search on the TV",
-                "🔑  Paste your API keys for Twitch and YouTube (easiest from a computer)",
+                "🔑  Paste your Twitch client ID (easiest from a computer)",
                 "📥  Import followed channels from YouTube, Kick & Rumble",
                 "💾  Back up Rewind, or restore it here or on another TV"}) {
             TextView t = Ui.text(this, s, 17, Ui.TEXT, false);
             t.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
             right.addView(t);
         }
-        TextView note = Ui.text(this, "The page works while Rewind is open.", 13, Ui.MUTED, false);
+        TextView note = Ui.text(this, "This page runs only on your home Wi-Fi while Rewind is open — nothing is tracked or sent anywhere.", 13, Ui.MUTED, false);
         note.setPadding(0, Ui.dp(this, 14), 0, 0);
         right.addView(note);
         row.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));

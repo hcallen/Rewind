@@ -1,0 +1,203 @@
+package app.rewind;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.ViewGroup;
+import android.webkit.CookieManager;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONObject;
+
+/**
+ * Optional Twitch player sign-in: signs in to twitch.tv inside Android's local WebView cookie jar
+ * so Twitch Turbo and channel subscriptions play ad-free in Rewind's Twitch player. Cookies stay
+ * only on this TV and are never included in backups or sent anywhere else.
+ */
+public class TwitchPlayerLogin extends Activity {
+    private static final String LOGIN_URL = "https://www.twitch.tv/login";
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private WebView web;
+    private PagePointer pointer;
+    private boolean done;
+
+    static void open(Context c) {
+        Intent i = new Intent(c, TwitchPlayerLogin.class);
+        if (!(c instanceof Activity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        c.startActivity(i);
+    }
+
+    private static android.content.SharedPreferences prefs() {
+        return Provider.app.getSharedPreferences("twitch_player", Context.MODE_PRIVATE);
+    }
+
+    /** True when Android's WebView cookie jar holds a Twitch sign-in session. */
+    static boolean signedIn() {
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            for (String url : new String[]{"https://www.twitch.tv", "https://twitch.tv", "https://player.twitch.tv"}) {
+                if (hasAuth(cm.getCookie(url))) {
+                    if (!prefs().getBoolean("signed", false)) prefs().edit().putBoolean("signed", true).apply();
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return prefs().getBoolean("signed", false);
+    }
+
+    private static boolean hasAuth(String cookies) {
+        return cookies != null && (cookies.contains("auth-token=") || cookies.contains("twilight-user=")
+                || cookies.contains("login=") || cookies.contains("persistent="));
+    }
+
+    /** Clears Twitch player sign-in cookies on this TV. */
+    static void signOut() {
+        prefs().edit().putBoolean("signed", false).apply();
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            for (String url : new String[]{"https://www.twitch.tv", "https://twitch.tv", "https://player.twitch.tv"}) {
+                String c = cm.getCookie(url);
+                if (c == null) continue;
+                for (String part : c.split(";")) {
+                    String name = part.split("=", 2)[0].trim();
+                    if (!name.isEmpty()) {
+                        cm.setCookie(url, name + "=; Max-Age=0; path=/; domain=.twitch.tv");
+                        cm.setCookie(url, name + "=; Max-Age=0; path=/");
+                    }
+                }
+            }
+            cm.flush();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private final Runnable check = new Runnable() {
+        @Override
+        public void run() {
+            if (isFinishing() || done) return;
+            try {
+                CookieManager cm = CookieManager.getInstance();
+                boolean ok = hasAuth(cm.getCookie("https://www.twitch.tv")) || hasAuth(cm.getCookie("https://twitch.tv"))
+                        || hasAuth(cm.getCookie("https://player.twitch.tv"));
+                if (ok) {
+                    done = true;
+                    cm.flush();
+                    prefs().edit().putBoolean("signed", true).apply();
+                    Toast.makeText(TwitchPlayerLogin.this, "Twitch player signed in — Turbo & subs now apply", Toast.LENGTH_LONG).show();
+                    finish();
+                    return;
+                }
+            } catch (Exception ignored) {
+            }
+            main.postDelayed(this, 1500);
+        }
+    };
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        Provider.init(this);
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(0xFF0E0E10);
+
+        CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+
+        web = new WebView(this);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setLoadWithOverviewMode(true);
+        s.setUseWideViewPort(true);
+        cm.setAcceptThirdPartyCookies(web, true);
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                main.post(check);
+            }
+        });
+        root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        pointer = new PagePointer(this, web);
+        root.addView(pointer, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        String addr = PhoneLink.address().replaceFirst("^http://", "");
+        String tip = addr.isEmpty()
+                ? "Sign in for Twitch Turbo / ad-free · Arrows move pointer · OK clicks · Back closes"
+                : "Sign in for Twitch Turbo · Type from " + addr + " (Home & remote tab) · Arrows move · OK clicks · Back closes";
+        TextView hint = Ui.text(this, tip, 14, 0xFFFFFFFF, false);
+        hint.setBackgroundColor(0xDD11161D);
+        hint.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 10));
+        hint.setGravity(Gravity.CENTER);
+        root.addView(hint, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+
+        setContentView(root);
+        web.loadUrl(LOGIN_URL);
+        root.post(() -> pointer.centre());
+        main.postDelayed(check, 2000);
+    }
+
+    /** Lets the phone & computer page type into the Twitch login / 2FA fields (React-safe, auto-focuses if needed). */
+    void typeFromPhone(String what, String text) {
+        if (web == null) return;
+        if ("text".equals(what)) {
+            String js = "(function(v){"
+                    + "function setVal(el,val){var p=el.tagName==='TEXTAREA'?window.HTMLTextAreaElement.prototype:window.HTMLInputElement.prototype;"
+                    + "var d=Object.getOwnPropertyDescriptor(p,'value');if(d&&d.set)d.set.call(el,val);else el.value=val;"
+                    + "el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));}"
+                    + "var ins=Array.prototype.slice.call(document.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([disabled])'));"
+                    // Handle Twitch's 6 single-character verification code inputs when a 6-digit code is sent
+                    + "var codeIns=ins.filter(function(x){return x.maxLength===1;});"
+                    + "if(codeIns.length>=6&&/^\\d{6}$/.test(v.trim())){var d=v.trim();for(var i=0;i<6;i++){codeIns[i].focus();setVal(codeIns[i],d.charAt(i));}return;}"
+                    + "var e=document.activeElement;"
+                    + "if(!e||(e.tagName!=='INPUT'&&e.tagName!=='TEXTAREA')){"
+                    + "e=ins.find(function(x){return !x.value;})||ins[0];"
+                    + "if(e)e.focus();}"
+                    + "if(e)setVal(e,v);})(" + JSONObject.quote(text) + ")";
+            web.evaluateJavascript(js, null);
+        } else if ("next".equals(what)) {
+            String js = "(function(){var ins=Array.prototype.slice.call(document.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([disabled])'));"
+                    + "if(!ins.length)return;var i=ins.indexOf(document.activeElement);var n=ins[(i+1)%ins.length];n.focus();})()";
+            web.evaluateJavascript(js, null);
+        } else if ("enter".equals(what)) {
+            String js = "(function(){var b=document.querySelector('button[data-a-target=\"passport-login-button\"],button[type=submit]');if(b)b.click();})()";
+            web.evaluateJavascript(js, null);
+        }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        if (e.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+                if (web != null && web.canGoBack()) web.goBack();
+                else finish();
+            }
+            return true;
+        }
+        if (pointer != null && pointer.handleKey(e)) return true;
+        return super.dispatchKeyEvent(e);
+    }
+
+    @Override
+    protected void onDestroy() {
+        main.removeCallbacksAndMessages(null);
+        if (web != null) {
+            web.destroy();
+            web = null;
+        }
+        super.onDestroy();
+    }
+}

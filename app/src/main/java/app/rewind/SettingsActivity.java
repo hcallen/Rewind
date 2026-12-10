@@ -62,7 +62,10 @@ public class SettingsActivity extends Activity {
     private String section = SERVICES;
     /** Where focus goes after the next rebuild of the settings (-1: the first one). */
     private int focusAfter = -1;
+    private int lastPaneIdx;
     private boolean started;
+    /** True only while the user is actually navigating the left section list (never when a Sheet closes or pane rebuilds). */
+    private boolean inNav = true;
     /** True while rebuilding the right pane so removing its focused row never switches sections on the left. */
     private boolean building;
     /** Keys & phone: show the keys themselves (off each time Settings opens). */
@@ -126,9 +129,10 @@ public class SettingsActivity extends Activity {
         build();
         if (!started) {
             started = true;
+            inNav = true;
             View n = nav.findViewWithTag(section);
             if (n != null) n.requestFocus();
-        } else if (inPane) focusPane();
+        } else if (inPane || !inNav) focusPane();
     }
 
     @Override
@@ -147,14 +151,25 @@ public class SettingsActivity extends Activity {
         t.setClickable(true);
         t.setOnFocusChangeListener((v, has) -> {
             if (building) return;
+            if (has && !inNav) {
+                // Focus fell onto the left list when a Sheet closed or a row rebuilt: stay in this section's right pane.
+                main.post(() -> {
+                    if (!inNav && !Sheet.isOpen(this)) focusPane();
+                });
+                return;
+            }
             if (has && !id.equals(section)) {
                 section = id;
                 focusAfter = -1;
+                lastPaneIdx = 0;
                 build(true);
             }
             styleNav();
         });
-        t.setOnClickListener(v -> focusPane());
+        t.setOnClickListener(v -> {
+            inNav = false;
+            focusPane();
+        });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = Ui.dp(this, 4);
         t.setLayoutParams(lp);
@@ -174,10 +189,23 @@ public class SettingsActivity extends Activity {
     }
 
     private void focusPane() {
-        View v = pane.findViewWithTag(Math.max(0, focusAfter));
+        inNav = false;
+        int want = focusAfter >= 0 ? focusAfter : lastPaneIdx;
+        View v = pane.findViewWithTag(Math.max(0, want));
         if (v == null) v = pane.findViewWithTag(0);
         focusAfter = -1;
-        if (v != null) v.requestFocus();
+        if (v != null) {
+            lastPaneIdx = v.getTag() instanceof Integer ? (Integer) v.getTag() : 0;
+            v.requestFocus();
+        }
+        styleNav();
+    }
+
+    private void focusNav() {
+        inNav = true;
+        View n = nav.findViewWithTag(section);
+        if (n != null) n.requestFocus();
+        styleNav();
     }
 
     private static boolean isIn(View v, View parent) {
@@ -223,15 +251,13 @@ public class SettingsActivity extends Activity {
 
     /** Rebuild after a change, keeping focus on the setting that changed. */
     private void rebuild(int keepIdx) {
+        lastPaneIdx = keepIdx;
         focusAfter = keepIdx;
-        View f = getCurrentFocus();
-        if (f == null || !isIn(f, pane)) {
-            build(false);
-            return;
-        }
         build(false);
-        focusAfter = keepIdx;
-        focusPane();
+        if (!inNav && !Sheet.isOpen(this)) {
+            focusAfter = keepIdx;
+            focusPane();
+        }
     }
 
     private int idx;
@@ -278,7 +304,15 @@ public class SettingsActivity extends Activity {
             v.setPadding(Ui.dp(this, 16), 0, 0, 0);
             r.addView(v);
         }
+        r.setOnFocusChangeListener((v, has) -> {
+            if (has) {
+                inNav = false;
+                lastPaneIdx = my;
+            }
+        });
         r.setOnClickListener(x -> {
+            inNav = false;
+            lastPaneIdx = my;
             focusAfter = my;
             run.run();
         });
@@ -486,9 +520,8 @@ public class SettingsActivity extends Activity {
             go = Ui.button(this, "Set up Twitch");
             go.setOnClickListener(v -> {
                 section = TWITCH;
-                build();
-                View n = nav.findViewWithTag(TWITCH);
-                if (n != null) n.requestFocus();
+                build(true);
+                focusNav();
             });
         } else {
             field.setTag(idx++);
@@ -536,6 +569,11 @@ public class SettingsActivity extends Activity {
         String step = !hasId ? "Step 1: add your Twitch client ID" : p.signedIn() || p.hasSecret() ? "Twitch works in search, live lists and channels" : "Step 2: sign in with a code";
         row(status, step, null, () -> {
         });
+        boolean playerSigned = TwitchPlayerLogin.signedIn();
+        if (playerSigned) {
+            row("Ad-free player (Turbo & subs)", "Signed in on this TV · your Twitch Turbo and channel subs apply to playback", "Signed in ✓", () -> {
+            });
+        }
         group("Set up");
         link("How to set up Twitch", "Step by step: get a client ID, then link Rewind at twitch.tv/activate", () -> TwitchGuide.show(this));
         link(hasId ? "Change your Twitch client ID" : "Add your Twitch client ID", "Opens the phone & computer page to paste it in", () -> PhoneActivity.open(this));
@@ -547,15 +585,23 @@ public class SettingsActivity extends Activity {
             final int my = idx;
             link("Sign out of Twitch", null, () -> {
                 p.signOut();
+                TwitchPlayerLogin.signOut();
                 Toast.makeText(this, "Signed out of Twitch", Toast.LENGTH_SHORT).show();
                 rebuild(my);
             });
+        }
+        if (!TwitchPlayerLogin.signedIn()) {
+            group("Ad-free (Twitch Turbo & subs)");
+            link("Sign in to Twitch player", "Optional: sign in so your Twitch Turbo and channel subs play ad-free",
+                    () -> TwitchPlayerLogin.open(this));
         }
     }
 
     private void keys() {
         title("Keys & phone", "The phone & computer page types on the TV, opens links, searches, adds channels, takes your API keys and backs up Rewind, from any browser on your network.");
         link("Phone & computer page", "Shows the QR code and address (http://<tv-ip>:13390/rewind)", () -> PhoneActivity.open(this));
+        link("Sync with another TV", "Find other TVs running Rewind on your Wi-Fi and transfer follows, groups, settings and keys directly",
+                () -> TvSync.openSheet(this, io, main));
         group("Your API keys");
         boolean anyEntered = false;
         for (String k : Keys.ALL) {
@@ -608,6 +654,17 @@ public class SettingsActivity extends Activity {
             });
         });
         toggle("Check for updates automatically", "Once a day when Rewind opens", Updater.autoCheck(), Updater::setAutoCheck);
+        group("Privacy");
+        TextView priv = Ui.text(this,
+                "Nothing is tracked or sent anywhere. Rewind has no ads, no analytics and no Rewind servers. "
+                        + "Your follows, groups, watch history, resume positions, stats, settings and API keys stay on this TV. "
+                        + "The phone & computer page runs only on your home Wi-Fi, and Rewind only connects directly to Kick, Twitch, YouTube and Rumble (and GitHub when checking for updates).",
+                15, Ui.MUTED, false);
+        priv.setBackground(Ui.rounded(Ui.CARD, Ui.dp(this, 12)));
+        priv.setPadding(Ui.dp(this, 18), Ui.dp(this, 14), Ui.dp(this, 18), Ui.dp(this, 14));
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.topMargin = Ui.dp(this, 6);
+        pane.addView(priv, plp);
     }
 
     // ---------------- helpers ----------------
@@ -652,17 +709,13 @@ public class SettingsActivity extends Activity {
             if (k == KeyEvent.KEYCODE_DPAD_LEFT && atStart) {
                 View next = android.view.FocusFinder.getInstance().findNextFocus((ViewGroup) f.getRootView(), f, View.FOCUS_LEFT);
                 if (next == null || !isIn(next, pane)) {
-                    if (down) {
-                        View n = nav.findViewWithTag(section);
-                        if (n != null) n.requestFocus();
-                    }
+                    if (down) focusNav();
                     return true;
                 }
             }
             if (k == KeyEvent.KEYCODE_BACK && down && e.getRepeatCount() == 0 && !(f instanceof EditText)) {
                 // Back from the settings goes to the section list first.
-                View n = nav.findViewWithTag(section);
-                if (n != null) n.requestFocus();
+                focusNav();
                 return true;
             }
             if (k == KeyEvent.KEYCODE_BACK && !down && !(f instanceof EditText)) return true;
