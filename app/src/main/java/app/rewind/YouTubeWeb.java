@@ -208,7 +208,12 @@ final class YouTubeWeb {
 
     /** The most watched live gaming streams. */
     static List<Channel> liveNow() throws IOException {
-        JSONObject d = data(html("results?search_query=gaming&sp=CAMSAkAB"));
+        return liveQuery("gaming");
+    }
+
+    /** Most watched live streams matching a category or topic. */
+    static List<Channel> liveQuery(String query) throws IOException {
+        JSONObject d = data(html("results?search_query=" + Http.enc(query) + "&sp=CAMSAkAB"));
         List<Channel> out = new ArrayList<>();
         Map<String, Boolean> seen = new HashMap<>();
         for (JSONObject v : find(d, "videoWithContextRenderer", new ArrayList<>())) {
@@ -277,6 +282,37 @@ final class YouTubeWeb {
             x.avatar = c.avatar;
         }
         return p;
+    }
+
+    /** One video, from its watch page. */
+    static Video video(String id) throws IOException {
+        String h = html("watch?v=" + id);
+        int i = h.indexOf("\"videoDetails\":{");
+        if (i < 0) throw new IOException("video not found");
+        JSONObject d;
+        try {
+            d = (JSONObject) new JSONTokener(h.substring(i + 15)).nextValue();
+        } catch (Exception e) {
+            throw new IOException("video not found");
+        }
+        Video v = new Video();
+        v.service = Service.YOUTUBE;
+        v.id = id;
+        v.title = J.str(d, "title");
+        v.channelId = J.str(d, "channelId");
+        v.channelLogin = v.channelId;
+        v.channelName = J.str(d, "author");
+        v.thumb = "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg";
+        v.live = d.optBoolean("isLive");
+        v.durationMs = J.parseLong(d.opt("lengthSeconds")) * 1000;
+        Matcher m = Pattern.compile("\"startTimestamp\":\"([^\"]+)\"").matcher(h);
+        if (m.find()) v.startedAt = J.utc(m.group(1));
+        else {
+            Matcher p = Pattern.compile("\"publishDate\":\"([^\"]+)\"").matcher(h);
+            if (p.find()) v.startedAt = J.utc(p.group(1).length() == 10 ? p.group(1) + "T00:00:00Z" : p.group(1));
+        }
+        if (v.live && v.startedAt > 0) v.durationMs = System.currentTimeMillis() - v.startedAt;
+        return v;
     }
 
     /** When a live stream started (from its watch page), or 0. */

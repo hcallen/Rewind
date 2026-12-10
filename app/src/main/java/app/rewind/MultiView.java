@@ -49,6 +49,8 @@ import java.util.concurrent.Future;
  */
 public class MultiView extends Activity {
     static final String EXTRA_CHANNEL = "channel";
+    static final String EXTRA_CHANNELS = "channels";
+    static final String EXTRA_FOCUS = "focus";
     private static final int MAX = 4;
     private static final long HUD_MS = 5000;
 
@@ -58,6 +60,8 @@ public class MultiView extends Activity {
     private FrameLayout root;
     private final List<Pane> panes = new ArrayList<>();
     private int active;
+    private int mainPane;
+    private boolean focusLayout;
     private TextView hint;
     private boolean longPressed;
 
@@ -67,6 +71,118 @@ public class MultiView extends Activity {
 
     static void open(Activity a, Channel c) {
         a.startActivity(new Intent(a, MultiView.class).putExtra(EXTRA_CHANNEL, c));
+    }
+
+    static void openPair(Activity a, Channel first, Channel second) {
+        ArrayList<Channel> pair = new ArrayList<>();
+        pair.add(first);
+        pair.add(second);
+        a.startActivity(new Intent(a, MultiView.class).putExtra(EXTRA_CHANNELS, pair));
+    }
+
+    /** WorldTV-style: opens the right-side stream picker over a full-screen stream without interrupting it. */
+    static void pickToAdd(Activity a, Channel current, Store store, ExecutorService io, Handler main) {
+        if (current == null) return;
+        List<Channel> cached = liveCache != null && System.currentTimeMillis() - liveCachedAt < 120_000 ? liveCache : null;
+        if (cached != null) {
+            showAddSheet(a, current, cached, io, main);
+            return;
+        }
+        Toast.makeText(a, "Finding live streams…", Toast.LENGTH_SHORT).show();
+        io.execute(() -> {
+            List<Channel> list = loadLive(store);
+            main.post(() -> {
+                if (a.isFinishing()) return;
+                liveCache = list;
+                liveCachedAt = System.currentTimeMillis();
+                showAddSheet(a, current, list, io, main);
+            });
+        });
+    }
+
+    private static void showAddSheet(Activity a, Channel current, List<Channel> list, ExecutorService io, Handler main) {
+        final String[] qRef = {""};
+        final Service[] filterRef = {null};
+        final List<Channel>[] foundRef = new List[]{new ArrayList<>()};
+        final int[] genRef = {0};
+        final Sheet[] sheetRef = {null};
+        final Runnable runSearch = () -> {
+            final String q = qRef[0];
+            final Service f = filterRef[0];
+            final int gen = ++genRef[0];
+            List<Provider> ps = new ArrayList<>();
+            for (Provider p : Provider.readyOnes()) if (f == null || p.service() == f) ps.add(p);
+            io.execute(() -> {
+                List<Future<List<Channel>>> fs = new ArrayList<>();
+                ExecutorService pool = Executors.newFixedThreadPool(4);
+                for (Provider p : ps) fs.add(pool.submit(() -> p.search(q)));
+                List<List<Channel>> lists = new ArrayList<>();
+                for (Future<List<Channel>> fut : fs) {
+                    try {
+                        lists.add(fut.get());
+                    } catch (Exception ignored) {
+                    }
+                }
+                pool.shutdown();
+                List<Channel> live = new ArrayList<>(), off = new ArrayList<>();
+                for (int i = 0; ; i++) {
+                    boolean any = false;
+                    for (List<Channel> l : lists) if (i < l.size()) {
+                        any = true;
+                        Channel c = l.get(i);
+                        c.bio = "";
+                        (c.live ? live : off).add(c);
+                    }
+                    if (!any) break;
+                }
+                live.addAll(off);
+                main.post(() -> {
+                    if (gen != genRef[0] || sheetRef[0] == null || a.isFinishing()) return;
+                    foundRef[0] = live;
+                    sheetRef[0].refresh();
+                });
+            });
+        };
+        final String curKey = current.key().toLowerCase();
+        sheetRef[0] = Sheet.show(a, "Add a stream", rows -> {
+            List<Service> services = new ArrayList<>();
+            for (Provider p : Provider.readyOnes()) services.add(p.service());
+            rows.add(new Sheet.Row("🔀  Service", filterRef[0] == null ? "All services" : filterRef[0].label, () -> {
+                int i = filterRef[0] == null ? -1 : services.indexOf(filterRef[0]);
+                filterRef[0] = i + 1 >= services.size() ? null : services.get(i + 1);
+                main.removeCallbacks(runSearch);
+                if (!qRef[0].isEmpty()) main.post(runSearch);
+            }, true));
+            String q = qRef[0].toLowerCase();
+            Set<String> added = new HashSet<>();
+            added.add(curKey);
+            List<Channel> all = new ArrayList<>(list);
+            all.addAll(foundRef[0]);
+            for (Channel c : all) {
+                if (filterRef[0] != null && c.service != filterRef[0]) continue;
+                if (!q.isEmpty() && !c.name.toLowerCase().contains(q) && !c.login.toLowerCase().contains(q)) continue;
+                if (!added.add(c.key().toLowerCase())) continue;
+                String title = ("following".equals(c.bio) ? "★  " : "") + c.name + "  ·  " + c.service.label;
+                String value = c.live ? Ui.join(c.viewers > 0 ? Ui.count(c.viewers) + " watching" : "Live", c.liveTitle) : "Offline";
+                rows.add(new Sheet.Row(title, value, () -> {
+                    openPair(a, current, c);
+                    a.finish();
+                }, false));
+            }
+        }).search("Search streamers on every service", text -> {
+            qRef[0] = text;
+            main.removeCallbacks(runSearch);
+            if (sheetRef[0] != null) sheetRef[0].refresh();
+            if (!text.isEmpty()) main.postDelayed(runSearch, 450);
+        });
+    }
+
+    static void openLineup(Activity a, Store.Lineup l) {
+        if (l == null || l.channels.isEmpty()) return;
+        Intent i = new Intent(a, MultiView.class);
+        i.putExtra(EXTRA_CHANNELS, new ArrayList<>(l.channels));
+        i.putExtra(EXTRA_FOCUS, l.focus);
+        a.startActivity(i);
     }
 
     private final Runnable hideHud = () -> {
@@ -92,10 +208,23 @@ public class MultiView extends Activity {
             if (r - l != or - ol || bt - t != ob - ot) layout();
         });
 
-        Channel first = (Channel) getIntent().getSerializableExtra(EXTRA_CHANNEL);
-        if (first != null) addPane(first);
-        // Straight to choosing the second stream.
-        main.postDelayed(() -> pick(true), 300);
+        @SuppressWarnings("unchecked")
+        List<Channel> lineup = (List<Channel>) getIntent().getSerializableExtra(EXTRA_CHANNELS);
+        if (lineup != null && !lineup.isEmpty()) {
+            focusLayout = getIntent().getBooleanExtra(EXTRA_FOCUS, store.multiFocus());
+            for (int i = 0; i < lineup.size() && panes.size() < MAX; i++) addPane(lineup.get(i));
+            active = 0;
+            mainPane = 0;
+            layout();
+            applySound();
+            showHud();
+        } else {
+            focusLayout = store.multiFocus();
+            Channel first = (Channel) getIntent().getSerializableExtra(EXTRA_CHANNEL);
+            if (first != null) addPane(first);
+            // Straight to choosing the second stream.
+            main.postDelayed(() -> pick(true), 300);
+        }
     }
 
     // ---------------- panes ----------------
@@ -345,7 +474,10 @@ public class MultiView extends Activity {
         Pane p = panes.remove(active);
         p.stop();
         root.removeView(p.box);
+        if (active == mainPane) mainPane = 0;
+        else if (active < mainPane) mainPane--;
         if (active >= panes.size()) active = panes.size() - 1;
+        if (mainPane >= panes.size()) mainPane = 0;
         for (Pane x : panes) x.capQuality();
         layout();
         applySound();
@@ -371,9 +503,27 @@ public class MultiView extends Activity {
 
     private int[][] rects() {
         int rw = Math.max(2, root.getWidth()), rh = Math.max(2, root.getHeight());
-        int n = panes.size(), cols = columns(n), rows = (n + cols - 1) / cols;
-        int cw = rw / cols, chh = rh / rows;
+        int n = panes.size();
         int[][] r = new int[n][];
+        if (focusLayout && n >= 2) {
+            int mainIdx = Math.max(0, Math.min(mainPane, n - 1));
+            int mainW = Math.round(rw * 0.72f);
+            int sideW = rw - mainW;
+            int sideCount = n - 1;
+            int sideH = rh / sideCount;
+            r[mainIdx] = new int[]{0, 0, mainW, rh};
+            int slot = 0;
+            for (int i = 0; i < n; i++) {
+                if (i == mainIdx) continue;
+                int y = slot * sideH;
+                int h = slot == sideCount - 1 ? rh - y : sideH;
+                r[i] = new int[]{mainW, y, sideW, h};
+                slot++;
+            }
+            return r;
+        }
+        int cols = columns(n), rows = (n + cols - 1) / cols;
+        int cw = rw / cols, chh = rh / rows;
         for (int i = 0; i < n; i++) {
             int row = i / cols, col = i % cols;
             int inRow = Math.min(cols, n - row * cols);
@@ -648,9 +798,26 @@ public class MultiView extends Activity {
     private void showOptions() {
         Pane p = panes.isEmpty() ? null : panes.get(active);
         Sheet.show(this, "Multi-view", rows -> {
+            if (focusLayout && panes.size() > 1 && active != mainPane) {
+                rows.add(new Sheet.Row("⭐  Put in main view", p != null && p.ch != null ? p.ch.name : null, () -> {
+                    mainPane = active;
+                    layout();
+                    showHud();
+                }, false));
+            }
             rows.add(new Sheet.Row("📺  Change stream", "Followed and live channels, every service", () -> pick(false), false));
             if (panes.size() < MAX) rows.add(new Sheet.Row("➕  Add stream", panes.size() + " of " + MAX + " streams", () -> pick(true), false));
             if (panes.size() > 1) rows.add(new Sheet.Row("➖  Remove this stream", null, this::removeActive, false));
+            if (panes.size() > 1) rows.add(new Sheet.Row("📐  Layout", focusLayout ? "Focus · one large, rest on side" : "Grid · equal tiles", () -> {
+                focusLayout = !focusLayout;
+                store.setMultiFocus(focusLayout);
+                mainPane = active;
+                layout();
+                showHud();
+            }, true));
+            if (panes.size() >= 2) rows.add(new Sheet.Row("💾  Save this line-up", "Reopen these streams together", this::saveLineupSheet, false));
+            List<Store.Lineup> saved = store.lineups();
+            if (!saved.isEmpty()) rows.add(new Sheet.Row("📋  Saved line-ups", saved.size() + " saved", this::lineupsSheet, false));
             int chosen = store.multiQuality();
             rows.add(new Sheet.Row("🎚  Quality, all streams", chosen < 0 ? "Auto · " + qualityName(autoQuality(panes.size())) + " with " + panes.size() + " streams" : qualityName(chosen), () -> {
                 int i = chosen < 0 ? -1 : indexOf(QUALITIES, chosen);
@@ -663,6 +830,7 @@ public class MultiView extends Activity {
                 p.capQuality();
                 styleBadges();
             }, true));
+            rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), SleepTimer::next, true));
             if (p != null && p.ch != null) {
                 Channel c = p.ch;
                 rows.add(new Sheet.Row("⛶  Watch this one full screen", c.name, this::exitKeeping, false));
@@ -675,6 +843,79 @@ public class MultiView extends Activity {
             }
             rows.add(new Sheet.Row("✕  Exit multi-view", null, this::exitKeeping, false));
         });
+    }
+
+    private String saveName = "";
+    private Sheet saveSheet;
+
+    private String defaultLineupName() {
+        StringBuilder b = new StringBuilder();
+        for (Pane p : panes) {
+            if (p.ch == null) continue;
+            if (b.length() > 0) b.append(" + ");
+            b.append(p.ch.name);
+        }
+        return b.length() == 0 ? "Line-up" : b.toString();
+    }
+
+    private void saveLineupSheet() {
+        saveName = "";
+        final String def = defaultLineupName();
+        saveSheet = Sheet.show(this, "Save line-up", rows -> {
+            String name = saveName.isEmpty() ? def : saveName;
+            rows.add(new Sheet.Row("💾  Save as \"" + name + "\"", (focusLayout ? "Focus" : "Grid") + " · " + panes.size() + " streams", () -> {
+                Store.Lineup l = new Store.Lineup();
+                l.name = name;
+                l.focus = focusLayout;
+                for (Pane x : panes) if (x.ch != null) l.channels.add(x.ch);
+                store.saveLineup(l);
+                Toast.makeText(this, "Saved line-up \"" + name + "\"", Toast.LENGTH_SHORT).show();
+            }, false));
+        }).search("Name (optional — or type from phone)", text -> {
+            saveName = text;
+            if (saveSheet != null) saveSheet.refresh();
+        });
+    }
+
+    private void lineupsSheet() {
+        Sheet.show(this, "Saved line-ups", rows -> {
+            List<Store.Lineup> all = store.lineups();
+            for (Store.Lineup l : all) {
+                rows.add(new Sheet.Row("▶  " + l.name, (l.focus ? "Focus" : "Grid") + " · " + l.channels.size() + " streams", () -> loadLineup(l), false));
+            }
+            if (!all.isEmpty()) {
+                rows.add(new Sheet.Row("🗑  Delete a line-up", null, this::deleteLineupSheet, false));
+            }
+        });
+    }
+
+    private void deleteLineupSheet() {
+        Sheet.show(this, "Delete line-up", rows -> {
+            for (Store.Lineup l : store.lineups()) {
+                rows.add(new Sheet.Row("🗑  " + l.name, l.channels.size() + " streams", () -> {
+                    store.deleteLineup(l.name);
+                    Toast.makeText(this, "Deleted \"" + l.name + "\"", Toast.LENGTH_SHORT).show();
+                }, true));
+            }
+        });
+    }
+
+    private void loadLineup(Store.Lineup l) {
+        for (Pane p : panes) {
+            p.stop();
+            root.removeView(p.box);
+        }
+        panes.clear();
+        focusLayout = l.focus;
+        store.setMultiFocus(focusLayout);
+        for (int i = 0; i < l.channels.size() && panes.size() < MAX; i++) {
+            addPane(l.channels.get(i));
+        }
+        active = 0;
+        mainPane = 0;
+        layout();
+        applySound();
+        showHud();
     }
 
     private static int indexOf(int[] a, int v) {

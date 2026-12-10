@@ -28,12 +28,12 @@ final class YouTubeProvider extends Provider {
     private long liveCachedAt;
 
     OAuth auth() {
-        if (auth == null) {
+        if (auth == null || !auth.clientIs(Keys.get(Keys.GOOGLE_CLIENT_ID))) {
             OAuth.Config c = new OAuth.Config();
             c.deviceUrl = "https://oauth2.googleapis.com/device/code";
             c.tokenUrl = "https://oauth2.googleapis.com/token";
-            c.clientId = BuildConfig.GOOGLE_CLIENT_ID;
-            c.clientSecret = BuildConfig.GOOGLE_CLIENT_SECRET;
+            c.clientId = Keys.get(Keys.GOOGLE_CLIENT_ID);
+            c.clientSecret = Keys.get(Keys.GOOGLE_CLIENT_SECRET);
             c.scope = "https://www.googleapis.com/auth/youtube.readonly";
             auth = new OAuth("youtube", c);
         }
@@ -46,7 +46,7 @@ final class YouTubeProvider extends Provider {
     }
 
     static boolean hasKey() {
-        return !BuildConfig.GOOGLE_API_KEY.isEmpty();
+        return !Keys.get(Keys.GOOGLE_API_KEY).isEmpty();
     }
 
     /** The official API can be used (a key, or signed in). */
@@ -114,7 +114,7 @@ final class YouTubeProvider extends Provider {
     private JSONObject api(String path) throws IOException {
         if (!(auth().configured() && auth().signedIn())) {
             if (!hasKey()) throw new Http.HttpError(401, "not signed in");
-            return (JSONObject) Http.getJson("https://www.googleapis.com/youtube/v3/" + path + "&key=" + Http.enc(BuildConfig.GOOGLE_API_KEY), null);
+            return (JSONObject) Http.getJson("https://www.googleapis.com/youtube/v3/" + path + "&key=" + Http.enc(Keys.get(Keys.GOOGLE_API_KEY)), null);
         }
         for (int attempt = 0; ; attempt++) {
             Map<String, String> h = new HashMap<>();
@@ -193,6 +193,15 @@ final class YouTubeProvider extends Provider {
                 for (Channel c : l) c.avatar = d == null ? "" : J.str(d, "url");
             }
         }
+    }
+
+    @Override
+    List<Channel> liveInCategory(String category) throws IOException {
+        if (category == null || category.trim().isEmpty()) return new ArrayList<>();
+        // Always use YouTubeWeb for category browsing to preserve the daily Data API quota.
+        List<Channel> out = YouTubeWeb.liveQuery(category.trim());
+        for (Channel c : out) c.liveCategory = category.trim();
+        return out;
     }
 
     @Override

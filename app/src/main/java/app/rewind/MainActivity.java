@@ -32,7 +32,7 @@ public class MainActivity extends Activity {
     private ImageLoader images;
     private Store store;
 
-    private LinearLayout continueRow, followRow, liveRow;
+    private LinearLayout continueRow, followRow, groupsCol, lineupsRow, liveRow;
     private TextView liveStatus;
     private boolean liveLoading;
     private boolean firstFocusDone;
@@ -67,6 +67,12 @@ public class MainActivity extends Activity {
         TextView search = Ui.button(this, "Search");
         search.setOnClickListener(v -> startActivity(new Intent(this, SearchActivity.class)));
         header.addView(search);
+        TextView cats = Ui.button(this, "Categories");
+        cats.setOnClickListener(v -> startActivity(new Intent(this, CategoryActivity.class)));
+        header.addView(cats, Ui.gap(this));
+        TextView phone = Ui.button(this, "Phone");
+        phone.setOnClickListener(v -> PhoneActivity.open(this));
+        header.addView(phone, Ui.gap(this));
         TextView settings = Ui.button(this, "Settings");
         settings.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
         header.addView(settings, Ui.gap(this));
@@ -80,6 +86,11 @@ public class MainActivity extends Activity {
 
         continueRow = Ui.row(this, col, "Continue watching");
         followRow = Ui.row(this, col, "Following");
+        groupsCol = new LinearLayout(this);
+        groupsCol.setOrientation(LinearLayout.VERTICAL);
+        groupsCol.setClipChildren(false);
+        col.addView(groupsCol);
+        lineupsRow = Ui.row(this, col, "Multi-view line-ups");
         liveRow = Ui.row(this, col, "Live now");
         liveStatus = Ui.message(this, "Loading…");
         col.addView(liveStatus);
@@ -95,12 +106,14 @@ public class MainActivity extends Activity {
         if (lastShown != null && !lastShown.equals(shown)) {
             lastShown = shown;
             fillContinue();
+            fillLineups();
             loadFollowing();
             loadLive();
             return;
         }
         lastShown = shown;
         fillContinue();
+        fillLineups();
         if (!syncAccounts(false)) {
             if (System.currentTimeMillis() - lastFollowLoad > 60_000) loadFollowing();
             else fillFollowing();
@@ -233,19 +246,116 @@ public class MainActivity extends Activity {
             }
             // Live channels first, busiest first; the rest keep the order they were followed in.
             Collections.sort(live, (a, b) -> Long.compare(b.viewers, a.viewers));
-            for (Channel c : live) addLiveCard(followRow, c, true);
-            for (Channel c : off) {
-                boolean known = fresh != null && Provider.of(c.service).ready();
-                LinearLayout card = Ui.channelCard(this, images, c.service, c.name, c.avatar, false, known ? "Offline" : "");
-                card.setOnClickListener(v -> ChannelActivity.open(this, c));
-                followRow.addView(card, Ui.cardParams(this, Ui.CHANNEL_W));
-            }
+            for (Channel c : live) addFollowedCard(followRow, c);
+            for (Channel c : off) addFollowedCard(followRow, c);
         }
+        fillGroups(list);
         if (hadFocus && followRow.getChildCount() > 0) followRow.getChildAt(0).requestFocus();
         else if (!firstFocusDone && followRow.getChildCount() > 0 && !list.isEmpty()) {
             followRow.getChildAt(0).requestFocus();
             firstFocusDone = true;
         }
+    }
+
+    private void addFollowedCard(LinearLayout row, Channel c) {
+        if (c.live) {
+            String sub = Ui.join(c.liveCategory, c.viewers > 0 ? Ui.count(c.viewers) + " watching" : null);
+            String title = c.name + ": " + c.liveTitle;
+            LinearLayout card = Ui.tag(Ui.wideCard(this, images, c.thumbUrl(), "LIVE", Ui.LIVE, 0, title, sub), c.service);
+            card.setOnClickListener(v -> Ui.openLive(this, c));
+            card.setOnLongClickListener(v -> {
+                followedOptions(c);
+                return true;
+            });
+            row.addView(card, Ui.cardParams(this, Ui.WIDE_W));
+        } else {
+            boolean known = fresh != null && Provider.of(c.service).ready();
+            LinearLayout card = Ui.channelCard(this, images, c.service, c.name, c.avatar, false, known ? "Offline" : "");
+            card.setOnClickListener(v -> ChannelActivity.open(this, c));
+            card.setOnLongClickListener(v -> {
+                followedOptions(c);
+                return true;
+            });
+            row.addView(card, Ui.cardParams(this, Ui.CHANNEL_W));
+        }
+    }
+
+    private void followedOptions(Channel c) {
+        Sheet.show(this, c.name, rows -> {
+            if (c.live) rows.add(new Sheet.Row("▶  Watch live", null, () -> Ui.openLive(this, c), false));
+            if (c.live) rows.add(new Sheet.Row("➕  Multi-view", "Watch with other live streams", () -> MultiView.open(this, c), false));
+            rows.add(new Sheet.Row("👤  Open channel", "Past streams and info", () -> ChannelActivity.open(this, c), false));
+            List<String> gs = store.groupsOf(c);
+            rows.add(new Sheet.Row("📁  Groups", gs.isEmpty() ? "Add to a home row" : Ui.join(gs.toArray(new String[0])),
+                    () -> Ui.groupSheet(this, store, c, this::fillFollowing), false));
+            if (store.isFollowed(c)) {
+                rows.add(new Sheet.Row("★  Unfollow", null, () -> {
+                    store.unfollow(c);
+                    fillFollowing();
+                }, false));
+            }
+        });
+    }
+
+    private void fillGroups(List<Store.Followed> allFollowed) {
+        View focused = getCurrentFocus();
+        boolean hadFocus = focused != null && isInside(focused, groupsCol);
+        groupsCol.removeAllViews();
+        Map<String, Store.Followed> byKey = new HashMap<>();
+        for (Store.Followed f : allFollowed) byKey.put(f.key().toLowerCase(), f);
+        for (Store.Group g : store.groups()) {
+            List<Channel> live = new ArrayList<>(), off = new ArrayList<>();
+            for (String k : g.keys) {
+                Store.Followed f = byKey.get(k);
+                if (f == null) continue;
+                Channel c = fresh == null ? null : fresh.get(k);
+                if (c == null) {
+                    c = new Channel();
+                    c.service = f.service;
+                    c.id = f.id;
+                    c.login = f.id;
+                    c.name = f.name;
+                    c.avatar = f.avatar;
+                }
+                (c.live ? live : off).add(c);
+            }
+            if (live.isEmpty() && off.isEmpty()) continue;
+            Collections.sort(live, (a, b) -> Long.compare(b.viewers, a.viewers));
+            LinearLayout row = Ui.row(this, groupsCol, g.name);
+            for (Channel c : live) addFollowedCard(row, c);
+            for (Channel c : off) addFollowedCard(row, c);
+        }
+        if (hadFocus && groupsCol.getChildCount() > 1) groupsCol.requestFocus();
+    }
+
+    private void fillLineups() {
+        View focused = getCurrentFocus();
+        boolean hadFocus = focused != null && isInside(focused, lineupsRow);
+        lineupsRow.removeAllViews();
+        List<Store.Lineup> list = store.lineups();
+        Ui.setRowVisible(lineupsRow, !list.isEmpty());
+        for (Store.Lineup l : list) {
+            StringBuilder names = new StringBuilder();
+            for (Channel c : l.channels) {
+                if (names.length() > 0) names.append(", ");
+                names.append(c.name);
+            }
+            String sub = (l.focus ? "Focus" : "Grid") + " · " + l.channels.size() + " streams · " + names;
+            LinearLayout card = Ui.wideCard(this, images, null, null, 0, 0, l.name, sub);
+            card.setOnClickListener(v -> MultiView.openLineup(this, l));
+            card.setOnLongClickListener(v -> {
+                Sheet.show(this, l.name, rows -> {
+                    rows.add(new Sheet.Row("▶  Open line-up", sub, () -> MultiView.openLineup(this, l), false));
+                    rows.add(new Sheet.Row("🗑  Delete line-up", null, () -> {
+                        store.deleteLineup(l.name);
+                        fillLineups();
+                    }, false));
+                });
+                return true;
+            });
+            lineupsRow.addView(card, Ui.cardParams(this, Ui.WIDE_W));
+        }
+        if (hadFocus && lineupsRow.getChildCount() > 0) lineupsRow.getChildAt(0).requestFocus();
     }
 
     private void loadFollowing() {

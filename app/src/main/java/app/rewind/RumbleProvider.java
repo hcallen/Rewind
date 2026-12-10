@@ -1,15 +1,11 @@
 package app.rewind;
 
-import android.content.SharedPreferences;
-import android.webkit.CookieManager;
-
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,16 +39,8 @@ final class RumbleProvider extends Provider {
         return Service.RUMBLE;
     }
 
-    private static Map<String, String> cookies() {
-        String c = CookieManager.getInstance().getCookie(SITE);
-        if (c == null || c.isEmpty()) return null;
-        Map<String, String> h = new HashMap<>();
-        h.put("Cookie", c);
-        return h;
-    }
-
     private static String page(String path) throws IOException {
-        return Http.getString(SITE + "/" + path, cookies());
+        return Http.getString(SITE + "/" + path, null);
     }
 
     @Override
@@ -76,6 +64,45 @@ final class RumbleProvider extends Provider {
             c.liveTitle = J.html(find(TITLE, b));
             c.liveThumb = find(THUMB, b);
             c.viewers = J.count(find(VIEWERS, b));
+            boolean dup = false;
+            for (Channel x : out) if (x.id.equalsIgnoreCase(c.id)) dup = true;
+            if (!dup) out.add(c);
+        }
+        return out;
+    }
+
+    @Override
+    List<Channel> liveInCategory(String category) throws IOException {
+        if (category == null || category.trim().isEmpty()) return new ArrayList<>();
+        String slug = category.trim().toLowerCase().replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
+        if (slug.isEmpty()) return new ArrayList<>();
+        JSONArray a;
+        try {
+            a = items("category/" + slug);
+        } catch (IOException e) {
+            return new ArrayList<>();
+        }
+        List<Channel> out = new ArrayList<>();
+        for (int i = 0; i < a.length() && out.size() < 20; i++) {
+            JSONObject it = a.optJSONObject(i);
+            if (it == null || !it.optBoolean("live")) continue;
+            JSONObject by = it.optJSONObject("by");
+            String rel = by == null ? "" : J.str(by, "relative_url").replaceFirst("^/", "");
+            if (rel.isEmpty()) continue;
+            Channel c = new Channel();
+            c.service = Service.RUMBLE;
+            c.id = rel;
+            c.login = rel;
+            c.name = J.first(J.str(by, "name"), rel.substring(rel.indexOf('/') + 1));
+            c.avatar = J.str(by, "thumb");
+            c.live = true;
+            c.liveTitle = J.str(it, "title");
+            c.liveCategory = category;
+            c.viewers = it.optLong("watching_now");
+            c.liveThumb = J.str(it, "thumb");
+            c.liveVideoId = J.str(it, "permalink_id");
+            c.liveStartedAt = J.utc(J.first(J.str(it, "live_streamed_on"), J.str(it, "upload_date")));
+            c.playUrl = hls(it);
             boolean dup = false;
             for (Channel x : out) if (x.id.equalsIgnoreCase(c.id)) dup = true;
             if (!dup) out.add(c);
@@ -223,59 +250,6 @@ final class RumbleProvider extends Provider {
             out.add(c);
         }
         return out;
-    }
-
-    // ---------------- account (signed in on rumble.com inside the app) ----------------
-
-    private SharedPreferences prefs() {
-        return app.getSharedPreferences("rumble", 0);
-    }
-
-    @Override
-    boolean signedIn() {
-        return prefs().getBoolean("signedIn", false) && cookies() != null;
-    }
-
-    /** Called by the sign-in screen: true once rumble.com shows the account's subscriptions page. */
-    boolean checkSignedIn() {
-        try {
-            // Signed out, Rumble sends this page on to its login page.
-            if (cookies() != null && Http.redirectOf(SITE + "/account/subscriptions", cookies()) == null) {
-                prefs().edit().putBoolean("signedIn", true).apply();
-                return true;
-            }
-        } catch (IOException ignored) {
-        }
-        return false;
-    }
-
-    @Override
-    void signOut() {
-        prefs().edit().clear().apply();
-        WebLogin.clearCookies(SITE);
-    }
-
-    @Override
-    List<Store.Followed> accountFollows() throws IOException {
-        if (!signedIn()) return new ArrayList<>();
-        String s = Http.getString(SITE + "/account/subscriptions", cookies());
-        // Channel links with their names, as listed on the subscriptions page.
-        Matcher m = Pattern.compile("href=\"/((?:c|user)/[^\"?/]+)\"[^>]*>(.*?)</a>", Pattern.DOTALL).matcher(s);
-        Map<String, Store.Followed> out = new LinkedHashMap<>();
-        while (m.find()) {
-            String path = m.group(1);
-            String name = J.html(m.group(2).replaceAll("<[^>]+>", " ").replaceAll("\\s+", " "));
-            Store.Followed f = out.get(path.toLowerCase());
-            if (f == null) {
-                f = new Store.Followed();
-                f.service = Service.RUMBLE;
-                f.id = path;
-                f.name = path.substring(path.indexOf('/') + 1);
-                out.put(path.toLowerCase(), f);
-            }
-            if (!name.isEmpty() && name.length() < 80) f.name = name;
-        }
-        return new ArrayList<>(out.values());
     }
 
     private static String find(Pattern p, String s) {

@@ -55,6 +55,7 @@ final class Embed {
                 + "return{f:true,t:P.getCurrentTime()||0,d:P.getDuration()||0,p:s!==1&&s!==3,e:s===0,ad:false,r:s===1?4:(s===3?2:(s===-1||s===5?1:3))};},"
                 + "seek:function(s){P.seekTo(s,true);},play:function(){P.playVideo();},pause:function(){P.pauseVideo();},"
                 + "mute:function(b){M=b;if(ready)snd();},"
+                + "rate:function(x){if(ready&&P.setPlaybackRate)P.setPlaybackRate(x);},"
                 + "quality:function(h){if(ready&&P.setPlaybackQuality)P.setPlaybackQuality(h>=1080?'hd1080':h>=720?'hd720':h>=540?'large':h>=360?'medium':h?'small':'default');}};"
                 + "</script><script src=\"https://www.youtube.com/iframe_api\"></script></body></html>";
     }

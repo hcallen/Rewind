@@ -100,6 +100,13 @@ public class WebPlayer extends Activity {
     private SeekBar overlay;
     private LiveBar liveBar;
     private ChatPanel chat;
+    /** YouTube's own chat replay page, kept in step with the video. */
+    private WebView ytChat;
+    private boolean ytChatOk = true;
+    private LiveChat liveChat;
+    private float speed = 1f;
+    private boolean catchUp;
+    private boolean heatAsked;
 
     // Player state from the last poll.
     private boolean found, paused = true, ended, ad;
@@ -203,7 +210,12 @@ public class WebPlayer extends Activity {
             if (src != null && video.startedAt > 0) {
                 chat = new ChatPanel(this, src, store);
                 root.addView(chat, new FrameLayout.LayoutParams(Ui.dp(this, CHAT_W), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END));
+            } else if (video.service == Service.YOUTUBE && !video.live) {
+                setupYtChat();
             }
+        } else {
+            liveChat = new LiveChat(this, io, main);
+            liveChat.attach(root, web);
         }
 
         // Black cover while the page loads, so the full page doesn't flash before it is trimmed.
@@ -285,6 +297,10 @@ public class WebPlayer extends Activity {
                 main.post(() -> {
                     if (isFinishing()) return;
                     channel = fresh;
+                    if (liveChat != null) {
+                        liveChat.show(fresh, store.liveChat());
+                        syncLiveBarMargin();
+                    }
                     boolean shown = liveBar.getVisibility() == View.VISIBLE;
                     liveBar.show(fresh);
                     if (shown) liveBar.focusFirst();
@@ -297,16 +313,46 @@ public class WebPlayer extends Activity {
     // ---------------- chat ----------------
 
     private boolean chatOn() {
-        return chat != null && store.chatVisible() && !pageMode;
+        return (chat != null || (ytChat != null && ytChatOk)) && store.chatVisible() && !pageMode;
+    }
+
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    private void setupYtChat() {
+        ytChat = new WebView(this);
+        ytChat.setBackgroundColor(0xFF0F0F0F);
+        ytChat.getSettings().setJavaScriptEnabled(true);
+        ytChat.getSettings().setDomStorageEnabled(true);
+        ytChat.setWebViewClient(new WebViewClient());
+        ytChat.setFocusable(false);
+        ytChat.setVisibility(View.GONE);
+        ytChat.loadUrl("https://www.youtube.com/live_chat_replay?v=" + video.id + "&dark_theme=1");
+        root.addView(ytChat, new FrameLayout.LayoutParams(Ui.dp(this, CHAT_W), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END));
+        // Videos that were never live streams have no chat replay: drop the panel then.
+        main.postDelayed(() -> {
+            if (ytChat == null) return;
+            ytChat.evaluateJavascript("(function(){return document.querySelector('yt-live-chat-item-list-renderer')?'1':'0';})()", r -> {
+                ytChatOk = r != null && r.contains("1");
+                applyChatLayout();
+            });
+        }, 9000);
+    }
+
+    private void syncLiveBarMargin() {
+        if (liveBar == null) return;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) liveBar.getLayoutParams();
+        lp.rightMargin = store.liveChat() && channel != null && channel.live ? Ui.dp(this, LiveChat.WIDTH_DP) : 0;
+        liveBar.setLayoutParams(lp);
     }
 
     private void applyChatLayout() {
-        if (chat == null) return;
+        View cv = chat != null ? chat : ytChat;
+        if (cv == null) return;
         boolean on = chatOn();
-        chat.setVisibility(on ? View.VISIBLE : View.GONE);
+        cv.setVisibility(on ? View.VISIBLE : View.GONE);
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) web.getLayoutParams();
-        chat.setClear(store.chatClear());
-        lp.rightMargin = on && !store.chatClear() ? Ui.dp(this, CHAT_W) : 0;
+        boolean clear = chat != null && store.chatClear();
+        if (chat != null) chat.setClear(store.chatClear());
+        lp.rightMargin = on && !clear ? Ui.dp(this, CHAT_W) : 0;
         web.setLayoutParams(lp);
         if (overlay != null) {
             FrameLayout.LayoutParams olp = (FrameLayout.LayoutParams) overlay.getLayoutParams();
@@ -377,6 +423,7 @@ public class WebPlayer extends Activity {
         readyState = isStream ? o.optInt("r") : 0;
         boolean wasEnded = ended;
         ended = isStream && o.optBoolean("e");
+        if (ended && !wasEnded && video != null && !video.live && store.autoNext()) Next.offer(this, video, store, io, main);
         boolean wasPaused = paused;
         if (isStream) paused = o.optBoolean("p", true);
 
@@ -390,6 +437,7 @@ public class WebPlayer extends Activity {
                 // short, the stream is over and this is now an ordinary past stream.
                 if (video.live && video.startedAt > 0 && liveEdgeMs() - durMs > 5 * 60_000) video.live = false;
                 if (kickPage) web.evaluateJavascript("(function(){var m=window.__ktv&&window.__ktv.main;if(m){m.muted=false;if(m.volume<0.05)m.volume=1;if(m.paused)m.play();}})()", null);
+                if (speed != 1f) setSpeed(speed);
                 if (startMs > 0 && Math.abs(now - startMs) > 5000) {
                     seekTo(startMs);
                     now = startMs;
@@ -398,7 +446,15 @@ public class WebPlayer extends Activity {
             if (!positionTrusted && startApplied && Math.abs(now - startMs) < 15000) positionTrusted = true;
             if (pendingSeekMs < 0) posMs = now;
             if (positionTrusted && SystemClock.uptimeMillis() - lastSave > SAVE_EVERY_MS) save();
-            if (chatOn() && positionTrusted) chat.update(video.startedAt + posMs);
+            if (chatOn() && positionTrusted && chat != null) chat.update(video.startedAt + posMs);
+            if (ytChat != null && positionTrusted) ytChat.evaluateJavascript("window.postMessage({'yt-player-video-progress':" + (posMs / 1000.0)
+                    + ",'yt-player-video-id':'" + video.id + "'},'*')", null);
+            if (catchUp && video.live && liveEdgeMs() - posMs < 60_000) {
+                catchUp = false;
+                setSpeed(1f);
+                android.widget.Toast.makeText(this, "Caught up with live", android.widget.Toast.LENGTH_SHORT).show();
+            }
+            if (!heatAsked && chat != null && positionTrusted && !video.live && durMs > 10 * 60_000) loadHeat();
         }
 
         boolean playing = found && !paused && readyState >= 2;
@@ -454,6 +510,29 @@ public class WebPlayer extends Activity {
 
     // ---------------- commands ----------------
 
+    /** Twitch's player has no speed control. */
+    private boolean speedable() {
+        return video != null && video.service != Service.TWITCH;
+    }
+
+    private void setSpeed(float s) {
+        speed = s;
+        js("m.playbackRate=" + s + ";", "r.rate&&r.rate(" + s + ");");
+    }
+
+    private void loadHeat() {
+        heatAsked = true;
+        ChatSource src = Provider.of(video.service).chat(video);
+        if (src == null || overlay == null) return;
+        long start = video.startedAt, dur = durMs;
+        new Thread(() -> {
+            float[] h = Heat.compute(src, start, dur, 60);
+            main.post(() -> {
+                if (overlay != null && !isFinishing()) overlay.setHeat(h);
+            });
+        }, "chat-heat").start();
+    }
+
     private void js(String kickBody, String embedCall) {
         if (web == null) return;
         if (kickPage) web.evaluateJavascript("(function(){var m=window.__ktv&&window.__ktv.main;if(!m)return;" + kickBody + "})()", null);
@@ -483,21 +562,29 @@ public class WebPlayer extends Activity {
         finish();
     }
 
-    /** Live: watch this with up to three more streams. */
+    /** Live: pick a second stream right over the full-screen stream, then enter multi-view. */
     private void multiView() {
         if (channel == null) return;
-        MultiView.open(this, channel);
-        finish();
+        main.removeCallbacks(hideOverlay);
+        if (liveBar != null) liveBar.setVisibility(View.GONE);
+        MultiView.pickToAdd(this, channel, store, io, main);
     }
 
     /** Live: options panel (Menu or hold OK). */
     private void liveOptions() {
         if (channel == null) return;
+        centerLongPressed = false;
         main.removeCallbacks(hideOverlay);
         Sheet.show(this, channel.name, rows -> {
-            if (channel.live) rows.add(new Sheet.Row("⏮  Watch from the start", "The stream so far, saved as you go", this::watchFromStart, false));
             if (channel.live) rows.add(new Sheet.Row("➕  Add stream", "Watch up to 4 streams at once", this::multiView, false));
+            if (channel.live) rows.add(new Sheet.Row("⏮  Watch from the start", "The stream so far, saved as you go", this::watchFromStart, false));
             rows.add(new Sheet.Row("🎞  Past streams", null, () -> ChannelActivity.open(this, channel), false));
+            if (channel.live) rows.add(new Sheet.Row("💬  Live chat", store.liveChat() ? "Shown" : "Hidden", () -> {
+                store.setLiveChat(!store.liveChat());
+                liveChat.show(channel, store.liveChat());
+                syncLiveBarMargin();
+            }, true));
+            rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), SleepTimer::next, true));
             if (!store.isAccountFollowed(channel)) {
                 boolean fol = store.isFollowed(channel);
                 rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
@@ -507,6 +594,16 @@ public class WebPlayer extends Activity {
                 }, true));
             }
         });
+    }
+
+    static float nextSpeed(float s) {
+        float[] steps = {1f, 1.25f, 1.5f, 1.75f, 2f};
+        for (int i = 0; i < steps.length; i++) if (Math.abs(steps[i] - s) < 0.01f) return steps[(i + 1) % steps.length];
+        return 1f;
+    }
+
+    static String speedLabel(float s) {
+        return (s == (int) s ? String.valueOf((int) s) : String.valueOf(s)) + "×";
     }
 
     private void watchFromStart() {
@@ -594,11 +691,22 @@ public class WebPlayer extends Activity {
                 positionTrusted = true;
                 save();
             }, false));
-            if (chat != null) {
+            if (speedable()) rows.add(new Sheet.Row("⏩  Speed", speed == 1f ? "Normal" : speedLabel(speed), () -> {
+                catchUp = false;
+                setSpeed(nextSpeed(speed));
+            }, true));
+            if (video.live && speedable() && !caughtUp()) rows.add(new Sheet.Row("🏃  Catch up to live", catchUp ? "On · 1.5× until you reach live" : "Plays at 1.5× until you reach live", () -> {
+                catchUp = !catchUp;
+                setSpeed(catchUp ? 1.5f : 1f);
+            }, true));
+            rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), SleepTimer::next, true));
+            if (chat != null || (ytChat != null && ytChatOk)) {
                 rows.add(new Sheet.Row("💬  Chat replay", store.chatVisible() ? "Shown" : "Hidden", () -> {
                     store.setChatVisible(!store.chatVisible());
                     applyChatLayout();
                 }, true));
+            }
+            if (chat != null) {
                 if (store.chatVisible()) rows.add(new Sheet.Row("🪟  Chat background", store.chatClear() ? "Clear, over the video" : "Solid, beside the video", () -> {
                     store.setChatClear(!store.chatClear());
                     applyChatLayout();
@@ -612,6 +720,12 @@ public class WebPlayer extends Activity {
                 finish();
             }, false));
             if (video.live) rows.add(new Sheet.Row("🔴  Jump to live", null, this::jumpToLive, false));
+            if (video.live) rows.add(new Sheet.Row("➕  Add stream", "Watch up to 4 live streams at once", () -> {
+                Channel c = Ui.channelOf(video);
+                c.live = true;
+                if (video.service == Service.YOUTUBE) c.liveVideoId = video.id;
+                MultiView.pickToAdd(this, c, store, io, main);
+            }, false));
             rows.add(new Sheet.Row("👤  " + video.channelName, "Open the channel", () -> ChannelActivity.open(this, Ui.channelOf(video)), false));
             rows.add(new Sheet.Row("🖱  Show " + siteName(), "With a pointer, for anything the page asks", () -> setPageMode(true, false), false));
         }).onClose(this::scheduleHide);
@@ -718,11 +832,33 @@ public class WebPlayer extends Activity {
         return super.dispatchKeyEvent(e);
     }
 
-    /** Live (Twitch, YouTube): keys show the channel bar; play/pause; Back hides the bar, then leaves. */
+    /** Live (Twitch, YouTube): keys show the channel bar; hold OK or Menu opens options; Back hides the bar, then leaves. */
     private boolean liveKey(KeyEvent e) {
-        if (e.getAction() != KeyEvent.ACTION_DOWN) return false;
         int k = e.getKeyCode();
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
         boolean visible = liveBar.getVisibility() == View.VISIBLE;
+        if (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) {
+            if (down) {
+                if (e.getRepeatCount() > 0 && !centerLongPressed) {
+                    centerLongPressed = true;
+                    liveOptions();
+                    return true;
+                }
+                if (!visible) return true;
+            } else {
+                if (centerLongPressed) {
+                    centerLongPressed = false;
+                    return true;
+                }
+                if (!visible) {
+                    showOverlay();
+                    return true;
+                }
+            }
+            if (visible) showOverlay();
+            return false;
+        }
+        if (!down) return false;
         if (k == KeyEvent.KEYCODE_BACK && visible) {
             main.removeCallbacks(hideOverlay);
             liveBar.setVisibility(View.GONE);
@@ -738,8 +874,7 @@ public class WebPlayer extends Activity {
             else liveOptions();
             return true;
         }
-        if (!visible && (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER
-                || k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN
+        if (!visible && (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN
                 || k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT)) {
             showOverlay();
             return true;
@@ -798,6 +933,11 @@ public class WebPlayer extends Activity {
         io.shutdownNow();
         if (images != null) images.shutdown();
         if (chat != null) chat.release();
+        if (ytChat != null) {
+            ytChat.destroy();
+            ytChat = null;
+        }
+        if (liveChat != null) liveChat.release();
         if (web != null) {
             web.loadUrl("about:blank");
             web.destroy();

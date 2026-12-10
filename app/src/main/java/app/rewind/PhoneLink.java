@@ -1,51 +1,57 @@
 package app.rewind;
 
+import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
+import android.widget.Toast;
 
 import io.nayuki.qrcodegen.QrCode;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
-import java.security.SecureRandom;
 import java.util.Collections;
-import java.util.function.BiConsumer;
 
 /**
- * A small page on the home network, opened by scanning a QR code on the TV, that sends what you
- * type on your phone to the TV. It runs only while the screen that started it is open, and only
- * answers at a random address shown in the QR code.
+ * Rewind's phone page: a small page on the home network, opened by scanning the QR code on the TV.
+ * From it you can type into the TV, open a link, search, enter your API keys, and back up or
+ * restore Rewind. It runs only while Rewind is on screen.
  */
 final class PhoneLink {
-    /** Called on a background thread with ("text", value), ("next", "") or ("enter", ""). */
-    private final BiConsumer<String, String> onInput;
-    private final String title;
-    private final String key;
-    private ServerSocket server;
-    private volatile boolean running;
-    private volatile String status = "";
+    private static final Handler main = new Handler(Looper.getMainLooper());
+    private static final String KEY = "rewind";
+    private static ServerSocket server;
+    private static volatile boolean running;
+    private static volatile String status = "";
+    private static String url;
 
-    PhoneLink(String title, BiConsumer<String, String> onInput) {
-        this.title = title;
-        this.onInput = onInput;
-        String abc = "abcdefghijkmnpqrstuvwxyz23456789";
-        SecureRandom r = new SecureRandom();
-        StringBuilder b = new StringBuilder();
-        for (int i = 0; i < 8; i++) b.append(abc.charAt(r.nextInt(abc.length())));
-        key = b.toString();
+    private PhoneLink() {
     }
 
-    /** Starts listening; returns the address to open on the phone, or null without a network. */
-    String start() {
+    /** The address to open on a phone, or null when there's no network. */
+    static synchronized String url() {
+        if (url == null) startGlobal();
+        return url;
+    }
+
+    static synchronized void startGlobal() {
+        if (running) return;
         String ip = localIp();
-        if (ip == null) return null;
+        if (ip == null) return;
         try {
             for (int p = 13390; p < 13400 && server == null; p++) {
                 try {
@@ -55,75 +61,178 @@ final class PhoneLink {
             }
             if (server == null) server = new ServerSocket(0);
             running = true;
-            Thread t = new Thread(this::serve, "phone-link");
+            url = "http://" + ip + ":" + server.getLocalPort() + "/" + KEY;
+            Thread t = new Thread(PhoneLink::serve, "phone-link");
             t.setDaemon(true);
             t.start();
-            return "http://" + ip + ":" + server.getLocalPort() + "/" + key;
         } catch (Exception e) {
-            stop();
-            return null;
+            stopGlobal();
         }
     }
 
-    void setStatus(String s) {
-        status = s == null ? "" : s;
-    }
-
-    void stop() {
+    static synchronized void stopGlobal() {
         running = false;
+        url = null;
         try {
             if (server != null) server.close();
         } catch (Exception ignored) {
         }
+        server = null;
     }
 
-    private void serve() {
-        while (running) {
-            try (Socket c = server.accept()) {
-                c.setSoTimeout(5000);
+    static void setStatus(String s) {
+        status = s == null ? "" : s;
+    }
+
+    private static void serve() {
+        ServerSocket s = server;
+        while (running && s != null && !s.isClosed()) {
+            try (Socket c = s.accept()) {
+                c.setSoTimeout(8000);
                 handle(c);
             } catch (Exception ignored) {
             }
         }
     }
 
-    private void handle(Socket c) throws Exception {
-        BufferedReader in = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8));
-        String line = in.readLine();
+    // ---------------- requests ----------------
+
+    private static String readLine(InputStream in) throws Exception {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        int ch;
+        while ((ch = in.read()) >= 0 && ch != '\n') if (ch != '\r') b.write(ch);
+        return ch < 0 && b.size() == 0 ? null : b.toString("UTF-8");
+    }
+
+    private static void handle(Socket c) throws Exception {
+        InputStream in = c.getInputStream();
+        String line = readLine(in);
         if (line == null) return;
         String[] req = line.split(" ");
-        String path = req.length > 1 ? req[1] : "/";
+        String method = req[0], full = req.length > 1 ? req[1] : "/";
+        String path = full.replaceFirst("\\?.*$", ""), query = full.contains("?") ? full.substring(full.indexOf('?') + 1) : "";
         int len = 0;
         String h;
-        while ((h = in.readLine()) != null && !h.isEmpty()) {
-            if (h.toLowerCase().startsWith("content-length:")) len = Math.min(4096, Integer.parseInt(h.substring(15).trim()));
+        while ((h = readLine(in)) != null && !h.isEmpty()) {
+            if (h.toLowerCase().startsWith("content-length:")) len = Math.min(8 << 20, Integer.parseInt(h.substring(15).trim()));
         }
-        char[] body = new char[len];
+        byte[] body = new byte[len];
         int got = 0;
         while (got < len) {
             int n = in.read(body, got, len - got);
             if (n < 0) break;
             got += n;
         }
-        String text = new String(body, 0, got);
+        String text = new String(body, 0, got, StandardCharsets.UTF_8);
         OutputStream out = c.getOutputStream();
-        String base = "/" + key;
-        if (path.equals(base) || path.equals(base + "/")) {
-            send(out, "200 OK", "text/html; charset=utf-8", page());
-        } else if (path.equals(base + "/type") && req[0].equals("POST")) {
-            onInput.accept("text", text);
-            send(out, "200 OK", "text/plain", "ok");
-        } else if (path.equals(base + "/next") && req[0].equals("POST")) {
-            onInput.accept("next", "");
-            send(out, "200 OK", "text/plain", "ok");
-        } else if (path.equals(base + "/enter") && req[0].equals("POST")) {
-            onInput.accept("enter", "");
-            send(out, "200 OK", "text/plain", "ok");
-        } else if (path.equals(base + "/status")) {
-            send(out, "200 OK", "text/plain; charset=utf-8", status);
-        } else {
-            send(out, "404 Not Found", "text/plain", "This page has closed. Scan the code on the TV again.");
+        String base = "/" + KEY;
+        if (path.equals("/")) {
+            out.write(("HTTP/1.1 302 Found\r\nLocation: " + base + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            return;
         }
+        if (!path.equals(base) && !path.startsWith(base + "/")) {
+            send(out, "404 Not Found", "text/plain", "Not found. Open " + base);
+            return;
+        }
+        String route = path.substring(base.length());
+        boolean post = method.equals("POST");
+        switch (route) {
+            case "":
+            case "/":
+                send(out, "200 OK", "text/html; charset=utf-8", page());
+                return;
+            case "/status":
+                send(out, "200 OK", "text/plain; charset=utf-8", status);
+                return;
+            case "/keys":
+                if (post) {
+                    for (String pair : text.split("&")) {
+                        String[] kv = pair.split("=", 2);
+                        if (kv.length < 2) continue;
+                        String k = URLDecoder.decode(kv[0], "UTF-8"), v = URLDecoder.decode(kv[1], "UTF-8").trim();
+                        for (String known : Keys.ALL) if (known.equals(k) && !v.isEmpty()) Keys.set(k, v.equals("-") ? "" : v);
+                    }
+                    main.post(() -> toast("Keys saved"));
+                }
+                JSONObject o = new JSONObject();
+                for (String k : Keys.ALL) o.put(k, Keys.get(k).isEmpty() ? "" : (Keys.entered(k) ? "entered" : "built in"));
+                send(out, "200 OK", "application/json", o.toString());
+                return;
+            case "/backup": {
+                boolean keys = query.contains("keys=1");
+                byte[] b = Backup.export(keys).toString(1).getBytes(StandardCharsets.UTF_8);
+                out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Disposition: attachment; filename=\"rewind-backup.json\"\r\n"
+                        + "Content-Length: " + b.length + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                out.write(b);
+                out.flush();
+                return;
+            }
+            default:
+        }
+        if (!post) {
+            send(out, "404 Not Found", "text/plain", "Not found");
+            return;
+        }
+        String reply = "ok";
+        switch (route) {
+            case "/type":
+                main.post(() -> type("text", text));
+                break;
+            case "/next":
+                main.post(() -> type("next", ""));
+                break;
+            case "/enter":
+                main.post(() -> type("enter", ""));
+                break;
+            case "/link":
+                main.post(() -> Links.open(text.trim()));
+                break;
+            case "/search":
+                main.post(() -> SearchActivity.open(Provider.app, text.trim()));
+                break;
+            case "/restore":
+                try {
+                    int n = Backup.restore(new JSONObject(text));
+                    reply = "Restored " + n + " items. Rewind will reload.";
+                    main.post(() -> {
+                        toast("Restored from a backup");
+                        Activity a = App.current();
+                        if (a != null) a.recreate();
+                    });
+                } catch (Exception e) {
+                    reply = "That file isn't a Rewind backup.";
+                }
+                break;
+            default:
+                reply = "Not found";
+        }
+        send(out, "200 OK", "text/plain; charset=utf-8", reply);
+    }
+
+    private static void toast(String s) {
+        Toast.makeText(Provider.app, s, Toast.LENGTH_SHORT).show();
+    }
+
+    /** Typing from the phone: into the focused box, or a search. */
+    private static void type(String what, String text) {
+        Activity a = App.current();
+        View f = a == null ? null : a.getCurrentFocus();
+        if (f instanceof EditText) {
+            EditText e = (EditText) f;
+            if (what.equals("text")) {
+                e.setText(text);
+                e.setSelection(e.length());
+            } else if (what.equals("enter")) {
+                int action = e.getImeOptions() & EditorInfo.IME_MASK_ACTION;
+                e.onEditorAction(action == EditorInfo.IME_ACTION_UNSPECIFIED || action == EditorInfo.IME_ACTION_NONE ? EditorInfo.IME_ACTION_DONE : action);
+            } else {
+                View next = e.focusSearch(View.FOCUS_DOWN);
+                if (next != null) next.requestFocus();
+            }
+            return;
+        }
+        if (what.equals("text") && !text.trim().isEmpty()) SearchActivity.open(a != null ? a : Provider.app, text.trim());
     }
 
     private static void send(OutputStream out, String code, String type, String body) throws Exception {
@@ -134,31 +243,48 @@ final class PhoneLink {
         out.flush();
     }
 
-    private String page() {
-        String t = title.replace("&", "&amp;").replace("<", "&lt;");
+    private static String page() {
+        String k = "/" + KEY;
+        StringBuilder keys = new StringBuilder();
+        for (String n : Keys.ALL) {
+            keys.append("<label>").append(Keys.label(n)).append(" <span class=ks id='s_").append(n).append("'></span></label>")
+                    .append("<input type=").append(n.contains("SECRET") || n.contains("API") ? "password" : "text")
+                    .append(" name=").append(n).append(" autocomplete=off autocapitalize=none placeholder='Leave empty to keep'>");
+        }
         return "<!DOCTYPE html><html><head><meta name=viewport content='width=device-width,initial-scale=1'>"
-                + "<title>" + t + "</title><style>"
-                + "body{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;margin:0;padding:22px;max-width:520px}"
-                + "h1{font-size:22px;margin:0 0 6px}p{color:#8b949e;margin:0 0 18px;line-height:1.4}"
-                + "input[type=text],input[type=password]{width:100%;box-sizing:border-box;font-size:20px;padding:14px;border-radius:10px;border:1px solid #30363d;background:#161b22;color:#fff}"
-                + "button{font-size:18px;padding:14px 18px;border-radius:10px;border:0;margin:12px 8px 0 0;background:#21262d;color:#e6edf3}"
-                + "button.go{background:#5ee37a;color:#06210d;font-weight:700}label{display:block;margin-top:14px;color:#8b949e}"
-                + "#st{margin-top:18px;color:#5ee37a;font-weight:600}</style></head><body>"
-                + "<h1>" + t + "</h1><p>Type here and it fills the highlighted box on the TV. "
-                + "<b>Next box</b> moves on, <b>Enter</b> presses the button on the TV page.</p>"
-                + "<input id=v type=text autocomplete=off autocapitalize=none autocorrect=off placeholder='Email, username, password or code'>"
-                + "<label><input id=h type=checkbox onchange=\"v.type=this.checked?'password':'text'\"> Hide what I type</label>"
-                + "<button class=go onclick=\"go('type',v.value)\">Type on TV</button>"
-                + "<button onclick=\"go('next','')\">Next box</button><button onclick=\"go('enter','')\">Enter</button>"
-                + "<div id=st></div><script>"
-                + "var v=document.getElementById('v'),st=document.getElementById('st');"
-                + "function go(a,x){fetch('" + "/" + key + "/'+a,{method:'POST',body:x}).then(function(){"
-                + "if(a=='type'){v.value='';st.textContent='Sent ✓';}else st.textContent=(a=='next'?'Moved to the next box':'Pressed Enter');"
-                + "}).catch(function(){st.textContent='The TV screen has closed.';});}"
-                + "v.addEventListener('keydown',function(e){if(e.key=='Enter'){e.preventDefault();go('type',v.value);}});"
-                + "setInterval(function(){fetch('/" + key + "/status').then(function(r){return r.text()}).then(function(s){if(s)st.textContent=s;}).catch(function(){});},2000);"
+                + "<title>Rewind</title><style>"
+                + "body{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;margin:0;padding:18px 20px 40px;max-width:560px}"
+                + "h1{font-size:24px;margin:0 0 4px;color:#5ee37a}h2{font-size:18px;margin:26px 0 6px}p{color:#8b949e;margin:0 0 12px;line-height:1.4}"
+                + "input[type=text],input[type=password],input[type=url]{width:100%;box-sizing:border-box;font-size:18px;padding:12px;border-radius:10px;border:1px solid #30363d;background:#161b22;color:#fff;margin-top:6px}"
+                + "button,.b{display:inline-block;font-size:17px;padding:12px 16px;border-radius:10px;border:0;margin:10px 8px 0 0;background:#21262d;color:#e6edf3;text-decoration:none}"
+                + ".go{background:#5ee37a;color:#06210d;font-weight:700}label{display:block;margin-top:12px;color:#8b949e}.ks{color:#5ee37a}"
+                + "#st{position:sticky;top:0;background:#0d1117;padding:6px 0;color:#5ee37a;font-weight:600;min-height:20px}</style></head><body>"
+                + "<h1>Rewind</h1><div id=st></div>"
+                + "<h2>Type on the TV</h2><p>Fills the highlighted box on the TV, such as a search or a group name. With no box, it searches.</p>"
+                + "<input id=v type=text autocomplete=off autocapitalize=none autocorrect=off>"
+                + "<label><input type=checkbox onchange=\"v.type=this.checked?'password':'text'\"> Hide what I type</label>"
+                + "<button class=go onclick=\"go('type',v.value,'Sent');v.value=''\">Type on TV</button><button onclick=\"go('next','','Next box')\">Next box</button><button onclick=\"go('enter','','Pressed Enter')\">Enter</button>"
+                + "<h2>Open on the TV</h2><p>Paste a link from Kick, Twitch, YouTube or Rumble: a channel, a video or a live stream.</p>"
+                + "<input id=l type=url placeholder='https://…'><button class=go onclick=\"go('link',l.value,'Opening on the TV');l.value=''\">Open</button>"
+                + "<h2>Search on the TV</h2><input id=q type=text placeholder='Streamer name'><button class=go onclick=\"go('search',q.value,'Searching on the TV');q.value=''\">Search</button>"
+                + "<h2>Your API keys</h2><p>For signing in to Twitch and YouTube (see the README for how to get them). They're kept on the TV only. Type a single - to remove one.</p>"
+                + "<form id=kf onsubmit='return saveKeys()'>" + keys + "<button class=go>Save keys</button></form>"
+                + "<h2>Backup</h2><p>Follows, places in streams, settings and saved multi-views. Restore it here or on another TV.</p>"
+                + "<a class=b id=dl href='" + k + "/backup'>Download backup</a><label><input type=checkbox onchange=\"dl.href='" + k + "/backup'+(this.checked?'?keys=1':'')\"> Include my API keys</label>"
+                + "<label>Restore from a backup file</label><input type=file id=f accept='.json,application/json'><button onclick='restore()'>Restore</button>"
+                + "<script>var st=document.getElementById('st');"
+                + "function say(s){st.textContent=s;}"
+                + "function go(a,x,ok){return fetch('" + k + "/'+a,{method:'POST',body:x}).then(function(r){return r.text()}).then(function(t){say(t&&t!='ok'?t:ok)}).catch(function(){say('The TV page has closed. Open Rewind and scan again.')});}"
+                + "function keyState(){fetch('" + k + "/keys').then(function(r){return r.json()}).then(function(o){for(var n in o){var e=document.getElementById('s_'+n);if(e)e.textContent=o[n]?'· '+o[n]:'';}}).catch(function(){});}"
+                + "function saveKeys(){var p=[];var els=document.getElementById('kf').elements;for(var i=0;i<els.length;i++){var e=els[i];if(e.name&&e.value)p.push(encodeURIComponent(e.name)+'='+encodeURIComponent(e.value));}"
+                + "fetch('" + k + "/keys',{method:'POST',body:p.join('&')}).then(function(){say('Keys saved on the TV');for(var i=0;i<els.length;i++)if(els[i].name)els[i].value='';keyState();});return false;}"
+                + "function restore(){var file=document.getElementById('f').files[0];if(!file){say('Choose a backup file first');return;}var r=new FileReader();r.onload=function(){go('restore',r.result,'Restored');};r.readAsText(file);}"
+                + "document.getElementById('v').addEventListener('keydown',function(e){if(e.key=='Enter'){e.preventDefault();go('type',v.value,'Sent');v.value='';}});"
+                + "keyState();setInterval(function(){fetch('" + k + "/status').then(function(r){return r.text()}).then(function(s){if(s)say(s);}).catch(function(){});},2500);"
                 + "</script></body></html>";
     }
+
+    // ---------------- helpers ----------------
 
     /** The TV's address on the home network (Wi-Fi or Ethernet). */
     static String localIp() {
@@ -178,7 +304,7 @@ final class PhoneLink {
         }
     }
 
-    /** A QR code picture for text, `px` pixels square, dark modules on white. */
+    /** A QR code picture for text, about `px` pixels square, dark modules on white. */
     static Bitmap qr(String text, int px) {
         QrCode q = QrCode.encodeText(text, QrCode.Ecc.MEDIUM);
         int border = 2, n = q.size + border * 2;
@@ -187,8 +313,7 @@ final class PhoneLink {
         int[] pixels = new int[size * size];
         for (int y = 0; y < size; y++) {
             for (int x = 0; x < size; x++) {
-                int mx = x / scale - border, my = y / scale - border;
-                pixels[y * size + x] = q.getModule(mx, my) ? Color.BLACK : Color.WHITE;
+                pixels[y * size + x] = q.getModule(x / scale - border, y / scale - border) ? Color.BLACK : Color.WHITE;
             }
         }
         return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888);

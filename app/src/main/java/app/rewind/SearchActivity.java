@@ -25,6 +25,15 @@ import java.util.concurrent.Executors;
 
 /** Find channels by name. */
 public class SearchActivity extends Activity {
+    static final String EXTRA_QUERY = "query";
+
+    /** Opens the search screen, searching for q right away. */
+    static void open(android.content.Context c, String q) {
+        android.content.Intent i = new android.content.Intent(c, SearchActivity.class).putExtra(EXTRA_QUERY, q);
+        if (!(c instanceof Activity)) i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+        c.startActivity(i);
+    }
+
     private static final int COLUMNS = 5;
     private final ExecutorService io = Executors.newFixedThreadPool(2);
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -92,6 +101,12 @@ public class SearchActivity extends Activity {
 
         setContentView(scroll);
         field.requestFocus();
+        String q = getIntent().getStringExtra(EXTRA_QUERY);
+        if (q != null && !q.isEmpty()) {
+            field.setText(q);
+            field.setSelection(q.length());
+            field.post(() -> field.onEditorAction(EditorInfo.IME_ACTION_SEARCH));
+        }
     }
 
     @Override

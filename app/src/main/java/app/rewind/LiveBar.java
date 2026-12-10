@@ -8,7 +8,7 @@ import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-/** Bottom bar over a live stream: who's live, and From the start · Past streams · Follow. */
+/** Bottom bar over a live stream: who's live, and From the start · + Add stream · Past streams · Follow. */
 final class LiveBar extends LinearLayout {
     private final Activity a;
     private final ImageLoader images;
@@ -24,50 +24,59 @@ final class LiveBar extends LinearLayout {
         this.fromStart = fromStart;
         this.touched = touched;
         this.multi = multi;
-        setOrientation(HORIZONTAL);
-        setGravity(Gravity.CENTER_VERTICAL);
-        setPadding(Ui.dp(a, 48), Ui.dp(a, 36), Ui.dp(a, 48), Ui.dp(a, 32));
-        setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xE6000000, 0x00000000}));
+        setOrientation(VERTICAL);
+        setPadding(Ui.dp(a, 36), Ui.dp(a, 32), Ui.dp(a, 36), Ui.dp(a, 24));
+        setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xEE000000, 0x99000000, 0x00000000}));
     }
 
     void show(Channel c) {
         removeAllViews();
-        addView(Ui.avatarView(a, images, c.name, c.avatar, 72, c.live));
+        LinearLayout top = new LinearLayout(a);
+        top.setOrientation(HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(Ui.avatarView(a, images, c.name, c.avatar, 60, c.live));
         LinearLayout info = new LinearLayout(a);
         info.setOrientation(VERTICAL);
-        info.setPadding(Ui.dp(a, 18), 0, Ui.dp(a, 18), 0);
+        info.setPadding(Ui.dp(a, 16), 0, 0, 0);
         LinearLayout name = new LinearLayout(a);
         name.setGravity(Gravity.CENTER_VERTICAL);
-        name.addView(Ui.text(a, c.name, 24, Ui.TEXT, true));
+        TextView nm = Ui.text(a, c.name, 22, Ui.TEXT, true);
+        nm.setSingleLine(true);
+        nm.setEllipsize(TextUtils.TruncateAt.END);
+        name.addView(nm);
         name.addView(Ui.serviceChip(a, c.service, 11), Ui.gap(a));
         info.addView(name);
         if (!c.liveTitle.isEmpty()) {
-            TextView t = Ui.text(a, c.liveTitle, 16, Ui.TEXT, false);
-            t.setMaxLines(2);
+            TextView t = Ui.text(a, c.liveTitle, 15, Ui.TEXT, false);
+            t.setMaxLines(1);
             t.setEllipsize(TextUtils.TruncateAt.END);
             info.addView(t);
         }
         info.addView(Ui.text(a, Ui.join(c.live ? "LIVE" : "Offline", c.liveCategory,
-                c.live && c.viewers > 0 ? Ui.count(c.viewers) + " watching" : null), 14, c.live ? Ui.LIVE : Ui.MUTED, false));
-        addView(info, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                c.live && c.viewers > 0 ? Ui.count(c.viewers) + " watching" : null), 13, c.live ? Ui.LIVE : Ui.MUTED, false));
+        top.addView(info, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        addView(top);
 
+        LinearLayout buttons = new LinearLayout(a);
+        buttons.setOrientation(HORIZONTAL);
+        buttons.setGravity(Gravity.CENTER_VERTICAL);
+        buttons.setPadding(0, Ui.dp(a, 14), 0, 0);
         first = null;
         if (c.live) {
+            TextView add = Ui.button(a, "+ Add stream");
+            add.setOnClickListener(v -> multi.run());
+            buttons.addView(add);
+            first = add;
             TextView start = Ui.button(a, "From the start");
             start.setOnClickListener(v -> fromStart.run());
-            addView(start);
-            first = start;
+            buttons.addView(start, Ui.gap(a));
         }
         TextView past = Ui.button(a, "Past streams");
         past.setOnClickListener(v -> ChannelActivity.open(a, c));
-        addView(past, first == null ? new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT) : Ui.gap(a));
+        buttons.addView(past, first == null ? new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT) : Ui.gap(a));
         if (first == null) first = past;
-        addView(Ui.followButton(a, store, c, touched), Ui.gap(a));
-        if (c.live) {
-            TextView mv = Ui.button(a, "Multi-view");
-            mv.setOnClickListener(v -> multi.run());
-            addView(mv, Ui.gap(a));
-        }
+        buttons.addView(Ui.followButton(a, store, c, touched), Ui.gap(a));
+        addView(buttons);
     }
 
     void focusFirst() {

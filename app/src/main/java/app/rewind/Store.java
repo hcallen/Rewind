@@ -57,6 +57,31 @@ final class Store {
         settings.edit().putInt("mvQuality", h).apply();
     }
 
+    /** Multi-view focus layout: one large stream with the rest stacked beside it. */
+    boolean multiFocus() {
+        return settings.getBoolean("mvFocus", false);
+    }
+
+    void setMultiFocus(boolean on) {
+        settings.edit().putBoolean("mvFocus", on).apply();
+    }
+
+    boolean liveChat() {
+        return settings.getBoolean("liveChat", false);
+    }
+
+    void setLiveChat(boolean on) {
+        settings.edit().putBoolean("liveChat", on).apply();
+    }
+
+    boolean autoNext() {
+        return settings.getBoolean("autoNext", true);
+    }
+
+    void setAutoNext(boolean on) {
+        settings.edit().putBoolean("autoNext", on).apply();
+    }
+
     boolean hideEmoteOnly() {
         return settings.getBoolean("hideEmoteOnly", false);
     }
@@ -337,5 +362,178 @@ final class Store {
         } catch (JSONException ignored) {
         }
         return a.toString();
+    }
+
+    // ---------------- multi-view line-ups ----------------
+
+    static final class Lineup {
+        String name = "";
+        boolean focus;
+        List<Channel> channels = new ArrayList<>();
+    }
+
+    List<Lineup> lineups() {
+        List<Lineup> out = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(settings.getString("lineups", "[]"));
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                Lineup l = new Lineup();
+                l.name = o.optString("name", "");
+                l.focus = o.optBoolean("focus", false);
+                JSONArray cs = o.optJSONArray("channels");
+                if (cs != null) {
+                    for (int j = 0; j < cs.length(); j++) {
+                        JSONObject co = cs.getJSONObject(j);
+                        Channel c = new Channel();
+                        c.service = Service.of(co.optString("service", "KICK"));
+                        c.id = co.optString("id", "");
+                        c.login = co.optString("login", c.id);
+                        c.name = co.optString("name", c.id);
+                        c.avatar = co.optString("avatar", "");
+                        if (!c.id.isEmpty()) l.channels.add(c);
+                    }
+                }
+                if (!l.name.isEmpty() && !l.channels.isEmpty()) out.add(l);
+            }
+        } catch (JSONException ignored) {
+        }
+        return out;
+    }
+
+    void saveLineup(Lineup l) {
+        if (l == null || l.name.isEmpty() || l.channels.isEmpty()) return;
+        List<Lineup> all = lineups();
+        for (int i = all.size() - 1; i >= 0; i--) {
+            if (all.get(i).name.equalsIgnoreCase(l.name)) all.remove(i);
+        }
+        all.add(0, l);
+        writeLineups(all);
+    }
+
+    void deleteLineup(String name) {
+        List<Lineup> all = lineups();
+        for (int i = all.size() - 1; i >= 0; i--) {
+            if (all.get(i).name.equalsIgnoreCase(name)) all.remove(i);
+        }
+        writeLineups(all);
+    }
+
+    private void writeLineups(List<Lineup> list) {
+        JSONArray a = new JSONArray();
+        try {
+            for (Lineup l : list) {
+                JSONObject o = new JSONObject();
+                o.put("name", l.name);
+                o.put("focus", l.focus);
+                JSONArray cs = new JSONArray();
+                for (Channel c : l.channels) {
+                    JSONObject co = new JSONObject();
+                    co.put("service", c.service.name());
+                    co.put("id", c.id);
+                    co.put("login", c.login);
+                    co.put("name", c.name);
+                    co.put("avatar", c.avatar);
+                    cs.put(co);
+                }
+                o.put("channels", cs);
+                a.put(o);
+            }
+        } catch (JSONException ignored) {
+        }
+        settings.edit().putString("lineups", a.toString()).apply();
+    }
+
+    // ---------------- follow groups ----------------
+
+    static final class Group {
+        String name = "";
+        List<String> keys = new ArrayList<>();
+    }
+
+    List<Group> groups() {
+        List<Group> out = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(follows.getString("groups", "[]"));
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                Group g = new Group();
+                g.name = o.optString("name", "");
+                JSONArray ks = o.optJSONArray("keys");
+                if (ks != null) for (int j = 0; j < ks.length(); j++) {
+                    String k = ks.optString(j, "").toLowerCase();
+                    if (!k.isEmpty() && !g.keys.contains(k)) g.keys.add(k);
+                }
+                if (!g.name.isEmpty()) out.add(g);
+            }
+        } catch (JSONException ignored) {
+        }
+        return out;
+    }
+
+    void addGroup(String name) {
+        String n = name == null ? "" : name.trim();
+        if (n.isEmpty()) return;
+        List<Group> all = groups();
+        for (Group g : all) if (g.name.equalsIgnoreCase(n)) return;
+        Group g = new Group();
+        g.name = n;
+        all.add(g);
+        writeGroups(all);
+    }
+
+    void deleteGroup(String name) {
+        List<Group> all = groups();
+        for (int i = all.size() - 1; i >= 0; i--) {
+            if (all.get(i).name.equalsIgnoreCase(name)) all.remove(i);
+        }
+        writeGroups(all);
+    }
+
+    boolean inGroup(String groupName, Channel c) {
+        String k = c.key().toLowerCase();
+        for (Group g : groups()) if (g.name.equalsIgnoreCase(groupName)) return g.keys.contains(k);
+        return false;
+    }
+
+    boolean toggleGroup(String groupName, Channel c) {
+        String k = c.key().toLowerCase();
+        List<Group> all = groups();
+        boolean added = false;
+        for (Group g : all) {
+            if (!g.name.equalsIgnoreCase(groupName)) continue;
+            if (g.keys.contains(k)) g.keys.remove(k);
+            else {
+                g.keys.add(k);
+                added = true;
+            }
+            break;
+        }
+        writeGroups(all);
+        if (added && !isFollowed(c) && !isAccountFollowed(c)) follow(c);
+        return added;
+    }
+
+    List<String> groupsOf(Channel c) {
+        String k = c.key().toLowerCase();
+        List<String> out = new ArrayList<>();
+        for (Group g : groups()) if (g.keys.contains(k)) out.add(g.name);
+        return out;
+    }
+
+    private void writeGroups(List<Group> list) {
+        JSONArray a = new JSONArray();
+        try {
+            for (Group g : list) {
+                JSONObject o = new JSONObject();
+                o.put("name", g.name);
+                JSONArray ks = new JSONArray();
+                for (String k : g.keys) ks.put(k);
+                o.put("keys", ks);
+                a.put(o);
+            }
+        } catch (JSONException ignored) {
+        }
+        follows.edit().putString("groups", a.toString()).apply();
     }
 }

@@ -71,7 +71,8 @@ public class SettingsActivity extends Activity {
         TextView acc = Ui.text(this, "Accounts", 22, Ui.TEXT, true);
         acc.setPadding(0, Ui.dp(this, 28), 0, 0);
         col.addView(acc);
-        for (Service s : Service.values()) {
+        col.addView(Ui.text(this, "Sign in with a code to bring in your Twitch and YouTube follows. Kick and Rumble work without an account.", 13, Ui.MUTED, false));
+        for (Service s : new Service[]{Service.TWITCH, Service.YOUTUBE}) {
             Provider p = Provider.of(s);
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -87,8 +88,9 @@ public class SettingsActivity extends Activity {
             TextView st = Ui.text(this, status, 14, Ui.MUTED, false);
             st.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
             row.addView(st, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            boolean configured = s == Service.KICK || s == Service.RUMBLE || (s == Service.TWITCH
-                    ? ((TwitchProvider) p).auth().configured() : ((YouTubeProvider) p).auth().configured());
+            boolean configured = s == Service.TWITCH
+                    ? ((TwitchProvider) p).auth().configured()
+                    : ((YouTubeProvider) p).auth().configured();
             if (signedIn) {
                 TextView upd = Ui.button(this, "Update follows");
                 upd.setTag(idx++);
@@ -106,10 +108,7 @@ public class SettingsActivity extends Activity {
             } else if (configured) {
                 TextView in = Ui.button(this, "Sign in");
                 in.setTag(idx++);
-                in.setOnClickListener(v -> {
-                    if (s == Service.KICK || s == Service.RUMBLE) WebLogin.open(this, s);
-                    else CodeLogin.open(this, s);
-                });
+                in.setOnClickListener(v -> CodeLogin.open(this, s));
                 row.addView(in);
             }
             col.addView(row);
@@ -120,10 +119,33 @@ public class SettingsActivity extends Activity {
         TextView h = Ui.text(this, "Chat replay", 22, Ui.TEXT, true);
         h.setPadding(0, Ui.dp(this, 28), 0, Ui.dp(this, 4));
         col.addView(h);
-        col.addView(Ui.text(this, "Shown beside past streams where the site keeps chat (Kick). Hold OK while watching to change these for the stream you are on.", 13, Ui.MUTED, false));
+        col.addView(Ui.text(this, "Shown beside past streams where the site keeps chat (Kick, and YouTube streams). Hold OK while watching to change these for the stream you are on.", 13, Ui.MUTED, false));
         idx = toggle("Show chat beside past streams", store.chatVisible(), on -> store.setChatVisible(on), idx);
         idx = toggle("Clear background, over the video", store.chatClear(), on -> store.setChatClear(on), idx);
         idx = toggle("Hide messages that are only emotes or emoji", store.hideEmoteOnly(), on -> store.setHideEmoteOnly(on), idx);
+
+        idx = heading("Watching", null, idx);
+        idx = toggle("Live chat beside live streams", store.liveChat(), on -> store.setLiveChat(on), idx);
+        idx = toggle("Play the next past stream when one ends", store.autoNext(), on -> store.setAutoNext(on), idx);
+        idx = toggle("Pop-up when a channel you follow goes live", Alerts.enabled(), Alerts::setEnabled, idx);
+
+        idx = heading("Your phone", "Type, open links, search, enter keys and back up Rewind from your phone.", idx);
+        idx = action("📱  Use your phone", "Shows a QR code to scan", () -> PhoneActivity.open(this), idx);
+
+        idx = heading("Your API keys", "For signing in to Twitch and YouTube. Enter them from your phone; they stay on this TV.", idx);
+        boolean anyEntered = false;
+        for (String k : Keys.ALL) {
+            String state = Keys.get(k).isEmpty() ? "Not set" : Keys.entered(k) ? "Entered on this TV" : "Built into the app";
+            if (Keys.entered(k)) anyEntered = true;
+            TextView t = Ui.text(this, Keys.label(k) + "  ·  " + state, 15, Keys.get(k).isEmpty() ? Ui.MUTED : Ui.TEXT, false);
+            t.setPadding(0, Ui.dp(this, 8), 0, 0);
+            col.addView(t);
+        }
+        idx = action("🔑  Enter keys from your phone", null, () -> PhoneActivity.open(this), idx);
+        if (anyEntered) idx = action("Remove the keys entered on this TV", null, () -> {
+            for (String k : Keys.ALL) Keys.set(k, "");
+            build();
+        }, idx);
 
         android.view.View v = col.findViewWithTag(Math.max(0, focusIndex));
         if (v == null) v = col.findViewWithTag(0);
@@ -218,6 +240,31 @@ public class SettingsActivity extends Activity {
 
     private int toggle(String label, boolean value, Setter setter, int idx) {
         return toggle(null, label, value, setter, idx);
+    }
+
+    private int heading(String title, String sub, int idx) {
+        TextView h = Ui.text(this, title, 22, Ui.TEXT, true);
+        h.setPadding(0, Ui.dp(this, 28), 0, Ui.dp(this, 4));
+        col.addView(h);
+        if (sub != null) col.addView(Ui.text(this, sub, 13, Ui.MUTED, false));
+        return idx;
+    }
+
+    private int action(String label, String sub, Runnable r, int idx) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, Ui.dp(this, 10), 0, 0);
+        TextView b = Ui.button(this, label);
+        b.setTag(idx);
+        b.setOnClickListener(v -> r.run());
+        row.addView(b);
+        if (sub != null) {
+            TextView t = Ui.text(this, sub, 14, Ui.MUTED, false);
+            t.setPadding(Ui.dp(this, 14), 0, 0, 0);
+            row.addView(t);
+        }
+        col.addView(row);
+        return idx + 1;
     }
 
     private int toggle(Service chip, String label, boolean value, Setter setter, int idx) {
