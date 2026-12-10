@@ -418,6 +418,53 @@ final class Ui {
         return b;
     }
 
+    /** Assign a channel to follow groups, create new groups, or delete empty/old ones. */
+    static void groupSheet(Activity a, Store store, Channel c, Runnable onChange) {
+        final String[] typed = {""};
+        final Sheet[] ref = {null};
+        ref[0] = Sheet.show(a, "Groups · " + c.name, rows -> {
+            String q = typed[0].trim();
+            java.util.List<Store.Group> all = store.groups();
+            boolean exists = false;
+            for (Store.Group g : all) if (g.name.equalsIgnoreCase(q)) exists = true;
+            if (!q.isEmpty() && !exists) {
+                rows.add(new Sheet.Row("➕  Create \"" + q + "\"", "Adds " + c.name + " to a new home row", () -> {
+                    store.addGroup(q);
+                    store.toggleGroup(q, c);
+                    typed[0] = "";
+                    if (onChange != null) onChange.run();
+                }, false));
+            }
+            for (Store.Group g : all) {
+                boolean in = store.inGroup(g.name, c);
+                rows.add(new Sheet.Row((in ? "☑  " : "☐  ") + g.name, g.keys.size() + (g.keys.size() == 1 ? " channel" : " channels"), () -> {
+                    store.toggleGroup(g.name, c);
+                    if (onChange != null) onChange.run();
+                }, true));
+            }
+            if (all.isEmpty() && q.isEmpty()) {
+                rows.add(new Sheet.Row("📁  No groups yet", "Type a name above (or from your phone) to create one", () -> {}, true));
+            }
+            if (!all.isEmpty()) {
+                rows.add(new Sheet.Row("🗑  Delete a group", null, () -> deleteGroupSheet(a, store, onChange), false));
+            }
+        }).search("New group name (or type from phone)", text -> {
+            typed[0] = text;
+            if (ref[0] != null) ref[0].refresh();
+        });
+    }
+
+    private static void deleteGroupSheet(Activity a, Store store, Runnable onChange) {
+        Sheet.show(a, "Delete group", rows -> {
+            for (Store.Group g : store.groups()) {
+                rows.add(new Sheet.Row("🗑  " + g.name, g.keys.size() + (g.keys.size() == 1 ? " channel" : " channels"), () -> {
+                    store.deleteGroup(g.name);
+                    if (onChange != null) onChange.run();
+                }, true));
+            }
+        });
+    }
+
     static void fullScreenBg(Activity a) {
         a.getWindow().setBackgroundDrawable(new ColorDrawable(BG));
     }

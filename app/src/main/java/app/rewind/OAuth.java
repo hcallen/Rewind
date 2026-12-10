@@ -32,6 +32,11 @@ final class OAuth {
         this.cfg = cfg;
     }
 
+    /** Made with this client ID (keys can change in Settings). */
+    boolean clientIs(String id) {
+        return (cfg.clientId == null ? "" : cfg.clientId).equals(id == null ? "" : id);
+    }
+
     boolean configured() {
         return cfg.clientId != null && !cfg.clientId.isEmpty();
     }

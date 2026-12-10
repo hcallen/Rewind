@@ -1,22 +1,16 @@
 package app.rewind;
 
-import android.webkit.CookieManager;
-
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.IOException;
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.TimeZone;
 
 /** Kick, through the same public JSON the kick.com pages read. Channel id = slug. */
@@ -30,7 +24,10 @@ final class KickProvider extends Provider {
 
     @Override
     List<Channel> liveNow() throws IOException {
-        JSONObject o = (JSONObject) Http.getJson(SITE + "/stream/livestreams/en?page=1&limit=24&sort=desc");
+        return parseLive((JSONObject) Http.getJson(SITE + "/stream/livestreams/en?page=1&limit=24&sort=desc"));
+    }
+
+    private List<Channel> parseLive(JSONObject o) {
         List<Channel> out = new ArrayList<>();
         JSONArray data = o.optJSONArray("data");
         if (data == null) return out;
@@ -49,6 +46,79 @@ final class KickProvider extends Provider {
             out.add(c);
         }
         return out;
+    }
+
+    private final Map<String, String> catSlugs = new HashMap<>();
+    private final Map<String, String> parentCats = new HashMap<>();
+    private final List<String> topCats = new ArrayList<>();
+    private long catsLoadedAt;
+
+    private synchronized void loadCategories() throws IOException {
+        if (!topCats.isEmpty() && System.currentTimeMillis() - catsLoadedAt < 5 * 60_000) return;
+        try {
+            Object raw = Http.getJson(SITE + "/api/v1/categories");
+            if (raw instanceof JSONArray) {
+                JSONArray pa = (JSONArray) raw;
+                parentCats.clear();
+                for (int i = 0; i < pa.length(); i++) {
+                    JSONObject c = pa.optJSONObject(i);
+                    if (c == null) continue;
+                    String name = J.str(c, "name"), slug = J.str(c, "slug");
+                    if (!name.isEmpty() && !slug.isEmpty()) parentCats.put(name.toLowerCase(Locale.ROOT), slug);
+                }
+                if (parentCats.containsKey("games")) parentCats.put("gaming", parentCats.get("games"));
+            }
+        } catch (IOException ignored) {
+        }
+        JSONObject o = (JSONObject) Http.getJson(SITE + "/api/v1/subcategories?limit=60&page=1");
+        JSONArray data = o.optJSONArray("data");
+        if (data == null) return;
+        topCats.clear();
+        catSlugs.clear();
+        for (int i = 0; i < data.length(); i++) {
+            JSONObject sc = data.optJSONObject(i);
+            if (sc == null) continue;
+            String name = J.str(sc, "name"), slug = J.str(sc, "slug");
+            if (name.isEmpty() || slug.isEmpty()) continue;
+            topCats.add(name);
+            catSlugs.put(name.toLowerCase(Locale.ROOT), slug);
+        }
+        catsLoadedAt = System.currentTimeMillis();
+    }
+
+    @Override
+    List<String> topCategories() throws IOException {
+        loadCategories();
+        return new ArrayList<>(topCats);
+    }
+
+    @Override
+    List<Channel> liveInCategory(String category) throws IOException {
+        if (category == null || category.trim().isEmpty()) return new ArrayList<>();
+        try {
+            loadCategories();
+        } catch (IOException ignored) {
+        }
+        String key = category.trim().toLowerCase(Locale.ROOT);
+        String parent = parentCats.get(key);
+        if (parent != null) {
+            return parseLive((JSONObject) Http.getJson(SITE + "/stream/livestreams/en?page=1&limit=20&sort=desc&category=" + Http.enc(parent)));
+        }
+        String slug = catSlugs.get(key);
+        if (slug != null) {
+            return parseLive((JSONObject) Http.getJson(SITE + "/stream/livestreams/en?page=1&limit=20&sort=desc&subcategory=" + Http.enc(slug)));
+        }
+        // Custom topic: try subcategory slug, but verify results match so Kick's fallback doesn't dump unrelated streams.
+        String guess = key.replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
+        if (guess.isEmpty()) return new ArrayList<>();
+        List<Channel> raw = parseLive((JSONObject) Http.getJson(SITE + "/stream/livestreams/en?page=1&limit=20&sort=desc&subcategory=" + Http.enc(guess)));
+        List<Channel> filtered = new ArrayList<>();
+        for (Channel c : raw) {
+            if (c.liveCategory.toLowerCase(Locale.ROOT).contains(key) || c.liveTitle.toLowerCase(Locale.ROOT).contains(key)) {
+                filtered.add(c);
+            }
+        }
+        return filtered;
     }
 
     @Override
@@ -193,90 +263,6 @@ final class KickProvider extends Provider {
             }
             return out;
         };
-    }
-
-    // ---------------- account (signed in on Kick's own page) ----------------
-
-    static String sessionToken() {
-        String all = CookieManager.getInstance().getCookie(SITE);
-        if (all == null) return null;
-        for (String part : all.split(";")) {
-            String p = part.trim();
-            if (p.startsWith("session_token=")) {
-                String v = p.substring("session_token=".length());
-                try {
-                    v = URLDecoder.decode(v, StandardCharsets.UTF_8.name());
-                } catch (Exception ignored) {
-                }
-                return v.isEmpty() ? null : v;
-            }
-        }
-        return null;
-    }
-
-    @Override
-    boolean signedIn() {
-        return sessionToken() != null;
-    }
-
-    @Override
-    void signOut() {
-        WebLogin.clearCookies(SITE);
-    }
-
-    @Override
-    List<Store.Followed> accountFollows() throws IOException {
-        String token = sessionToken();
-        if (token == null) return new ArrayList<>();
-        Map<String, String> h = new HashMap<>();
-        h.put("Authorization", "Bearer " + token);
-        String cookies = CookieManager.getInstance().getCookie(SITE);
-        if (cookies != null) h.put("Cookie", cookies);
-
-        List<Store.Followed> out = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        String cursor = null;
-        for (int page = 0; page < 40; page++) {
-            String url = SITE + "/api/v2/channels/followed-page" + (cursor != null ? "?cursor=" + Http.enc(cursor) : "");
-            Object r = Http.getJson(url, h);
-            JSONArray items = null;
-            String next = null;
-            if (r instanceof JSONArray) {
-                items = (JSONArray) r;
-            } else if (r instanceof JSONObject) {
-                JSONObject o = (JSONObject) r;
-                items = o.optJSONArray("channels");
-                if (items == null) items = o.optJSONArray("data");
-                for (String k : new String[]{"nextCursor", "next_cursor", "cursor"}) {
-                    String c = J.str(o, k);
-                    if (!c.isEmpty() && !"0".equals(c) && !"false".equals(c)) {
-                        next = c;
-                        break;
-                    }
-                }
-            }
-            int added = 0;
-            if (items != null) {
-                for (int i = 0; i < items.length(); i++) {
-                    JSONObject it = items.optJSONObject(i);
-                    if (it == null) continue;
-                    JSONObject ch = it.optJSONObject("channel");
-                    JSONObject user = it.optJSONObject("user");
-                    if (user == null && ch != null) user = ch.optJSONObject("user");
-                    Store.Followed f = new Store.Followed();
-                    f.service = Service.KICK;
-                    f.id = J.first(J.str(it, "channel_slug"), J.str(it, "slug"), ch == null ? "" : J.str(ch, "slug"));
-                    if (f.id.isEmpty() || !seen.add(f.id.toLowerCase(Locale.ROOT))) continue;
-                    f.name = J.first(J.str(it, "user_username"), J.str(it, "username"), user == null ? "" : J.str(user, "username"), f.id);
-                    f.avatar = J.first(J.str(it, "profile_picture"), J.str(it, "profile_pic"), user == null ? "" : J.str(user, "profile_pic"));
-                    out.add(f);
-                    added++;
-                }
-            }
-            if (next == null || next.equals(cursor) || added == 0) break;
-            cursor = next;
-        }
-        return out;
     }
 
     // ---------------- parsing ----------------

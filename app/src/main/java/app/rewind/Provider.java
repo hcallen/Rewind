@@ -25,6 +25,16 @@ abstract class Provider {
 
     abstract List<Channel> liveNow() throws IOException;
 
+    /** Live streams in a category or topic across this service; empty if none. */
+    List<Channel> liveInCategory(String category) throws IOException {
+        return Collections.emptyList();
+    }
+
+    /** Popular categories on this service, for the Categories screen. */
+    List<String> topCategories() throws IOException {
+        return Collections.emptyList();
+    }
+
     /** Full channel info, including live status. */
     abstract Channel channel(String id) throws IOException;
 
@@ -74,6 +84,7 @@ abstract class Provider {
     static synchronized void init(Context c) {
         if (app != null) return;
         app = c.getApplicationContext();
+        if (app instanceof android.app.Application) App.register((android.app.Application) app);
         all.put(Service.KICK, new KickProvider());
         all.put(Service.TWITCH, new TwitchProvider());
         all.put(Service.YOUTUBE, new YouTubeProvider());

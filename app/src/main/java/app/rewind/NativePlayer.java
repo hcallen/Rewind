@@ -53,12 +53,17 @@ public class NativePlayer extends Activity {
     private long startMs;
 
     private ExoPlayer player;
+    private FrameLayout outer;
     private FrameLayout root;
     private SurfaceView surface;
     private ProgressBar spinner;
     private TextView message;
     private LiveBar liveBar;
     private SeekBar seekBar;
+    private LiveChat liveChat;
+    private VideoSize lastSize;
+    private float speed = 1f;
+    private boolean catchUp;
     private int retries;
 
     private boolean startApplied;
@@ -83,6 +88,11 @@ public class NativePlayer extends Activity {
             main.postDelayed(this, 1000);
             if (video == null || player == null) return;
             if (startApplied && SystemClock.uptimeMillis() - lastSave > SAVE_EVERY_MS) save();
+            if (catchUp && video.live && atLiveEdge()) {
+                catchUp = false;
+                setSpeed(1f);
+                Toast.makeText(NativePlayer.this, "Caught up with live", Toast.LENGTH_SHORT).show();
+            }
             if (seekBar.getVisibility() == View.VISIBLE) updateSeekBar();
         }
     };
@@ -116,8 +126,14 @@ public class NativePlayer extends Activity {
             return;
         }
 
+        outer = new FrameLayout(this);
+        outer.setBackgroundColor(0xFF000000);
         root = new FrameLayout(this);
         root.setBackgroundColor(0xFF000000);
+        root.addOnLayoutChangeListener((v, l, t, r, bot, ol, ot, or, ob) -> {
+            if (lastSize != null && (r - l != or - ol || bot - t != ob - ot)) fitVideo(lastSize);
+        });
+        outer.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         surface = new SurfaceView(this);
         root.addView(surface, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
         spinner = new ProgressBar(this);
@@ -129,6 +145,8 @@ public class NativePlayer extends Activity {
 
         FrameLayout.LayoutParams bottom = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
         if (video == null) {
+            liveChat = new LiveChat(this, io, main);
+            liveChat.attach(outer, root);
             liveBar = new LiveBar(this, images, store, this::watchFromStart, this::multiView, this::showOverlay);
             liveBar.setVisibility(View.GONE);
             root.addView(liveBar, bottom);
@@ -137,7 +155,7 @@ public class NativePlayer extends Activity {
             seekBar.setVisibility(View.GONE);
             root.addView(seekBar, bottom);
         }
-        setContentView(root);
+        setContentView(outer);
 
         player = new ExoPlayer.Builder(this).build();
         player.setVideoSurfaceView(surface);
@@ -160,6 +178,7 @@ public class NativePlayer extends Activity {
                     else {
                         save();
                         showOverlay();
+                        if (!video.live && store.autoNext()) Next.offer(NativePlayer.this, video, store, io, main);
                     }
                 }
             }
@@ -194,6 +213,7 @@ public class NativePlayer extends Activity {
 
             @Override
             public void onVideoSizeChanged(VideoSize size) {
+                lastSize = size;
                 fitVideo(size);
             }
         });
@@ -226,12 +246,13 @@ public class NativePlayer extends Activity {
                 }
                 channel = ch;
                 liveBar.show(ch);
+                if (liveChat != null) liveChat.show(ch, store.liveChat());
                 if (!ch.live || ch.playUrl.isEmpty()) {
                     showMessage(ch.name + " is offline.");
                     showOverlay();
                     return;
                 }
-                player.setMediaItem(hls(ch.playUrl));
+                player.setMediaItem(mediaItem(ch.playUrl));
                 player.prepare();
                 player.play();
                 if (retries == 0) showOverlay();
@@ -239,25 +260,34 @@ public class NativePlayer extends Activity {
         });
     }
 
-    private static MediaItem hls(String url) {
-        return new MediaItem.Builder().setUri(Uri.parse(url)).setMimeType(MimeTypes.APPLICATION_M3U8).build();
+    private static MediaItem mediaItem(String url) {
+        MediaItem.Builder b = new MediaItem.Builder().setUri(Uri.parse(url));
+        if (url.contains(".m3u8")) b.setMimeType(MimeTypes.APPLICATION_M3U8);
+        return b.build();
     }
 
-    /** Live: watch this with up to three more streams. */
+    /** Live: pick a second stream right over the full-screen stream, then enter multi-view. */
     private void multiView() {
         if (channel == null) return;
-        MultiView.open(this, channel);
-        finish();
+        main.removeCallbacks(hideOverlay);
+        if (liveBar != null) liveBar.setVisibility(View.GONE);
+        MultiView.pickToAdd(this, channel, store, io, main);
     }
 
     /** Live: options panel (Menu or hold OK). */
     private void liveOptions() {
         if (channel == null) return;
+        centerLongPressed = false;
         main.removeCallbacks(hideOverlay);
         Sheet.show(this, channel.name, rows -> {
-            if (channel.live) rows.add(new Sheet.Row("⏮  Watch from the start", "The stream so far, saved as you go", this::watchFromStart, false));
             if (channel.live) rows.add(new Sheet.Row("➕  Add stream", "Watch up to 4 streams at once", this::multiView, false));
+            if (channel.live) rows.add(new Sheet.Row("⏮  Watch from the start", "The stream so far, saved as you go", this::watchFromStart, false));
             rows.add(new Sheet.Row("🎞  Past streams", null, () -> ChannelActivity.open(this, channel), false));
+            if (channel.live) rows.add(new Sheet.Row("💬  Live chat", store.liveChat() ? "Shown" : "Hidden", () -> {
+                store.setLiveChat(!store.liveChat());
+                liveChat.show(channel, store.liveChat());
+            }, true));
+            rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), SleepTimer::next, true));
             if (!store.isAccountFollowed(channel)) {
                 boolean fol = store.isFollowed(channel);
                 rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
@@ -283,10 +313,16 @@ public class NativePlayer extends Activity {
             showMessage("This video can't be played.");
             return;
         }
-        if (video.live) player.setMediaItem(hls(video.playUrl));
-        else player.setMediaItem(hls(video.playUrl), startMs);
+        if (video.live) player.setMediaItem(mediaItem(video.playUrl));
+        else player.setMediaItem(mediaItem(video.playUrl), startMs);
+        player.setPlaybackSpeed(speed);
         player.prepare();
         player.play();
+    }
+
+    private void setSpeed(float s) {
+        speed = s;
+        if (player != null) player.setPlaybackSpeed(s);
     }
 
     /** For a stream in progress: where the player's window starts, measured from the start of the stream. */
@@ -385,10 +421,25 @@ public class NativePlayer extends Activity {
                 player.seekToDefaultPosition();
                 player.play();
             }, false));
+            if (video.live) rows.add(new Sheet.Row("➕  Add stream", "Watch up to 4 live streams at once", () -> {
+                Channel c = Ui.channelOf(video);
+                c.live = true;
+                c.playUrl = video.playUrl;
+                MultiView.pickToAdd(this, c, store, io, main);
+            }, false));
             rows.add(new Sheet.Row("⏮  Start from the beginning", null, () -> {
                 seekStream(0);
                 player.play();
             }, false));
+            rows.add(new Sheet.Row("⏩  Speed", speed == 1f ? "Normal" : WebPlayer.speedLabel(speed), () -> {
+                catchUp = false;
+                setSpeed(WebPlayer.nextSpeed(speed));
+            }, true));
+            if (video.live && !atLiveEdge()) rows.add(new Sheet.Row("🏃  Catch up to live", catchUp ? "On · 1.5× until you reach live" : "Plays at 1.5× until you reach live", () -> {
+                catchUp = !catchUp;
+                setSpeed(catchUp ? 1.5f : 1f);
+            }, true));
+            rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), SleepTimer::next, true));
             rows.add(new Sheet.Row("✓  Mark as watched and close", null, () -> {
                 store.markWatched(video);
                 startApplied = false; // keep the watched mark
@@ -445,9 +496,34 @@ public class NativePlayer extends Activity {
     public boolean dispatchKeyEvent(KeyEvent e) {
         if (Sheet.key(this, e)) return true;
         if (video != null) return videoKey(e) || super.dispatchKeyEvent(e);
-        if (e.getAction() == KeyEvent.ACTION_DOWN) {
-            int k = e.getKeyCode();
-            boolean visible = liveBar.getVisibility() == View.VISIBLE;
+        int k = e.getKeyCode();
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        boolean visible = liveBar.getVisibility() == View.VISIBLE;
+        if (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) {
+            if (down) {
+                if (e.getRepeatCount() > 0 && !centerLongPressed) {
+                    centerLongPressed = true;
+                    liveOptions();
+                    return true;
+                }
+                if (!visible) return true;
+            } else {
+                if (centerLongPressed) {
+                    centerLongPressed = false;
+                    return true;
+                }
+                if (!visible) {
+                    if (message.getVisibility() == View.VISIBLE) {
+                        retries = 0;
+                        loadLive();
+                    } else showOverlay();
+                    return true;
+                }
+            }
+            if (visible) showOverlay();
+            return super.dispatchKeyEvent(e);
+        }
+        if (down) {
             if (k == KeyEvent.KEYCODE_BACK && visible && channel != null && channel.live) {
                 main.removeCallbacks(hideOverlay);
                 liveBar.setVisibility(View.GONE);
@@ -466,14 +542,8 @@ public class NativePlayer extends Activity {
                 if (e.getRepeatCount() == 0) liveOptions();
                 return true;
             }
-            if (!visible && (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER
-                    || k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN
+            if (!visible && (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN
                     || k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT)) {
-                if (message.getVisibility() == View.VISIBLE && (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER)) {
-                    retries = 0;
-                    loadLive();
-                    return true;
-                }
                 showOverlay();
                 return true;
             }
@@ -575,6 +645,7 @@ public class NativePlayer extends Activity {
         main.removeCallbacksAndMessages(null);
         io.shutdownNow();
         if (images != null) images.shutdown();
+        if (liveChat != null) liveChat.release();
         if (player != null) player.release();
         super.onDestroy();
     }

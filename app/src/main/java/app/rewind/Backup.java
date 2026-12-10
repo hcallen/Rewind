@@ -1,0 +1,88 @@
+package app.rewind;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.Iterator;
+import java.util.Map;
+import java.util.Set;
+
+/** Rewind's follows, places in streams, settings and saved multi-views as one JSON file. */
+final class Backup {
+    /** Never in a backup: sign-ins and cookies stay on the TV they were made on. */
+    private static final String[] FILES = {"settings", "follows", "progress"};
+
+    private Backup() {
+    }
+
+    static JSONObject export(boolean withKeys) throws Exception {
+        JSONObject o = new JSONObject();
+        o.put("app", "Rewind");
+        o.put("version", BuildConfig.VERSION_NAME);
+        o.put("savedAt", System.currentTimeMillis());
+        for (String f : FILES) o.put(f, dump(prefs(f)));
+        if (withKeys) o.put("keys", dump(prefs("keys")));
+        return o;
+    }
+
+    /** Replaces what's on this TV with the backup; returns how many values were restored. */
+    static int restore(JSONObject o) throws Exception {
+        if (!"Rewind".equals(o.optString("app"))) throw new Exception("not a Rewind backup");
+        int n = 0;
+        for (String f : new String[]{"settings", "follows", "progress", "keys"}) {
+            JSONObject d = o.optJSONObject(f);
+            if (d == null) continue;
+            SharedPreferences.Editor e = prefs(f).edit();
+            if (!f.equals("keys")) e.clear();
+            for (Iterator<String> it = d.keys(); it.hasNext(); ) {
+                String k = it.next();
+                JSONObject v = d.getJSONObject(k);
+                switch (v.getString("t")) {
+                    case "b": e.putBoolean(k, v.getBoolean("v")); break;
+                    case "i": e.putInt(k, v.getInt("v")); break;
+                    case "l": e.putLong(k, v.getLong("v")); break;
+                    case "f": e.putFloat(k, (float) v.getDouble("v")); break;
+                    case "set": {
+                        JSONArray a = v.getJSONArray("v");
+                        java.util.HashSet<String> s = new java.util.HashSet<>();
+                        for (int i = 0; i < a.length(); i++) s.add(a.getString(i));
+                        e.putStringSet(k, s);
+                        break;
+                    }
+                    default: e.putString(k, v.getString("v"));
+                }
+                n++;
+            }
+            e.commit();
+        }
+        return n;
+    }
+
+    private static SharedPreferences prefs(String name) {
+        return Provider.app.getSharedPreferences(name, Context.MODE_PRIVATE);
+    }
+
+    private static JSONObject dump(SharedPreferences p) throws Exception {
+        JSONObject o = new JSONObject();
+        for (Map.Entry<String, ?> e : p.getAll().entrySet()) {
+            Object v = e.getValue();
+            JSONObject x = new JSONObject();
+            if (v instanceof Boolean) x.put("t", "b");
+            else if (v instanceof Integer) x.put("t", "i");
+            else if (v instanceof Long) x.put("t", "l");
+            else if (v instanceof Float) x.put("t", "f");
+            else if (v instanceof Set) {
+                x.put("t", "set");
+                x.put("v", new JSONArray((Set<?>) v));
+                o.put(e.getKey(), x);
+                continue;
+            } else x.put("t", "s");
+            x.put("v", v);
+            o.put(e.getKey(), x);
+        }
+        return o;
+    }
+}

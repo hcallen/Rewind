@@ -14,11 +14,11 @@ final class TwitchProvider extends Provider {
     private OAuth auth;
 
     OAuth auth() {
-        if (auth == null) {
+        if (auth == null || !auth.clientIs(Keys.get(Keys.TWITCH_CLIENT_ID))) {
             OAuth.Config c = new OAuth.Config();
             c.deviceUrl = "https://id.twitch.tv/oauth2/device";
             c.tokenUrl = "https://id.twitch.tv/oauth2/token";
-            c.clientId = BuildConfig.TWITCH_CLIENT_ID;
+            c.clientId = Keys.get(Keys.TWITCH_CLIENT_ID);
             c.scope = "user:read:follows";
             c.scopeParam = "scopes";
             auth = new OAuth("twitch", c);
@@ -62,7 +62,7 @@ final class TwitchProvider extends Provider {
     private JSONObject helix(String path) throws IOException {
         for (int attempt = 0; ; attempt++) {
             Map<String, String> h = new HashMap<>();
-            h.put("Client-Id", BuildConfig.TWITCH_CLIENT_ID);
+            h.put("Client-Id", Keys.get(Keys.TWITCH_CLIENT_ID));
             h.put("Authorization", "Bearer " + auth().token(attempt > 0));
             try {
                 return (JSONObject) Http.getJson("https://api.twitch.tv/helix/" + path, h);
@@ -118,6 +118,35 @@ final class TwitchProvider extends Provider {
     @Override
     List<Channel> liveNow() throws IOException {
         JSONArray a = helix("streams?first=24").optJSONArray("data");
+        List<Channel> out = new ArrayList<>();
+        if (a != null) for (int i = 0; i < a.length(); i++) out.add(fromStream(a.optJSONObject(i)));
+        addUsers(out);
+        return out;
+    }
+
+    @Override
+    List<String> topCategories() throws IOException {
+        if (!ready()) return new ArrayList<>();
+        JSONArray a = helix("games/top?first=20").optJSONArray("data");
+        List<String> out = new ArrayList<>();
+        if (a != null) for (int i = 0; i < a.length(); i++) {
+            String n = J.str(a.optJSONObject(i), "name");
+            if (!n.isEmpty()) out.add(n);
+        }
+        return out;
+    }
+
+    @Override
+    List<Channel> liveInCategory(String category) throws IOException {
+        if (!ready() || category == null || category.trim().isEmpty()) return new ArrayList<>();
+        JSONArray g = helix("games?name=" + Http.enc(category.trim())).optJSONArray("data");
+        String gid = g != null && g.length() > 0 ? J.str(g.optJSONObject(0), "id") : "";
+        if (gid.isEmpty()) {
+            JSONArray sc = helix("search/categories?first=1&query=" + Http.enc(category.trim())).optJSONArray("data");
+            if (sc != null && sc.length() > 0) gid = J.str(sc.optJSONObject(0), "id");
+        }
+        if (gid.isEmpty()) return new ArrayList<>();
+        JSONArray a = helix("streams?first=20&game_id=" + Http.enc(gid)).optJSONArray("data");
         List<Channel> out = new ArrayList<>();
         if (a != null) for (int i = 0; i < a.length(); i++) out.add(fromStream(a.optJSONObject(i)));
         addUsers(out);

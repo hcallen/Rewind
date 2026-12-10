@@ -1,0 +1,137 @@
+package app.rewind;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
+import android.widget.Toast;
+
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Opens a Kick, Twitch, YouTube or Rumble link sent from a phone: a channel, a video or a live stream. */
+final class Links {
+    private static final ExecutorService io = Executors.newSingleThreadExecutor();
+    private static final Handler main = new Handler(Looper.getMainLooper());
+
+    private Links() {
+    }
+
+    static void open(String raw) {
+        String u = raw.trim().replaceFirst("^(https?://)?(www\\.|m\\.)?", "");
+        if (u.isEmpty()) return;
+        toast("Opening on the TV…");
+        io.execute(() -> {
+            try {
+                resolveAndOpen(u);
+            } catch (Exception e) {
+                toast("Couldn't open that link (" + e.getMessage() + ")");
+            }
+        });
+    }
+
+    private static void resolveAndOpen(String u) throws Exception {
+        Matcher m;
+        // YouTube videos and live streams
+        if ((m = Pattern.compile("^(?:youtube\\.com/(?:watch\\?(?:.*&)?v=|live/|shorts/)|youtu\\.be/)([\\w-]{11})").matcher(u)).find()) {
+            Video v = YouTubeWeb.video(m.group(1));
+            if (v.live) {
+                Channel c = Ui.channelOf(v);
+                c.live = true;
+                c.liveVideoId = v.id;
+                c.liveTitle = v.title;
+                openLive(c);
+            } else {
+                openVideo(v);
+            }
+            return;
+        }
+        if ((m = Pattern.compile("^youtube\\.com/((?:@|channel/|c/|user/)[^/?#]+)").matcher(u)).find()) {
+            String id = ((YouTubeProvider) Provider.of(Service.YOUTUBE)).resolve(m.group(1));
+            openChannel(Provider.of(Service.YOUTUBE).channel(id));
+            return;
+        }
+        // Kick
+        if ((m = Pattern.compile("^kick\\.com/([\\w-]+)/videos/([\\w-]+)").matcher(u)).find()) {
+            Channel c = Provider.of(Service.KICK).channel(m.group(1));
+            for (Video v : Provider.of(Service.KICK).videos(c)) {
+                if (v.id.equalsIgnoreCase(m.group(2))) {
+                    openVideo(v);
+                    return;
+                }
+            }
+            openChannel(c);
+            return;
+        }
+        if ((m = Pattern.compile("^kick\\.com/([\\w-]+)/?$").matcher(u)).find()) {
+            Channel c = Provider.of(Service.KICK).channel(m.group(1));
+            if (c.live) openLive(c);
+            else openChannel(c);
+            return;
+        }
+        // Rumble
+        if ((m = Pattern.compile("^rumble\\.com/((?:c|user)/[^/?#]+)").matcher(u)).find()) {
+            openChannel(Provider.of(Service.RUMBLE).channel(m.group(1)));
+            return;
+        }
+        if (u.startsWith("rumble.com/")) {
+            String html = Http.getString("https://" + u, null);
+            Matcher c = Pattern.compile("href=\"/((?:c|user)/[^\"/?]+)\"").matcher(html);
+            if (c.find()) {
+                openChannel(Provider.of(Service.RUMBLE).channel(c.group(1)));
+                return;
+            }
+        }
+        // Twitch
+        if ((m = Pattern.compile("^twitch\\.tv/([\\w]+)/?$").matcher(u)).find()) {
+            if (!Provider.of(Service.TWITCH).ready()) throw new Exception("Twitch needs your Twitch key: Settings → Your API keys");
+            for (Channel c : Provider.of(Service.TWITCH).search(m.group(1))) {
+                if (c.login.equalsIgnoreCase(m.group(1))) {
+                    Channel full = Provider.of(Service.TWITCH).channel(c.id);
+                    if (full.live) openLive(full);
+                    else openChannel(full);
+                    return;
+                }
+            }
+        }
+        throw new Exception("not a Kick, Twitch, YouTube or Rumble link Rewind knows");
+    }
+
+    private static Activity activity() {
+        return App.current();
+    }
+
+    private static void openChannel(Channel c) {
+        main.post(() -> ChannelActivity.open(activity() != null ? activity() : Provider.app, c));
+    }
+
+    private static void openLive(Channel c) {
+        main.post(() -> {
+            Activity a = activity();
+            if (a != null) Ui.openLive(a, c);
+            else ChannelActivity.open(Provider.app, c);
+        });
+    }
+
+    private static void openVideo(Video v) {
+        main.post(() -> {
+            Activity a = activity();
+            if (a != null) Ui.openVideo(a, v, new Store(a));
+        });
+    }
+
+    private static void toast(String s) {
+        main.post(() -> Toast.makeText(Provider.app, s, Toast.LENGTH_SHORT).show());
+    }
+
+    static Intent newTask(Intent i) {
+        return i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    }
+
+    static boolean any(List<?> l) {
+        return l != null && !l.isEmpty();
+    }
+}

@@ -37,7 +37,9 @@ public class ChannelActivity extends Activity {
     private String focusId;
 
     static void open(Context c, Channel ch) {
-        c.startActivity(new Intent(c, ChannelActivity.class).putExtra(EXTRA_CHANNEL, ch));
+        Intent i = new Intent(c, ChannelActivity.class).putExtra(EXTRA_CHANNEL, ch);
+        if (!(c instanceof Activity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        c.startActivity(i);
     }
 
     @Override
@@ -186,9 +188,13 @@ public class ChannelActivity extends Activity {
                 header.addView(start, Ui.gap(this));
             }
         }
-        TextView follow = Ui.followButton(this, store, c, null);
+        TextView follow = Ui.followButton(this, store, c, this::fillHeader);
         if (!primarySet) follow.setTag("primary");
         header.addView(follow, c.live ? Ui.gap(this) : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        List<String> gs = store.groupsOf(c);
+        TextView groups = Ui.button(this, gs.isEmpty() ? "Groups" : "Groups (" + gs.size() + ")");
+        groups.setOnClickListener(v -> Ui.groupSheet(this, store, c, this::fillHeader));
+        header.addView(groups, Ui.gap(this));
     }
 
     @Override
