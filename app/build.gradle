@@ -20,8 +20,8 @@ android {
         applicationId = 'app.rewind'
         minSdk = 24
         targetSdk = 35
-        versionCode = 5
-        versionName = '0.5'
+        versionCode = 6
+        versionName = '0.6'
         buildConfigField 'String', 'TWITCH_CLIENT_ID', key('TWITCH_CLIENT_ID')
         buildConfigField 'String', 'GOOGLE_API_KEY', key('GOOGLE_API_KEY')
     }

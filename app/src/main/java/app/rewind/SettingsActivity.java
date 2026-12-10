@@ -1,28 +1,72 @@
 package app.rewind;
 
 import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
 import android.view.ViewGroup;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
-import java.util.Arrays;
-import java.util.ArrayList;
-import java.util.List;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Accounts for each service, and settings. */
+/**
+ * Settings in two panes: sections on the left, the chosen section's settings on the right.
+ * ▲▼ choose · ▶ into the settings · OK change · ◀ back to the sections · Back closes.
+ */
 public class SettingsActivity extends Activity {
+    static final String EXTRA_SECTION = "section";
+
+    static final String SERVICES = "services", HOME = "home", WATCHING = "watching", LIVE = "live", CHAT = "chat",
+            CHANNELS = "channels", TWITCH = "twitch", KEYS = "keys", STATS = "stats", ABOUT = "about";
+    private static final String[][] SECTIONS = {
+            {SERVICES, "📺", "Services"},
+            {HOME, "🏠", "Home screen"},
+            {WATCHING, "▶️", "Watching"},
+            {LIVE, "🔴", "Live streams"},
+            {CHAT, "💬", "Chat"},
+            {CHANNELS, "➕", "Add channels"},
+            {TWITCH, "🟣", "Twitch"},
+            {KEYS, "🔑", "Keys & phone"},
+            {STATS, "📊", "Stats"},
+            {ABOUT, "ℹ️", "About & updates"},
+    };
+
+    /** Opens Settings at a section (SERVICES, TWITCH, …). */
+    static void open(Context c, String section) {
+        Intent i = new Intent(c, SettingsActivity.class).putExtra(EXTRA_SECTION, section);
+        if (!(c instanceof Activity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        c.startActivity(i);
+    }
+
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private Store store;
-    private LinearLayout col;
+    private LinearLayout nav, pane;
+    private ScrollView paneScroll;
+    private String section = SERVICES;
+    /** Where focus goes after the next rebuild of the settings (-1: the first one). */
+    private int focusAfter = -1;
+    private boolean started;
+    /** True while rebuilding the right pane so removing its focused row never switches sections on the left. */
+    private boolean building;
+    /** Keys & phone: show the keys themselves (off each time Settings opens). */
+    private boolean showKeys;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -30,18 +74,61 @@ public class SettingsActivity extends Activity {
         Provider.init(this);
         Ui.fullScreenBg(this);
         store = new Store(this);
-        ScrollView scroll = new ScrollView(this);
-        col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(Ui.dp(this, 48), Ui.dp(this, 24), Ui.dp(this, 48), Ui.dp(this, 32));
-        scroll.addView(col);
-        setContentView(scroll);
+        String s = b != null ? b.getString(EXTRA_SECTION) : getIntent().getStringExtra(EXTRA_SECTION);
+        if (s != null) section = s;
+
+        LinearLayout root = new LinearLayout(this);
+        root.setPadding(Ui.dp(this, 40), Ui.dp(this, 26), Ui.dp(this, 40), 0);
+
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        TextView title = Ui.text(this, "⚙  Settings", 26, Ui.TEXT, true);
+        title.setPadding(Ui.dp(this, 10), 0, 0, Ui.dp(this, 4));
+        left.addView(title);
+        TextView hint = Ui.text(this, "OK change · ◀ ▶ move between sides", 13, Ui.MUTED, false);
+        hint.setPadding(Ui.dp(this, 10), 0, 0, Ui.dp(this, 14));
+        left.addView(hint);
+        ScrollView navScroll = new ScrollView(this);
+        navScroll.setVerticalScrollBarEnabled(false);
+        nav = new LinearLayout(this);
+        nav.setOrientation(LinearLayout.VERTICAL);
+        navScroll.addView(nav);
+        left.addView(navScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        root.addView(left, new LinearLayout.LayoutParams(Ui.dp(this, 270), ViewGroup.LayoutParams.MATCH_PARENT));
+
+        paneScroll = new ScrollView(this);
+        paneScroll.setVerticalScrollBarEnabled(false);
+        paneScroll.setClipToPadding(false);
+        paneScroll.setPadding(0, 0, 0, Ui.dp(this, 32));
+        pane = new LinearLayout(this);
+        pane.setOrientation(LinearLayout.VERTICAL);
+        paneScroll.addView(pane);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
+        plp.leftMargin = Ui.dp(this, 28);
+        root.addView(paneScroll, plp);
+        setContentView(root);
+
+        for (String[] sec : SECTIONS) nav.addView(navItem(sec[0], sec[1] + "  " + sec[2]));
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putString(EXTRA_SECTION, section); // back on the same section after the TV recreates the screen
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        View f = getCurrentFocus();
+        if (f != null && f.getTag() instanceof Integer) focusAfter = (Integer) f.getTag();
+        boolean inPane = started && f != null && isIn(f, pane);
         build();
+        if (!started) {
+            started = true;
+            View n = nav.findViewWithTag(section);
+            if (n != null) n.requestFocus();
+        } else if (inPane) focusPane();
     }
 
     @Override
@@ -50,92 +137,260 @@ public class SettingsActivity extends Activity {
         super.onDestroy();
     }
 
-    /** Where focus goes after the next rebuild, when a panel was in front (-1: keep the focused item). */
-    private int focusAfter = -1;
+    // ---------------- layout ----------------
 
-    private void build() {
-        int focusIndex = -1;
-        if (getCurrentFocus() != null && getCurrentFocus().getTag() instanceof Integer) focusIndex = (Integer) getCurrentFocus().getTag();
-        if (focusAfter >= 0) {
-            focusIndex = focusAfter;
-            focusAfter = -1;
+    private TextView navItem(String id, String label) {
+        TextView t = Ui.text(this, label, 17, Ui.TEXT, true);
+        t.setTag(id);
+        t.setPadding(Ui.dp(this, 16), Ui.dp(this, 11), Ui.dp(this, 16), Ui.dp(this, 11));
+        t.setFocusable(true);
+        t.setClickable(true);
+        t.setOnFocusChangeListener((v, has) -> {
+            if (building) return;
+            if (has && !id.equals(section)) {
+                section = id;
+                focusAfter = -1;
+                build(true);
+            }
+            styleNav();
+        });
+        t.setOnClickListener(v -> focusPane());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = Ui.dp(this, 4);
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    /** The chosen section: green when the list has focus, outlined while you're in its settings. */
+    private void styleNav() {
+        for (int i = 0; i < nav.getChildCount(); i++) {
+            TextView t = (TextView) nav.getChildAt(i);
+            boolean sel = section.equals(t.getTag()), focused = t.isFocused();
+            android.graphics.drawable.GradientDrawable bg = Ui.rounded(focused ? Ui.ACCENT : sel ? 0xFF1E3224 : 0x00000000, Ui.dp(this, 12));
+            if (sel && !focused) bg.setStroke(Ui.dp(this, 2), Ui.ACCENT);
+            t.setBackground(bg);
+            t.setTextColor(focused ? 0xFF0B0D0E : sel ? Ui.ACCENT : Ui.TEXT);
         }
-        col.removeAllViews();
-        col.addView(Ui.text(this, "Services", 22, Ui.TEXT, true));
-        col.addView(Ui.text(this, "Choose whose streams appear in Continue watching, Following, Live now, search and multi-view.", 13, Ui.MUTED, false));
-        int idx = 0;
+    }
+
+    private void focusPane() {
+        View v = pane.findViewWithTag(Math.max(0, focusAfter));
+        if (v == null) v = pane.findViewWithTag(0);
+        focusAfter = -1;
+        if (v != null) v.requestFocus();
+    }
+
+    private static boolean isIn(View v, View parent) {
+        for (View p = v; p != null; p = p.getParent() instanceof View ? (View) p.getParent() : null) if (p == parent) return true;
+        return false;
+    }
+
+    /** Rebuilds the right side for the chosen section. */
+    private void build() {
+        build(false);
+    }
+
+    private void build(boolean resetScroll) {
+        boolean refocus = getCurrentFocus() != null && isIn(getCurrentFocus(), pane);
+        int keep = focusAfter;
+        building = true;
+        try {
+            pane.removeAllViews();
+            idx = 0;
+            switch (section) {
+                case SERVICES: services(); break;
+                case HOME: home(); break;
+                case WATCHING: watching(); break;
+                case LIVE: live(); break;
+                case CHAT: chat(); break;
+                case CHANNELS: channels(); break;
+                case TWITCH: twitch(); break;
+                case KEYS: keys(); break;
+                case STATS: stats(); break;
+                case ABOUT: about(); break;
+            }
+            styleNav();
+            if (refocus) {
+                focusAfter = keep;
+                focusPane();
+            }
+            if (resetScroll) paneScroll.scrollTo(0, 0);
+        } finally {
+            building = false;
+            styleNav();
+        }
+    }
+
+    /** Rebuild after a change, keeping focus on the setting that changed. */
+    private void rebuild(int keepIdx) {
+        focusAfter = keepIdx;
+        View f = getCurrentFocus();
+        if (f == null || !isIn(f, pane)) {
+            build(false);
+            return;
+        }
+        build(false);
+        focusAfter = keepIdx;
+        focusPane();
+    }
+
+    private int idx;
+
+    private void title(String t, String sub) {
+        TextView h = Ui.text(this, t, 24, Ui.ACCENT, true);
+        pane.addView(h);
+        if (sub != null) {
+            TextView s = Ui.text(this, sub, 14, Ui.MUTED, false);
+            s.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 6));
+            pane.addView(s);
+        }
+    }
+
+    private void group(String t) {
+        TextView g = Ui.text(this, t.toUpperCase(Locale.ROOT), 13, Ui.MUTED, true);
+        g.setLetterSpacing(0.1f);
+        g.setPadding(Ui.dp(this, 4), Ui.dp(this, 18), 0, Ui.dp(this, 6));
+        pane.addView(g);
+    }
+
+    /** A setting: title and note on the left, its value on the right; OK runs it. */
+    private View row(String label, String note, String value, Runnable run) {
+        final int my = idx++;
+        LinearLayout r = new LinearLayout(this);
+        r.setTag(my);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(Ui.dp(this, 18), Ui.dp(this, 12), Ui.dp(this, 18), Ui.dp(this, 12));
+        r.setFocusable(true);
+        r.setClickable(true);
+        StateListDrawable s = new StateListDrawable();
+        android.graphics.drawable.GradientDrawable on = Ui.rounded(0xFF1E3224, Ui.dp(this, 12));
+        on.setStroke(Ui.dp(this, 2), Ui.ACCENT);
+        s.addState(new int[]{android.R.attr.state_focused}, on);
+        s.addState(new int[]{}, Ui.rounded(Ui.CARD, Ui.dp(this, 12)));
+        r.setBackground(s);
+        LinearLayout text = new LinearLayout(this);
+        text.setOrientation(LinearLayout.VERTICAL);
+        text.addView(Ui.text(this, label, 17, Ui.TEXT, true));
+        if (note != null && !note.isEmpty()) text.addView(Ui.text(this, note, 13, Ui.MUTED, false));
+        r.addView(text, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        if (value != null) {
+            TextView v = Ui.text(this, value, 16, Ui.ACCENT, true);
+            v.setPadding(Ui.dp(this, 16), 0, 0, 0);
+            r.addView(v);
+        }
+        r.setOnClickListener(x -> {
+            focusAfter = my;
+            run.run();
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = Ui.dp(this, 8);
+        pane.addView(r, lp);
+        return r;
+    }
+
+    private interface Setter {
+        void set(boolean on);
+    }
+
+    private void toggle(String label, String note, boolean value, Setter setter) {
+        final int my = idx;
+        row(label, note, value ? "On ›" : "Off ›", () -> {
+            setter.set(!value);
+            rebuild(my);
+        });
+    }
+
+    /** A setting with a few choices: OK moves to the next one. */
+    private void cycle(String label, String note, String value, Runnable next) {
+        final int my = idx;
+        row(label, note, value + " ›", () -> {
+            next.run();
+            rebuild(my);
+        });
+    }
+
+    private void link(String label, String note, Runnable run) {
+        row(label, note, "›", run);
+    }
+
+    // ---------------- sections ----------------
+
+    private void services() {
+        title("Services", "Choose whose streams appear in Continue watching, Following, Live now, Search and multi-view.");
         for (Service s : Service.values()) {
-            idx = toggle(s, s.label, Provider.shown(s), on -> {
+            boolean shown = Provider.shown(s);
+            String note = shown ? (Provider.of(s).ready() ? "Shown" : "Shown · " + Provider.of(s).notReadyReason()) : "Hidden";
+            toggle(s.label, note, shown, on -> {
                 if (!on) {
-                    int shown = 0;
-                    for (Service x : Service.values()) if (Provider.shown(x)) shown++;
-                    if (shown <= 1) {
+                    int count = 0;
+                    for (Service x : Service.values()) if (Provider.shown(x)) count++;
+                    if (count <= 1) {
                         Toast.makeText(this, "Keep at least one service", Toast.LENGTH_SHORT).show();
                         return;
                     }
                 }
                 Provider.setShown(s, on);
-            }, idx);
+            });
         }
+    }
 
-        idx = homeSection(idx);
-
-        idx = namesSection(idx);
-        idx = twitchSection(idx);
-
-        TextView h = Ui.text(this, "Chat replay", 22, Ui.TEXT, true);
-        h.setPadding(0, Ui.dp(this, 28), 0, Ui.dp(this, 4));
-        col.addView(h);
-        col.addView(Ui.text(this, "Shown beside past streams where the site keeps chat (Kick, and YouTube streams). Hold OK while watching to change these for the stream you are on.", 13, Ui.MUTED, false));
-        idx = toggle("Show chat beside past streams", store.chatVisible(), on -> store.setChatVisible(on), idx);
-        idx = toggle("Clear background, over the video", store.chatClear(), on -> store.setChatClear(on), idx);
-        idx = toggle("Hide messages that are only emotes or emoji", store.hideEmoteOnly(), on -> store.setHideEmoteOnly(on), idx);
-
-        idx = heading("Watching", null, idx);
-        idx = toggle("Live chat beside live streams", store.liveChat(), on -> store.setLiveChat(on), idx);
-        idx = toggle("Play the next past stream when one ends", store.autoNext(), on -> store.setAutoNext(on), idx);
-        idx = action("🏃  Catch-up speed: " + WebPlayer.speedLabel(store.catchUpSpeed()), "How fast \"Catch up to live\" plays until you reach live", () -> {
-            float next = WebPlayer.nextSpeed(store.catchUpSpeed());
-            store.setCatchUpSpeed(next == 1f ? 1.25f : next); // 1.25× → 1.5× → 1.75× → 2× → 1.25×
-            build();
-        }, idx);
-        idx = toggle("Pop-up when a channel you follow goes live", Alerts.enabled(), Alerts::setEnabled, idx);
-        idx = action("🚀  When Rewind starts: " + startLabel(store.startScreen()), null, () -> {
+    private void home() {
+        title("Home screen", "The rows on the home screen, in order. Choose one to move it or hide it.");
+        cycle("When Rewind starts", "What opens first", startLabel(store.startScreen()), () -> {
             List<String> opts = new ArrayList<>(Arrays.asList("home", "last"));
             for (Store.Lineup l : store.lineups()) opts.add("lineup:" + l.name);
             int i = opts.indexOf(store.startScreen());
             store.setStartScreen(opts.get((i + 1) % opts.size()));
-            build();
-        }, idx);
-        idx = action("📶  Highest quality: " + (store.maxQuality() == 0 ? "Best available" : store.maxQuality() + "p"), "For a single stream; lower it on a slow connection", () -> {
-            int[] steps = {0, 1080, 720, 480};
+        });
+        toggle("Watch together card in Live now", "Show a one-click multi-view card when 2+ followed channels are live", store.watchTogetherCard(), store::setWatchTogetherCard);
+        group("Rows");
+        List<String> order = store.homeRows();
+        for (int i = 0; i < order.size(); i++) {
+            String id = order.get(i);
+            final int pos = i, my = idx;
+            boolean shown = store.homeRowShown(id);
+            row((i + 1) + ".  " + Store.homeRowLabel(id), null, shown ? "Shown ›" : "Hidden ›", () -> Sheet.show(this, Store.homeRowLabel(id), rows -> {
+                if (pos > 0) rows.add(new Sheet.Row("▲  Move up", null, () -> moveRow(order, pos, pos - 1, my - pos), false));
+                if (pos < order.size() - 1) rows.add(new Sheet.Row("▼  Move down", null, () -> moveRow(order, pos, pos + 1, my - pos), false));
+                if (pos > 0) rows.add(new Sheet.Row("⏫  Move to the top", null, () -> moveRow(order, pos, 0, my - pos), false));
+                if (pos < order.size() - 1) rows.add(new Sheet.Row("⏬  Move to the bottom", null, () -> moveRow(order, pos, order.size() - 1, my - pos), false));
+                rows.add(new Sheet.Row(shown ? "🙈  Hide this row" : "👁  Show this row", null, () -> {
+                    store.setHomeRowShown(id, !shown);
+                    rebuild(my);
+                }, false));
+            }));
+        }
+        final int my = idx;
+        link("Reset to the usual order", "All rows shown, in the original order", () -> {
+            store.setHomeRows(new ArrayList<>(Arrays.asList(Store.HOME_ROWS)));
+            for (String id : Store.HOME_ROWS) store.setHomeRowShown(id, true);
+            rebuild(my);
+        });
+    }
+
+    private void watching() {
+        title("Watching", "Playing past streams and how video looks.");
+        toggle("Play the next past stream", "When one ends", store.autoNext(), store::setAutoNext);
+        cycle("Default playback speed", "Starting speed for past streams (Kick, YouTube and Rumble)",
+                store.defaultSpeed() == 1f ? "Normal (1×)" : WebPlayer.speedLabel(store.defaultSpeed()),
+                () -> store.setDefaultSpeed(WebPlayer.nextSpeed(store.defaultSpeed())));
+        cycle("Seek step", "How far each tap of ◀ or ▶ jumps in a past stream", store.seekStepSec() + " s", () -> {
+            int[] steps = {10, 15, 30};
             int i = 0;
-            for (int k = 0; k < steps.length; k++) if (steps[k] == store.maxQuality()) i = k;
-            store.setMaxQuality(steps[(i + 1) % steps.length]);
-            build();
-        }, idx);
-        idx = action("🔢  Live now order: " + liveSortLabel(store.liveSort()), null, () -> {
-            String[] o = {"viewers", "newest", "name"};
-            int i = Arrays.asList(o).indexOf(store.liveSort());
-            store.setLiveSort(o[(i + 1) % o.length]);
-            build();
-        }, idx);
-        idx = action("🔠  Chat text size: " + chatSizeLabel(store.chatSize()), "Chat replay beside past streams", () -> {
-            int[] steps = {11, 13, 16, 19};
-            int i = 1;
-            for (int k = 0; k < steps.length; k++) if (steps[k] == store.chatSize()) i = k;
-            store.setChatSize(steps[(i + 1) % steps.length]);
-            build();
-        }, idx);
-        int rh = Stats.reminderHours();
-        idx = action("⏰  Watch-time reminder: " + (rh == 0 ? "Off" : "after " + rh + (rh == 1 ? " hour" : " hours") + " a day"), "A pop-up once a day when you've watched that long", () -> {
-            Stats.setReminderHours((Stats.reminderHours() + 1) % 5);
-            build();
-        }, idx);
-        idx = action("📊  Your stats", "Watch time, streaks, top channels and more", () -> startActivity(new android.content.Intent(this, StatsActivity.class)), idx);
-        List<Store.Followed> hiddenList = store.hiddenChannels();
-        idx = action("🙈  Hidden channels (" + hiddenList.size() + ")", hiddenList.isEmpty() ? "Hide a channel from its page to stop it being suggested" : "Choose one to show it again", () -> {
+            for (int k = 0; k < steps.length; k++) if (steps[k] == store.seekStepSec()) i = k;
+            store.setSeekStepSec(steps[(i + 1) % steps.length]);
+        });
+        cycle("Highest quality", "For a single stream; lower it on a slow connection",
+                store.maxQuality() == 0 ? "Best available" : store.maxQuality() + "p", () -> {
+                    int[] steps = {0, 1080, 720, 480};
+                    int i = 0;
+                    for (int k = 0; k < steps.length; k++) if (steps[k] == store.maxQuality()) i = k;
+                    store.setMaxQuality(steps[(i + 1) % steps.length]);
+                });
+        List<Store.Followed> hidden = store.hiddenChannels();
+        link("Hidden channels (" + hidden.size() + ")", hidden.isEmpty() ? "Hide a channel from its page to stop it being suggested" : "Choose one to show it again", () -> {
             if (store.hiddenChannels().isEmpty()) return;
+            final int my = idx - 1;
             Sheet.show(this, "Hidden channels", rows -> {
                 for (Store.Followed f : store.hiddenChannels()) {
                     rows.add(new Sheet.Row("👁  " + f.name, f.service.label + " · show again", () -> {
@@ -143,65 +398,110 @@ public class SettingsActivity extends Activity {
                         c.service = f.service;
                         c.id = f.id;
                         store.setHidden(c, false);
-                        build();
+                        rebuild(my);
                     }, false));
                 }
             });
-        }, idx);
-
-        idx = heading("Phone & computer", "Type, open links, search, enter keys and back up Rewind from any browser on your network.", idx);
-        idx = action("📱  Open browser helper", "Shows QR code and address (http://<tv-ip>:13390/rewind)", () -> PhoneActivity.open(this), idx);
-
-        idx = heading("Your API keys", "Twitch needs a client ID (and a sign-in or client secret). A YouTube API key is optional. Open the address in a computer or phone browser to paste them in; they stay on this TV.", idx);
-        boolean anyEntered = false;
-        for (String k : Keys.ALL) {
-            String state = Keys.get(k).isEmpty() ? "Not set" : Keys.entered(k) ? "Entered on this TV" : "Built into the app";
-            if (Keys.entered(k)) anyEntered = true;
-            TextView t = Ui.text(this, Keys.label(k) + "  ·  " + state, 15, Keys.get(k).isEmpty() ? Ui.MUTED : Ui.TEXT, false);
-            t.setPadding(0, Ui.dp(this, 8), 0, 0);
-            col.addView(t);
-        }
-        idx = action("🔑  Enter keys from a computer or phone", null, () -> PhoneActivity.open(this), idx);
-        if (anyEntered) idx = action("Remove the keys entered on this TV", null, () -> {
-            for (String k : Keys.ALL) Keys.set(k, "");
-            build();
-        }, idx);
-
-        android.view.View v = col.findViewWithTag(Math.max(0, focusIndex));
-        if (v == null) v = col.findViewWithTag(0);
-        if (v != null) v.requestFocus();
+        });
     }
 
-    /** Follow channels by typing their names, separated by commas, one box per service. */
-    private int namesSection(int idx) {
-        idx = heading("Add channels by name", "Type names separated by commas (e.g. xqc, adinross), then Add. Easier from a computer or phone: open Phone.", idx);
-        for (Service s : Service.values()) {
-            LinearLayout row = new LinearLayout(this);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, Ui.dp(this, 10), 0, 0);
-            row.addView(Ui.serviceChip(this, s, 14));
-            android.widget.EditText field = new android.widget.EditText(this);
-            field.setHint(s == Service.YOUTUBE ? "@handle, @handle" : s == Service.RUMBLE ? "ChannelName, ChannelName" : "username, username");
-            field.setHintTextColor(Ui.MUTED);
-            field.setTextColor(Ui.TEXT);
-            field.setTextSize(16);
-            field.setSingleLine(true);
-            field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-            field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
-            field.setBackground(Ui.rounded(Ui.CARD, Ui.dp(this, 8)));
-            field.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8));
+    private void live() {
+        title("Live streams", "Joining, catching up and finding live streams.");
+        cycle("Catch-up speed", "How fast \"Catch up to live\" plays until you reach live", WebPlayer.speedLabel(store.catchUpSpeed()), () -> {
+            float next = WebPlayer.nextSpeed(store.catchUpSpeed());
+            store.setCatchUpSpeed(next == 1f ? 1.25f : next); // 1.25× → 1.5× → 1.75× → 2× → 1.25×
+        });
+        toggle("Pop-up when a channel you follow goes live", null, Alerts.enabled(), Alerts::setEnabled);
+        final int langIdx = idx;
+        row("Live stream language", "For live lists in Search and multi-view (Kick and Twitch say a stream's language)",
+                Provider.languageName(Provider.language()) + " ›", () -> SearchActivity.languageSheet(this, () -> rebuild(langIdx)));
+        cycle("Live now order", "On the home screen", liveSortLabel(store.liveSort()), () -> {
+            String[] o = {"viewers", "newest", "name"};
+            int i = Arrays.asList(o).indexOf(store.liveSort());
+            store.setLiveSort(o[(i + 1) % o.length]);
+        });
+        toggle("Chat QR code on live streams", "A code in the corner: scan it to open the channel and chat on your phone", store.chatQr(), store::setChatQr);
+    }
+
+    private void chat() {
+        title("Chat", "Live chat beside live streams, and chat replay beside past streams (Kick, and YouTube streams). Hold OK while watching to change these for the stream you're on.");
+        group("Live");
+        toggle("Live chat beside live streams", null, store.liveChat(), store::setLiveChat);
+        group("Layout");
+        cycle("Chat position", "Beside the video at a side, or over it in a corner", ChatLayout.label(store.chatPosition()),
+                () -> store.setChatPosition(ChatLayout.next(store.chatPosition())));
+        cycle("Chat size", "How much of the screen chat takes", ChatLayout.sizeLabel(store.chatArea()), () -> store.setChatArea((store.chatArea() + 1) % 4));
+        group("Replay");
+        toggle("Show chat beside past streams", null, store.chatVisible(), store::setChatVisible);
+        toggle("Clear background, over the video", null, store.chatClear(), store::setChatClear);
+        toggle("Hide messages that are only emotes or emoji", null, store.hideEmoteOnly(), store::setHideEmoteOnly);
+        cycle("Chat text size", null, chatSizeLabel(store.chatSize()), () -> {
+            int[] steps = {11, 13, 16, 19};
+            int i = 1;
+            for (int k = 0; k < steps.length; k++) if (steps[k] == store.chatSize()) i = k;
+            store.setChatSize(steps[(i + 1) % steps.length]);
+        });
+    }
+
+    private void channels() {
+        title("Add channels", "Type names separated by commas (for example channelname, anotherchannel), then Add. Easier to type on the phone & computer page.");
+        for (Service s : Service.values()) namesRow(s);
+        group("More ways");
+        link("Import from a computer or phone", "Lists, links, Google Takeout for YouTube, saved Kick, Twitch and Rumble pages", () -> PhoneActivity.open(this));
+        if (((TwitchProvider) Provider.of(Service.TWITCH)).signedIn()) link("Import my Twitch follows", "Follow the channels your Twitch account follows", this::importTwitch);
+    }
+
+    /** One service's name box with its Add button (Twitch's says what's needed until it's set up). */
+    private void namesRow(Service s) {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+        View chip = Ui.serviceChip(this, s, 14);
+        r.addView(chip, new LinearLayout.LayoutParams(Ui.dp(this, 90), ViewGroup.LayoutParams.WRAP_CONTENT));
+        EditText field = new EditText(this);
+        String setup = s == Service.TWITCH ? Importer.twitchSetupNeeded() : null;
+        field.setHint(setup != null ? (Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty() ? "Add your Twitch client ID first" : "Sign in to Twitch first")
+                : s == Service.YOUTUBE ? "@handle, @handle" : s == Service.RUMBLE ? "ChannelName, ChannelName" : "username, username");
+        field.setHintTextColor(Ui.MUTED);
+        field.setTextColor(Ui.TEXT);
+        field.setTextSize(16);
+        field.setSingleLine(true);
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        StateListDrawable bg = new StateListDrawable();
+        android.graphics.drawable.GradientDrawable f = Ui.rounded(Ui.CARD, Ui.dp(this, 10));
+        f.setStroke(Ui.dp(this, 2), Ui.ACCENT);
+        bg.addState(new int[]{android.R.attr.state_focused}, f);
+        bg.addState(new int[]{}, Ui.rounded(Ui.CARD, Ui.dp(this, 10)));
+        field.setBackground(bg);
+        field.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        flp.setMargins(Ui.dp(this, 8), 0, Ui.dp(this, 12), 0);
+        r.addView(field, flp);
+        TextView go;
+        if (setup != null) {
+            field.setEnabled(false);
+            field.setFocusable(false);
+            field.setAlpha(0.6f);
+            go = Ui.button(this, "Set up Twitch");
+            go.setOnClickListener(v -> {
+                section = TWITCH;
+                build();
+                View n = nav.findViewWithTag(TWITCH);
+                if (n != null) n.requestFocus();
+            });
+        } else {
             field.setTag(idx++);
-            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-            flp.setMargins(Ui.dp(this, 14), 0, Ui.dp(this, 12), 0);
-            row.addView(field, flp);
-            TextView go = Ui.button(this, "Add");
-            go.setTag(idx++);
+            go = Ui.button(this, "Add");
             go.setOnClickListener(v -> {
                 String names = field.getText().toString().trim();
-                if (names.isEmpty()) return;
+                if (names.isEmpty()) {
+                    field.requestFocus();
+                    return;
+                }
                 Toast.makeText(this, "Adding…", Toast.LENGTH_SHORT).show();
                 io.execute(() -> {
-                    String msg = Importer.run(names, s.name().toLowerCase(java.util.Locale.ROOT));
+                    String msg = Importer.run(names, s.name().toLowerCase(Locale.ROOT));
                     main.post(() -> {
                         Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
                         if (msg.startsWith("Imported") || msg.startsWith("All")) field.setText("");
@@ -212,90 +512,105 @@ public class SettingsActivity extends Activity {
                 go.requestFocus();
                 return false;
             });
-            row.addView(go);
-            col.addView(row);
         }
-        idx = action("📥  More ways to import", "Lists, links, Google Takeout for YouTube, Kick and Rumble pages, from a browser", () -> PhoneActivity.open(this), idx);
-        return idx;
+        go.setTag(idx++);
+        r.addView(go);
+        pane.addView(r);
     }
 
-    /** Twitch's API needs a token: a sign-in with a code, or a client ID + secret. */
-    private int twitchSection(int idx) {
-        idx = heading("Twitch", "Twitch needs a one-time setup before it can search or show streams: your Twitch client ID, then sign in with a code (or enter a client secret instead). See the README.", idx);
+    private void importTwitch() {
+        Toast.makeText(this, "Getting the channels you follow on Twitch…", Toast.LENGTH_SHORT).show();
+        io.execute(() -> {
+            String msg = Importer.importTwitchAccount();
+            main.post(() -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+        });
+    }
+
+    private void twitch() {
+        title("Twitch", "A one-time setup, about 5 minutes: add your Twitch client ID, then sign in with a short code at twitch.tv/activate. You can sign in here or from the phone & computer page.");
         TwitchProvider p = (TwitchProvider) Provider.of(Service.TWITCH);
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 4));
-        row.addView(Ui.serviceChip(this, Service.TWITCH, 14));
         boolean hasId = !Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty();
-        String status = !hasId ? "Add your Twitch client ID first"
-                : p.hasSecret() ? "Ready · using your client ID and secret"
-                : p.signedIn() ? "Signed in · ready" : "Ready to sign in";
-        TextView st = Ui.text(this, status, 14, Ui.MUTED, false);
-        st.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
-        row.addView(st, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView b;
-        if (!hasId) {
-            b = Ui.button(this, "Set up keys");
-            b.setOnClickListener(v -> PhoneActivity.open(this));
-        } else if (p.hasSecret()) {
-            b = null;
-        } else if (p.signedIn()) {
-            b = Ui.button(this, "Sign out");
-            b.setOnClickListener(v -> {
+        group("Status");
+        String status = !hasId ? "Not set up" : p.signedIn() ? "Signed in" + (p.auth().userName().isEmpty() ? "" : " as " + p.auth().userName())
+                : p.hasSecret() ? "Ready" : "Ready to sign in";
+        String step = !hasId ? "Step 1: add your Twitch client ID" : p.signedIn() || p.hasSecret() ? "Twitch works in search, live lists and channels" : "Step 2: sign in with a code";
+        row(status, step, null, () -> {
+        });
+        group("Set up");
+        link("How to set up Twitch", "Step by step: get a client ID, then link Rewind at twitch.tv/activate", () -> TwitchGuide.show(this));
+        link(hasId ? "Change your Twitch client ID" : "Add your Twitch client ID", "Opens the phone & computer page to paste it in", () -> PhoneActivity.open(this));
+        if (hasId && !p.signedIn()) {
+            link(p.hasSecret() ? "Sign in to import your follows" : "Sign in to Twitch", "Shows a code to enter at twitch.tv/activate", () -> CodeLogin.open(this, Service.TWITCH));
+        }
+        if (p.signedIn()) {
+            link("Import my follows", "Follow the channels your Twitch account follows", this::importTwitch);
+            final int my = idx;
+            link("Sign out of Twitch", null, () -> {
                 p.signOut();
                 Toast.makeText(this, "Signed out of Twitch", Toast.LENGTH_SHORT).show();
-                build();
+                rebuild(my);
             });
-        } else {
-            b = Ui.button(this, "Sign in");
-            b.setOnClickListener(v -> CodeLogin.open(this, Service.TWITCH));
         }
-        if (b != null) {
-            b.setTag(idx++);
-            row.addView(b);
+    }
+
+    private void keys() {
+        title("Keys & phone", "The phone & computer page types on the TV, opens links, searches, adds channels, takes your API keys and backs up Rewind, from any browser on your network.");
+        link("Phone & computer page", "Shows the QR code and address (http://<tv-ip>:13390/rewind)", () -> PhoneActivity.open(this));
+        group("Your API keys");
+        boolean anyEntered = false;
+        for (String k : Keys.ALL) {
+            if (Keys.entered(k)) anyEntered = true;
+            // The secret isn't needed (Twitch uses the client ID and a sign-in): listed only when shown and set.
+            if (k.equals(Keys.TWITCH_CLIENT_SECRET) && (!showKeys || Keys.get(k).isEmpty())) continue;
+            String state = Keys.get(k).isEmpty() ? "Not set" : Keys.entered(k) ? "Entered on this TV" : "Built into the app";
+            if (showKeys && !Keys.get(k).isEmpty()) state += " · " + Keys.get(k);
+            link(Keys.label(k), state, () -> PhoneActivity.open(this));
         }
-        col.addView(row);
-        return idx;
-    }
-
-    private interface Setter {
-        void set(boolean on);
-    }
-
-    private int toggle(String label, boolean value, Setter setter, int idx) {
-        return toggle(null, label, value, setter, idx);
-    }
-
-    /** The home screen's rows, in order: choose one to move it or hide it. */
-    private int homeSection(int idx) {
-        idx = heading("Home screen rows", "Choose a row to move it up or down, or to hide it.", idx);
-        List<String> order = store.homeRows();
-        final int first = idx;
-        for (int i = 0; i < order.size(); i++) {
-            String id = order.get(i);
-            final int pos = i;
-            boolean shown = store.homeRowShown(id);
-            idx = action((i + 1) + ".  " + Store.homeRowLabel(id), shown ? null : "Hidden", () -> Sheet.show(this, Store.homeRowLabel(id), rows -> {
-                if (pos > 0) rows.add(new Sheet.Row("▲  Move up", null, () -> moveRow(order, pos, pos - 1, first), false));
-                if (pos < order.size() - 1) rows.add(new Sheet.Row("▼  Move down", null, () -> moveRow(order, pos, pos + 1, first), false));
-                if (pos > 0) rows.add(new Sheet.Row("⏫  Move to the top", null, () -> moveRow(order, pos, 0, first), false));
-                if (pos < order.size() - 1) rows.add(new Sheet.Row("⏬  Move to the bottom", null, () -> moveRow(order, pos, order.size() - 1, first), false));
-                rows.add(new Sheet.Row(shown ? "🙈  Hide this row" : "👁  Show this row", null, () -> {
-                    store.setHomeRowShown(id, !shown);
-                    focusAfter = first + pos;
-                    build();
+        toggle("Show key values", "Shows the keys themselves, such as your Twitch client ID", showKeys, on -> showKeys = on);
+        if (anyEntered) {
+            group("Remove");
+            final int my = idx;
+            link("Remove the keys entered on this TV", "Keys built into the app stay", () -> Sheet.show(this, "Remove the keys entered on this TV?", rows -> {
+                rows.add(new Sheet.Row("🗑  Yes, remove them", null, () -> {
+                    for (String k : Keys.ALL) Keys.set(k, "");
+                    rebuild(my);
                 }, false));
-            }), idx);
+                rows.add(new Sheet.Row("✕  Keep them", null, () -> {
+                }, false));
+            }));
         }
-        idx = action("Reset to the usual order", null, () -> {
-            store.setHomeRows(new ArrayList<>(Arrays.asList(Store.HOME_ROWS)));
-            for (String id : Store.HOME_ROWS) store.setHomeRowShown(id, true);
-            focusAfter = first;
-            build();
-        }, idx);
-        return idx;
     }
+
+    private void stats() {
+        title("Stats", "Watch time, streaks, top channels and more. Kept on this TV.");
+        link("Your stats", "Today, this week, all time, streaks, channels and categories", () -> startActivity(new Intent(this, StatsActivity.class)));
+        int rh = Stats.reminderHours();
+        cycle("Watch-time reminder", "A pop-up once a day when you've watched that long",
+                rh == 0 ? "Off" : "After " + rh + (rh == 1 ? " hour" : " hours"), () -> Stats.setReminderHours((Stats.reminderHours() + 1) % 5));
+    }
+
+    private void about() {
+        title("About & updates", "Rewind " + BuildConfig.VERSION_NAME + " · a lightweight TV app for Kick, Twitch, YouTube and Rumble.");
+        final int my = idx;
+        link("Check for updates", "Looks for a newer Rewind on GitHub; your follows, settings and keys stay when it updates", () -> {
+            Toast.makeText(this, "Checking for updates…", Toast.LENGTH_SHORT).show();
+            io.execute(() -> {
+                try {
+                    Updater.Release r = Updater.check();
+                    main.post(() -> {
+                        if (isFinishing()) return;
+                        if (r == null) Toast.makeText(this, "Rewind " + BuildConfig.VERSION_NAME + " is the latest version.", Toast.LENGTH_LONG).show();
+                        else Updater.offer(this, r, io);
+                    });
+                } catch (Exception e) {
+                    main.post(() -> Toast.makeText(this, "Couldn't check for updates: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                }
+            });
+        });
+        toggle("Check for updates automatically", "Once a day when Rewind opens", Updater.autoCheck(), Updater::setAutoCheck);
+    }
+
+    // ---------------- helpers ----------------
 
     private static String startLabel(String s) {
         if (s.equals("last")) return "Last live channel";
@@ -307,7 +622,7 @@ public class SettingsActivity extends Activity {
         return s.equals("newest") ? "Most recently started" : s.equals("name") ? "By name" : "Most viewers";
     }
 
-    private static String chatSizeLabel(int sp) {
+    static String chatSizeLabel(int sp) {
         return sp <= 11 ? "Small" : sp <= 13 ? "Medium" : sp <= 16 ? "Large" : "Extra large";
     }
 
@@ -315,56 +630,43 @@ public class SettingsActivity extends Activity {
         List<String> o = new ArrayList<>(order);
         o.add(to, o.remove(from));
         store.setHomeRows(o);
-        focusAfter = firstIdx + to;
-        build();
+        rebuild(firstIdx + to);
     }
 
-    private int heading(String title, String sub, int idx) {
-        TextView h = Ui.text(this, title, 22, Ui.TEXT, true);
-        h.setPadding(0, Ui.dp(this, 28), 0, Ui.dp(this, 4));
-        col.addView(h);
-        if (sub != null) col.addView(Ui.text(this, sub, 13, Ui.MUTED, false));
-        return idx;
-    }
+    // ---------------- keys ----------------
 
-    private int action(String label, String sub, Runnable r, int idx) {
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, Ui.dp(this, 10), 0, 0);
-        TextView b = Ui.button(this, label);
-        b.setTag(idx);
-        b.setOnClickListener(v -> r.run());
-        row.addView(b);
-        if (sub != null) {
-            TextView t = Ui.text(this, sub, 14, Ui.MUTED, false);
-            t.setPadding(Ui.dp(this, 14), 0, 0, 0);
-            row.addView(t);
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        if (Sheet.key(this, e)) return true;
+        int k = e.getKeyCode();
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        View f = getCurrentFocus();
+        if (f != null && isIn(f, nav)) {
+            if (k == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                if (down) focusPane();
+                return true;
+            }
+            if (k == KeyEvent.KEYCODE_DPAD_LEFT) return true;
+        } else if (f != null && isIn(f, pane)) {
+            boolean atStart = !(f instanceof EditText) || ((EditText) f).getSelectionStart() == 0;
+            if (k == KeyEvent.KEYCODE_DPAD_LEFT && atStart) {
+                View next = android.view.FocusFinder.getInstance().findNextFocus((ViewGroup) f.getRootView(), f, View.FOCUS_LEFT);
+                if (next == null || !isIn(next, pane)) {
+                    if (down) {
+                        View n = nav.findViewWithTag(section);
+                        if (n != null) n.requestFocus();
+                    }
+                    return true;
+                }
+            }
+            if (k == KeyEvent.KEYCODE_BACK && down && e.getRepeatCount() == 0 && !(f instanceof EditText)) {
+                // Back from the settings goes to the section list first.
+                View n = nav.findViewWithTag(section);
+                if (n != null) n.requestFocus();
+                return true;
+            }
+            if (k == KeyEvent.KEYCODE_BACK && !down && !(f instanceof EditText)) return true;
         }
-        col.addView(row);
-        return idx + 1;
-    }
-
-    private int toggle(Service chip, String label, boolean value, Setter setter, int idx) {
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, Ui.dp(this, 10), 0, 0);
-        if (chip != null) {
-            row.addView(Ui.serviceChip(this, chip, 14));
-            label = value ? "Shown" : "Hidden";
-        }
-        TextView t = Ui.text(this, label, 16, chip != null && !value ? Ui.MUTED : Ui.TEXT, false);
-        if (chip != null) t.setPadding(Ui.dp(this, 14), 0, 0, 0);
-        row.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView b = Ui.button(this, value ? "On" : "Off");
-        b.setTag(idx);
-        b.setMinWidth(Ui.dp(this, 90));
-        b.setOnClickListener(v -> {
-            setter.set(!value);
-            build();
-        });
-        if (chip != null) b.setText(value ? "On" : "Off");
-        row.addView(b);
-        col.addView(row);
-        return idx + 1;
+        return super.dispatchKeyEvent(e);
     }
 }

@@ -1,0 +1,204 @@
+package app.rewind;
+
+import android.app.Activity;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.PackageInstaller;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+
+/**
+ * Checks GitHub for a newer Rewind release and installs it: the APK is downloaded and handed to
+ * Android's installer, which asks you to confirm. Settings and keys are kept, as with any update.
+ */
+final class Updater {
+    static final String RELEASES = "https://api.github.com/repos/hcallen/Rewind/releases/latest";
+    private static final String ACTION = "app.rewind.INSTALL_RESULT";
+
+    /** A newer release, or null. */
+    static final class Release {
+        String version = "", notes = "", apkUrl = "";
+        long size;
+    }
+
+    private Updater() {
+    }
+
+    private static SharedPreferences prefs() {
+        return Provider.app.getSharedPreferences("settings", Context.MODE_PRIVATE);
+    }
+
+    static boolean autoCheck() {
+        return prefs().getBoolean("updateCheck", true);
+    }
+
+    static void setAutoCheck(boolean on) {
+        prefs().edit().putBoolean("updateCheck", on).apply();
+    }
+
+    /** Asks GitHub for the latest release; null when this is already the newest. */
+    static Release check() throws IOException {
+        Object raw;
+        try {
+            raw = Http.getJson(RELEASES);
+        } catch (Http.HttpError e) {
+            if (e.code == 404) throw new IOException("Rewind's releases on GitHub can't be seen (the project may not be public yet).");
+            throw e;
+        }
+        prefs().edit().putLong("updateCheckedAt", System.currentTimeMillis()).apply();
+        JSONObject o = (JSONObject) raw;
+        String tag = J.str(o, "tag_name").replaceFirst("^[vV]", "");
+        if (tag.isEmpty() || compare(tag, BuildConfig.VERSION_NAME) <= 0) return null;
+        Release r = new Release();
+        r.version = tag;
+        r.notes = J.str(o, "body");
+        JSONArray assets = o.optJSONArray("assets");
+        if (assets != null) {
+            for (int i = 0; i < assets.length(); i++) {
+                JSONObject a = assets.optJSONObject(i);
+                if (a != null && J.str(a, "name").toLowerCase(java.util.Locale.ROOT).endsWith(".apk")) {
+                    r.apkUrl = J.str(a, "browser_download_url");
+                    r.size = a.optLong("size");
+                    break;
+                }
+            }
+        }
+        if (r.apkUrl.isEmpty()) throw new IOException("Rewind " + tag + " is out, but its release has no APK yet.");
+        return r;
+    }
+
+    /** "0.10" > "0.9": compares numbers part by part. */
+    static int compare(String a, String b) {
+        String[] x = a.split("[.\\-]"), y = b.split("[.\\-]");
+        for (int i = 0; i < Math.max(x.length, y.length); i++) {
+            int p = i < x.length ? num(x[i]) : 0, q = i < y.length ? num(y[i]) : 0;
+            if (p != q) return Integer.compare(p, q);
+        }
+        return 0;
+    }
+
+    private static int num(String s) {
+        try {
+            return Integer.parseInt(s.replaceAll("\\D", ""));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    /** Once a day, on start: a quiet check that offers the update when there is one. */
+    static void checkDaily(Activity a, java.util.concurrent.ExecutorService io) {
+        if (!autoCheck()) return;
+        if (System.currentTimeMillis() - prefs().getLong("updateCheckedAt", 0) < 20 * 3_600_000L) return;
+        io.execute(() -> {
+            try {
+                Release r = check();
+                if (r != null) new Handler(Looper.getMainLooper()).post(() -> {
+                    if (!a.isFinishing() && !a.isDestroyed()) offer(a, r, io);
+                });
+            } catch (Exception ignored) {
+                prefs().edit().putLong("updateCheckedAt", System.currentTimeMillis()).apply();
+            }
+        });
+    }
+
+    /** "Rewind X is available": install now or later. */
+    static void offer(Activity a, Release r, java.util.concurrent.ExecutorService io) {
+        String notes = r.notes.replaceAll("\\s+", " ").trim();
+        if (notes.length() > 160) notes = notes.substring(0, 157) + "…";
+        final String sub = notes.isEmpty() ? null : notes;
+        Sheet.show(a, "Rewind " + r.version + " is available", rows -> {
+            rows.add(new Sheet.Row("⬇  Install now", "You have " + BuildConfig.VERSION_NAME + (r.size > 0 ? " · " + (r.size / 1024) + " KB" : "") + " · your follows, settings and keys stay", () -> install(a, r, io), false));
+            if (sub != null) rows.add(new Sheet.Row("📝  What's new", sub, () -> {
+            }, true));
+            rows.add(new Sheet.Row("✕  Not now", null, () -> {
+            }, false));
+        });
+    }
+
+    /** Downloads the APK and asks Android to install it. */
+    static void install(Activity a, Release r, java.util.concurrent.ExecutorService io) {
+        if (Build.VERSION.SDK_INT >= 26 && !a.getPackageManager().canRequestPackageInstalls()) {
+            Toast.makeText(a, "Allow Rewind to install apps, then choose Install again.", Toast.LENGTH_LONG).show();
+            try {
+                a.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.getPackageName())));
+            } catch (Exception e) {
+                Toast.makeText(a, "Turn on \"Install unknown apps\" for Rewind in the TV's settings.", Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
+        Toast.makeText(a, "Downloading Rewind " + r.version + "…", Toast.LENGTH_SHORT).show();
+        Context app = a.getApplicationContext();
+        Handler main = new Handler(Looper.getMainLooper());
+        io.execute(() -> {
+            try {
+                PackageInstaller pi = app.getPackageManager().getPackageInstaller();
+                PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                params.setAppPackageName(app.getPackageName());
+                int id = pi.createSession(params);
+                try (PackageInstaller.Session session = pi.openSession(id)) {
+                    HttpURLConnection c = (HttpURLConnection) new URL(r.apkUrl).openConnection();
+                    c.setRequestProperty("User-Agent", Http.UA);
+                    c.setConnectTimeout(15_000);
+                    c.setReadTimeout(30_000);
+                    c.setInstanceFollowRedirects(true);
+                    if (c.getResponseCode() != 200) throw new IOException("download failed (" + c.getResponseCode() + ")");
+                    long len = c.getContentLengthLong();
+                    try (InputStream in = c.getInputStream(); OutputStream out = session.openWrite("rewind.apk", 0, len > 0 ? len : -1)) {
+                        byte[] buf = new byte[64 * 1024];
+                        for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+                        session.fsync(out);
+                    }
+                    listen(app);
+                    int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+                    PendingIntent done = PendingIntent.getBroadcast(app, id, new Intent(ACTION).setPackage(app.getPackageName()), flags);
+                    session.commit(done.getIntentSender());
+                }
+            } catch (Exception e) {
+                main.post(() -> Toast.makeText(app, "Couldn't install the update: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            }
+        });
+    }
+
+    private static boolean listening;
+
+    /** The installer reports back here: it needs you to confirm, or it failed. */
+    private static synchronized void listen(Context app) {
+        if (listening) return;
+        listening = true;
+        BroadcastReceiver r = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context c, Intent i) {
+                int status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+                if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                    Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT);
+                    if (confirm != null) {
+                        confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        c.startActivity(confirm);
+                    }
+                } else if (status != PackageInstaller.STATUS_SUCCESS) {
+                    String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+                    Toast.makeText(c, "The update wasn't installed" + (msg == null ? "." : ": " + msg), Toast.LENGTH_LONG).show();
+                }
+            }
+        };
+        IntentFilter f = new IntentFilter(ACTION);
+        if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(r, f, Context.RECEIVER_NOT_EXPORTED);
+        else app.registerReceiver(r, f);
+    }
+}

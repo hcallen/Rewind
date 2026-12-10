@@ -15,14 +15,14 @@ final class Next {
 
     static void offer(Activity a, Video done, Store store, ExecutorService io, Handler main) {
         io.execute(() -> {
-            Video next = null;
+            Video chanNext = null;
             try {
                 List<Video> list = Provider.of(done.service).videos(Ui.channelOf(done));
                 for (int i = 0; i < list.size(); i++) {
                     if (list.get(i).id.equals(done.id)) {
                         // Newest first: the next stream is the one before it in the list.
                         for (int j = i - 1; j >= 0; j--) if (!list.get(j).live) {
-                            next = list.get(j);
+                            chanNext = list.get(j);
                             break;
                         }
                         break;
@@ -30,27 +30,44 @@ final class Next {
                 }
             } catch (Exception ignored) {
             }
-            final Video v = next;
-            if (v == null) return;
+            Video wlNext = null;
+            for (Video w : store.watchLater()) {
+                if (!w.key().equalsIgnoreCase(done.key()) && (chanNext == null || !w.key().equalsIgnoreCase(chanNext.key()))) {
+                    wlNext = w;
+                    break;
+                }
+            }
+            final Video primary = chanNext != null ? chanNext : wlNext;
+            final Video secondary = chanNext != null ? wlNext : null;
+            final boolean primaryFromWl = chanNext == null;
+            if (primary == null) return;
             main.post(() -> {
                 if (a.isFinishing() || Sheet.isOpen(a)) return;
                 final boolean[] cancelled = {false};
-                Runnable play = () -> {
-                    if (cancelled[0] || a.isFinishing()) return;
+                java.util.function.Consumer<Video> open = v -> {
+                    if (a.isFinishing()) return;
                     cancelled[0] = true;
                     Sheet.close(a);
                     Store.Progress p = store.get(v);
                     a.finish();
                     Ui.startVideo(a, v, p != null && p.resumable() ? p.positionMs : 0);
                 };
-                Sheet.show(a, "Up next from " + v.channelName, rows -> {
-                    rows.add(new Sheet.Row("▶  " + v.title, "Starts in 10 seconds · OK plays now", () -> {
-                        cancelled[0] = false; // closing the panel cancels; choosing this plays
-                        play.run();
-                    }, false));
+                Runnable autoPlay = () -> {
+                    if (cancelled[0] || a.isFinishing()) return;
+                    open.accept(primary);
+                };
+                String heading = primaryFromWl ? "Up next in Watch later" : "Up next from " + primary.channelName;
+                Sheet.show(a, heading, rows -> {
+                    rows.add(new Sheet.Row("▶  " + primary.title,
+                            (primaryFromWl ? primary.channelName + " · " : "") + "Starts in 10 seconds · OK plays now",
+                            () -> open.accept(primary), false));
+                    if (secondary != null) {
+                        rows.add(new Sheet.Row("🕒  Watch later: " + secondary.title, secondary.channelName,
+                                () -> open.accept(secondary), false));
+                    }
                     rows.add(new Sheet.Row("✕  Don't play it", null, () -> cancelled[0] = true, false));
                 }).onClose(() -> cancelled[0] = true);
-                main.postDelayed(play, AFTER_MS);
+                main.postDelayed(autoPlay, AFTER_MS);
             });
         });
     }

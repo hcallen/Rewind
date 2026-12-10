@@ -1,0 +1,145 @@
+package app.rewind;
+
+import android.app.Activity;
+import android.os.Handler;
+import android.os.Looper;
+import android.widget.Toast;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/**
+ * Twitch sign-in started from the phone & computer page: the TV asks Twitch for a code, the page
+ * shows it with a button to twitch.tv/activate, and the TV waits here until it's entered.
+ */
+final class WebTwitch {
+    private static OAuth.DeviceCode code;
+    private static String state = "idle", message = "";
+    private static int gen;
+
+    private WebTwitch() {
+    }
+
+    private static TwitchProvider tw() {
+        return (TwitchProvider) Provider.of(Service.TWITCH);
+    }
+
+    /** Asks Twitch for a new code and starts waiting for it. */
+    static synchronized JSONObject start() throws JSONException {
+        if (Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty()) return new JSONObject().put("error", "Add your Twitch client ID first.");
+        TwitchProvider t = tw();
+        try {
+            OAuth.DeviceCode d = t.auth().start();
+            save(d);
+            begin(t, d);
+            return state();
+        } catch (Http.HttpError e) {
+            return new JSONObject().put("error", "Couldn't start sign-in: " + OAuth.friendlyError(e));
+        } catch (Exception e) {
+            return new JSONObject().put("error", "Couldn't start sign-in: " + e.getMessage());
+        }
+    }
+
+    private static void begin(TwitchProvider t, OAuth.DeviceCode d) {
+        code = d;
+        state = "waiting";
+        message = "";
+        int my = ++gen;
+        Thread th = new Thread(() -> wait(t, d, my), "twitch-web-sign-in");
+        th.setDaemon(true);
+        th.start();
+    }
+
+    private static android.content.SharedPreferences prefs() {
+        return Provider.app.getSharedPreferences("webTwitch", 0);
+    }
+
+    /** The code waiting to be entered is kept, so a restart or update of Rewind doesn't lose it. */
+    private static void save(OAuth.DeviceCode d) {
+        prefs().edit().putString("device", d.deviceCode).putString("user", d.userCode).putString("url", d.verifyUrl)
+                .putString("urlComplete", d.verifyUrlComplete).putInt("interval", d.intervalSec).putLong("expires", d.expiresAt).apply();
+    }
+
+    private static void forget() {
+        prefs().edit().clear().apply();
+    }
+
+    /** After Rewind starts: carries on waiting for a code that was started before and is still valid. */
+    static synchronized void resume() {
+        if (code != null) return;
+        android.content.SharedPreferences p = prefs();
+        long exp = p.getLong("expires", 0);
+        String dev = p.getString("device", "");
+        if (dev.isEmpty() || exp < System.currentTimeMillis() || Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty()) {
+            if (!dev.isEmpty()) forget();
+            return;
+        }
+        OAuth.DeviceCode d = new OAuth.DeviceCode();
+        d.deviceCode = dev;
+        d.userCode = p.getString("user", "");
+        d.verifyUrl = p.getString("url", "");
+        d.verifyUrlComplete = p.getString("urlComplete", "");
+        d.intervalSec = Math.max(2, p.getInt("interval", 5));
+        d.expiresAt = exp;
+        begin(tw(), d);
+    }
+
+    /** idle, waiting (with the code and link), done or error, with a message. */
+    static synchronized JSONObject state() throws JSONException {
+        resume();
+        JSONObject o = new JSONObject().put("state", state).put("message", message);
+        if (state.equals("waiting") && code != null) {
+            o.put("code", code.userCode).put("link", J.first(code.verifyUrlComplete, code.verifyUrl, "https://www.twitch.tv/activate"))
+                    .put("expiresIn", Math.max(0, (code.expiresAt - System.currentTimeMillis()) / 1000));
+        }
+        return o;
+    }
+
+    static synchronized void cancel() {
+        forget();
+        gen++;
+        state = "idle";
+        code = null;
+    }
+
+    private static void wait(TwitchProvider t, OAuth.DeviceCode d, int my) {
+        try {
+            for (boolean first = true; ; first = false) {
+                if (!first) Thread.sleep(d.intervalSec * 1000L);
+                else Thread.sleep(500);
+                synchronized (WebTwitch.class) {
+                    if (my != gen) return;
+                }
+                if (System.currentTimeMillis() > d.expiresAt) {
+                    finish(my, "error", "The code expired. Get a new one.");
+                    return;
+                }
+                if (t.auth().poll(d)) {
+                    String name = "";
+                    try {
+                        name = t.loadUser();
+                    } catch (Exception ignored) {
+                    }
+                    finish(my, "done", "Signed in to Twitch" + (name.isEmpty() ? "" : " as " + name) + ".");
+                    new Handler(Looper.getMainLooper()).post(() -> {
+                        Toast.makeText(Provider.app, "Signed in to Twitch from the phone & computer page", Toast.LENGTH_LONG).show();
+                        Activity a = App.current();
+                        if (a instanceof SettingsActivity || a instanceof MainActivity) a.recreate();
+                    });
+                    return;
+                }
+            }
+        } catch (InterruptedException ignored) {
+        } catch (Exception e) {
+            finish(my, "error", e.getMessage());
+        }
+    }
+
+    private static synchronized void finish(int my, String s, String msg) {
+        if (my != gen) return;
+        state = s;
+        message = msg == null ? "" : msg;
+        code = null;
+        forget();
+    }
+}

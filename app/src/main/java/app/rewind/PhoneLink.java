@@ -19,12 +19,15 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Rewind's phone page: a small page on the home network, opened by scanning the QR code on the TV.
@@ -38,6 +41,29 @@ final class PhoneLink {
     private static volatile boolean running;
     private static volatile String status = "";
     private static String url;
+    private static volatile Activity nowOwner;
+    private static volatile String nowTitle = "", nowChannel = "", nowService = "", nowUrl = "";
+    private static volatile boolean nowLive;
+
+    static void setNow(Activity owner, String title, String channel, String service, boolean live, String link) {
+        nowOwner = owner;
+        nowTitle = title == null ? "" : title;
+        nowChannel = channel == null ? "" : channel;
+        nowService = service == null ? "" : service;
+        nowLive = live;
+        nowUrl = link == null ? "" : link;
+    }
+
+    static void clearNow(Activity owner) {
+        if (nowOwner == owner) {
+            nowOwner = null;
+            nowTitle = "";
+            nowChannel = "";
+            nowService = "";
+            nowUrl = "";
+            nowLive = false;
+        }
+    }
 
     private PhoneLink() {
     }
@@ -48,20 +74,31 @@ final class PhoneLink {
         return url;
     }
 
+    /** Starts the page's server, or checks it's still up (safe to call often). */
     static synchronized void startGlobal() {
-        if (running) return;
         String ip = localIp();
+        if (running && server != null && !server.isClosed()) {
+            if (ip != null) url = "http://" + ip + ":" + server.getLocalPort() + "/" + KEY; // the TV's address may change
+            return;
+        }
+        stopGlobal(); // stopped by itself (e.g. the Wi-Fi dropped): start again
         if (ip == null) return;
         try {
             for (int p = 13390; p < 13400 && server == null; p++) {
                 try {
-                    server = new ServerSocket(p);
+                    ServerSocket ss = new ServerSocket();
+                    ss.setReuseAddress(true);
+                    ss.bind(new InetSocketAddress(p));
+                    server = ss;
                 } catch (Exception ignored) {
                 }
             }
             if (server == null) server = new ServerSocket(0);
             running = true;
+            WebTwitch.resume(); // a Twitch sign-in started from the page before Rewind restarted
             url = "http://" + ip + ":" + server.getLocalPort() + "/" + KEY;
+            main.removeCallbacks(WATCH);
+            main.postDelayed(WATCH, 5000);
             Thread t = new Thread(PhoneLink::serve, "phone-link");
             t.setDaemon(true);
             t.start();
@@ -70,9 +107,20 @@ final class PhoneLink {
         }
     }
 
+    /** Every 5 s while the server runs: keeps it up while Rewind is on screen. */
+    private static final Runnable WATCH = new Runnable() {
+        @Override
+        public void run() {
+            if (!running) return;
+            if (App.visible()) startGlobal();
+            main.postDelayed(this, 5000);
+        }
+    };
+
     static synchronized void stopGlobal() {
         running = false;
         url = null;
+        main.removeCallbacks(WATCH);
         try {
             if (server != null) server.close();
         } catch (Exception ignored) {
@@ -87,12 +135,26 @@ final class PhoneLink {
     private static void serve() {
         ServerSocket s = server;
         while (running && s != null && !s.isClosed()) {
-            try (Socket c = s.accept()) {
-                c.setSoTimeout(8000);
-                handle(c);
-            } catch (Exception ignored) {
+            try {
+                Socket c = s.accept();
+                POOL.execute(() -> {
+                    try (Socket cc = c) {
+                        cc.setSoTimeout(15_000);
+                        handle(cc);
+                    } catch (Exception ignored) {
+                    }
+                });
+            } catch (Exception e) {
+                if (s.isClosed()) break;
             }
         }
+        synchronized (PhoneLink.class) {
+            if (server == s) stopGlobal();
+        }
+        // Still on screen (the network dropped, say): start again shortly.
+        main.postDelayed(() -> {
+            if (App.visible()) startGlobal();
+        }, 3000);
     }
 
     // ---------------- requests ----------------
@@ -125,6 +187,17 @@ final class PhoneLink {
         }
         String text = new String(body, 0, got, StandardCharsets.UTF_8);
         OutputStream out = c.getOutputStream();
+        if (method.equals("POST")) {
+            synchronized (EDITS) { // changes one at a time; pages and checks never wait for them
+                respond(method, path, query, text, out);
+            }
+        } else respond(method, path, query, text, out);
+    }
+
+    private static final Object EDITS = new Object();
+    private static final ExecutorService POOL = Executors.newFixedThreadPool(4);
+
+    private static void respond(String method, String path, String query, String text, OutputStream out) throws Exception {
         String base = "/" + KEY;
         if (path.equals("/")) {
             out.write(("HTTP/1.1 302 Found\r\nLocation: " + base + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
@@ -140,11 +213,29 @@ final class PhoneLink {
         switch (route) {
             case "":
             case "/":
-                send(out, "200 OK", "text/html; charset=utf-8", page());
+                send(out, "200 OK", "text/html; charset=utf-8", WebPage.html(KEY));
                 return;
             case "/status":
                 send(out, "200 OK", "text/plain; charset=utf-8", status);
                 return;
+            case "/now": {
+                JSONObject o = new JSONObject();
+                boolean watching = nowOwner != null && !nowTitle.isEmpty();
+                o.put("watching", watching);
+                o.put("title", watching ? nowTitle : "");
+                o.put("channel", watching ? nowChannel : "");
+                o.put("service", watching ? nowService : "");
+                o.put("live", watching && nowLive);
+                o.put("url", watching ? nowUrl : "");
+                o.put("sleep", SleepTimer.label());
+                org.json.JSONArray ls = new org.json.JSONArray();
+                for (Store.Lineup l : new Store(Provider.app).lineups()) {
+                    ls.put(new JSONObject().put("name", l.name).put("count", l.channels.size()));
+                }
+                o.put("lineups", ls);
+                send(out, "200 OK", "application/json; charset=utf-8", o.toString());
+                return;
+            }
             case "/keys":
                 if (post) {
                     for (String pair : text.split("&")) {
@@ -160,8 +251,35 @@ final class PhoneLink {
                     });
                 }
                 JSONObject o = new JSONObject();
-                for (String k : Keys.ALL) o.put(k, Keys.get(k).isEmpty() ? "" : (Keys.entered(k) ? "entered" : "built in"));
+                boolean show = query.contains("show=1");
+                for (String k : Keys.ALL) {
+                    String v = Keys.get(k);
+                    if (show) o.put(k, v); // the values, when you choose Show key values
+                    else o.put(k, v.isEmpty() ? "" : (Keys.entered(k) ? "entered" : "built in"));
+                }
                 send(out, "200 OK", "application/json", o.toString());
+                return;
+            case "/icon.png": {
+                byte[] png = WebPage.icon();
+                out.write(("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: " + png.length
+                        + "\r\nCache-Control: max-age=86400\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                out.write(png);
+                out.flush();
+                return;
+            }
+            case "/follows":
+                send(out, "200 OK", "application/json; charset=utf-8", WebFollows.list().toString());
+                return;
+            case "/follows/edit":
+                if (!post) break;
+                send(out, "200 OK", "text/plain; charset=utf-8", WebFollows.edit(text));
+                return;
+            case "/twitch/state":
+                send(out, "200 OK", "application/json", WebTwitch.state().toString());
+                return;
+            case "/twitch/start":
+                if (!post) break;
+                send(out, "200 OK", "application/json", WebTwitch.start().toString());
                 return;
             case "/backup": {
                 boolean keys = query.contains("keys=1");
@@ -189,9 +307,45 @@ final class PhoneLink {
             case "/enter":
                 main.post(() -> type("enter", ""));
                 break;
+            case "/key":
+                main.post(() -> press(text.trim()));
+                break;
             case "/link":
                 main.post(() -> Links.open(text.trim()));
                 break;
+            case "/watchlater":
+                reply = Links.saveWatchLater(text.trim());
+                break;
+            case "/sleep": {
+                java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+                String[] lbl = {""};
+                main.post(() -> {
+                    SleepTimer.next();
+                    lbl[0] = SleepTimer.label();
+                    toast("Sleep timer: " + lbl[0]);
+                    latch.countDown();
+                });
+                latch.await(2, java.util.concurrent.TimeUnit.SECONDS);
+                reply = "Sleep timer: " + lbl[0];
+                break;
+            }
+            case "/lineup": {
+                String wanted = text.trim();
+                Store.Lineup match = null;
+                for (Store.Lineup l : new Store(Provider.app).lineups()) {
+                    if (l.name.equalsIgnoreCase(wanted)) {
+                        match = l;
+                        break;
+                    }
+                }
+                if (match == null) reply = "Line-up not found.";
+                else {
+                    Store.Lineup go = match;
+                    main.post(() -> MultiView.openChannels(Provider.app, go.channels, go.focus));
+                    reply = "Opening " + go.name + " on the TV";
+                }
+                break;
+            }
             case "/search":
                 main.post(() -> SearchActivity.open(Provider.app, text.trim()));
                 break;
@@ -209,6 +363,34 @@ final class PhoneLink {
                 });
                 break;
             }
+            case "/twitch/signout":
+                WebTwitch.cancel();
+                ((TwitchProvider) Provider.of(Service.TWITCH)).signOut();
+                reply = "Signed out of Twitch";
+                main.post(() -> {
+                    Activity a = App.current();
+                    if (a instanceof SettingsActivity) a.recreate();
+                });
+                break;
+            case "/update":
+                main.post(() -> {
+                    Activity a = App.current();
+                    if (a == null) return;
+                    ExecutorService ex = Executors.newSingleThreadExecutor();
+                    ex.execute(() -> {
+                        try {
+                            Updater.Release r = Updater.check();
+                            main.post(() -> {
+                                if (r == null) toast("Rewind " + BuildConfig.VERSION_NAME + " is the latest version.");
+                                else if (!a.isFinishing()) Updater.offer(a, r, ex);
+                            });
+                        } catch (Exception e) {
+                            main.post(() -> toast("Couldn't check for updates: " + e.getMessage()));
+                        }
+                    });
+                });
+                reply = "Checking for updates on the TV. If there's one, the TV asks to install it.";
+                break;
             case "/restore":
                 try {
                     int n = Backup.restore(new JSONObject(text));
@@ -226,6 +408,30 @@ final class PhoneLink {
                 reply = "Not found";
         }
         send(out, "200 OK", "text/plain; charset=utf-8", reply);
+    }
+
+    /** A remote button from the page, pressed in the Rewind screen that's showing. */
+    private static void press(String name) {
+        int code;
+        switch (name) {
+            case "up": code = android.view.KeyEvent.KEYCODE_DPAD_UP; break;
+            case "down": code = android.view.KeyEvent.KEYCODE_DPAD_DOWN; break;
+            case "left": code = android.view.KeyEvent.KEYCODE_DPAD_LEFT; break;
+            case "right": code = android.view.KeyEvent.KEYCODE_DPAD_RIGHT; break;
+            case "ok": code = android.view.KeyEvent.KEYCODE_DPAD_CENTER; break;
+            case "back": code = android.view.KeyEvent.KEYCODE_BACK; break;
+            case "play": code = android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE; break;
+            case "menu": code = android.view.KeyEvent.KEYCODE_MENU; break;
+            default: return;
+        }
+        Activity a = App.current();
+        if (a == null) {
+            toast("Open Rewind on the TV to use the remote");
+            return;
+        }
+        long t = android.os.SystemClock.uptimeMillis();
+        a.dispatchKeyEvent(new android.view.KeyEvent(t, t, android.view.KeyEvent.ACTION_DOWN, code, 0));
+        a.dispatchKeyEvent(new android.view.KeyEvent(t, t + 40, android.view.KeyEvent.ACTION_UP, code, 0));
     }
 
     private static void toast(String s) {
@@ -261,72 +467,35 @@ final class PhoneLink {
         out.flush();
     }
 
-    private static String names(String svc, String label, String example) {
-        return "<label>" + label + "</label><input type=text id=n_" + svc + " placeholder='" + example + "'>"
-                + "<button onclick=\"addNames('" + svc + "')\">Add " + label + " channels</button>";
+
+
+
+    /** The TV's name as set in its own settings (e.g. "Living room Fire TV"), else its model. */
+    static String deviceName() {
+        android.content.ContentResolver r = Provider.app.getContentResolver();
+        String n = null;
+        try {
+            n = android.provider.Settings.Global.getString(r, "device_name");
+            if (n == null || n.trim().isEmpty()) n = android.provider.Settings.Secure.getString(r, "bluetooth_name");
+        } catch (Exception ignored) {
+        }
+        if (n == null || n.trim().isEmpty()) n = android.os.Build.MODEL;
+        return n.trim();
     }
 
-    private static String page() {
-        String k = "/" + KEY;
-        StringBuilder keys = new StringBuilder();
-        for (String n : Keys.ALL) {
-            keys.append("<label>").append(Keys.label(n)).append(" <span class=ks id='s_").append(n).append("'></span></label>")
-                    .append("<input type=").append(n.contains("SECRET") || n.contains("API") ? "password" : "text")
-                    .append(" name=").append(n).append(" autocomplete=off autocapitalize=none placeholder='Leave empty to keep'>");
-        }
-        return "<!DOCTYPE html><html><head><meta name=viewport content='width=device-width,initial-scale=1'>"
-                + "<title>Rewind</title><style>"
-                + "body{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;margin:0;padding:18px 20px 40px;max-width:560px}"
-                + "h1{font-size:24px;margin:0 0 4px;color:#5ee37a}h2{font-size:18px;margin:26px 0 6px}p{color:#8b949e;margin:0 0 12px;line-height:1.4}"
-                + "input[type=text],input[type=password],input[type=url],textarea,select{width:100%;box-sizing:border-box;font-size:17px;padding:12px;border-radius:10px;border:1px solid #30363d;background:#161b22;color:#fff;margin-top:6px;font-family:inherit}"
-                + "button,.b{display:inline-block;font-size:17px;padding:12px 16px;border-radius:10px;border:0;margin:10px 8px 0 0;background:#21262d;color:#e6edf3;text-decoration:none}"
-                + ".go{background:#5ee37a;color:#06210d;font-weight:700}label{display:block;margin-top:12px;color:#8b949e}.ks{color:#5ee37a}"
-                + "#st{position:sticky;top:0;background:#0d1117;padding:6px 0;color:#5ee37a;font-weight:600;min-height:20px}</style></head><body>"
-                + "<h1>Rewind</h1><div id=st></div>"
-                + "<h2>Type on the TV</h2><p>Fills the highlighted box on the TV, such as a search or a group name. With no box, it searches.</p>"
-                + "<input id=v type=text autocomplete=off autocapitalize=none autocorrect=off>"
-                + "<label><input type=checkbox onchange=\"v.type=this.checked?'password':'text'\"> Hide what I type</label>"
-                + "<button class=go onclick=\"go('type',v.value,'Sent');v.value=''\">Type on TV</button><button onclick=\"go('next','','Next box')\">Next box</button><button onclick=\"go('enter','','Pressed Enter')\">Enter</button>"
-                + "<h2>Open on the TV</h2><p>Paste a link from Kick, Twitch, YouTube or Rumble: a channel, a video or a live stream.</p>"
-                + "<input id=l type=url placeholder='https://…'><button class=go onclick=\"go('link',l.value,'Opening on the TV');l.value=''\">Open</button>"
-                + "<h2>Search on the TV</h2><input id=q type=text placeholder='Streamer name'><button class=go onclick=\"go('search',q.value,'Searching on the TV');q.value=''\">Search</button>"
-                + "<h2>Your API keys</h2><p>Twitch needs a client ID, then sign in on the TV (Settings → Twitch), or add the client secret instead. A YouTube API key is optional. See the README for how to get them. They're kept on the TV only. Type a single - to remove one.</p>"
-                + "<form id=kf onsubmit='return saveKeys()'>" + keys + "<button class=go>Save keys</button></form>"
-                + "<h2>Add channels by name</h2><p>Type names separated by commas, then Add. They're followed on the TV.</p>"
-                + names("kick", "Kick", "xqc, adinross") + names("twitch", "Twitch", "shroud, pokimane") + names("youtube", "YouTube", "@mkbhd, @veritasium") + names("rumble", "Rumble", "GrahamAllen, RussellBrand")
-                + "<h2>Import followed channels</h2>"
-                + "<p><b>YouTube:</b> at <a style='color:#5ee37a' href='https://takeout.google.com/takeout/custom/youtube' target='_blank'>takeout.google.com</a> choose <i>All YouTube data included</i> → only <i>subscriptions</i>, export, and choose <i>subscriptions.csv</i> from the download below. "
-                + "A NewPipe, LibreTube or FreeTube subscriptions export works too.<br>"
-                + "<b>Kick:</b> open <a style='color:#5ee37a' href='https://kick.com/api/v2/channels/followed-page' target='_blank'>kick.com/api/v2/channels/followed-page</a> while signed in, copy all (Ctrl+A, Ctrl+C), and paste below.<br>"
-                + "<b>Rumble:</b> open <a style='color:#5ee37a' href='https://rumble.com/account/subscriptions' target='_blank'>rumble.com/account/subscriptions</a> while signed in, save the page (Ctrl+S), and choose the saved .html file below.<br>"
-                + "Or paste channel links or names (one per line).</p>"
-                + "<select id=impSvc><option value='auto'>Find them automatically (links and files)</option><option value='kick'>Kick usernames</option><option value='rumble'>Rumble channel names</option><option value='youtube'>YouTube @handles</option></select>"
-                + "<textarea id=imp rows=4 placeholder='Paste links, names or Kick JSON (one per line)…'></textarea>"
-                + "<label>Or choose a file (subscriptions.csv, an app export, a saved Rumble page)</label><input type=file id=impFile accept='.csv,.json,.db,.html,.htm,.txt'>"
-                + "<button class=go onclick='runImport()'>Import follows</button>"
-                + "<h2>Your stats</h2><p>" + Stats.summaryHtml() + "</p>"
-                + "<h2>Backup</h2><p>Follows, places in streams, settings, saved multi-views and stats. Restore it here or on another TV.</p>"
-                + "<a class=b id=dl href='" + k + "/backup'>Download backup</a><label><input type=checkbox onchange=\"dl.href='" + k + "/backup'+(this.checked?'?keys=1':'')\"> Include my API keys</label>"
-                + "<label>Restore from a backup file</label><input type=file id=f accept='.json,application/json'><button onclick='restore()'>Restore</button>"
-                + "<script>var st=document.getElementById('st');"
-                + "function say(s){st.textContent=s;}"
-                + "function go(a,x,ok){return fetch('" + k + "/'+a,{method:'POST',body:x}).then(function(r){return r.text()}).then(function(t){say(t&&t!='ok'?t:ok)}).catch(function(){say('The TV page has closed. Open Rewind and scan again.')});}"
-                + "function keyState(){fetch('" + k + "/keys').then(function(r){return r.json()}).then(function(o){for(var n in o){var e=document.getElementById('s_'+n);if(e)e.textContent=o[n]?'· '+o[n]:'';}}).catch(function(){});}"
-                + "function saveKeys(){var p=[];var els=document.getElementById('kf').elements;for(var i=0;i<els.length;i++){var e=els[i];if(e.name&&e.value)p.push(encodeURIComponent(e.name)+'='+encodeURIComponent(e.value));}"
-                + "fetch('" + k + "/keys',{method:'POST',body:p.join('&')}).then(function(){say('Keys saved on the TV');for(var i=0;i<els.length;i++)if(els[i].name)els[i].value='';keyState();});return false;}"
-                + "function restore(){var file=document.getElementById('f').files[0];if(!file){say('Choose a backup file first');return;}var r=new FileReader();r.onload=function(){go('restore',r.result,'Restored');};r.readAsText(file);}"
-                + "function addNames(svc){var e=document.getElementById('n_'+svc);var t=e.value.trim();if(!t){say('Type some names first');return;}say('Adding…');go('import?service='+svc,t,'Added').then(function(){e.value='';});}"
-                + "function runImport(){var svc=document.getElementById('impSvc').value;var txt=document.getElementById('imp').value.trim();var file=document.getElementById('impFile').files[0];"
-                + "function send(data){say('Importing…');go('import?service='+encodeURIComponent(svc),data,'Imported').then(function(){document.getElementById('imp').value='';document.getElementById('impFile').value='';});}"
-                + "if(file){var r=new FileReader();r.onload=function(){send(r.result);};r.readAsText(file);}else if(txt){send(txt);}else{say('Paste channels or choose a file first');}}"
-                + "document.getElementById('v').addEventListener('keydown',function(e){if(e.key=='Enter'){e.preventDefault();go('type',v.value,'Sent');v.value='';}});"
-                + "keyState();setInterval(function(){fetch('" + k + "/status').then(function(r){return r.text()}).then(function(s){if(s)say(s);}).catch(function(){});},2500);"
-                + "</script></body></html>";
-    }
+
+
+
+
 
     // ---------------- helpers ----------------
 
     /** The TV's address on the home network (Wi-Fi or Ethernet). */
+    /** This page's address, e.g. http://192.168.1.199:13390/rewind. */
+    static String address() {
+        return url == null ? "" : url;
+    }
+
     static String localIp() {
         try {
             String fallback = null;

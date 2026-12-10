@@ -24,7 +24,23 @@ final class KickProvider extends Provider {
 
     @Override
     List<Channel> liveNow() throws IOException {
-        return parseLive((JSONObject) Http.getJson(SITE + "/stream/livestreams/en?page=1&limit=24&sort=desc"));
+        return live(24, "");
+    }
+
+    /**
+     * Live streams, most watched first; `query` is "" or "&category=…" / "&subcategory=…". With a
+     * language chosen, Kick doesn't filter, so up to three pages are read and filtered here.
+     */
+    private List<Channel> live(int want, String query) throws IOException {
+        String base = SITE + "/stream/livestreams/en?limit=" + (Provider.language().isEmpty() ? want : 32) + "&sort=desc" + query + "&page=";
+        if (Provider.language().isEmpty()) return parseLive((JSONObject) Http.getJson(base + 1));
+        List<Channel> out = new ArrayList<>();
+        for (int page = 1; page <= 3 && out.size() < want; page++) {
+            List<Channel> got = parseLive((JSONObject) Http.getJson(base + page));
+            for (Channel c : got) if (Provider.speaks(c) && out.size() < want) out.add(c);
+            if (got.size() < 32) break;
+        }
+        return out;
     }
 
     private List<Channel> parseLive(JSONObject o) {
@@ -38,6 +54,7 @@ final class KickProvider extends Provider {
             Channel c = basics(ch);
             c.live = true;
             c.liveTitle = J.str(s, "session_title");
+            c.language = J.str(s, "language");
             c.viewers = s.optLong("viewer_count", s.optLong("viewers"));
             c.liveCategory = firstCategory(s.optJSONArray("categories"));
             c.liveStartedAt = J.utc(J.str(s, "start_time"));
@@ -102,16 +119,16 @@ final class KickProvider extends Provider {
         String key = category.trim().toLowerCase(Locale.ROOT);
         String parent = parentCats.get(key);
         if (parent != null) {
-            return parseLive((JSONObject) Http.getJson(SITE + "/stream/livestreams/en?page=1&limit=20&sort=desc&category=" + Http.enc(parent)));
+            return live(20, "&category=" + Http.enc(parent));
         }
         String slug = catSlugs.get(key);
         if (slug != null) {
-            return parseLive((JSONObject) Http.getJson(SITE + "/stream/livestreams/en?page=1&limit=20&sort=desc&subcategory=" + Http.enc(slug)));
+            return live(20, "&subcategory=" + Http.enc(slug));
         }
         // Custom topic: try subcategory slug, but verify results match so Kick's fallback doesn't dump unrelated streams.
         String guess = key.replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
         if (guess.isEmpty()) return new ArrayList<>();
-        List<Channel> raw = parseLive((JSONObject) Http.getJson(SITE + "/stream/livestreams/en?page=1&limit=20&sort=desc&subcategory=" + Http.enc(guess)));
+        List<Channel> raw = live(20, "&subcategory=" + Http.enc(guess));
         List<Channel> filtered = new ArrayList<>();
         for (Channel c : raw) {
             if (c.liveCategory.toLowerCase(Locale.ROOT).contains(key) || c.liveTitle.toLowerCase(Locale.ROOT).contains(key)) {

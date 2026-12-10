@@ -100,6 +100,53 @@ final class Links {
         throw new Exception("not a Kick, Twitch, YouTube or Rumble link Rewind knows");
     }
 
+    /** Resolves a video link and saves it to the TV's Watch later queue without interrupting playback. */
+    static String saveWatchLater(String raw) {
+        String u = raw == null ? "" : raw.trim().replaceFirst("^(https?://)?(www\\.|m\\.)?", "");
+        if (u.isEmpty()) return "Paste a video link first.";
+        try {
+            Video v = resolveVideo(u);
+            if (v == null || v.id.isEmpty()) return "Paste a YouTube, Kick or Rumble video link to save to Watch later.";
+            main.post(() -> {
+                new Store(Provider.app).addWatchLater(v);
+                Toast.makeText(Provider.app, "Saved to Watch later: " + J.first(v.title, v.channelName), Toast.LENGTH_SHORT).show();
+                Activity a = activity();
+                if (a instanceof MainActivity) a.recreate();
+            });
+            return "Saved to Watch later: " + J.first(v.title, v.channelName);
+        } catch (Exception e) {
+            return "Couldn't save that link (" + e.getMessage() + ")";
+        }
+    }
+
+    private static Video resolveVideo(String u) throws Exception {
+        Matcher m;
+        if ((m = Pattern.compile("^(?:youtube\\.com/(?:watch\\?(?:.*&)?v=|live/|shorts/)|youtu\\.be/)([\\w-]{11})").matcher(u)).find()) {
+            Video v = YouTubeWeb.video(m.group(1));
+            v.live = false;
+            return v;
+        }
+        if ((m = Pattern.compile("^kick\\.com/([\\w-]+)/videos/([\\w-]+)").matcher(u)).find()) {
+            Channel c = Provider.of(Service.KICK).channel(m.group(1));
+            for (Video v : Provider.of(Service.KICK).videos(c)) {
+                if (v.id.equalsIgnoreCase(m.group(2))) return v;
+            }
+            throw new Exception("video not found on " + c.name);
+        }
+        if ((m = Pattern.compile("^rumble\\.com/(v[\\w-]+)").matcher(u)).find()) {
+            String html = Http.getString("https://" + u, null);
+            Matcher c = Pattern.compile("href=\"/((?:c|user)/[^\"/?]+)\"").matcher(html);
+            if (c.find()) {
+                Channel ch = Provider.of(Service.RUMBLE).channel(c.group(1));
+                for (Video v : Provider.of(Service.RUMBLE).videos(ch)) {
+                    if (v.id.startsWith(m.group(1))) return v;
+                }
+            }
+            throw new Exception("couldn't read that Rumble video");
+        }
+        return null;
+    }
+
     private static Activity activity() {
         return App.current();
     }

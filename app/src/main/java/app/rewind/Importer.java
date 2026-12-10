@@ -41,6 +41,7 @@ final class Importer {
 
     /** Parses text/JSON/HTML and follows every valid channel found. Returns a human summary. */
     static String run(String raw, String defaultService) {
+        if ("twitch-account".equalsIgnoreCase(defaultService)) return importTwitchAccount();
         if (raw == null || raw.trim().isEmpty()) return "Nothing to import — paste links, usernames, JSON or HTML first.";
         String text = raw.trim();
         Store store = new Store(Provider.app);
@@ -57,6 +58,10 @@ final class Importer {
             return saveAll(store, found, false);
         }
 
+        // 2. Saved Twitch "All channels you follow" page (twitch.tv/directory/following/channels)
+        List<String> twitchFollows = parseTwitchFollowingHtml(text);
+        if (!twitchFollows.isEmpty()) return twitchNames(store, twitchFollows);
+
         // 2. Saved Rumble subscriptions HTML (or HTML containing rumble.com/c/... links)
         if (text.contains("<") && (text.contains("rumble.com") || text.contains("/c/") || text.contains("/user/"))) {
             parseRumbleHtml(text, found);
@@ -71,32 +76,24 @@ final class Importer {
         if (found.isEmpty()) {
             Service svc = "kick".equalsIgnoreCase(defaultService) ? Service.KICK
                     : "rumble".equalsIgnoreCase(defaultService) ? Service.RUMBLE : null;
-            if ("twitch".equalsIgnoreCase(defaultService)) {
-                if (!Provider.of(Service.TWITCH).ready()) return "Set up Twitch first: add your client ID, then sign in on the TV (Settings → Twitch).";
-                for (String token : text.split("[\\r\\n,;]+")) {
-                    String login = token.trim().replaceFirst("^@", "").replaceFirst("(?i)^(https?://)?(www\\.)?twitch\\.tv/", "");
-                    if (login.length() < 2 || login.contains(" ")) continue;
-                    try {
-                        for (Channel c : Provider.of(Service.TWITCH).search(login)) {
-                            if (c.login.equalsIgnoreCase(login)) {
-                                found.putIfAbsent(c.key().toLowerCase(Locale.ROOT), c);
-                                break;
-                            }
-                        }
-                    } catch (Exception ignored) {
-                    }
-                }
-                if (found.isEmpty()) return "Couldn't find those Twitch channels.";
-                return saveAll(store, found, false);
-            }
+            if ("twitch".equalsIgnoreCase(defaultService)) return twitchNames(store, twitchLogins(text));
             if ("youtube".equalsIgnoreCase(defaultService)) {
-                // @handles, one per line: each is looked up.
+                // @handles or UC… ids, one per line: resolve id, real name and picture together.
+                YouTubeProvider yt = (YouTubeProvider) Provider.of(Service.YOUTUBE);
                 for (String token : text.split("[\\r\\n,;]+")) {
                     String h = token.trim();
                     if (h.length() < 2 || h.contains(" ")) continue;
                     try {
-                        String id = YT_ID.matcher(h).matches() ? h : ((YouTubeProvider) Provider.of(Service.YOUTUBE)).resolve(h.startsWith("@") ? h : "@" + h);
-                        Channel c = youtube(id, "", "");
+                        Channel c = yt.resolveChannel(h);
+                        if (c == null || c.id.isEmpty()) continue;
+                        if (c.name.isEmpty() || YT_ID.matcher(c.name).matches()) {
+                            try {
+                                Channel full = yt.channel(c.id);
+                                if (full != null && !full.name.isEmpty()) c = youtube(c.id, full.name, J.first(full.avatar, c.avatar));
+                            } catch (Exception ignored) {
+                            }
+                        }
+                        if (c.name.isEmpty()) c.name = c.id;
                         found.putIfAbsent(c.key().toLowerCase(Locale.ROOT), c);
                     } catch (Exception ignored) {
                     }
@@ -105,7 +102,8 @@ final class Importer {
                 return saveAll(store, found, false);
             }
             if (svc == null) {
-                return "Couldn't tell which service those names are from. Pick Kick, Rumble or YouTube in the list, or paste full links or an export file.";
+                if (TWITCH_URL.matcher(text).find() && twitchSetupNeeded() != null) return twitchSetupNeeded();
+                return "Couldn't tell which service those names are from. Pick Kick, Twitch, Rumble or YouTube in the list, or paste full links or an export file.";
             }
             for (String token : text.split("[\\r\\n,;]+")) {
                 String name = token.trim().replaceFirst("^@", "");
@@ -215,33 +213,36 @@ final class Importer {
             out.putIfAbsent(c.key().toLowerCase(Locale.ROOT), c);
         }
         Matcher ym = YT_URL.matcher(text);
+        YouTubeProvider yt = (YouTubeProvider) Provider.of(Service.YOUTUBE);
         while (ym.find()) {
             Matcher uc = YT_ID.matcher(ym.group(1));
             if (ym.group(1).startsWith("channel/") && uc.find()) {
-                Channel c = youtube(uc.group(), "", "");
+                String id = uc.group();
+                Channel c = youtube(id, "", "");
+                try {
+                    Channel full = yt.channel(id);
+                    if (full != null && !full.name.isEmpty()) c = youtube(id, full.name, full.avatar);
+                } catch (Exception ignored) {
+                }
                 out.putIfAbsent(c.key().toLowerCase(Locale.ROOT), c);
                 continue;
             }
             try {
-                String id = ((YouTubeProvider) Provider.of(Service.YOUTUBE)).resolve(ym.group(1));
-                Channel c = Provider.of(Service.YOUTUBE).channel(id);
-                if (!c.id.isEmpty()) out.putIfAbsent(c.key().toLowerCase(Locale.ROOT), c);
+                Channel c = yt.resolveChannel(ym.group(1));
+                if (c != null && !c.id.isEmpty()) out.putIfAbsent(c.key().toLowerCase(Locale.ROOT), c);
             } catch (Exception ignored) {
             }
         }
-        if (Provider.of(Service.TWITCH).ready()) {
-            Matcher tm = TWITCH_URL.matcher(text);
-            while (tm.find()) {
-                String login = tm.group(1);
-                try {
-                    for (Channel c : Provider.of(Service.TWITCH).search(login)) {
-                        if (c.login.equalsIgnoreCase(login)) {
-                            out.putIfAbsent(c.key().toLowerCase(Locale.ROOT), c);
-                            break;
-                        }
-                    }
-                } catch (Exception ignored) {
-                }
+        List<String> twitch = new ArrayList<>();
+        Matcher tm = TWITCH_URL.matcher(text);
+        while (tm.find()) {
+            String login = tm.group(1).toLowerCase(Locale.ROOT);
+            if (!twitch.contains(login) && !login.equals("videos") && !login.equals("directory")) twitch.add(login);
+        }
+        if (!twitch.isEmpty() && Provider.of(Service.TWITCH).ready()) {
+            try {
+                for (Channel c : ((TwitchProvider) Provider.of(Service.TWITCH)).byLogins(twitch)) out.putIfAbsent(c.key().toLowerCase(Locale.ROOT), c);
+            } catch (Exception ignored) {
             }
         }
     }
@@ -329,6 +330,28 @@ final class Importer {
     }
 
     /** Fills in pictures (and names) of followed channels in the background; there may be hundreds. */
+    private static long repairedAt;
+
+    /** Followed or recent YouTube channels still named by their ID: fills in real names, retrying sooner if any remain. */
+    static synchronized void repairNames() {
+        Store store = new Store(Provider.app);
+        Map<String, Channel> need = new LinkedHashMap<>();
+        for (Store.Followed f : store.followed()) {
+            if (f.service == Service.YOUTUBE && (f.name.isEmpty() || f.name.equals(f.id) || YT_ID.matcher(f.name).matches())) {
+                need.put(f.id, youtube(f.id, "", f.avatar));
+            }
+        }
+        for (Channel rc : store.recentChannels()) {
+            if (rc.service == Service.YOUTUBE && (rc.name.isEmpty() || rc.name.equals(rc.id) || YT_ID.matcher(rc.name).matches())) {
+                need.putIfAbsent(rc.id, youtube(rc.id, "", rc.avatar));
+            }
+        }
+        long wait = need.isEmpty() ? 600_000 : 60_000;
+        if (System.currentTimeMillis() - repairedAt < wait) return;
+        repairedAt = System.currentTimeMillis();
+        enrichLater(store, new ArrayList<>(need.values()));
+    }
+
     private static void enrichLater(Store store, List<Channel> list) {
         if (list.isEmpty()) return;
         android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -360,12 +383,91 @@ final class Importer {
         return false;
     }
 
+    // ---------------- Twitch names ----------------
+
+    /**
+     * Logins from a saved twitch.tv/directory/following/channels page: only the followed-channel
+     * cards, not the recommended channels elsewhere on the page.
+     */
+    private static final Pattern TWITCH_CARD = Pattern.compile(
+            "data-a-target=\"user-card-modal\".{0,600}?href=\"https://www\\.twitch\\.tv/([A-Za-z0-9_]{2,25})\"", Pattern.DOTALL);
+
+    private static List<String> parseTwitchFollowingHtml(String text) {
+        List<String> out = new ArrayList<>();
+        if (!text.contains("<") || !text.contains("twitch.tv") || !text.contains("user-card-modal")) return out;
+        Matcher m = TWITCH_CARD.matcher(text);
+        while (m.find()) {
+            String login = m.group(1).toLowerCase(Locale.ROOT);
+            if (!out.contains(login)) out.add(login);
+        }
+        return out;
+    }
+
+    /** Login names from "name1, @name2, twitch.tv/name3" (lower case, no repeats). */
+    private static List<String> twitchLogins(String text) {
+        List<String> out = new ArrayList<>();
+        for (String token : text.split("[\\r\\n,;\\s]+")) {
+            String login = token.trim().replaceFirst("^@", "").replaceFirst("(?i)^(https?://)?(www\\.|m\\.)?twitch\\.tv/", "")
+                    .replaceFirst("[/?#].*$", "").toLowerCase(Locale.ROOT);
+            if (login.matches("\\w{2,25}") && !out.contains(login)) out.add(login);
+        }
+        return out;
+    }
+
+    /** Follows every channel the signed-in Twitch account follows. */
+    static String importTwitchAccount() {
+        TwitchProvider t = (TwitchProvider) Provider.of(Service.TWITCH);
+        if (Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty()) return "Add your Twitch client ID first (Settings → Twitch), then sign in.";
+        if (!t.signedIn()) return "Sign in to Twitch first (Settings → Twitch), then import the channels you follow.";
+        List<Channel> got;
+        try {
+            got = t.myFollows();
+        } catch (Exception e) {
+            return "Couldn't get your Twitch follows: " + e.getMessage();
+        }
+        if (got.isEmpty()) return "Your Twitch account doesn't follow any channels yet.";
+        Map<String, Channel> found = new LinkedHashMap<>();
+        for (Channel c : got) found.putIfAbsent(c.key().toLowerCase(Locale.ROOT), c);
+        return saveAll(new Store(Provider.app), found, false);
+    }
+
+    /** Why Twitch names can't be added yet, or null when Twitch is set up. */
+    static String twitchSetupNeeded() {
+        if (Provider.of(Service.TWITCH).ready()) return null;
+        return Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty()
+                ? "Add your Twitch client ID first (Settings → Twitch), then sign in. After that you can add Twitch channels."
+                : "Sign in to Twitch first (Settings → Twitch). After that you can add Twitch channels.";
+    }
+
+    /** Follows Twitch channels by their exact login names. Twitch needs to be set up first. */
+    private static String twitchNames(Store store, List<String> logins) {
+        String setup = twitchSetupNeeded();
+        if (setup != null) return setup;
+        if (logins.isEmpty()) return "Type some Twitch usernames first.";
+        List<Channel> got;
+        try {
+            got = ((TwitchProvider) Provider.of(Service.TWITCH)).byLogins(logins);
+        } catch (Exception e) {
+            return "Couldn't reach Twitch: " + e.getMessage();
+        }
+        Map<String, Channel> found = new LinkedHashMap<>();
+        List<String> missing = new ArrayList<>(logins);
+        for (Channel c : got) {
+            found.putIfAbsent(c.key().toLowerCase(Locale.ROOT), c);
+            missing.remove(c.login.toLowerCase(Locale.ROOT));
+        }
+        String notFound = missing.isEmpty() ? "" : " Not found on Twitch: " + android.text.TextUtils.join(", ", missing) + ".";
+        if (found.isEmpty()) return "Couldn't find " + (missing.size() == 1 ? "that Twitch channel" : "those Twitch channels") + "." + notFound;
+        return saveAll(store, found, false) + notFound;
+    }
+
     private static String saveAll(Store store, Map<String, Channel> found, boolean enrich) {
         int added = 0, existing = 0;
         List<Channel> list = new ArrayList<>(found.values());
         List<Channel> pictures = new ArrayList<>();
         for (Channel c : list) {
             if (store.isFollowed(c)) {
+                if (!c.name.isEmpty() && !c.name.equals(c.id)) store.refreshFollowed(c);
                 existing++;
                 continue;
             }
@@ -385,7 +487,7 @@ final class Importer {
                 }
             }
             store.follow(c);
-            if (c.service == Service.YOUTUBE && (c.avatar.isEmpty() || c.name.equals(c.id))) pictures.add(c);
+            if (c.service == Service.YOUTUBE && (c.avatar.isEmpty() || c.name.isEmpty() || c.name.equals(c.id) || YT_ID.matcher(c.name).matches())) pictures.add(c);
             added++;
         }
         enrichLater(store, pictures);

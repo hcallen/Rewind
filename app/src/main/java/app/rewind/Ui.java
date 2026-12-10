@@ -90,6 +90,22 @@ final class Ui {
         return b;
     }
 
+    /** A button with a small icon before its label; the icon turns dark with the text when focused. */
+    static TextView button(Context c, String label, int icon) {
+        TextView b = button(c, label);
+        android.graphics.drawable.Drawable d = c.getDrawable(icon);
+        if (d == null) return b;
+        d = d.mutate();
+        int s = dp(c, 18);
+        d.setBounds(0, 0, s, s);
+        b.setCompoundDrawablesRelative(d, null, null, null);
+        b.setCompoundDrawablePadding(dp(c, 7));
+        b.setCompoundDrawableTintList(new android.content.res.ColorStateList(
+                new int[][]{{android.R.attr.state_focused}, {}}, new int[]{0xFF0B0D0E, TEXT}));
+        b.setPadding(dp(c, 14), dp(c, 8), dp(c, 18), dp(c, 8));
+        return b;
+    }
+
     /** A titled horizontal row. Cards go into the returned LinearLayout. */
     static LinearLayout row(Context c, LinearLayout parent, String title) {
         TextView t = text(c, title, 18, TEXT, true);
@@ -521,6 +537,8 @@ final class Ui {
         });
         return b;
     }
+
+
 
     /** Assign a channel to follow groups, create new groups, or delete empty/old ones. */
     static void groupSheet(Activity a, Store store, Channel c, Runnable onChange) {
