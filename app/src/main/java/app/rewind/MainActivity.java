@@ -53,6 +53,9 @@ public class MainActivity extends Activity {
     private String lastFollowKeys = "";
     /** Latest live status of followed channels, by Channel.key(). */
     private Map<String, Channel> fresh;
+    private SideBar side;
+    private ScrollView scroll;
+    private View lastContent;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -71,34 +74,20 @@ public class MainActivity extends Activity {
         col.setClipChildren(false);
         scroll.addView(col);
 
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(Ui.dp(this, 48), 0, Ui.dp(this, 48), Ui.dp(this, 4));
-        TextView name = Ui.text(this, "Rewind", 24, Ui.ACCENT, true);
-        header.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView search = Ui.button(this, "Search");
-        search.setOnClickListener(v -> startActivity(new Intent(this, SearchActivity.class)));
-        header.addView(search);
-        TextView cats = Ui.button(this, "Categories");
-        cats.setOnClickListener(v -> startActivity(new Intent(this, CategoryActivity.class)));
-        header.addView(cats, Ui.gap(this));
-        TextView stats = Ui.button(this, "Stats");
-        stats.setOnClickListener(v -> startActivity(new Intent(this, StatsActivity.class)));
-        header.addView(stats, Ui.gap(this));
-        TextView phone = Ui.button(this, "Phone");
-        phone.setOnClickListener(v -> PhoneActivity.open(this));
-        header.addView(phone, Ui.gap(this));
-        TextView settings = Ui.button(this, "Settings");
-        settings.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
-        header.addView(settings, Ui.gap(this));
-        TextView refresh = Ui.button(this, "Refresh");
-        refresh.setOnClickListener(v -> {
+        // Left menu (WorldTV-style): a slim rail of icons that opens with labels when focused.
+        side = new SideBar(this);
+        side.item(R.drawable.ic_home, "Home", this::toTop);
+        side.item(R.drawable.ic_search, "Search & browse", () -> startActivity(new Intent(this, SearchActivity.class)));
+        side.item(R.drawable.ic_stats, "Stats", () -> startActivity(new Intent(this, StatsActivity.class)));
+        side.item(R.drawable.ic_phone, "Phone & computer", () -> PhoneActivity.open(this));
+        side.item(R.drawable.ic_settings, "Settings", () -> startActivity(new Intent(this, SettingsActivity.class)));
+        side.item(R.drawable.ic_refresh, "Refresh", () -> {
             pastAll.lastLoad = 0;
             loadFollowing();
+            Toast.makeText(this, "Refreshing…", Toast.LENGTH_SHORT).show();
         });
-        header.addView(refresh, Ui.gap(this));
-        col.addView(header);
+        this.scroll = scroll;
+        side.onOpen = this::fillJump;
 
         continueRow = Ui.row(this, section("continue"), "Continue watching");
         watchLaterRow = Ui.row(this, section("watchlater"), "Watch later");
@@ -122,9 +111,64 @@ public class MainActivity extends Activity {
             main.postDelayed(() -> {
                 if (!gone() && hasWindowFocus()) Stats.weeklyRecap(this);
             }, 2500);
+            main.postDelayed(() -> {
+                if (!gone()) Updater.checkDaily(this, io);
+                Importer.repairNames();
+            }, 6000);
         }
 
-        setContentView(scroll);
+        setContentView(side.wrap(scroll));
+        scroll.getViewTreeObserver().addOnGlobalFocusChangeListener((was, now) -> {
+            side.focusChanged(now);
+            if (now != null && !side.contains(now)) lastContent = now;
+        });
+    }
+
+    /** Home in the menu: back to the top of the screen. */
+    private void toTop() {
+        scroll.smoothScrollTo(0, 0);
+        View first = firstIn(col);
+        if (first != null) first.requestFocus();
+    }
+
+    private static View firstIn(ViewGroup g) {
+        java.util.ArrayList<View> f = new java.util.ArrayList<>();
+        g.addFocusables(f, View.FOCUS_FORWARD);
+        for (View v : f) if (v.isShown()) return v;
+        return null;
+    }
+
+    /** "Jump to" in the menu: the rows showing, in their order. */
+    private void fillJump() {
+        List<String> names = new ArrayList<>();
+        List<Runnable> runs = new ArrayList<>();
+        for (String id : store.homeRows()) {
+            LinearLayout l = sections.get(id);
+            if (l == null || !store.homeRowShown(id) || l.getVisibility() != View.VISIBLE || firstIn(l) == null) continue;
+            if (id.equals("groups")) {
+                for (int i = 0; i + 1 < l.getChildCount(); i += 2) {
+                    View title = l.getChildAt(i);
+                    View row = l.getChildAt(i + 1);
+                    if (!(title instanceof TextView) || !(row instanceof ViewGroup)) continue;
+                    View first = firstIn((ViewGroup) row);
+                    if (first == null) continue;
+                    names.add(((TextView) title).getText().toString());
+                    runs.add(() -> {
+                        View f = firstIn((ViewGroup) row);
+                        if (f != null) f.requestFocus();
+                        else scroll.smoothScrollTo(0, l.getTop() + title.getTop());
+                    });
+                }
+                continue;
+            }
+            names.add(Store.homeRowLabel(id));
+            runs.add(() -> {
+                View first = firstIn(l);
+                if (first != null) first.requestFocus();
+                else scroll.smoothScrollTo(0, l.getTop());
+            });
+        }
+        side.jumpTo(names, runs);
     }
 
     private void sortLive(List<Channel> live) {
@@ -209,6 +253,7 @@ public class MainActivity extends Activity {
             l.setVisibility(store.homeRowShown(id) ? View.VISIBLE : View.GONE);
             col.addView(l);
         }
+        if (side != null) fillJump();
     }
 
     @Override
@@ -233,6 +278,7 @@ public class MainActivity extends Activity {
         fillPast();
         fillRecent();
         fillLineups();
+        Importer.repairNames();
         if (!followKeys().equals(lastFollowKeys) || System.currentTimeMillis() - lastFollowLoad > 60_000) loadFollowing();
         else {
             fillFollowing();
@@ -366,6 +412,7 @@ public class MainActivity extends Activity {
             if (!live.isEmpty()) {
                 Ui.setRowVisible(liveRow, true);
                 liveStatus.setVisibility(View.GONE);
+                if (store.watchTogetherCard() && live.size() >= 2) addWatchTogetherCard(liveRow, live);
                 for (Channel c : live) addFollowedLiveCard(liveRow, c);
             } else {
                 Ui.setRowVisible(liveRow, false);
@@ -390,6 +437,21 @@ public class MainActivity extends Activity {
                 firstFocusDone = true;
             }
         }
+    }
+
+    private void addWatchTogetherCard(LinearLayout row, List<Channel> live) {
+        int n = Math.min(4, live.size());
+        List<Channel> pick = new ArrayList<>(live.subList(0, n));
+        StringBuilder names = new StringBuilder();
+        for (Channel c : pick) {
+            if (names.length() > 0) names.append(", ");
+            names.append(c.name);
+        }
+        String badge = "MULTI-VIEW · " + n;
+        LinearLayout card = Ui.wideCard(this, images, pick.get(0).thumbUrl(), badge, Ui.ACCENT, 0,
+                "Watch " + n + " live together", names.toString());
+        card.setOnClickListener(v -> MultiView.openChannels(this, pick, store.multiFocus()));
+        row.addView(card, Ui.cardParams(this, Ui.WIDE_W));
     }
 
     private void addFollowedLiveCard(LinearLayout row, Channel c) {
@@ -468,6 +530,7 @@ public class MainActivity extends Activity {
         }
         if (hadFocus && groupsCol.getChildCount() > 1) groupsCol.requestFocus();
     }
+
 
     private void fillRecent() {
         View focused = getCurrentFocus();
@@ -697,7 +760,47 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(android.view.KeyEvent e) {
-        return Sheet.key(this, e) || super.dispatchKeyEvent(e);
+        if (Sheet.key(this, e)) return true;
+        if (side != null && sideKey(e)) return true;
+        return super.dispatchKeyEvent(e);
+    }
+
+    /** ← at the left edge (or Back) opens the menu; → goes back to where you were; Back in the menu leaves Rewind. */
+    private boolean sideKey(android.view.KeyEvent e) {
+        int k = e.getKeyCode();
+        boolean down = e.getAction() == android.view.KeyEvent.ACTION_DOWN;
+        View f = getCurrentFocus();
+        boolean inSide = f != null && side.contains(f);
+        if (k == android.view.KeyEvent.KEYCODE_DPAD_LEFT && !inSide && f != null) {
+            View next = android.view.FocusFinder.getInstance().findNextFocus((ViewGroup) f.getRootView(), f, View.FOCUS_LEFT);
+            if (next == null || side.contains(next)) {
+                if (down && e.getRepeatCount() == 0) {
+                    lastContent = f;
+                    side.focus();
+                }
+                return true;
+            }
+            return false;
+        }
+        if (inSide && k == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
+            if (!down) return true;
+            View back = lastContent != null && lastContent.isShown() ? lastContent : firstIn(col);
+            if (back != null) back.requestFocus();
+            return true;
+        }
+        if (inSide && (k == android.view.KeyEvent.KEYCODE_DPAD_UP || k == android.view.KeyEvent.KEYCODE_DPAD_DOWN)) {
+            if (down) side.move(k == android.view.KeyEvent.KEYCODE_DPAD_DOWN);
+            return true;
+        }
+        if (inSide && k == android.view.KeyEvent.KEYCODE_DPAD_LEFT) return true;
+        if (k == android.view.KeyEvent.KEYCODE_BACK && !inSide && f != null) {
+            if (down && e.getRepeatCount() == 0) {
+                lastContent = f;
+                side.focus();
+            }
+            return true;
+        }
+        return false;
     }
 
     private static boolean isInside(View v, View parent) {

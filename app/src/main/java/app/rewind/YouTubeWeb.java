@@ -231,8 +231,50 @@ final class YouTubeWeb {
         final List<Video> videos = new ArrayList<>();
     }
 
+    private static String meta(String html, String prop) {
+        Matcher m = Pattern.compile("<meta[^>]+(?:property|name)=[\"']" + Pattern.quote(prop) + "[\"'][^>]+content=[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE).matcher(html);
+        if (m.find()) return J.html(m.group(1)).trim();
+        m = Pattern.compile("<meta[^>]+content=[\"']([^\"']+)[\"'][^>]+(?:property|name)=[\"']" + Pattern.quote(prop) + "[\"']", Pattern.CASE_INSENSITIVE).matcher(html);
+        return m.find() ? J.html(m.group(1)).trim() : "";
+    }
+
+    private static String pageTitle(String html, JSONObject d) {
+        JSONObject header = d.optJSONObject("header");
+        if (header != null) {
+            JSONObject ph = header.optJSONObject("pageHeaderRenderer");
+            if (ph != null) {
+                String t = J.str(ph, "pageTitle");
+                if (!t.isEmpty()) return t;
+            }
+            JSONObject c4 = header.optJSONObject("c4TabbedHeaderRenderer");
+            if (c4 != null) {
+                String t = J.str(c4, "title");
+                if (!t.isEmpty()) return t;
+            }
+        }
+        JSONObject mf = d.optJSONObject("microformat") == null ? null : d.optJSONObject("microformat").optJSONObject("microformatDataRenderer");
+        if (mf != null) {
+            String t = J.str(mf, "title");
+            if (!t.isEmpty()) return t;
+        }
+        String og = meta(html, "og:title");
+        if (!og.isEmpty() && !og.equalsIgnoreCase("YouTube")) return og;
+        Matcher m = Pattern.compile("<title>(.*?)</title>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(html);
+        if (m.find()) {
+            String t = J.html(m.group(1)).replaceFirst("\\s*-\\s*YouTube\\s*$", "").trim();
+            if (!t.isEmpty() && !t.equalsIgnoreCase("YouTube")) return t;
+        }
+        return "";
+    }
+
+    private static String pageAvatar(String html) {
+        String og = meta(html, "og:image");
+        return og.startsWith("http") && !og.contains("youtube_social_icon") ? og : "";
+    }
+
     static Page channel(String id, String tab) throws IOException {
-        JSONObject d = data(html("channel/" + id + "/" + tab));
+        String h = html("channel/" + id + "/" + tab);
+        JSONObject d = data(h);
         Page p = new Page();
         Channel c = new Channel();
         c.service = Service.YOUTUBE;
@@ -247,6 +289,8 @@ final class YouTubeWeb {
             int at = vanity.lastIndexOf("/@");
             if (at >= 0) c.login = vanity.substring(at + 1);
         }
+        if (c.name.isEmpty()) c.name = pageTitle(h, d);
+        if (c.avatar.isEmpty()) c.avatar = pageAvatar(h);
         Object header = d.opt("header");
         Matcher subs = Pattern.compile("\"([\\d.,]+[KMB]?) subscribers\"").matcher(header == null ? "" : header.toString());
         if (subs.find()) c.followers = count(subs.group(1));
@@ -284,16 +328,20 @@ final class YouTubeWeb {
         return p;
     }
 
-    /** One video, from its watch page. */
+    /** One video, from its watch page (falling back to YouTube's public oEmbed endpoint). */
     static Video video(String id) throws IOException {
-        String h = html("watch?v=" + id);
+        String h = "";
+        try {
+            h = html("watch?v=" + id);
+        } catch (IOException ignored) {
+        }
         int i = h.indexOf("\"videoDetails\":{");
-        if (i < 0) throw new IOException("video not found");
+        if (i < 0) return videoOembed(id);
         JSONObject d;
         try {
             d = (JSONObject) new JSONTokener(h.substring(i + 15)).nextValue();
         } catch (Exception e) {
-            throw new IOException("video not found");
+            return videoOembed(id);
         }
         Video v = new Video();
         v.service = Service.YOUTUBE;
@@ -312,6 +360,31 @@ final class YouTubeWeb {
             if (p.find()) v.startedAt = J.utc(p.group(1).length() == 10 ? p.group(1) + "T00:00:00Z" : p.group(1));
         }
         if (v.live && v.startedAt > 0) v.durationMs = System.currentTimeMillis() - v.startedAt;
+        return v;
+    }
+
+    private static Video videoOembed(String id) throws IOException {
+        JSONObject o = (JSONObject) Http.getJson("https://www.youtube.com/oembed?url=" + Http.enc("https://www.youtube.com/watch?v=" + id) + "&format=json", null);
+        Video v = new Video();
+        v.service = Service.YOUTUBE;
+        v.id = id;
+        v.title = J.str(o, "title");
+        v.channelName = J.str(o, "author_name");
+        v.thumb = J.first(J.str(o, "thumbnail_url"), "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg");
+        String authorUrl = J.str(o, "author_url");
+        if (!authorUrl.isEmpty()) {
+            try {
+                Channel c = ((YouTubeProvider) Provider.of(Service.YOUTUBE)).resolveChannel(authorUrl);
+                if (c != null && !c.id.isEmpty()) {
+                    v.channelId = c.id;
+                    v.channelLogin = c.login;
+                    if (v.channelName.isEmpty()) v.channelName = c.name;
+                    v.avatar = c.avatar;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        if (v.title.isEmpty()) throw new IOException("video not found");
         return v;
     }
 
@@ -343,13 +416,31 @@ final class YouTubeWeb {
         return out;
     }
 
-    /** "@handle" → channel id. */
-    static String resolve(String handle) throws IOException {
-        JSONObject d = data(html(handle));
+    /** "@handle" → channel (id, name and picture in one request). */
+    static Channel resolveChannel(String handle) throws IOException {
+        String h = html(handle);
+        JSONObject d = data(h);
         JSONObject md = d.optJSONObject("metadata") == null ? null : d.optJSONObject("metadata").optJSONObject("channelMetadataRenderer");
         String id = md == null ? "" : J.str(md, "externalId");
+        if (id.isEmpty()) {
+            Matcher m = Pattern.compile("\"browseId\":\"(UC[\\w-]{22})\"").matcher(h);
+            if (m.find()) id = m.group(1);
+        }
         if (id.isEmpty()) throw new IOException("No YouTube channel called " + handle);
-        return id;
+        Channel c = new Channel();
+        c.service = Service.YOUTUBE;
+        c.id = id;
+        c.login = handle;
+        c.name = md == null ? "" : J.str(md, "title");
+        c.avatar = md == null ? "" : lastThumb(md.optJSONObject("avatar"));
+        if (c.name.isEmpty()) c.name = pageTitle(h, d);
+        if (c.avatar.isEmpty()) c.avatar = pageAvatar(h);
+        return c;
+    }
+
+    /** "@handle" → channel id. */
+    static String resolve(String handle) throws IOException {
+        return resolveChannel(handle).id;
     }
 
     private static final Pattern ENTRY = Pattern.compile("<yt:videoId>([^<]+)</yt:videoId>.*?<published>([^<]+)</published>", Pattern.DOTALL);

@@ -1,0 +1,461 @@
+package app.rewind;
+
+import android.text.Html;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * The phone & computer page: tabs for Home (remote), Channels, Twitch, Keys, Backup and Stats,
+ * so each part stays short. Built fresh on every load from the TV's current state.
+ */
+final class WebPage {
+    private WebPage() {
+    }
+
+    private static String esc(String s) {
+        return Html.escapeHtml(s == null ? "" : s);
+    }
+
+    /** Text for inside a JavaScript string in single quotes. */
+    private static String js(String t) {
+        return t.replace("\\", "\\\\").replace("'", "\\'").replace("<", "\\x3c").replace("\"", "\\x22");
+    }
+
+    private static byte[] icon;
+
+    /** The app icon as a PNG, at its sharpest size, for the page's logo and the browser tab. */
+    static synchronized byte[] icon() {
+        if (icon != null) return icon;
+        try {
+            android.graphics.drawable.Drawable d = Provider.app.getResources().getDrawableForDensity(R.mipmap.ic_launcher, android.util.DisplayMetrics.DENSITY_XXXHIGH, null);
+            int w = Math.max(1, d.getIntrinsicWidth()), h = Math.max(1, d.getIntrinsicHeight());
+            android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            d.setBounds(0, 0, w, h);
+            d.draw(new android.graphics.Canvas(b));
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out);
+            icon = out.toByteArray();
+        } catch (Exception e) {
+            icon = new byte[0];
+        }
+        return icon;
+    }
+
+    static String html(String key) {
+        String k = "/" + key;
+        String device = PhoneLink.deviceName();
+        TwitchProvider tw = (TwitchProvider) Provider.of(Service.TWITCH);
+        boolean hasId = !Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty(), signed = hasId && tw.signedIn(), secret = tw.hasSecret();
+        String user = signed ? tw.auth().userName() : "";
+        int follows = new Store(Provider.app).followed().size();
+        String twState = !hasId ? "Not set up" : signed ? "Signed in" : secret ? "Ready" : "Needs sign-in";
+        String initial;
+        try {
+            initial = WebTwitch.state().toString();
+        } catch (Exception e) {
+            initial = "{}";
+        }
+
+        return PAGE
+                .replace("{{K}}", k)
+                .replace("{{DEVICE}}", esc(device))
+                .replace("{{DEVICE_JS}}", js(device))
+                .replace("{{MODEL}}", esc(android.os.Build.MODEL.toLowerCase(java.util.Locale.ROOT).startsWith(android.os.Build.MANUFACTURER.toLowerCase(java.util.Locale.ROOT))
+                        ? android.os.Build.MODEL : android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL))
+                .replace("{{IP}}", esc(PhoneLink.localIp()))
+                .replace("{{ADDR}}", esc(PhoneLink.address()))
+                .replace("{{VERSION}}", esc(BuildConfig.VERSION_NAME))
+                .replace("{{FOLLOWS}}", follows + (follows == 1 ? " channel" : " channels"))
+                .replace("{{TODAY}}", esc(Stats.time(Stats.today())))
+                .replace("{{TW_STATE}}", esc(twState))
+                .replace("{{TW_CLASS}}", signed || secret ? "ok" : "warn")
+                .replace("{{NAMES}}", names())
+                .replace("{{IMPORT_OPTIONS}}", importOptions())
+                .replace("{{TWITCH}}", twitch(hasId, signed, secret, user))
+                .replace("{{GUIDE}}", TwitchGuide.html().replace("<details>", hasId ? "<details>" : "<details open>"))
+                .replace("{{KEYS}}", keyInputs())
+                .replace("{{KEYS_CHOICE}}", keysChoice(k))
+                .replace("{{STATS}}", Stats.summaryHtml())
+                .replace("{{TW_INITIAL}}", initial);
+    }
+
+    private static String names() {
+        StringBuilder b = new StringBuilder();
+        String[][] all = {{"kick", "Kick", "channelname, anotherchannel"}, {"twitch", "Twitch", "channelname, anotherchannel"}, {"youtube", "YouTube", "@channelhandle, @anotherhandle"}, {"rumble", "Rumble", "ChannelName, AnotherChannel"}};
+        String setup = Importer.twitchSetupNeeded();
+        for (String[] n : all) {
+            boolean off = n[0].equals("twitch") && setup != null;
+            b.append("<label class=lbl for=n_").append(n[0]).append(">").append(n[1]).append("</label><div class=row>")
+                    .append("<input type=text id=n_").append(n[0]).append(off ? " disabled placeholder='Set up Twitch first'" : " placeholder='" + n[2] + "'")
+                    .append(" autocapitalize=none autocorrect=off>")
+                    .append("<button ").append(off ? "disabled" : "onclick=\"addNames('" + n[0] + "')\"").append(">Add</button></div>");
+            if (off) b.append("<p class=warn>⚠ Twitch needs setting up before you can add Twitch channels. <a href='#twitch'>Set up Twitch</a></p>");
+        }
+        return b.toString();
+    }
+
+    private static String importOptions() {
+        boolean tw = Importer.twitchSetupNeeded() == null;
+        return "<option value='auto'>Find them automatically (links and files)</option><option value='kick'>Kick usernames</option>"
+                + (tw ? "<option value='twitch'>Twitch usernames</option>" : "<option value='twitch' disabled>Twitch usernames (set up Twitch first)</option>")
+                + "<option value='youtube'>YouTube channels</option><option value='rumble'>Rumble channels</option>";
+    }
+
+    /** The three Twitch steps, each marked done or not. */
+    private static String twitch(boolean hasId, boolean signed, boolean secret, String user) {
+        StringBuilder b = new StringBuilder("<ol class=steps3>");
+        // 1. client ID
+        b.append("<li class='").append(hasId ? "done" : "now").append("'><div class=sn>").append(hasId ? "✓" : "1").append("</div><div class=sb><b>Client ID</b>");
+        if (hasId) {
+            b.append("<p>Added. <a href='#keys'>Change it</a></p>");
+        } else {
+            b.append("<p>Register an app at dev.twitch.tv (the steps are below), then paste its Client ID here.</p>")
+                    .append("<div class=row><input type=text id=twid placeholder='Twitch client ID' autocomplete=off autocapitalize=none autocorrect=off>")
+                    .append("<button class=go onclick='saveId()'>Save</button></div>");
+        }
+        b.append("</div></li>");
+        // 2. sign in
+        b.append("<li class='").append(signed ? "done" : hasId ? "now" : "later").append("'><div class=sn>").append(signed ? "✓" : "2").append("</div><div class=sb><b>Sign in to Twitch</b>");
+        if (signed) {
+            b.append("<p>Signed in").append(user.isEmpty() ? "" : " as <b>" + esc(user) + "</b>").append(". Rewind stays signed in.</p>")
+                    .append("<button class=ghost onclick=\"if(confirm('Sign out of Twitch on this TV?'))go('twitch/signout','','Signed out').then(function(){location.reload()})\">Sign out</button>");
+        } else {
+            b.append("<p>").append(secret ? "Twitch already works. Sign in too, to import the channels you follow."
+                            : "Links this TV to your Twitch account. You'll get a short code to enter at twitch.tv/activate.").append("</p>")
+                    .append("<button class='go tw' id=twbtn ").append(hasId ? "onclick='twStart()'" : "disabled").append(">")
+                    .append(TWITCH_GLYPH).append(" Sign in with Twitch</button>")
+                    .append("<div id=twbox class=codebox hidden><div class=cl>Your code</div><div id=twcode class=code></div>")
+                    .append("<a id=twopen class='b go tw' target=_blank rel=noopener>Open twitch.tv/activate ↗</a>")
+                    .append("<button class=ghost onclick='copyCode()'>Copy code</button>")
+                    .append("<p id=twmsg class=muted></p><p class=muted>On Twitch: sign in if asked, check the code, then choose <b>Authorize</b>. This page and the TV update by themselves.</p></div>");
+        }
+        b.append("</div></li>");
+        // 3. import
+        b.append("<li class='").append(signed ? "now" : "later").append("'><div class=sn>3</div><div class=sb><b>Import the channels you follow</b><p>Optional: follow the same channels here as on Twitch.</p>")
+                .append("<button ").append(signed ? "class=go onclick=\"say('Getting your Twitch follows…');go('import?service=twitch-account','','Imported')\"" : "disabled").append(">Import my Twitch follows</button></div></li>");
+        return b.append("</ol>").toString();
+    }
+
+    private static String keyInputs() {
+        StringBuilder b = new StringBuilder();
+        for (String n : Keys.ALL) {
+            if (n.equals(Keys.TWITCH_CLIENT_SECRET)) continue; // not needed: Twitch uses the client ID and a sign-in
+            b.append("<label class=lbl for=k_").append(n).append(">").append(esc(Keys.label(n))).append(" <span class=ks id='s_").append(n).append("'></span></label>")
+                    .append("<div class=pw><input type=text id=k_").append(n).append(" data-key=").append(n)
+                    .append(" autocomplete=off autocorrect=off autocapitalize=none spellcheck=false data-1p-ignore data-lpignore=true data-bwignore=true placeholder='Not set'>")
+                    .append("<button type=button class=eye onclick=\"eye('").append(n).append("')\" aria-label='Show or hide'>").append(EYE).append("</button></div>");
+        }
+        return b.toString();
+    }
+
+
+    private static String keysChoice(String k) {
+        List<String> set = new ArrayList<>();
+        for (String n : Keys.ALL) if (Keys.entered(n)) set.add(Keys.label(n));
+        if (set.isEmpty()) return "<p class=muted>No API keys are entered on this TV, so the backup has none to include.</p>";
+        return "<label class=check><input type=checkbox onchange=\"$('dl').href='" + k + "/backup'+(this.checked?'?keys=1':'')\"> Include my API keys ("
+                + esc(android.text.TextUtils.join(", ", set)) + ")</label>";
+    }
+
+    private static final String EYE = "<svg width=22 height=22 viewBox='0 0 24 24' fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d='M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'/><circle cx=12 cy=12 r=3 /><path class=slash d='M4 4l16 16'/></svg>";
+
+    private static final String TWITCH_GLYPH = "<svg width=18 height=18 viewBox='0 0 24 24' fill='currentColor' style='vertical-align:-3px'><path d='M4 2 2.5 6v14h5v2.5h3L13 20h4l5-5V2H4zm16 12-3 3h-5l-2.5 2.5V17H5.5V4H20v10zM15 7.5h2v5.5h-2zm-5 0h2v5.5h-2z'/></svg>";
+
+    private static final String PAGE = """
+<!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>
+<meta name=theme-color content='#0e1012'><link rel=icon type='image/png' href='{{K}}/icon.png'><link rel=apple-touch-icon href='{{K}}/icon.png'><title>Rewind · {{DEVICE}}</title><style>
+:root{--bg:#0e1012;--card:#1b1f22;--card2:#2a3035;--sel:#1e3224;--line:#262c31;--text:#f2f4f5;--muted:#9aa3a8;--acc:#5ee37a;--accd:#06210d;--warn:#f0b429;--tw:#9146ff;--bad:#ff6b6b}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;font:16px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:var(--text);background:var(--bg)}
+a{color:var(--acc)}
+.app{display:grid;grid-template-columns:270px minmax(0,1fr);max-width:1180px;margin:0 auto;min-height:100vh}
+aside{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;padding:26px 18px 20px 26px}
+.brand{display:flex;align-items:center;gap:12px}.brand b{font-size:24px}.brand small{display:block;color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:200px;font-size:12px}
+.logo{width:44px;height:44px;border-radius:12px;flex:none;display:block}
+.hint{color:var(--muted);font-size:13px;margin:8px 0 16px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--acc);display:inline-block}
+nav{display:flex;flex-direction:column;gap:6px}
+nav a{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:12px;border:2px solid transparent;color:var(--text);text-decoration:none;font-weight:700;font-size:17px}
+nav a i{font-style:normal;width:24px;text-align:center}
+nav a:hover{background:var(--card)}
+nav a.on{background:var(--sel);border-color:var(--acc);color:var(--acc)}
+main{padding:26px 30px 80px;min-width:0;max-width:820px}
+h1{color:var(--acc);font-size:30px;margin:4px 0 6px}
+.desc{color:var(--muted);margin:0 0 6px;font-size:15px}
+.grp{color:var(--muted);font-weight:700;font-size:13px;letter-spacing:1.4px;text-transform:uppercase;margin:24px 4px 8px}
+.tab{display:none}.tab.on{display:block}
+.card{background:var(--card);border:2px solid transparent;border-radius:14px;padding:16px 20px 18px;margin-top:10px}
+.card:focus-within{border-color:var(--acc)}
+h2{margin:0 0 2px;font-size:18px}.sub{color:var(--muted);margin:0 0 10px;font-size:15px}
+.rowi{display:flex;align-items:center;gap:14px;background:var(--card);border:2px solid transparent;border-radius:14px;padding:14px 20px;margin-top:10px;color:var(--text);text-decoration:none}
+.rowi:hover,.rowi:focus{border-color:var(--acc);background:var(--sel);outline:none}
+.rowi span{flex:1;min-width:0}.rowi b{font-size:17px;display:block}.rowi small{color:var(--muted);font-size:14px}
+.rowi em{font-style:normal;color:var(--acc);font-weight:700;white-space:nowrap}.rowi em.warn{color:var(--warn)}
+.muted{color:var(--muted);font-size:14px;margin:8px 0 0}.warn{color:var(--warn);font-size:14px;margin:6px 0 0}
+input[type=text],input[type=password],input[type=url],input[type=search],textarea,select{width:100%;font:inherit;font-size:17px;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:#121518;color:var(--text);outline:none}
+input:focus,textarea:focus,select:focus{border-color:var(--acc)}
+textarea{resize:vertical}
+.row{display:flex;gap:8px;align-items:stretch}.row input{flex:1;min-width:0}.row button{margin:0}
+.lbl{display:block;margin:14px 0 6px;color:var(--muted);font-size:14px;font-weight:600}.ks{color:var(--acc);font-weight:400}
+.check{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:15px;margin-top:10px}
+button,.b{display:inline-flex;align-items:center;justify-content:center;gap:6px;font:inherit;font-size:16px;font-weight:700;padding:11px 16px;border-radius:10px;border:2px solid transparent;margin:12px 8px 0 0;background:var(--card2);color:var(--text);text-decoration:none;cursor:pointer}
+button:hover,.b:hover{border-color:var(--acc)}
+.go{background:var(--acc);color:var(--accd)}.go.tw{background:var(--tw);color:#fff}.go.tw:hover{border-color:#c9b0ff}
+.ghost{background:transparent;border-color:var(--line)}
+button:disabled{opacity:.4;cursor:default;border-color:transparent}
+.btns{display:flex;flex-wrap:wrap}
+details{margin-top:10px;background:#15191c;border-radius:10px;padding:12px 14px}
+summary{cursor:pointer;font-weight:700;color:var(--acc)}
+.steps{padding-left:20px;color:#cfd6da;font-size:15px}.steps li{margin:10px 0}
+ol.steps3{list-style:none;padding:0;margin:0}
+.steps3 li{display:flex;gap:14px;padding:14px 0;border-top:1px solid var(--line)}.steps3 li:first-child{border-top:0;padding-top:4px}
+.sn{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-weight:700;flex:none;background:var(--card2);color:var(--muted)}
+.done .sn{background:var(--acc);color:var(--accd)}.now .sn{box-shadow:inset 0 0 0 2px var(--acc);color:var(--acc);background:transparent}
+.later{opacity:.55}.sb{flex:1;min-width:0}.sb p{margin:4px 0 0;color:var(--muted);font-size:15px}
+.codebox{margin-top:14px;padding:16px;border-radius:12px;background:#121518;border:2px solid var(--tw);text-align:center}
+.cl{color:var(--muted);font-size:13px;text-transform:uppercase;letter-spacing:1px}
+.code{font:700 34px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:5px;margin:6px 0 4px}
+.svc{display:grid;gap:8px;margin-top:6px}.svc details{margin:0}.svc p{margin:8px 0 0;color:#cfd6da;font-size:15px}
+#toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,140%);opacity:0;background:var(--card2);border:2px solid var(--acc);color:var(--text);padding:12px 18px;border-radius:12px;transition:.25s;max-width:min(92vw,560px);z-index:20}
+#toast.show{transform:translate(-50%,0);opacity:1}
+#off{position:fixed;inset:0;z-index:30;background:#0e1012;display:none;align-items:center;justify-content:center;padding:24px}
+body.off #off{display:flex}body.off .dot{background:var(--bad)}
+.offc{max-width:440px;text-align:center}.offc h2{font-size:22px;margin:18px 0 6px}.offc ol{text-align:left;color:#cfd6da;padding-left:22px;margin:18px 0}.offc li{margin:8px 0}
+.spin{width:44px;height:44px;margin:0 auto;border-radius:50%;border:4px solid var(--card2);border-top-color:var(--acc);animation:sp 1s linear infinite}@keyframes sp{to{transform:rotate(360deg)}}
+.pw{position:relative}.pw input{padding-right:52px;font-family:ui-monospace,Menlo,Consolas,monospace;letter-spacing:.5px;-webkit-text-security:disc}
+.pw.shown input{-webkit-text-security:none}
+.masked{-webkit-text-security:disc}
+.eye{position:absolute;right:6px;top:50%;transform:translateY(-50%);margin:0;padding:6px 8px;background:transparent;border:0;color:var(--muted)}.eye:hover{color:var(--acc);border:0}
+.pw.shown .eye{color:var(--acc)}.pw.shown .slash{display:none}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.chip{margin:0;padding:7px 12px;font-size:14px;border-radius:20px}.chip.on{background:var(--sel);border-color:var(--acc);color:var(--acc)}.chip small{color:var(--muted);font-weight:600}
+.fr{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--card);border:2px solid transparent;border-radius:14px;padding:10px 14px;margin-top:8px}
+.fr.sel{border-color:var(--acc);background:var(--sel)}.fc{display:flex}.fc input{width:20px;height:20px;accent-color:#5ee37a;margin:0}
+.av{width:44px;height:44px;border-radius:50%;object-fit:cover;background:var(--card2);flex:none;display:grid;place-items:center;font-weight:800;color:var(--muted)}
+.fm{flex:1;min-width:150px}.fm b{font-size:16px;margin-right:8px;word-break:break-word}
+.sv{font-size:11px;font-weight:800;padding:2px 7px;border-radius:6px;vertical-align:2px;margin-right:4px}
+.tag{display:inline-block;font-size:12px;color:var(--muted);background:var(--card2);padding:2px 8px;border-radius:10px;margin:4px 4px 0 0}
+.fa{display:flex;gap:6px;flex-wrap:wrap}.fa button{margin:0;padding:8px 12px;font-size:14px}
+.gp{width:100%;border-top:1px solid var(--line);padding-top:8px}.gp .chips{margin-top:0}.gp .row{margin-top:10px}
+.bulk{position:sticky;bottom:12px;z-index:4;display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--card2);border:2px solid var(--acc);border-radius:14px;padding:10px 14px;margin-top:12px;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.bulk b{margin-right:auto}.bulk button{margin:0;padding:8px 12px;font-size:14px}.bulk select{width:auto;font-size:14px;padding:8px 10px}
+.gl{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}.gl:first-child{border-top:0}.gl span{flex:1}.gl small{color:var(--muted)}.gl button{margin:0;padding:6px 12px;font-size:14px}
+#toast{display:flex;align-items:center;gap:12px}#toast button{margin:0;padding:6px 12px;font-size:14px}
+.pad{display:grid;grid-template-columns:repeat(3,72px);grid-template-rows:repeat(3,64px);gap:8px;justify-content:center;margin:4px 0 4px}.pad button{margin:0;font-size:20px;border-radius:14px}
+code{background:var(--card2);padding:2px 6px;border-radius:6px;font-size:14px;word-break:break-all}
+@media(max-width:820px){.app{display:block}aside{position:sticky;height:auto;z-index:5;background:rgba(14,16,18,.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);padding:14px 16px 10px;border-bottom:1px solid var(--line)}
+.brand b{font-size:20px}.hint{margin:4px 0 8px}nav{flex-direction:row;overflow-x:auto;scrollbar-width:none}nav::-webkit-scrollbar{display:none}
+nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{padding:12px 16px 70px}h1{font-size:26px}}
+</style></head><body>
+<div class=app><aside>
+<div class=brand><img class=logo src='{{K}}/icon.png' alt='' onerror="this.style.visibility='hidden'">
+<div><b>Rewind</b><small>📺 {{DEVICE}}</small><small>{{MODEL}} · {{IP}}</small></div></div>
+<div class=hint><span class=dot></span><span id=cs>Connected</span></div>
+<nav><a href='#home'><i>🏠</i>Home</a><a href='#following'><i>👥</i>Following</a><a href='#channels'><i>＋</i>Add channels</a><a href='#twitch'><i>🟣</i>Twitch</a><a href='#keys'><i>🔑</i>Keys</a><a href='#backup'><i>💾</i>Backup</a><a href='#stats'><i>📊</i>Stats</a><a href='#about'><i>ℹ️</i>About &amp; updates</a></nav>
+</aside><main>
+
+<section class=tab id=t_home><h1>Home</h1><p class=desc>Control Rewind on {{DEVICE}} from here. Pick a section on the left for the rest.</p>
+<div id=nowBox class=card hidden><div style='display:flex;align-items:center;gap:10px;flex-wrap:wrap'><span class=sv id=nowBadge></span><b id=nowTitle style='flex:1;min-width:140px'></b><a id=nowOpen class='b ghost' target=_blank rel=noopener style='margin:0;padding:7px 12px;font-size:14px' hidden>Open here ↗</a></div><p class=muted id=nowSub style='margin:4px 0 0'></p></div>
+<div class=grp>Send to the TV</div>
+<div class=card><h2>Type, search or open a link</h2><p class=sub>Paste a link to open it, save a video to Watch later, or type a search. With a box highlighted on the TV, it types there.</p>
+<input id=v type=text placeholder='Link, search or text…' autocomplete=off autocapitalize=none autocorrect=off enterkeyhint=send>
+<div class=btns><button class=go onclick='sendSmart()'>Send</button><button onclick="sendAs('search')">Search</button><button onclick="sendAs('watchlater')">+ Watch later</button><button onclick="go('next','','Next box')">Next box ⇥</button><button onclick="go('enter','','Pressed Enter')">Enter ↵</button></div>
+<label class=check><input type=checkbox onchange="$('v').classList.toggle('masked',this.checked)"> Hide what I type (for passwords)</label></div>
+<div class=grp>Remote</div>
+<div class=card><div class=pad>
+<span></span><button onclick="key('up')" aria-label=Up>▲</button><span></span>
+<button onclick="key('left')" aria-label=Left>◀</button><button class=go onclick="key('ok')">OK</button><button onclick="key('right')" aria-label=Right>▶</button>
+<span></span><button onclick="key('down')" aria-label=Down>▼</button><span></span></div>
+<div class=btns style='justify-content:center'><button onclick="key('back')">↩ Back</button><button onclick="key('play')">⏯ Play / pause</button><button onclick="key('menu')">☰ Options</button><button id=sleepBtn onclick='cycleSleep()'>🌙 Sleep: Off</button></div>
+<p class=muted style='text-align:center'>On a computer, the arrow keys, Enter and Backspace work too while you're not typing in a box.</p></div>
+<div id=luWrap hidden><div class=grp>Multi-view line-ups</div><div class=card><div class=btns id=luBtns style='margin-top:-8px'></div></div></div>
+<div class=grp>At a glance</div>
+<a class=rowi href='#following'><span><b>Following</b><small>See, group, hide and unfollow your channels</small></span><em>{{FOLLOWS}} ›</em></a>
+<a class=rowi href='#twitch'><span><b>Twitch</b><small>Client ID and sign-in</small></span><em class='{{TW_CLASS}}'>{{TW_STATE}} ›</em></a>
+<a class=rowi href='#stats'><span><b>Watched today</b><small>Your stats</small></span><em>{{TODAY}} ›</em></a>
+<a class=rowi href='#backup'><span><b>Backup</b><small>Save or restore follows, settings and stats</small></span><em>›</em></a>
+</section>
+
+<section class=tab id=t_following><h1>Following</h1><p class=desc>Everyone you follow on this TV. Organise channels into groups that each show as a row on the home screen; tick channels to change several at once.</p>
+<div class=card><input id=fq type=search placeholder='Search your channels…' oninput='renderF()' autocomplete=off autocapitalize=none><div class=chips id=fchips></div><div class=chips id=fgchips></div></div>
+<div class=grp id=fcount>Loading…</div>
+<div id=flist></div>
+<div id=fbulk class=bulk hidden><b id=fbn></b><button class=ghost onclick='selAll()'>Select all shown</button><select id=fbgrp onchange='addSelToGroup(this)'></select><button onclick='hideSel()'>Hide</button><button onclick="unF(Object.keys(fsel))">Unfollow</button><button class=ghost onclick='fsel={};renderF()'>Clear</button></div>
+<div class=grp>Your groups</div>
+<div class=card><h2>Home screen groups</h2><p class=sub>Each group shows as its own row on the TV's home screen.</p>
+<div class=row><input type=text id=newGrp placeholder='New group name (e.g. Gaming, News)' autocomplete=off><button class=go onclick='createGrp()'>Create</button></div>
+<div id=fglist style='margin-top:10px'></div></div>
+</section>
+
+<section class=tab id=t_channels><h1>Add channels</h1><p class=desc>Follow channels on the TV by typing their names, or bring them over from another app or site.</p>
+<div class=grp>By name</div>
+<div class=card><h2>Add channels by name</h2><p class=sub>Separate names with commas. They're followed on the TV.</p>{{NAMES}}</div>
+<div class=grp>Import</div>
+<div class=card><h2>Import from another app or site</h2><p class=sub>Bring over the channels you follow elsewhere. Pick a source for the steps:</p>
+<div class=svc>
+<details><summary>YouTube</summary><p>At <a href='https://takeout.google.com/takeout/custom/youtube' target=_blank rel=noopener>takeout.google.com</a> choose <i>All YouTube data included</i> → only <i>subscriptions</i>, export, and choose <i>subscriptions.csv</i> below. A NewPipe, LibreTube or FreeTube export works too.</p></details>
+<details><summary>Kick</summary><p>Open <a href='https://kick.com/api/v2/channels/followed-page' target=_blank rel=noopener>kick.com/api/v2/channels/followed-page</a> while signed in, copy everything (Ctrl+A, Ctrl+C) and paste it below.</p></details>
+<details><summary>Twitch</summary><p>Easiest: sign in on the <a href='#twitch'>Twitch tab</a> and import your follows. Or open <a href='https://www.twitch.tv/directory/following/channels' target=_blank rel=noopener>twitch.tv/directory/following/channels</a>, scroll to the bottom until every channel has loaded, save the page (Ctrl+S) and choose the .html file below. Twitch needs setting up first.</p></details>
+<details><summary>Rumble</summary><p>Open <a href='https://rumble.com/account/subscriptions' target=_blank rel=noopener>rumble.com/account/subscriptions</a> while signed in, save the page (Ctrl+S) and choose the .html file below.</p></details>
+</div>
+<label class=lbl>What's in it</label><select id=impSvc>{{IMPORT_OPTIONS}}</select>
+<label class=lbl>Paste links, names or Kick's page</label><textarea id=imp rows=4 placeholder='One per line…'></textarea>
+<label class=lbl>Or choose a file</label><input type=file id=impFile accept='.csv,.json,.db,.html,.htm,.txt'>
+<div class=btns><button class=go onclick='runImport()'>Import follows</button></div></div>
+</section>
+
+<section class=tab id=t_twitch><h1>Twitch</h1><p class=desc>A one-time setup, about 5 minutes: add your Twitch client ID, then sign in with a short code at twitch.tv/activate. Your client ID stays on this TV.</p>
+<div class=grp>Set up</div>
+<div class=card>{{TWITCH}}</div>
+<div class=grp>Help</div>
+<div class=card><h2>How to get a client ID</h2>{{GUIDE}}</div>
+</section>
+
+<section class=tab id=t_keys><h1>Keys</h1><p class=desc>Twitch needs only your client ID, then a sign-in on the <a href='#twitch'>Twitch tab</a>. A YouTube API key is optional. Keys stay on this TV, also when Rewind updates. Saved keys show as dots: the eye shows or hides one. Clear a box to remove that key.</p>
+<div class=grp>Your API keys</div><div class=card><div id=kf>{{KEYS}}<div class=btns><button type=button class=go onclick='saveKeys()'>Save keys</button></div></div></div>
+</section>
+
+<section class=tab id=t_backup><h1>Backup</h1><p class=desc>Move Rewind to another TV, or keep a copy.</p>
+<div class=grp>Save</div>
+<div class=card><h2>Download a backup</h2><p class=sub>Follows, places in streams, settings, saved multi-views and stats.</p>
+<a class='b go' id=dl href='{{K}}/backup'>Download backup</a>{{KEYS_CHOICE}}</div>
+<div class=grp>Restore</div>
+<div class=card><h2>Restore</h2><p class=sub>From a backup of this TV or another one. Replaces what's on this TV.</p>
+<input type=file id=f accept='.json,application/json'><div class=btns><button onclick='restore()'>Restore</button></div></div>
+</section>
+
+<section class=tab id=t_stats><h1>Stats</h1><p class=desc>Watch time, kept on this TV.</p>
+<div class=grp>Summary</div>
+<div class=card><p class=sub style='margin:0'>{{STATS}}</p><p class=muted>More on the TV: side menu → Stats.</p></div>
+</section>
+
+<section class=tab id=t_about><h1>About &amp; updates</h1><p class=desc>Rewind {{VERSION}} · a lightweight TV app for Kick, Twitch, YouTube and Rumble.</p>
+<div class=grp>Updates</div>
+<div class=card><h2>Check for updates</h2><p class=sub>Looks for a newer Rewind on GitHub; your follows, settings and keys stay when it updates.</p><div class=btns><button class=go onclick="go('update','','Checking for updates on the TV')">Check on the TV</button></div></div>
+<div class=grp>This TV</div>
+<div class=card><h2>{{DEVICE}}</h2><p class=sub>{{MODEL}} · {{IP}}</p><p class=muted>This page: <code>{{ADDR}}</code><br>It works while Rewind is open on the TV and your phone or computer is on the same Wi-Fi.</p>
+</div>
+</section>
+</main></div>
+
+<div id=off><div class=offc><img src='{{K}}/icon.png' alt='' onerror="this.style.display='none'" style='width:72px;height:72px;border-radius:18px;display:block;margin:0 auto 18px'><div class=spin></div><h2>Reconnecting to {{DEVICE}}…</h2><p class=sub>The TV isn't answering. This page reconnects by itself.</p>
+<ol><li>Turn on the TV and open <b>Rewind</b>.</li><li>Keep Rewind open: the page works only while it's open.</li><li>Make sure this phone or computer is on the same Wi-Fi as the TV.</li><li>Still nothing? On the TV, open the side menu → <b>Phone &amp; computer</b> and scan the code again (the TV's address may have changed).</li></ol>
+<p class=muted id=offt></p><button class=go onclick='poll()'>Try now</button></div></div>
+<div id=toast><span id=tt></span><button id=tu class=go hidden>Undo</button></div>
+
+<script>
+var K='{{K}}',DEV='{{DEVICE_JS}}';
+function $(i){return document.getElementById(i)}
+function say(s,undo){var t=$('toast'),u=$('tu');$('tt').textContent=s;u.hidden=!undo;u.onclick=function(){t.classList.remove('show');undo()};t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(function(){t.classList.remove('show')},undo?9000:4500)}
+function sayUndo(s,fn){say(s,fn)}
+function go(a,x,ok){return fetch(K+'/'+a,{method:'POST',body:x}).then(function(r){return r.text()}).then(function(t){say(t&&t!='ok'?t:ok);return t}).catch(function(){lost()})}
+function tab(){var h=(location.hash||'#home').slice(1);if(!$('t_'+h))h='home';
+ document.querySelectorAll('.tab').forEach(function(e){e.classList.toggle('on',e.id=='t_'+h)});
+ document.querySelectorAll('nav a').forEach(function(a){a.classList.toggle('on',a.getAttribute('href')=='#'+h)});window.scrollTo(0,0);
+ var on=document.querySelector('nav a.on');if(on&&innerWidth<=820)on.scrollIntoView({block:'nearest',inline:'center'});if(h=='following')loadF()}
+window.addEventListener('hashchange',tab);tab();
+function key(k){fetch(K+'/key',{method:'POST',body:k}).catch(lost)}
+document.addEventListener('keydown',function(e){var t=e.target.tagName;if(t=='INPUT'||t=='TEXTAREA'||t=='SELECT'||!$('t_home').classList.contains('on'))return;
+ var m={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',Enter:'ok',Backspace:'back',Escape:'back',' ':'play'}[e.key];if(m){e.preventDefault();key(m)}});
+function isLink(v){return /^https?:\\/\\//i.test(v)||/^(www\\.)?(kick\\.com|twitch\\.tv|youtube\\.com|youtu\\.be|rumble\\.com)\\//i.test(v)}
+function sendSmart(){var e=$('v'),v=e.value;if(!v.trim()){say('Type or paste something first');return}
+ if(isLink(v.trim()))go('link',v.trim(),'Opening on the TV');else go('type',v,'Sent to the TV');e.value=''}
+function sendAs(a){var e=$('v'),v=e.value.trim();if(!v){say(a=='watchlater'?'Paste a video link first':'Type a search first');return}
+ go(a,v,a=='watchlater'?'Saved to Watch later':'Searching on the TV');e.value=''}
+function cycleSleep(){go('sleep','','Sleep timer updated').then(pollNow)}
+function pollNow(){fetch(K+'/now',{cache:'no-store'}).then(function(r){return r.json()}).then(function(o){
+ var b=$('nowBox');b.hidden=!o.watching;
+ if(o.watching){$('nowTitle').textContent=o.title;$('nowSub').textContent=(o.channel&&o.channel!=o.title?o.channel+' · ':'')+o.service+(o.live?' · LIVE':'');
+  var bg=$('nowBadge');bg.textContent=o.live?'LIVE':o.service;bg.style.background=o.live?'#e03e3e':'var(--acc)';bg.style.color=o.live?'#fff':'var(--accd)';
+  var op=$('nowOpen');op.hidden=!o.url;if(o.url)op.href=o.url}
+ var sb=$('sleepBtn');if(sb)sb.textContent='🌙 Sleep: '+(o.sleep||'Off');
+ var lw=$('luWrap'),lb=$('luBtns');
+ if(lw&&lb){var ls=o.lineups||[];lw.hidden=!ls.length;
+  lb.innerHTML=ls.map(function(l){return "<button onclick=\\"go('lineup',this.dataset.n,'Opening '+this.dataset.n)\\" data-n=\\""+esc(l.name)+"\\">📺 "+esc(l.name)+" <small>("+l.count+")</small></button>"}).join('')}
+}).catch(function(){})}
+$('v').addEventListener('keydown',function(e){if(e.key=='Enter'){e.preventDefault();sendSmart()}});
+function keyState(){fetch(K+'/keys').then(function(r){return r.json()}).then(function(o){for(var n in o){var e=$('s_'+n);if(e)e.textContent=o[n]?'· '+o[n]:''}}).catch(function(){})}
+function saveKeys(){var p=[],els=document.querySelectorAll('#kf input[data-key]');for(var i=0;i<els.length;i++){var e=els[i],k=e.dataset.key,v=e.value.trim(),o=e.dataset.orig||'';
+ if(v==o)continue;p.push(encodeURIComponent(k)+'='+encodeURIComponent(v||'-'))}
+ if(!p.length){say('Nothing changed');return false}
+ fetch(K+'/keys',{method:'POST',body:p.join('&')}).then(function(){say('Keys saved on the TV');setTimeout(function(){location.reload()},900)}).catch(lost);return false}
+var F={follows:[],groups:[]},fsel={},fsvc='',fgrp='',fopen='';
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function kOf(el){return el.closest('[data-k]').dataset.k}
+function loadF(){fetch(K+'/follows',{cache:'no-store'}).then(function(r){return r.json()}).then(function(o){F=o;F.groups=F.groups||[];renderF()}).catch(lost)}
+function editF(body,done){return fetch(K+'/follows/edit',{method:'POST',body:JSON.stringify(body)}).then(function(r){return r.text()}).then(function(t){
+ return fetch(K+'/follows',{cache:'no-store'}).then(function(r){return r.json()}).then(function(o){F=o;F.groups=F.groups||[];
+  Object.keys(fsel).forEach(function(k){if(!F.follows.some(function(f){return f.key==k}))delete fsel[k]});renderF();if(done)done(t);else say(t)})}).catch(lost)}
+function renderF(){var q=($('fq').value||'').trim().toLowerCase(),n={};
+ F.follows.forEach(function(f){n[f.service]=(n[f.service]||0)+1});
+ var ch=[['','All',F.follows.length]];[['KICK','Kick'],['TWITCH','Twitch'],['YOUTUBE','YouTube'],['RUMBLE','Rumble']].forEach(function(s){if(n[s[0]])ch.push([s[0],s[1],n[s[0]]])});
+ $('fchips').innerHTML=ch.map(function(c){return "<button class='chip"+(fsvc==c[0]?" on":"")+"' data-s='"+c[0]+"' onclick='fsvc=this.dataset.s;renderF()'>"+c[1]+" <small>"+c[2]+"</small></button>"}).join('');
+ var gc=$('fgchips');
+ if(F.groups.length){gc.hidden=false;gc.innerHTML="<button class='chip"+(!fgrp?" on":"")+"' onclick='fgrp=\\'\\';renderF()'>All groups</button>"
+  +F.groups.map(function(g){return "<button class='chip"+(fgrp==g.name?" on":"")+"' data-g=\\""+esc(g.name)+"\\" onclick='fgrp=this.dataset.g;renderF()'>📁 "+esc(g.name)+" <small>"+g.count+"</small></button>"}).join('')}
+ else{gc.hidden=true;fgrp=''}
+ var list=F.follows.filter(function(f){return(!fsvc||f.service==fsvc)&&(!fgrp||(f.groups||[]).indexOf(fgrp)>=0)&&(!q||f.name.toLowerCase().indexOf(q)>=0||f.id.toLowerCase().indexOf(q)>=0)})
+  .sort(function(a,b){return a.name.toLowerCase()<b.name.toLowerCase()?-1:1});
+ F.shown=list;
+ $('fcount').textContent=list.length==F.follows.length?F.follows.length+(F.follows.length==1?' channel':' channels'):list.length+' of '+F.follows.length+' channels';
+ $('flist').innerHTML=list.map(rowF).join('')||"<div class=card><p class=sub style='margin:0'>"+(F.follows.length?"No channels match.":"You're not following anyone yet. <a href='#channels'>Add channels</a>")+"</p></div>";
+ var sel=Object.keys(fsel).length;$('fbulk').hidden=!sel;$('fbn').textContent=sel+' selected';
+ var bs=$('fbgrp');if(bs){bs.innerHTML="<option value=''>Add to group…</option>"+F.groups.map(function(g){return "<option value=\\""+esc(g.name)+"\\">"+esc(g.name)+"</option>"}).join('')+"<option value='__new__'>＋ New group…</option>"}
+ var gl=$('fglist');if(gl){gl.innerHTML=F.groups.length?F.groups.map(function(g){return "<div class=gl><span><b>📁 "+esc(g.name)+"</b> <small>"+g.count+(g.count==1?" channel":" channels")+"</small></span><button class=ghost data-g=\\""+esc(g.name)+"\\" onclick='delGrp(this.dataset.g)'>Delete</button></div>"}).join(''):"<p class=muted>No groups yet. Create one above to add a custom row to the TV home screen.</p>"}
+}
+function rowF(f){var on=!!fsel[f.key],open=fopen==f.key,gs=f.groups||[];
+ var gp=open?"<div class=gp><div class=chips>"+(F.groups.length?F.groups.map(function(g){var has=gs.indexOf(g.name)>=0;
+  return "<button class='chip"+(has?" on":"")+"' data-g=\\""+esc(g.name)+"\\" onclick='togG(kOf(this),this.dataset.g,"+(has?"false":"true")+")'>"+(has?"✓ ":"＋ ")+esc(g.name)+"</button>"}).join(''):"<span class=muted>No groups yet — create one below</span>")
+  +"</div><div class=row><input type=text placeholder='New group name…' onkeydown='if(event.key==\\"Enter\\")addNewG(kOf(this),this)'><button onclick='addNewG(kOf(this),this.previousElementSibling)'>Add</button></div></div>":"";
+ return "<div class='fr"+(on?" sel":"")+"' data-k=\\""+esc(f.key)+"\\"><label class=fc><input type=checkbox"+(on?" checked":"")+" onchange='selF(kOf(this),this.checked)'></label>"
+ +(f.avatar?"<img class=av src=\\""+esc(f.avatar)+"\\" alt='' referrerpolicy=no-referrer loading=lazy onerror=\\"this.outerHTML='<div class=av>"+esc(f.name.charAt(0).toUpperCase())+"</div>'\\">":"<div class=av>"+esc(f.name.charAt(0).toUpperCase())+"</div>")
+ +"<div class=fm><b>"+esc(f.name)+"</b><span class=sv style='background:"+f.color+";color:"+f.text+"'>"+f.label+"</span>"+(f.hidden?"<span class=tag>hidden</span>":"")
+ +gs.map(function(g){return "<span class=tag>📁 "+esc(g)+"</span>"}).join('')+"</div>"
+ +"<div class=fa><button class=ghost onclick='fopen=fopen==kOf(this)?\\"\\":kOf(this);renderF()'>Groups"+(gs.length?" ("+gs.length+")":"")+"</button>"
+ +"<button class=ghost onclick=\\"editF({action:'open',keys:[kOf(this)]})\\">Open on TV</button><button class=ghost onclick=\\"editF({action:(F.follows.filter(function(f){return f.key==kOf(this)},this)[0]||{}).hidden?'unhide':'hide',keys:[kOf(this)]})\\">"+(f.hidden?"Show":"Hide")+"</button>"
+ +"<button class=ghost onclick='unF([kOf(this)])'>Unfollow</button></div>"+gp+"</div>"}
+function togG(k,g,add){editF({action:add?'group_add':'group_remove',keys:[k],group:g})}
+function addNewG(k,inp){var g=(inp.value||'').trim();if(!g){say('Type a group name first');return}inp.value='';editF({action:'group_create',keys:[k],group:g})}
+function createGrp(){var e=$('newGrp'),g=(e.value||'').trim();if(!g){say('Type a group name first');return}e.value='';editF({action:'group_create',keys:[],group:g})}
+function delGrp(g){if(!confirm('Delete group "'+g+'"? Channels stay followed.'))return;if(fgrp==g)fgrp='';editF({action:'group_delete',group:g})}
+function addSelToGroup(sel){var g=sel.value;sel.value='';if(!g)return;if(g=='__new__'){g=(prompt('New group name:')||'').trim();if(!g)return}
+ editF({action:'group_add',keys:Object.keys(fsel),group:g})}
+function selF(k,on){if(on)fsel[k]=1;else delete fsel[k];renderF()}
+function selAll(){(F.shown||[]).forEach(function(f){fsel[f.key]=1});renderF()}
+function unF(keys){if(!keys.length)return;var items=F.follows.filter(function(f){return keys.indexOf(f.key)>=0});
+ if(keys.length>1&&!confirm('Unfollow '+keys.length+' channels?'))return;
+ editF({action:'unfollow',keys:keys},function(t){keys.forEach(function(k){delete fsel[k]});renderF();sayUndo(t,function(){editF({action:'follow',items:items})})})}
+function hideSel(){editF({action:'hide',keys:Object.keys(fsel)})}
+function loadKeys(){fetch(K+'/keys?show=1',{cache:'no-store'}).then(function(r){return r.json()}).then(function(o){
+ for(var n in o){var e=$('k_'+n);if(e&&document.activeElement!==e){e.value=o[n];e.dataset.orig=o[n]}}}).catch(function(){})}
+function eye(n){var e=$('k_'+n);e.parentNode.classList.toggle('shown')}
+function saveId(){var v=$('twid').value.trim();if(!v){say('Paste your client ID first');return}
+ fetch(K+'/keys',{method:'POST',body:'TWITCH_CLIENT_ID='+encodeURIComponent(v)}).then(function(){say('Client ID saved. Next: sign in.');setTimeout(function(){location.reload()},900)}).catch(lost)}
+function restore(){var file=$('f').files[0];if(!file){say('Choose a backup file first');return}var r=new FileReader();r.onload=function(){go('restore',r.result,'Restored')};r.readAsText(file)}
+function addNames(svc){var e=$('n_'+svc),t=e.value.trim();if(!t){say('Type some names first');return}say('Adding…');go('import?service='+svc,t,'Added').then(function(){e.value=''})}
+function runImport(){var svc=$('impSvc').value,txt=$('imp').value.trim(),file=$('impFile').files[0];
+ function send(d){say('Importing…');go('import?service='+encodeURIComponent(svc),d,'Imported').then(function(){$('imp').value='';$('impFile').value=''})}
+ if(file){var r=new FileReader();r.onload=function(){send(r.result)};r.readAsText(file)}else if(txt)send(txt);else say('Paste channels or choose a file first')}
+var twT;
+function twShow(o){$('twbox').hidden=false;$('twcode').textContent=o.code;$('twopen').href=o.link;$('twbtn').textContent='Get a new code';
+ $('twmsg').textContent='Waiting for you to enter the code on Twitch…'}
+function twStart(){say('Getting a code from Twitch…');fetch(K+'/twitch/start',{method:'POST'}).then(function(r){return r.json()}).then(function(o){
+ if(o.error){say(o.error);return}twShow(o);twPoll()}).catch(lost)}
+function twPoll(){clearTimeout(twT);fetch(K+'/twitch/state',{cache:'no-store'}).then(function(r){return r.json()}).then(function(o){
+ if(o.state=='done'){$('twmsg').textContent='✓ '+o.message;say(o.message);setTimeout(function(){location.reload()},1500);return}
+ if(o.state=='error'){$('twmsg').textContent=o.message+' ';say(o.message);return}
+ if(o.state=='waiting')twT=setTimeout(twPoll,2000)}).catch(function(){twT=setTimeout(twPoll,5000)})}
+function copyCode(){var c=$('twcode').textContent;if(navigator.clipboard)navigator.clipboard.writeText(c).then(function(){say('Code copied')});else say(c)}
+(function(o){if(o&&o.state=='waiting'&&$('twbox')){twShow(o);twPoll()}})({{TW_INITIAL}});
+var offline=false,next=0,lastStatus='';
+function lost(){if(!offline){offline=true;document.body.classList.add('off');$('cs').textContent='Reconnecting…';next=Date.now()+5000}}
+function poll(){fetch(K+'/status',{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.text()}).then(function(s){
+ if(offline){location.reload();return}if(s&&s!=lastStatus){lastStatus=s;say(s)}pollNow()}).catch(function(){lost();next=Date.now()+5000})}
+setInterval(function(){if(offline){var left=Math.max(0,Math.ceil((next-Date.now())/1000));$('offt').textContent='Trying again in '+left+' s';if(left<=0){next=Date.now()+5000;poll()}}},500);
+setInterval(function(){if(!offline)poll()},5000);
+document.addEventListener('visibilitychange',function(){if(!document.hidden)poll()});
+keyState();loadKeys();poll();
+</script></body></html>
+""";
+}

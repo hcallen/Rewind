@@ -79,11 +79,12 @@ final class LiveChat {
 
     private void setVisible(boolean on) {
         web.setVisibility(on ? View.VISIBLE : View.GONE);
-        if (video != null) {
-            ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) video.getLayoutParams();
-            lp.rightMargin = on ? Ui.dp(a, WIDTH_DP) : 0;
-            video.setLayoutParams(lp);
-        }
+        ChatLayout.place(web, video, on, false, new Store(a));
+    }
+
+    /** After the position or size changes in the options. */
+    void relayout() {
+        if (web != null) setVisible(visible());
     }
 
     private static String url(Channel c) {

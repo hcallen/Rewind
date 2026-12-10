@@ -138,6 +138,24 @@ final class Store {
     }
 
     /** Live now order: "viewers", "newest" or "name". */
+    /** Categories screen: one service only (null = all), and followed channels only. */
+    Service categoryService() {
+        Service s = Service.of(settings.getString("catService", ""));
+        return s != null && Provider.usable(s) ? s : null;
+    }
+
+    void setCategoryService(Service s) {
+        settings.edit().putString("catService", s == null ? "" : s.name()).apply();
+    }
+
+    boolean categoryFollowingOnly() {
+        return settings.getBoolean("catFollowing", false);
+    }
+
+    void setCategoryFollowingOnly(boolean on) {
+        settings.edit().putBoolean("catFollowing", on).apply();
+    }
+
     String liveSort() {
         return settings.getString("liveSort", "viewers");
     }
@@ -164,6 +182,33 @@ final class Store {
         settings.edit().putFloat("catchUpSpeed", s).apply();
     }
 
+    /** A QR code in the corner of live streams, to chat on your phone. */
+    boolean chatQr() {
+        return settings.getBoolean("chatQr", false);
+    }
+
+    void setChatQr(boolean on) {
+        settings.edit().putBoolean("chatQr", on).apply();
+    }
+
+    /** Where chat sits: right, left, top-right, bottom-right, top-left or bottom-left. */
+    String chatPosition() {
+        return settings.getString("chatPosition", "right");
+    }
+
+    void setChatPosition(String p) {
+        settings.edit().putString("chatPosition", p).apply();
+    }
+
+    /** How much room chat takes: 0 small … 3 extra large. */
+    int chatArea() {
+        return settings.getInt("chatArea", 1);
+    }
+
+    void setChatArea(int s) {
+        settings.edit().putInt("chatArea", Math.max(0, Math.min(3, s))).apply();
+    }
+
     boolean liveChat() {
         return settings.getBoolean("liveChat", false);
     }
@@ -178,6 +223,26 @@ final class Store {
 
     void setAutoNext(boolean on) {
         settings.edit().putBoolean("autoNext", on).apply();
+    }
+
+    /** Starting playback speed for past streams (1× to 2×). */
+    float defaultSpeed() {
+        float s = settings.getFloat("defaultSpeed", 1f);
+        return s >= 1f && s <= 2f ? s : 1f;
+    }
+
+    void setDefaultSpeed(float s) {
+        settings.edit().putFloat("defaultSpeed", s).apply();
+    }
+
+    /** First seek step when tapping ◀ / ▶ in a past stream: 10, 15 or 30 seconds. */
+    int seekStepSec() {
+        int s = settings.getInt("seekStep", 10);
+        return s == 15 || s == 30 ? s : 10;
+    }
+
+    void setSeekStepSec(int sec) {
+        settings.edit().putInt("seekStep", sec).apply();
     }
 
     boolean hideEmoteOnly() {
@@ -396,16 +461,38 @@ final class Store {
 
     /** Keeps stored names and pictures current when a channel's page is opened. */
     void refreshFollowed(Channel c) {
+        boolean goodName = !c.name.isEmpty() && !c.name.equals(c.id);
         List<Followed> list = followed();
         boolean changed = false;
         for (Followed f : list) {
-            if (f.key().equalsIgnoreCase(c.key()) && (!c.name.equals(f.name) || (!c.avatar.isEmpty() && !c.avatar.equals(f.avatar)))) {
-                f.name = c.name;
-                if (!c.avatar.isEmpty()) f.avatar = c.avatar;
-                changed = true;
+            if (f.key().equalsIgnoreCase(c.key())) {
+                if (goodName && !c.name.equals(f.name)) {
+                    f.name = c.name;
+                    changed = true;
+                }
+                if (!c.avatar.isEmpty() && !c.avatar.equals(f.avatar)) {
+                    f.avatar = c.avatar;
+                    changed = true;
+                }
             }
         }
         if (changed) follows.edit().putString("local", toJson(list)).apply();
+        // Also repair a matching entry in Recently watched if it still shows an ID or lacks a picture.
+        List<Channel> rec = recentChannels();
+        boolean recChanged = false;
+        for (Channel r : rec) {
+            if (r.key().equalsIgnoreCase(c.key())) {
+                if (goodName && (r.name.isEmpty() || r.name.equals(r.id))) {
+                    r.name = c.name;
+                    recChanged = true;
+                }
+                if (!c.avatar.isEmpty() && r.avatar.isEmpty()) {
+                    r.avatar = c.avatar;
+                    recChanged = true;
+                }
+            }
+        }
+        if (recChanged) writeRecentChannels(rec);
     }
 
     private static List<Followed> readList(String json) {
@@ -592,6 +679,47 @@ final class Store {
         return added;
     }
 
+    void setInGroup(String groupName, Channel c, boolean in) {
+        String k = c.key().toLowerCase();
+        List<Group> all = groups();
+        boolean changed = false;
+        for (Group g : all) {
+            if (!g.name.equalsIgnoreCase(groupName)) continue;
+            if (in && !g.keys.contains(k)) {
+                g.keys.add(k);
+                changed = true;
+            } else if (!in && g.keys.remove(k)) {
+                changed = true;
+            }
+            break;
+        }
+        if (changed) writeGroups(all);
+        if (in && !isFollowed(c)) follow(c);
+    }
+
+    List<String> groupsOf(Channel c) {
+        String k = c.key().toLowerCase();
+        List<String> out = new ArrayList<>();
+        for (Group g : groups()) if (g.keys.contains(k)) out.add(g.name);
+        return out;
+    }
+
+    private void writeGroups(List<Group> list) {
+        JSONArray a = new JSONArray();
+        try {
+            for (Group g : list) {
+                JSONObject o = new JSONObject();
+                o.put("name", g.name);
+                JSONArray ks = new JSONArray();
+                for (String k : g.keys) ks.put(k);
+                o.put("keys", ks);
+                a.put(o);
+            }
+        } catch (JSONException ignored) {
+        }
+        follows.edit().putString("groups", a.toString()).apply();
+    }
+
     // ---------------- home screen rows: order and which are shown ----------------
 
     static final String[] HOME_ROWS = {"continue", "watchlater", "live", "past", "following", "groups", "recent", "lineups"};
@@ -628,6 +756,15 @@ final class Store {
         return !settings.getStringSet("homeHidden", java.util.Collections.emptySet()).contains(id);
     }
 
+    /** Show a one-click "Watch N live together" multi-view card in Live now (off by default). */
+    boolean watchTogetherCard() {
+        return settings.getBoolean("watchTogetherCard", false);
+    }
+
+    void setWatchTogetherCard(boolean on) {
+        settings.edit().putBoolean("watchTogetherCard", on).apply();
+    }
+
     void setHomeRowShown(String id, boolean shown) {
         java.util.Set<String> h = new java.util.HashSet<>(settings.getStringSet("homeHidden", java.util.Collections.emptySet()));
         if (shown) h.remove(id);
@@ -642,28 +779,7 @@ final class Store {
         return b.toString();
     }
 
-    List<String> groupsOf(Channel c) {
-        String k = c.key().toLowerCase();
-        List<String> out = new ArrayList<>();
-        for (Group g : groups()) if (g.keys.contains(k)) out.add(g.name);
-        return out;
-    }
 
-    private void writeGroups(List<Group> list) {
-        JSONArray a = new JSONArray();
-        try {
-            for (Group g : list) {
-                JSONObject o = new JSONObject();
-                o.put("name", g.name);
-                JSONArray ks = new JSONArray();
-                for (String k : g.keys) ks.put(k);
-                o.put("keys", ks);
-                a.put(o);
-            }
-        } catch (JSONException ignored) {
-        }
-        follows.edit().putString("groups", a.toString()).apply();
-    }
 
     // ---------------- recent searches ----------------
 

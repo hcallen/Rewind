@@ -86,7 +86,7 @@ final class OAuth {
         f.put("client_id", cfg.clientId);
         boolean hasSecret = cfg.clientSecret != null && !cfg.clientSecret.isEmpty();
         if (hasSecret) f.put("client_secret", cfg.clientSecret);
-        else f.put(cfg.scopeParam, cfg.scope);
+        f.put(cfg.scopeParam, cfg.scope);
         f.put("device_code", d.deviceCode);
         f.put("grant_type", "urn:ietf:params:oauth:grant-type:device_code");
         try {

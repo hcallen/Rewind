@@ -1,6 +1,8 @@
 package app.rewind;
 
 import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
@@ -23,36 +25,71 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
-/** Find channels by name, across every service or filtered to a single service. */
+/**
+ * Search and browse in one screen: type to find channels (and live streams about what you typed),
+ * or leave the box empty to browse live streams by category. Filters: service, following only and
+ * stream language.
+ */
 public class SearchActivity extends Activity {
     static final String EXTRA_QUERY = "query";
+    static final String EXTRA_CATEGORY = "category";
 
-    /** Opens the search screen, searching for q right away. */
-    static void open(android.content.Context c, String q) {
-        android.content.Intent i = new android.content.Intent(c, SearchActivity.class).putExtra(EXTRA_QUERY, q);
-        if (!(c instanceof Activity)) i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+    /** Opens the screen searching for q right away. */
+    static void open(Context c, String q) {
+        Intent i = new Intent(c, SearchActivity.class).putExtra(EXTRA_QUERY, q);
+        if (!(c instanceof Activity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         c.startActivity(i);
     }
 
-    private static final int COLUMNS = 5;
-    private final ExecutorService io = Executors.newFixedThreadPool(2);
+    /** Opens the screen browsing a category (or the first one when null). */
+    static void browse(Context c, String category) {
+        Intent i = new Intent(c, SearchActivity.class);
+        if (category != null && !category.isEmpty()) i.putExtra(EXTRA_CATEGORY, category);
+        if (!(c instanceof Activity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        c.startActivity(i);
+    }
+
+    private static final int CHANNEL_COLUMNS = 5;
+    private static final int LIVE_COLUMNS = 3;
+    private static final List<String> DEFAULT_CATS = Arrays.asList(
+            "Just Chatting", "Gaming", "News", "Politics", "Sports", "Music", "Podcasts", "Finance", "IRL", "Tech");
+
+    private final ExecutorService io = Executors.newFixedThreadPool(4);
     private final Handler main = new Handler(Looper.getMainLooper());
     private Store store;
     private ImageLoader images;
+
+    private LinearLayout top;
     private EditText field;
-    private LinearLayout filters;
-    private TextView recentTitle;
-    private LinearLayout recentRow;
-    private GridLayout grid;
-    private TextView status;
+    private TextView followBtn, langBtn;
+    private LinearLayout filters, recentRow, catRow;
+    private TextView recentTitle, catTitle, channelTitle, liveTitle;
+    private GridLayout channelGrid, liveGrid;
+
     private Service filter; // null = all services
-    private int generation;
-    private final Runnable runSearch = this::search;
+    private boolean followingOnly;
+    private final List<String> categories = new ArrayList<>(DEFAULT_CATS);
+    private String selectedCat;
+    private int searchGen, liveGen;
+    private final Runnable runSearch = this::refreshAll;
+
+    /** Followed channels with live status, reused for a minute so moving between categories stays quick. */
+    private List<Channel> followedLive;
+    private long followedAt;
+    private String followedFor = "";
 
     @Override
     protected void onCreate(Bundle b) {
@@ -61,35 +98,47 @@ public class SearchActivity extends Activity {
         Ui.fullScreenBg(this);
         store = new Store(this);
         images = new ImageLoader();
+        filter = store.categoryService();
+        followingOnly = store.categoryFollowingOnly();
+        String cat = getIntent().getStringExtra(EXTRA_CATEGORY);
+        if (cat != null && !cat.trim().isEmpty()) addCategory(cat.trim(), true);
+        selectedCat = cat != null && !cat.trim().isEmpty() ? cat.trim() : categories.get(0);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(Ui.dp(this, 48), Ui.dp(this, 28), Ui.dp(this, 48), Ui.dp(this, 40));
+        col.setPadding(Ui.dp(this, 40), Ui.dp(this, 24), Ui.dp(this, 40), Ui.dp(this, 40));
         col.setClipChildren(false);
         scroll.addView(col);
 
+        // Search box with the two toggles beside it.
+        top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 8), 0);
         field = new EditText(this);
-        field.setHint("Search channels");
+        field.setHint("Search channels, games or topics");
         field.setHintTextColor(Ui.MUTED);
         field.setTextColor(Ui.TEXT);
-        field.setTextSize(22);
+        field.setTextSize(20);
         field.setSingleLine(true);
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        field.setShowSoftInputOnFocus(false);
+        field.setOnClickListener(v -> showKeyboard());
         field.setBackground(Ui.rounded(Ui.CARD, Ui.dp(this, 10)));
-        field.setPadding(Ui.dp(this, 18), Ui.dp(this, 12), Ui.dp(this, 18), Ui.dp(this, 12));
+        field.setPadding(Ui.dp(this, 18), Ui.dp(this, 10), Ui.dp(this, 18), Ui.dp(this, 10));
         field.setOnEditorActionListener((v, id, e) -> {
             if (id == EditorInfo.IME_ACTION_SEARCH || id == EditorInfo.IME_ACTION_DONE
                     || (e != null && e.getKeyCode() == KeyEvent.KEYCODE_ENTER && e.getAction() == KeyEvent.ACTION_DOWN)) {
                 main.removeCallbacks(runSearch);
-                String q = field.getText().toString().trim();
+                String q = query();
                 if (!q.isEmpty()) store.addSearch(q);
-                search();
+                refreshAll();
                 hideKeyboard();
-                if (grid.getChildCount() > 0) grid.getChildAt(0).requestFocus();
+                View first = firstResult();
+                if (first != null) first.requestFocus();
                 return true;
             }
             return false;
@@ -102,52 +151,123 @@ public class SearchActivity extends Activity {
                 main.postDelayed(runSearch, 450);
             }
         });
-        col.addView(field);
+        top.addView(field, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        followBtn = Ui.button(this, "");
+        followBtn.setOnClickListener(v -> {
+            followingOnly = !followingOnly;
+            store.setCategoryFollowingOnly(followingOnly);
+            labels();
+            refreshAll();
+        });
+        top.addView(followBtn, Ui.gap(this));
+        langBtn = Ui.button(this, "");
+        langBtn.setOnClickListener(v -> languageSheet(this, () -> {
+            labels();
+            loadLive();
+        }));
+        top.addView(langBtn, Ui.gap(this));
+        TextView refresh = Ui.button(this, "Refresh", R.drawable.ic_refresh);
+        refresh.setOnClickListener(v -> {
+            followedLive = null;
+            refreshAll();
+        });
+        top.addView(refresh, Ui.gap(this));
+        col.addView(top);
+        labels();
 
-        HorizontalScrollView hs = new HorizontalScrollView(this);
-        hs.setHorizontalScrollBarEnabled(false);
-        hs.setClipToPadding(false);
-        hs.setClipChildren(false);
-        hs.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 2));
-        filters = new LinearLayout(this);
-        filters.setOrientation(LinearLayout.HORIZONTAL);
-        filters.setClipChildren(false);
-        hs.addView(filters);
-        col.addView(hs);
+        filters = chipRow(col, Ui.dp(this, 12));
         fillFilters(false);
 
-        recentTitle = Ui.text(this, "Recent searches", 15, Ui.MUTED, true);
-        recentTitle.setPadding(Ui.dp(this, 4), Ui.dp(this, 10), 0, Ui.dp(this, 2));
-        col.addView(recentTitle);
-        HorizontalScrollView rhs = new HorizontalScrollView(this);
-        rhs.setHorizontalScrollBarEnabled(false);
-        rhs.setClipToPadding(false);
-        rhs.setClipChildren(false);
-        rhs.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
-        recentRow = new LinearLayout(this);
-        recentRow.setOrientation(LinearLayout.HORIZONTAL);
-        recentRow.setClipChildren(false);
-        rhs.addView(recentRow);
-        col.addView(rhs);
-        fillRecent();
+        recentTitle = label(col, "Recent searches");
+        recentRow = chipRow(col, 0);
 
-        status = Ui.message(this, "Type a channel name.");
-        status.setPadding(Ui.dp(this, 4), Ui.dp(this, 10), 0, Ui.dp(this, 8));
-        col.addView(status);
-        grid = new GridLayout(this);
-        grid.setColumnCount(COLUMNS);
-        grid.setClipChildren(false);
-        col.addView(grid);
+        catTitle = label(col, "Browse live by category");
+        catRow = chipRow(col, 0);
+
+        channelTitle = label(col, "");
+        channelGrid = new GridLayout(this);
+        channelGrid.setColumnCount(CHANNEL_COLUMNS);
+        channelGrid.setClipChildren(false);
+        col.addView(channelGrid);
+
+        liveTitle = label(col, "");
+        liveTitle.setTextSize(20);
+        liveTitle.setTextColor(Ui.TEXT);
+        liveGrid = new GridLayout(this);
+        liveGrid.setColumnCount(LIVE_COLUMNS);
+        liveGrid.setClipChildren(false);
+        col.addView(liveGrid);
 
         setContentView(scroll);
-        field.requestFocus();
+        fillCategories(false);
+        loadTopCategories();
         String q = getIntent().getStringExtra(EXTRA_QUERY);
         if (q != null && !q.isEmpty()) {
             field.setText(q);
             field.setSelection(q.length());
-            field.post(() -> field.onEditorAction(EditorInfo.IME_ACTION_SEARCH));
+            main.removeCallbacks(runSearch);
+            store.addSearch(q);
+            refreshAll();
+            field.requestFocus();
+        } else {
+            refreshAll();
+            if (cat != null) catRow.post(() -> {
+                View v = catRow.findViewWithTag(selectedCat.toLowerCase(Locale.ROOT));
+                if (v != null) v.requestFocus();
+            });
+            else field.requestFocus();
         }
     }
+
+    private String query() {
+        return field.getText().toString().trim();
+    }
+
+    private TextView label(LinearLayout col, String text) {
+        TextView t = Ui.text(this, text, 15, Ui.MUTED, true);
+        t.setPadding(Ui.dp(this, 12), Ui.dp(this, 12), 0, Ui.dp(this, 2));
+        col.addView(t);
+        return t;
+    }
+
+    private LinearLayout chipRow(LinearLayout col, int topPad) {
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.setClipToPadding(false);
+        hs.setClipChildren(false);
+        hs.setPadding(Ui.dp(this, 8), topPad, Ui.dp(this, 8), Ui.dp(this, 2));
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setClipChildren(false);
+        hs.addView(row);
+        col.addView(hs);
+        return row;
+    }
+
+    private void labels() {
+        followBtn.setText(followingOnly ? "✓ Following only" : "Following only");
+        langBtn.setText("🌐 " + Provider.languageName(Provider.language()) + " ▾");
+    }
+
+    /** Picks the language for live lists (Kick and Twitch say what language a stream is in). */
+    static void languageSheet(Activity a, Runnable after) {
+        String now = Provider.language();
+        Sheet.show(a, "Live streams in", rows -> {
+            rows.add(new Sheet.Row((now.isEmpty() ? "✓  " : "     ") + "Any language", "Kick and Twitch say what language a stream is in; YouTube and Rumble streams always show", () -> {
+                Provider.setLanguage("");
+                after.run();
+            }, false));
+            for (String code : Provider.LANGUAGES) {
+                rows.add(new Sheet.Row((code.equals(now) ? "✓  " : "     ") + Provider.languageName(code),
+                        null, () -> {
+                    Provider.setLanguage(code);
+                    after.run();
+                }, false));
+            }
+        });
+    }
+
+    // ---------------- service chips ----------------
 
     private void fillFilters(boolean focusSelected) {
         filters.removeAllViews();
@@ -169,6 +289,27 @@ public class SearchActivity extends Activity {
         boolean active = filter == svc;
         int accent = svc == null ? Ui.ACCENT : svc.color;
         int focusText = svc == null ? 0xFF0B0D0E : svc.textColor;
+        TextView b = chip(label, active, accent, focusText);
+        b.setTag(svc == null ? "all" : svc.name());
+        b.setOnClickListener(v -> {
+            if (filter == svc) return;
+            filter = svc;
+            store.setCategoryService(svc);
+            fillFilters(true);
+            // Popular categories differ by service: start the chips again from the defaults.
+            categories.clear();
+            categories.addAll(DEFAULT_CATS);
+            addCategory(selectedCat, true);
+            fillCategories(false);
+            loadTopCategories();
+            main.removeCallbacks(runSearch);
+            refreshAll();
+        });
+        filters.addView(b, chipLp());
+        return b;
+    }
+
+    private TextView chip(String label, boolean active, int accent, int focusText) {
         TextView b = Ui.text(this, label, 14, active ? accent : Ui.TEXT, true);
         b.setGravity(Gravity.CENTER);
         b.setPadding(Ui.dp(this, 16), Ui.dp(this, 7), Ui.dp(this, 16), Ui.dp(this, 7));
@@ -181,66 +322,37 @@ public class SearchActivity extends Activity {
         b.setBackground(s);
         b.setFocusable(true);
         b.setClickable(true);
-        b.setTag(svc == null ? "all" : svc.name());
         b.setOnFocusChangeListener((v, has) -> ((TextView) v).setTextColor(has ? focusText : active ? accent : Ui.TEXT));
-        b.setOnClickListener(v -> {
-            if (filter == svc) return;
-            filter = svc;
-            fillFilters(true);
-            main.removeCallbacks(runSearch);
-            search();
-        });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, Ui.dp(this, 4), Ui.dp(this, 10), Ui.dp(this, 4));
-        filters.addView(b, lp);
         return b;
     }
 
-    private View activeFilterChip() {
-        String tag = filter == null ? "all" : filter.name();
-        View v = filters.findViewWithTag(tag);
-        return v != null ? v : (filters.getChildCount() > 0 ? filters.getChildAt(0) : null);
+    private LinearLayout.LayoutParams chipLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, Ui.dp(this, 4), Ui.dp(this, 10), Ui.dp(this, 4));
+        return lp;
     }
 
-    @Override
-    protected void onDestroy() {
-        io.shutdownNow();
-        images.shutdown();
-        super.onDestroy();
+    private List<Provider> providers() {
+        List<Provider> out = Provider.readyOnes();
+        if (filter != null) out.removeIf(p -> p.service() != filter);
+        return out;
     }
 
-    private void hideKeyboard() {
-        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-        if (imm != null) imm.hideSoftInputFromWindow(field.getWindowToken(), 0);
-    }
+    // ---------------- recent searches & categories ----------------
 
     private void fillRecent() {
         recentRow.removeAllViews();
         List<String> list = store.recentSearches();
-        boolean show = !list.isEmpty() && field.getText().toString().trim().isEmpty();
+        boolean show = !list.isEmpty() && query().isEmpty();
         recentTitle.setVisibility(show ? View.VISIBLE : View.GONE);
         ((View) recentRow.getParent()).setVisibility(show ? View.VISIBLE : View.GONE);
         if (!show) return;
         for (String term : list) {
             TextView chip = Ui.button(this, term);
-            chip.setOnClickListener(v -> {
-                field.setText(term);
-                field.setSelection(term.length());
-                store.addSearch(term);
-                main.removeCallbacks(runSearch);
-                search();
-                hideKeyboard();
-            });
+            chip.setOnClickListener(v -> runTerm(term));
             chip.setOnLongClickListener(v -> {
                 Sheet.show(this, term, rows -> {
-                    rows.add(new Sheet.Row("🔎  Search \"" + term + "\"", null, () -> {
-                        field.setText(term);
-                        field.setSelection(term.length());
-                        store.addSearch(term);
-                        main.removeCallbacks(runSearch);
-                        search();
-                        hideKeyboard();
-                    }, false));
+                    rows.add(new Sheet.Row("🔎  Search \"" + term + "\"", null, () -> runTerm(term), false));
                     rows.add(new Sheet.Row("✕  Remove from recent searches", null, () -> {
                         store.removeSearch(term);
                         fillRecent();
@@ -252,25 +364,112 @@ public class SearchActivity extends Activity {
                 });
                 return true;
             });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.setMargins(0, Ui.dp(this, 4), Ui.dp(this, 10), Ui.dp(this, 4));
-            recentRow.addView(chip, lp);
+            recentRow.addView(chip, chipLp());
         }
     }
 
-    private void search() {
-        final String q = field.getText().toString().trim();
-        final Service only = filter;
-        final int gen = ++generation;
+    private void runTerm(String term) {
+        field.setText(term);
+        field.setSelection(term.length());
+        store.addSearch(term);
+        main.removeCallbacks(runSearch);
+        refreshAll();
+        hideKeyboard();
+    }
+
+    private void addCategory(String name, boolean front) {
+        for (String existing : categories) if (existing.equalsIgnoreCase(name)) return;
+        if (front) categories.add(0, name);
+        else categories.add(name);
+    }
+
+    private void fillCategories(boolean focusSelected) {
+        catRow.removeAllViews();
+        View sel = null;
+        for (String cat : categories) {
+            boolean active = cat.equalsIgnoreCase(selectedCat);
+            TextView b = chip(cat, active, Ui.ACCENT, 0xFF0B0D0E);
+            b.setTag(cat.toLowerCase(Locale.ROOT));
+            b.setOnClickListener(v -> {
+                selectedCat = cat;
+                fillCategories(true);
+                loadLive();
+            });
+            catRow.addView(b, chipLp());
+            if (active) sel = b;
+        }
+        if (focusSelected && sel != null) sel.requestFocus();
+    }
+
+    private void loadTopCategories() {
+        List<Provider> providers = providers();
+        io.execute(() -> {
+            List<String> extra = new ArrayList<>();
+            for (Provider p : providers) {
+                try {
+                    extra.addAll(p.topCategories());
+                } catch (Exception ignored) {
+                }
+            }
+            if (extra.isEmpty()) return;
+            main.post(() -> {
+                if (isFinishing()) return;
+                int before = categories.size();
+                for (String c : extra) {
+                    if (categories.size() >= 28) break;
+                    addCategory(c, false);
+                }
+                if (categories.size() > before) {
+                    View f = getCurrentFocus();
+                    fillCategories(f != null && f.getParent() == catRow);
+                }
+            });
+        });
+    }
+
+    // ---------------- results ----------------
+
+    private void refreshAll() {
+        boolean browsing = query().isEmpty();
         fillRecent();
+        catTitle.setVisibility(browsing ? View.VISIBLE : View.GONE);
+        ((View) catRow.getParent()).setVisibility(browsing ? View.VISIBLE : View.GONE);
+        searchChannels();
+        loadLive();
+    }
+
+    private void searchChannels() {
+        final String q = query();
+        final Service only = filter;
+        final boolean mine = followingOnly;
+        final int gen = ++searchGen;
+        channelGrid.removeAllViews();
         if (q.isEmpty()) {
-            grid.removeAllViews();
-            status.setText(only == null ? "Type a channel name." : "Type a " + only.label + " channel name.");
+            channelTitle.setVisibility(View.GONE);
             return;
         }
-        status.setText(only == null ? "Searching…" : "Searching " + only.label + "…");
-        List<Provider> providers = new ArrayList<>();
-        for (Provider p : Provider.readyOnes()) if (only == null || p.service() == only) providers.add(p);
+        channelTitle.setVisibility(View.VISIBLE);
+        if (mine) {
+            // Following only: match the names of channels you follow, no waiting on the network.
+            List<Channel> res = new ArrayList<>();
+            String ql = q.toLowerCase(Locale.ROOT);
+            for (Store.Followed f : store.allFollowed()) {
+                if (only != null && f.service != only) continue;
+                if (f.name.toLowerCase(Locale.ROOT).contains(ql) || f.id.toLowerCase(Locale.ROOT).contains(ql)) {
+                    Channel c = new Channel();
+                    c.service = f.service;
+                    c.id = f.id;
+                    c.login = f.id;
+                    c.name = f.name;
+                    c.avatar = f.avatar;
+                    res.add(c);
+                }
+            }
+            showChannels(q, res, res.isEmpty() ? "None of the channels you follow match \"" + q + "\"." : "Channels you follow");
+            return;
+        }
+        channelTitle.setText(only == null ? "Searching channels…" : "Searching " + only.label + "…");
+        List<Provider> providers = providers();
         io.execute(() -> {
             ExecutorService pool = Executors.newFixedThreadPool(4);
             List<Future<List<Channel>>> fs = new ArrayList<>();
@@ -286,93 +485,271 @@ public class SearchActivity extends Activity {
                 }
             }
             pool.shutdown();
-            // Mix the services: best match of each in turn.
-            List<Channel> res = new ArrayList<>();
-            for (int i = 0; ; i++) {
-                boolean any = false;
-                for (List<Channel> l : lists) if (i < l.size()) {
-                    res.add(l.get(i));
-                    any = true;
-                }
-                if (!any) break;
-            }
+            List<Channel> res = interleave(lists);
             main.post(() -> {
-                if (gen != generation || isFinishing()) return;
-                grid.removeAllViews();
+                if (gen != searchGen || isFinishing()) return;
                 String err = errors.isEmpty() ? "" : " · couldn't search " + Ui.join(errors.toArray(new String[0]));
-                String empty = only == null ? "No channels found." : "No " + only.label + " channels found.";
-                String title = only == null ? "Channels" : only.label + " channels";
-                status.setText((res.isEmpty() ? empty : title) + err);
-                float density = getResources().getDisplayMetrics().density;
-                int availDp = Math.round(getResources().getDisplayMetrics().widthPixels / density) - 96;
-                int w = Math.min(Ui.CHANNEL_W + 20, availDp / COLUMNS - 16);
-                for (Channel c : res) {
-                    String st = c.live ? "LIVE" : (c.followers > 0 ? Ui.count(c.followers) + " followers" : "");
-                    LinearLayout card = Ui.channelCard(this, images, c.service, c.name, c.avatar, c.live, st);
-                    card.setOnClickListener(v -> {
-                        store.addSearch(q);
-                        ChannelActivity.open(this, c);
-                    });
-                    GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
-                    lp.width = Ui.dp(this, w);
-                    lp.setMargins(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
-                    grid.addView(card, lp);
-                }
+                String title = res.isEmpty() ? (only == null ? "No channels found." : "No " + only.label + " channels found.")
+                        : (only == null ? "Channels" : only.label + " channels");
+                showChannels(q, res, title + err);
             });
         });
+    }
+
+    private void showChannels(String q, List<Channel> res, String title) {
+        channelTitle.setText(title);
+        channelGrid.removeAllViews();
+        float density = getResources().getDisplayMetrics().density;
+        int availDp = Math.round(getResources().getDisplayMetrics().widthPixels / density) - 96;
+        int w = Math.min(Ui.CHANNEL_W + 20, availDp / CHANNEL_COLUMNS - 16);
+        for (Channel c : res) {
+            String st = c.live ? "LIVE" : (c.followers > 0 ? Ui.count(c.followers) + " followers" : "");
+            LinearLayout card = Ui.channelCard(this, images, c.service, c.name, c.avatar, c.live, st);
+            card.setOnClickListener(v -> {
+                store.addSearch(q);
+                ChannelActivity.open(this, c);
+            });
+            GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
+            lp.width = Ui.dp(this, w);
+            lp.setMargins(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
+            channelGrid.addView(card, lp);
+        }
+    }
+
+    /** Live streams: in the chosen category, or about what was typed. */
+    private void loadLive() {
+        final String q = query();
+        final String topic = q.isEmpty() ? selectedCat : q;
+        final boolean mine = followingOnly;
+        final int gen = ++liveGen;
+        final Service only = filter;
+        liveGrid.removeAllViews();
+        String where = only == null ? "" : " on " + only.label;
+        liveTitle.setText((q.isEmpty() ? topic : "Live now: \"" + topic + "\"") + where + (mine ? " · channels you follow" : ""));
+        List<Provider> providers = providers();
+        io.execute(() -> {
+            ExecutorService pool = Executors.newFixedThreadPool(4);
+            List<Future<List<Channel>>> fs = new ArrayList<>();
+            for (Provider p : providers) fs.add(pool.submit(() -> Store.dropHidden(p.liveInCategory(topic))));
+            List<Channel> followed = mine ? followedLive() : null;
+            List<List<Channel>> lists = new ArrayList<>();
+            for (Future<List<Channel>> f : fs) {
+                try {
+                    lists.add(f.get());
+                } catch (Exception ignored) {
+                }
+            }
+            pool.shutdown();
+            List<Channel> res;
+            List<String> theirCats = new ArrayList<>();
+            if (mine) {
+                Map<String, Channel> out = new LinkedHashMap<>();
+                String tl = topic.toLowerCase(Locale.ROOT);
+                for (Channel c : followed) {
+                    if (matches(c.liveCategory, topic) || (!q.isEmpty() && (c.liveTitle.toLowerCase(Locale.ROOT).contains(tl) || c.name.toLowerCase(Locale.ROOT).contains(tl)))) {
+                        out.put(c.key().toLowerCase(Locale.ROOT), c);
+                    }
+                    if (!c.liveCategory.isEmpty() && !theirCats.contains(c.liveCategory)) theirCats.add(c.liveCategory);
+                }
+                for (List<Channel> l : lists) for (Channel c : l) if (store.isFollowed(c)) out.putIfAbsent(c.key().toLowerCase(Locale.ROOT), c);
+                res = new ArrayList<>(out.values());
+                Collections.sort(res, (a, b) -> Long.compare(b.viewers, a.viewers));
+            } else {
+                res = interleave(lists);
+            }
+            main.post(() -> {
+                if (gen != liveGen || isFinishing()) return;
+                if (mine && q.isEmpty()) frontCategories(theirCats);
+                fillLive(topic, res, mine);
+            });
+        });
+    }
+
+    /** Following only: what followed channels are streaming now goes to the front of the chips. */
+    private void frontCategories(List<String> theirs) {
+        boolean changed = false;
+        for (int i = theirs.size() - 1; i >= 0; i--) {
+            boolean have = false;
+            for (String existing : categories) have |= existing.equalsIgnoreCase(theirs.get(i));
+            if (!have) {
+                categories.add(Math.min(1, categories.size()), theirs.get(i));
+                changed = true;
+            }
+        }
+        if (changed) {
+            View f = getCurrentFocus();
+            fillCategories(f != null && f.getParent() == catRow);
+        }
+    }
+
+    private void fillLive(String topic, List<Channel> list, boolean mine) {
+        liveGrid.removeAllViews();
+        if (list.isEmpty()) {
+            String where = filter == null ? "" : " on " + filter.label;
+            liveTitle.setText(mine ? "None of the channels you follow are live in " + topic + where + " right now."
+                    : "No live streams in " + topic + where + " right now.");
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        int availDp = Math.round(getResources().getDisplayMetrics().widthPixels / density) - 96;
+        int cardWdp = availDp / LIVE_COLUMNS - 16;
+        for (Channel c : list) {
+            String sub = Ui.join(c.name, c.viewers > 0 ? Ui.count(c.viewers) + " watching" : null);
+            LinearLayout card = Ui.tag(Ui.wideCard(this, cardWdp, images, c.thumbUrl(), "LIVE", Ui.LIVE, 0,
+                    c.liveTitle.isEmpty() ? c.name : c.liveTitle, sub), c.service);
+            card.setOnClickListener(v -> Ui.openLive(this, c));
+            card.setOnLongClickListener(v -> {
+                ChannelActivity.open(this, c);
+                return true;
+            });
+            GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
+            lp.width = Ui.dp(this, cardWdp);
+            lp.setMargins(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
+            liveGrid.addView(card, lp);
+        }
+    }
+
+    /** Mixes the services: the best of each in turn, without repeats. */
+    private static List<Channel> interleave(List<List<Channel>> lists) {
+        List<Channel> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (int i = 0; ; i++) {
+            boolean any = false;
+            for (List<Channel> l : lists) {
+                if (i < l.size()) {
+                    any = true;
+                    if (seen.add(l.get(i).key().toLowerCase(Locale.ROOT))) out.add(l.get(i));
+                }
+            }
+            if (!any) break;
+        }
+        return out;
+    }
+
+    /** Does a stream's category belong under the chip? ("Grand Theft Auto V (GTA)" for "GTA" too.) */
+    private static boolean matches(String streamCat, String cat) {
+        if (streamCat == null || streamCat.isEmpty()) return false;
+        String a = streamCat.toLowerCase(Locale.ROOT), b = cat.toLowerCase(Locale.ROOT);
+        return a.equals(b) || a.contains(b) || (b.length() > 3 && b.contains(a));
+    }
+
+    /** Followed channels (for the chosen service) that are live; cached for a minute. */
+    private List<Channel> followedLive() {
+        String key = (filter == null ? "all" : filter.name()) + "|" + store.allFollowed().size();
+        synchronized (this) {
+            if (followedLive != null && key.equals(followedFor) && System.currentTimeMillis() - followedAt < 60_000) return followedLive;
+        }
+        Map<Service, List<Store.Followed>> byService = new EnumMap<>(Service.class);
+        for (Store.Followed f : store.allFollowed()) {
+            if (!Provider.usable(f.service) || (filter != null && f.service != filter)) continue;
+            List<Store.Followed> l = byService.get(f.service);
+            if (l == null) byService.put(f.service, l = new ArrayList<>());
+            l.add(f);
+        }
+        List<Channel> out = new ArrayList<>();
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        List<Future<List<Channel>>> fs = new ArrayList<>();
+        for (Map.Entry<Service, List<Store.Followed>> e : byService.entrySet()) fs.add(pool.submit(() -> Provider.of(e.getKey()).refresh(e.getValue())));
+        for (Future<List<Channel>> f : fs) {
+            try {
+                for (Channel c : f.get()) if (c.live) out.add(c);
+            } catch (Exception ignored) {
+            }
+        }
+        pool.shutdown();
+        synchronized (this) {
+            followedLive = out;
+            followedAt = System.currentTimeMillis();
+            followedFor = key;
+        }
+        return out;
+    }
+
+    // ---------------- keys ----------------
+
+    private void showKeyboard() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) imm.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT);
+    }
+
+    private void hideKeyboard() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(field.getWindowToken(), 0);
+    }
+
+    private View firstResult() {
+        if (channelGrid.getChildCount() > 0) return channelGrid.getChildAt(0);
+        if (liveGrid.getChildCount() > 0) return liveGrid.getChildAt(0);
+        return null;
+    }
+
+    /** The screen's rows, top to bottom, that are showing and have something to focus. */
+    private List<ViewGroup> rows() {
+        List<ViewGroup> out = new ArrayList<>();
+        out.add(top);
+        for (ViewGroup g : new ViewGroup[]{filters, recentRow, catRow}) {
+            if (((View) g.getParent()).getVisibility() == View.VISIBLE && g.getChildCount() > 0) out.add(g);
+        }
+        if (channelGrid.getChildCount() > 0) out.add(channelGrid);
+        if (liveGrid.getChildCount() > 0) out.add(liveGrid);
+        return out;
+    }
+
+    /** Where focus lands when moving into a row: the selected chip, or the first item. */
+    private View entry(ViewGroup row) {
+        if (row == top) return field;
+        if (row == filters) {
+            View v = filters.findViewWithTag(filter == null ? "all" : filter.name());
+            if (v != null) return v;
+        }
+        if (row == catRow) {
+            View v = catRow.findViewWithTag(selectedCat.toLowerCase(Locale.ROOT));
+            if (v != null) return v;
+        }
+        return row.getChildAt(0);
     }
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         if (Sheet.key(this, e)) return true;
-        if (e.getAction() == KeyEvent.ACTION_DOWN) {
-            int k = e.getKeyCode();
+        int k = e.getKeyCode();
+        if (e.getAction() == KeyEvent.ACTION_DOWN && (k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_DPAD_UP)) {
             View f = getCurrentFocus();
-            boolean hasFilters = ((View) filters.getParent()).getVisibility() == View.VISIBLE;
-            boolean hasRecent = ((View) recentRow.getParent()).getVisibility() == View.VISIBLE && recentRow.getChildCount() > 0;
-            if (k == KeyEvent.KEYCODE_DPAD_DOWN && f == field) {
-                if (hasFilters) {
-                    View chip = activeFilterChip();
-                    if (chip != null) {
-                        hideKeyboard();
-                        chip.requestFocus();
-                        return true;
+            List<ViewGroup> rows = rows();
+            int at = -1;
+            for (View v = f; v != null && v.getParent() instanceof View; v = (View) v.getParent()) {
+                at = rows.indexOf(v.getParent());
+                if (at >= 0) {
+                    // Inside a grid, ▲▼ move between its rows as usual.
+                    ViewGroup row = rows.get(at);
+                    if (row instanceof GridLayout) {
+                        int cols = ((GridLayout) row).getColumnCount(), i = row.indexOfChild(v), n = row.getChildCount();
+                        if (k == KeyEvent.KEYCODE_DPAD_DOWN && i + cols < n) return super.dispatchKeyEvent(e);
+                        if (k == KeyEvent.KEYCODE_DPAD_DOWN && i / cols < (n - 1) / cols) {
+                            row.getChildAt(n - 1).requestFocus();
+                            return true;
+                        }
+                        if (k == KeyEvent.KEYCODE_DPAD_UP && i >= cols) return super.dispatchKeyEvent(e);
                     }
-                } else if (hasRecent) {
-                    hideKeyboard();
-                    recentRow.getChildAt(0).requestFocus();
-                    return true;
+                    break;
                 }
             }
-            if (k == KeyEvent.KEYCODE_DPAD_DOWN && f != null && f.getParent() == filters) {
-                if (hasRecent) {
-                    recentRow.getChildAt(0).requestFocus();
-                    return true;
+            if (at >= 0) {
+                int to = at + (k == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : -1);
+                if (to >= 0 && to < rows.size()) {
+                    if (f == field) hideKeyboard();
+                    entry(rows.get(to)).requestFocus();
                 }
-                if (grid.getChildCount() > 0) {
-                    grid.getChildAt(0).requestFocus();
-                    return true;
-                }
-            }
-            if (k == KeyEvent.KEYCODE_DPAD_UP && f != null && f.getParent() == recentRow) {
-                if (hasFilters) {
-                    View chip = activeFilterChip();
-                    if (chip != null) chip.requestFocus();
-                } else field.requestFocus();
-                return true;
-            }
-            if (k == KeyEvent.KEYCODE_DPAD_UP && f != null && f.getParent() == filters) {
-                field.requestFocus();
-                return true;
-            }
-            if (k == KeyEvent.KEYCODE_DPAD_UP && f != null && f.getParent() == grid && grid.indexOfChild(f) < COLUMNS) {
-                if (hasFilters) {
-                    View chip = activeFilterChip();
-                    if (chip != null) chip.requestFocus();
-                } else field.requestFocus();
                 return true;
             }
         }
         return super.dispatchKeyEvent(e);
+    }
+
+    @Override
+    protected void onDestroy() {
+        io.shutdownNow();
+        images.shutdown();
+        super.onDestroy();
     }
 }

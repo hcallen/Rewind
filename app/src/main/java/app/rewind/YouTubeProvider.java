@@ -335,8 +335,14 @@ final class YouTubeProvider extends Provider {
                 c.id = f.id;
                 c.login = f.id;
             }
-            c.name = J.first(f.name, c.name);
-            c.avatar = J.first(f.avatar, c.avatar);
+            String resolvedName = c.name;
+            String resolvedAvatar = c.avatar;
+            c.name = isChannelId(f.name) && !isChannelId(resolvedName) ? resolvedName : J.first(f.name, resolvedName);
+            c.avatar = J.first(f.avatar, resolvedAvatar);
+            if ((isChannelId(f.name) && !isChannelId(c.name)) || (f.avatar.isEmpty() && !c.avatar.isEmpty())) {
+                Channel fixed = c;
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> new Store(Provider.app).refreshFollowed(fixed));
+            }
             out.add(c);
         }
         return out;
@@ -381,24 +387,50 @@ final class YouTubeProvider extends Provider {
                 c.id = f.id;
                 c.login = f.id;
             }
-            c.name = J.first(f.name, c.name);
-            c.avatar = J.first(f.avatar, c.avatar);
+            String resolvedName = c.name;
+            String resolvedAvatar = c.avatar;
+            c.name = isChannelId(f.name) && !isChannelId(resolvedName) ? resolvedName : J.first(f.name, resolvedName);
+            c.avatar = J.first(f.avatar, resolvedAvatar);
+            if ((isChannelId(f.name) && !isChannelId(c.name)) || (f.avatar.isEmpty() && !c.avatar.isEmpty())) {
+                Channel fixed = c;
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> new Store(Provider.app).refreshFollowed(fixed));
+            }
             out.add(c);
         }
         pool.shutdown();
         return out;
     }
 
-    /** Resolves "@handle", a channel link or a UC… id to a channel id. */
-    String resolve(String input) throws IOException {
+    private static boolean isChannelId(String s) {
+        return s == null || s.isEmpty() || s.matches("UC[\\w-]{22}");
+    }
+
+    /** Resolves "@handle", a channel link or a UC… id to a channel with its real name and picture. */
+    Channel resolveChannel(String input) throws IOException {
         String s = input.trim().replaceFirst("^https?://(www\\.|m\\.)?youtube\\.com/", "");
         if (s.startsWith("channel/")) s = s.substring(8);
         s = s.replaceFirst("[/?].*$", "");
-        if (s.matches("UC[\\w-]{22}")) return s;
+        if (s.matches("UC[\\w-]{22}")) return channel(s);
         if (!s.startsWith("@")) s = "@" + s;
-        if (!useApi()) return YouTubeWeb.resolve(s);
-        JSONArray a = api("channels?part=id&forHandle=" + Http.enc(s)).optJSONArray("items");
+        if (!useApi()) return YouTubeWeb.resolveChannel(s);
+        JSONArray a = api("channels?part=snippet&forHandle=" + Http.enc(s)).optJSONArray("items");
         if (a == null || a.length() == 0) throw new IOException("No YouTube channel called " + s);
-        return J.str(a.optJSONObject(0), "id");
+        JSONObject ch = a.optJSONObject(0);
+        Channel c = new Channel();
+        c.service = Service.YOUTUBE;
+        c.id = J.str(ch, "id");
+        JSONObject sn = ch.optJSONObject("snippet");
+        c.name = J.str(sn, "title");
+        c.login = J.first(J.str(sn, "customUrl"), s);
+        JSONObject t = sn == null ? null : sn.optJSONObject("thumbnails");
+        JSONObject d = t == null ? null : t.optJSONObject("medium");
+        if (d == null && t != null) d = t.optJSONObject("default");
+        c.avatar = d == null ? "" : J.str(d, "url");
+        return c;
+    }
+
+    /** Resolves "@handle", a channel link or a UC… id to a channel id. */
+    String resolve(String input) throws IOException {
+        return resolveChannel(input).id;
     }
 }

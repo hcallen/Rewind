@@ -105,7 +105,7 @@ public class CodeLogin extends Activity {
                     return;
                 }
                 done = true;
-                final String msg = "Signed in to Twitch";
+                final String msg = "Signed in to Twitch. To follow the same channels here: Settings → Twitch → Import my follows.";
                 main.post(() -> {
                     Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
                     finish();

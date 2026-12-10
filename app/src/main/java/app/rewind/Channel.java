@@ -18,6 +18,8 @@ final class Channel implements Serializable {
     boolean live;
     String liveTitle = "";
     String liveCategory = "";
+    /** Language of the live stream, as the service gives it ("en" or "English"); empty if unknown. */
+    String language = "";
     long viewers;
     String liveThumb = "";
     long liveStartedAt;

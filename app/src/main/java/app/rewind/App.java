@@ -11,12 +11,24 @@ import java.lang.ref.WeakReference;
 /** Knows when Rewind is on screen: the phone page and go-live alerts run only then. */
 final class App implements Application.ActivityLifecycleCallbacks {
     private static WeakReference<Activity> current = new WeakReference<>(null);
-    private static int started;
+    /** Rewind screens that are started (on screen or about to be); a set can't drift like a count. */
+    private static final java.util.Set<Activity> shown = java.util.Collections.synchronizedSet(
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static final Runnable stopAll = () -> {
+        if (visible()) return; // back on screen meanwhile
         PhoneLink.stopGlobal();
         Alerts.stop();
     };
+
+    /** Some Rewind screen is showing. */
+    static boolean visible() {
+        if (!shown.isEmpty() || current.get() != null) return true;
+        // Asks Android too, so a screen that was never counted still keeps things running.
+        android.app.ActivityManager.RunningAppProcessInfo i = new android.app.ActivityManager.RunningAppProcessInfo();
+        android.app.ActivityManager.getMyMemoryState(i);
+        return i.importance <= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE;
+    }
 
     static void register(Application a) {
         a.registerActivityLifecycleCallbacks(new App());
@@ -29,24 +41,48 @@ final class App implements Application.ActivityLifecycleCallbacks {
 
     @Override
     public void onActivityStarted(Activity a) {
-        if (started++ == 0) {
-            main.removeCallbacks(stopAll);
-            PhoneLink.startGlobal();
+        show(a);
+    }
+
+    private static void show(Activity a) {
+        boolean first = shown.isEmpty();
+        shown.add(a);
+        main.removeCallbacks(stopAll);
+        PhoneLink.startGlobal();
+        if (first) {
             Alerts.start();
+            main.removeCallbacks(watch);
+            main.postDelayed(watch, 10_000);
         }
     }
 
-    @Override
-    public void onActivityStopped(Activity a) {
-        if (--started <= 0) {
-            started = 0;
+    /** While Rewind is on screen: keeps the phone & computer page up (e.g. after the Wi-Fi drops). */
+    private static final Runnable watch = new Runnable() {
+        @Override
+        public void run() {
+            if (shown.isEmpty()) return;
+            PhoneLink.startGlobal();
+            main.postDelayed(this, 10_000);
+        }
+    };
+
+    private static void gone(Activity a) {
+        shown.remove(a);
+        if (shown.isEmpty()) {
+            main.removeCallbacks(stopAll);
             main.postDelayed(stopAll, 20_000);
         }
     }
 
     @Override
+    public void onActivityStopped(Activity a) {
+        gone(a);
+    }
+
+    @Override
     public void onActivityResumed(Activity a) {
         current = new WeakReference<>(a);
+        show(a); // also counts a screen whose start was missed
     }
 
     @Override
@@ -64,5 +100,6 @@ final class App implements Application.ActivityLifecycleCallbacks {
 
     @Override
     public void onActivityDestroyed(Activity a) {
+        if (shown.contains(a)) gone(a);
     }
 }

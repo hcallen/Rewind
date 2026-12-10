@@ -101,6 +101,7 @@ public class WebPlayer extends Activity {
     private SeekBar overlay;
     private LiveBar liveBar;
     private LiveScrub scrub;
+    private ChatQr chatQr;
     /** Watch time for Settings → Stats. */
     private final Stats.Ticker stats = new Stats.Ticker(new Stats.Source() {
         @Override
@@ -190,6 +191,7 @@ public class WebPlayer extends Activity {
             durMs = video.durationMs;
             posMs = startMs;
             positionTrusted = startMs == 0;
+            if (!video.live && speedable()) speed = store.defaultSpeed();
         }
 
         root = new FrameLayout(this);
@@ -256,6 +258,8 @@ public class WebPlayer extends Activity {
         } else {
             liveBar = new LiveBar(this, images, store, this::watchFromStart, this::multiView, this::showOverlay);
             scrub = new LiveScrub(this, root, store, io, main);
+            chatQr = new ChatQr(this, root);
+            chatQr.update(channel, store);
             liveBar.show(channel);
             liveBar.setVisibility(View.GONE);
             root.addView(liveBar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
@@ -322,6 +326,7 @@ public class WebPlayer extends Activity {
                     if (isFinishing()) return;
                     channel = fresh;
                     store.recordWatched(fresh);
+                    if (chatQr != null) chatQr.update(fresh, store);
                     if (liveChat != null) {
                         liveChat.show(fresh, store.liveChat());
                         syncLiveBarMargin();
@@ -365,7 +370,9 @@ public class WebPlayer extends Activity {
     private void syncLiveBarMargin() {
         if (liveBar == null) return;
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) liveBar.getLayoutParams();
-        lp.rightMargin = store.liveChat() && channel != null && channel.live ? Ui.dp(this, LiveChat.WIDTH_DP) : 0;
+        int[] bm = ChatLayout.barMargins(this, store, liveChat != null && liveChat.visible());
+        lp.leftMargin = bm[0];
+        lp.rightMargin = bm[1];
         liveBar.setLayoutParams(lp);
     }
 
@@ -374,15 +381,15 @@ public class WebPlayer extends Activity {
         if (cv == null) return;
         boolean on = chatOn();
         cv.setVisibility(on ? View.VISIBLE : View.GONE);
-        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) web.getLayoutParams();
         boolean clear = chat != null && store.chatClear();
         if (chat != null) chat.setClear(store.chatClear());
-        lp.rightMargin = on && !clear ? Ui.dp(this, CHAT_W) : 0;
-        web.setLayoutParams(lp);
+        ChatLayout.place(cv, web, on, clear, store);
         if (overlay != null) {
             FrameLayout.LayoutParams olp = (FrameLayout.LayoutParams) overlay.getLayoutParams();
             // The title and bar stay clear of the chat, also when the chat sits over the video.
-            olp.rightMargin = on ? Ui.dp(this, CHAT_W) : 0;
+            int[] bm = ChatLayout.barMargins(this, store, on);
+            olp.leftMargin = bm[0];
+            olp.rightMargin = bm[1];
             overlay.setLayoutParams(olp);
         }
     }
@@ -448,7 +455,10 @@ public class WebPlayer extends Activity {
         readyState = isStream ? o.optInt("r") : 0;
         boolean wasEnded = ended;
         ended = isStream && o.optBoolean("e");
-        if (ended && !wasEnded && video != null && !video.live && store.autoNext()) Next.offer(this, video, store, io, main);
+        if (ended && !wasEnded && video != null && !video.live) {
+            if (SleepTimer.onVideoEnded(this)) return;
+            if (store.autoNext()) Next.offer(this, video, store, io, main);
+        }
         boolean wasPaused = paused;
         if (isStream) paused = o.optBoolean("p", true);
 
@@ -611,8 +621,24 @@ public class WebPlayer extends Activity {
                 liveChat.show(channel, store.liveChat());
                 syncLiveBarMargin();
             }, true));
+            if (channel.live && store.liveChat()) {
+                rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(store.chatPosition()), () -> {
+                    store.setChatPosition(ChatLayout.next(store.chatPosition()));
+                    liveChat.relayout();
+                    syncLiveBarMargin();
+                }, true));
+                rows.add(new Sheet.Row("↔  Chat size", ChatLayout.sizeLabel(store.chatArea()), () -> {
+                    store.setChatArea((store.chatArea() + 1) % 4);
+                    liveChat.relayout();
+                    syncLiveBarMargin();
+                }, true));
+            }
             rows.add(new Sheet.Row("🌑  Dim screen (audio only)", "Keep listening with a black screen", () -> dimOverlay.setVisibility(View.VISIBLE), false));
             rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), SleepTimer::next, true));
+            rows.add(new Sheet.Row("💬  Chat on your phone", store.chatQr() ? "QR code shown · scan it to open the channel and chat" : "Show a QR code in the corner to open the channel and chat", () -> {
+                store.setChatQr(!store.chatQr());
+                chatQr.update(channel, store);
+            }, true));
             rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this channel", () -> QrActivity.open(this, channel.name, QrActivity.link(channel)), false));
             boolean fol = store.isFollowed(channel);
             rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
@@ -716,6 +742,7 @@ public class WebPlayer extends Activity {
                 positionTrusted = true;
                 save();
             }, false));
+            rows.add(new Sheet.Row("⏭  Jump ahead / to time", "Skip intros or jump halfway", this::jumpSheet, false));
             if (speedable()) rows.add(new Sheet.Row("⏩  Speed", speed == 1f ? "Normal" : speedLabel(speed), () -> {
                 catchUp = false;
                 setSpeed(nextSpeed(speed));
@@ -745,6 +772,16 @@ public class WebPlayer extends Activity {
                     store.setChatVisible(!store.chatVisible());
                     applyChatLayout();
                 }, true));
+                if (store.chatVisible()) {
+                    rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(store.chatPosition()), () -> {
+                        store.setChatPosition(ChatLayout.next(store.chatPosition()));
+                        applyChatLayout();
+                    }, true));
+                    rows.add(new Sheet.Row("↔  Chat size", ChatLayout.sizeLabel(store.chatArea()), () -> {
+                        store.setChatArea((store.chatArea() + 1) % 4);
+                        applyChatLayout();
+                    }, true));
+                }
             }
             if (chat != null) {
                 if (store.chatVisible()) rows.add(new Sheet.Row("🪟  Chat background", store.chatClear() ? "Clear, over the video" : "Solid, beside the video", () -> {
@@ -753,6 +790,13 @@ public class WebPlayer extends Activity {
                 }, true));
                 rows.add(new Sheet.Row("😀  Emote-only messages", store.hideEmoteOnly() ? "Hidden" : "Shown",
                         () -> store.setHideEmoteOnly(!store.hideEmoteOnly()), true));
+                if (store.chatVisible()) rows.add(new Sheet.Row("🔠  Chat text size", SettingsActivity.chatSizeLabel(store.chatSize()), () -> {
+                    int[] steps = {11, 13, 16, 19};
+                    int i = 1;
+                    for (int k = 0; k < steps.length; k++) if (steps[k] == store.chatSize()) i = k;
+                    store.setChatSize(steps[(i + 1) % steps.length]);
+                    chat.applyTextSize();
+                }, true));
             }
             rows.add(new Sheet.Row("✓  Mark as watched and close", null, () -> {
                 store.markWatched(video);
@@ -843,7 +887,8 @@ public class WebPlayer extends Activity {
             case KeyEvent.KEYCODE_DPAD_RIGHT: {
                 if (down) {
                     int rc = e.getRepeatCount();
-                    long step = rc < 6 ? 10_000 : rc < 20 ? 30_000 : 120_000;
+                    long baseStep = store.seekStepSec() * 1000L;
+                    long step = rc < 6 ? baseStep : rc < 20 ? Math.max(30_000, baseStep * 2) : 120_000;
                     nudge(k == KeyEvent.KEYCODE_DPAD_LEFT ? -step : step);
                 }
                 return true;
@@ -932,6 +977,37 @@ public class WebPlayer extends Activity {
         return false;
     }
 
+    private void jumpSheet() {
+        long cur = posMs, dur = durMs;
+        long max = video.live ? Math.max(dur - 1000, liveEdgeMs() - 30_000) : Math.max(0, dur - 1000);
+        Sheet.show(this, "Jump to", rows -> {
+            for (int min : new int[]{5, 15, 30}) {
+                long target = Math.min(max, cur + min * 60_000L);
+                if (target > cur + 10_000) rows.add(new Sheet.Row("⏩  +" + min + " min", "To " + Ui.clock(target), () -> jumpNow(target), false));
+            }
+            if (!video.live && dur > 10 * 60_000) {
+                rows.add(new Sheet.Row("◐  Halfway", Ui.clock(dur / 2), () -> jumpNow(dur / 2), false));
+            }
+            rows.add(new Sheet.Row("⏮  Beginning", "0:00", () -> jumpNow(0), false));
+        }).onClose(this::scheduleHide);
+    }
+
+    private void jumpNow(long ms) {
+        seekTo(ms);
+        posMs = ms;
+        positionTrusted = true;
+        save();
+        showOverlay();
+    }
+
+    private void reportNow() {
+        if (video != null) {
+            PhoneLink.setNow(this, J.first(video.title, video.channelName), video.channelName, video.service.label, video.live, QrActivity.link(video, posMs));
+        } else if (channel != null) {
+            PhoneLink.setNow(this, J.first(channel.liveTitle, channel.name), channel.name, channel.service.label, channel.live, QrActivity.link(channel));
+        }
+    }
+
     // ---------------- lifecycle ----------------
 
     @Override
@@ -950,6 +1026,7 @@ public class WebPlayer extends Activity {
     protected void onPause() {
         super.onPause();
         stats.stop();
+        PhoneLink.clearNow(this);
         if (web == null) return;
         if (pendingSeekMs >= 0) {
             main.removeCallbacks(applySeek);
@@ -966,6 +1043,7 @@ public class WebPlayer extends Activity {
     protected void onResume() {
         super.onResume();
         stats.start();
+        reportNow();
         if (web == null) return;
         web.onResume();
         main.removeCallbacks(poll);

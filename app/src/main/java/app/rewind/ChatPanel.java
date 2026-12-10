@@ -9,6 +9,7 @@ import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -120,6 +121,14 @@ final class ChatPanel extends LinearLayout {
         shadow(t);
         addView(t);
         while (getChildCount() > MAX_LINES) removeViewAt(0);
+    }
+
+    /** After the text size changes: resize the lines already shown. */
+    void applyTextSize() {
+        for (int i = 0; i < getChildCount(); i++) {
+            View v = getChildAt(i);
+            if (v instanceof TextView && v != empty) ((TextView) v).setTextSize(store.chatSize());
+        }
     }
 
     private boolean clear;

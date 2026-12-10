@@ -98,6 +98,33 @@ abstract class Provider {
         return shown(s) && of(s).ready();
     }
 
+    // ---------------- stream language ----------------
+
+    /** Languages offered for live lists: ISO code → name. */
+    static final String[] LANGUAGES = {"en", "es", "pt", "fr", "de", "it", "ar", "ru", "tr", "pl", "nl", "sv", "ja", "ko", "zh", "hi", "id", "th", "vi", "uk"};
+
+    /** The language chosen for live lists ("" = any). Kick and Twitch say what language a stream is in. */
+    static String language() {
+        return app == null ? "" : app.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("streamLanguage", "");
+    }
+
+    static void setLanguage(String code) {
+        app.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putString("streamLanguage", code == null ? "" : code).apply();
+    }
+
+    static String languageName(String code) {
+        if (code == null || code.isEmpty()) return "Any language";
+        return new java.util.Locale(code).getDisplayLanguage(java.util.Locale.ENGLISH);
+    }
+
+    /** Is the stream in the chosen language? Streams that don't say are kept. */
+    static boolean speaks(Channel c) {
+        String want = language();
+        if (want.isEmpty() || c.language == null || c.language.isEmpty()) return true;
+        String l = c.language.toLowerCase(java.util.Locale.ROOT);
+        return l.equals(want) || l.startsWith(want + "-") || l.equalsIgnoreCase(languageName(want));
+    }
+
     static List<Provider> readyOnes() {
         List<Provider> out = new ArrayList<>();
         for (Provider p : all.values()) if (p.ready() && shown(p.service())) out.add(p);

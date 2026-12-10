@@ -225,10 +225,16 @@ public class MultiView extends Activity {
 
     static void openLineup(Activity a, Store.Lineup l) {
         if (l == null || l.channels.isEmpty()) return;
-        Intent i = new Intent(a, MultiView.class);
-        i.putExtra(EXTRA_CHANNELS, new ArrayList<>(l.channels));
-        i.putExtra(EXTRA_FOCUS, l.focus);
-        a.startActivity(i);
+        openChannels(a, l.channels, l.focus);
+    }
+
+    static void openChannels(android.content.Context c, List<Channel> channels, boolean focus) {
+        if (channels == null || channels.isEmpty()) return;
+        Intent i = new Intent(c, MultiView.class);
+        i.putExtra(EXTRA_CHANNELS, new ArrayList<>(channels.subList(0, Math.min(MAX, channels.size()))));
+        i.putExtra(EXTRA_FOCUS, focus);
+        if (!(c instanceof Activity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        c.startActivity(i);
     }
 
     private final Runnable hideHud = () -> {
@@ -1107,10 +1113,23 @@ public class MultiView extends Activity {
         return super.dispatchKeyEvent(e);
     }
 
+    private void reportNow() {
+        StringBuilder names = new StringBuilder();
+        for (Pane p : panes) {
+            if (p.ch == null) continue;
+            if (names.length() > 0) names.append(" · ");
+            names.append(p.ch.name);
+        }
+        Pane cur = panes.isEmpty() || active >= panes.size() ? null : panes.get(active);
+        String url = cur != null && cur.ch != null ? QrActivity.link(cur.ch) : "";
+        PhoneLink.setNow(this, "Multi-view (" + panes.size() + " streams)", names.toString(), "Multi-view", true, url);
+    }
+
     @Override
     protected void onStop() {
         super.onStop();
         stats.stop();
+        PhoneLink.clearNow(this);
         for (Pane p : panes) p.pause(true);
     }
 
@@ -1118,6 +1137,7 @@ public class MultiView extends Activity {
     protected void onStart() {
         super.onStart();
         stats.start();
+        reportNow();
         for (Pane p : panes) p.pause(false);
     }
 

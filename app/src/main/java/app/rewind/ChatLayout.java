@@ -1,0 +1,93 @@
+package app.rewind;
+
+import android.content.Context;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+
+/**
+ * Where chat sits and how much room it takes. At the left or right side the video gets narrower
+ * to make room; in a corner the chat floats over the video.
+ */
+final class ChatLayout {
+    static final String[] POSITIONS = {"right", "left", "top-right", "bottom-right", "top-left", "bottom-left"};
+    private static final float[] WIDTH = {0.20f, 0.25f, 0.32f, 0.40f};
+    private static final float[] HEIGHT = {0.45f, 0.58f, 0.72f, 0.88f};
+
+    private ChatLayout() {
+    }
+
+    static String label(String pos) {
+        switch (pos) {
+            case "left": return "Left side";
+            case "top-right": return "Top right, over the video";
+            case "bottom-right": return "Bottom right, over the video";
+            case "top-left": return "Top left, over the video";
+            case "bottom-left": return "Bottom left, over the video";
+            default: return "Right side";
+        }
+    }
+
+    static String sizeLabel(int s) {
+        return s <= 0 ? "Small" : s == 1 ? "Medium" : s == 2 ? "Large" : "Extra large";
+    }
+
+    static String next(String pos) {
+        int i = java.util.Arrays.asList(POSITIONS).indexOf(pos);
+        return POSITIONS[(i + 1) % POSITIONS.length];
+    }
+
+    private static boolean side(String pos) {
+        return pos.equals("left") || pos.equals("right");
+    }
+
+    private static int width(Context c, int size) {
+        return Math.round(c.getResources().getDisplayMetrics().widthPixels * WIDTH[Math.max(0, Math.min(3, size))]);
+    }
+
+    private static int height(Context c, int size) {
+        return Math.round(c.getResources().getDisplayMetrics().heightPixels * HEIGHT[Math.max(0, Math.min(3, size))]);
+    }
+
+    /**
+     * Places `chat` in its FrameLayout. When it's shown at a side and not over the video, `video`
+     * gets a margin on that side.
+     */
+    static void place(View chat, View video, boolean on, boolean overVideo, Store store) {
+        Context c = chat.getContext();
+        String pos = store.chatPosition();
+        int w = width(c, store.chatArea()), m = Ui.dp(c, 18);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) chat.getLayoutParams();
+        if (lp == null) lp = new FrameLayout.LayoutParams(w, ViewGroup.LayoutParams.MATCH_PARENT);
+        lp.width = w;
+        if (side(pos)) {
+            lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+            lp.gravity = (pos.equals("left") ? Gravity.START : Gravity.END) | Gravity.TOP;
+            lp.setMargins(0, 0, 0, 0);
+        } else {
+            lp.height = height(c, store.chatArea());
+            lp.gravity = (pos.startsWith("top") ? Gravity.TOP : Gravity.BOTTOM) | (pos.endsWith("left") ? Gravity.START : Gravity.END);
+            lp.setMargins(m, m, m, m);
+        }
+        chat.setLayoutParams(lp);
+        chat.setAlpha(side(pos) || overVideo ? 1f : 0.92f);
+        if (video != null) {
+            ViewGroup.MarginLayoutParams v = (ViewGroup.MarginLayoutParams) video.getLayoutParams();
+            boolean push = on && !overVideo && side(pos);
+            v.leftMargin = push && pos.equals("left") ? w : 0;
+            v.rightMargin = push && pos.equals("right") ? w : 0;
+            video.setLayoutParams(v);
+        }
+    }
+
+    /** {left, right} margins for bars along the bottom, so they stay clear of the chat. */
+    static int[] barMargins(Context c, Store store, boolean on) {
+        if (!on) return new int[]{0, 0};
+        String pos = store.chatPosition();
+        int w = width(c, store.chatArea()) + (side(pos) ? 0 : Ui.dp(c, 18));
+        boolean bottomOrSide = side(pos) || pos.startsWith("bottom");
+        if (!bottomOrSide) return new int[]{0, 0};
+        return pos.endsWith("left") ? new int[]{w, 0} : new int[]{0, w};
+    }
+}

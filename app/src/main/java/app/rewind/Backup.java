@@ -24,7 +24,15 @@ final class Backup {
         o.put("version", BuildConfig.VERSION_NAME);
         o.put("savedAt", System.currentTimeMillis());
         for (String f : FILES) o.put(f, dump(prefs(f)));
-        if (withKeys) o.put("keys", dump(prefs("keys")));
+        if (withKeys) {
+            // Only keys that are actually set: an empty one would wipe the other TV's key.
+            JSONObject k = dump(prefs("keys")), set = new JSONObject();
+            for (Iterator<String> it = k.keys(); it.hasNext(); ) {
+                String name = it.next();
+                if (!k.getJSONObject(name).optString("v").trim().isEmpty()) set.put(name, k.getJSONObject(name));
+            }
+            if (set.length() > 0) o.put("keys", set);
+        }
         return o;
     }
 
@@ -40,6 +48,8 @@ final class Backup {
             for (Iterator<String> it = d.keys(); it.hasNext(); ) {
                 String k = it.next();
                 JSONObject v = d.getJSONObject(k);
+                // Never replace a key on this TV with an empty one (older backups saved blanks).
+                if (f.equals("keys") && v.optString("v").trim().isEmpty()) continue;
                 switch (v.getString("t")) {
                     case "b": e.putBoolean(k, v.getBoolean("v")); break;
                     case "i": e.putInt(k, v.getInt("v")); break;

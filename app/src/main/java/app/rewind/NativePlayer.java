@@ -60,6 +60,7 @@ public class NativePlayer extends Activity {
     private TextView message;
     private LiveBar liveBar;
     private LiveScrub scrub;
+    private ChatQr chatQr;
     /** Watch time for Settings → Stats. */
     private final Stats.Ticker stats = new Stats.Ticker(new Stats.Source() {
         @Override
@@ -167,6 +168,8 @@ public class NativePlayer extends Activity {
             liveChat.attach(outer, root);
             liveBar = new LiveBar(this, images, store, this::watchFromStart, this::multiView, this::showOverlay);
             scrub = new LiveScrub(this, root, store, io, main);
+            chatQr = new ChatQr(this, root);
+            chatQr.update(channel, store);
             liveBar.show(channel);
             liveBar.setVisibility(View.GONE);
             root.addView(liveBar, bottom);
@@ -207,6 +210,7 @@ public class NativePlayer extends Activity {
                     if (video != null && !startApplied) {
                         startApplied = true;
                         if (video.live) seekStream(startMs);
+                        if (!video.live && speed != 1f) setSpeed(speed);
                         showOverlay();
                     }
                 }
@@ -215,7 +219,10 @@ public class NativePlayer extends Activity {
                     else {
                         save();
                         showOverlay();
-                        if (!video.live && store.autoNext()) Next.offer(NativePlayer.this, video, store, io, main);
+                        if (!video.live) {
+                            if (SleepTimer.onVideoEnded(NativePlayer.this)) return;
+                            if (store.autoNext()) Next.offer(NativePlayer.this, video, store, io, main);
+                        }
                     }
                 }
             }
@@ -258,6 +265,7 @@ public class NativePlayer extends Activity {
             store.recordWatched(channel);
             loadLive();
         } else {
+            if (!video.live) speed = store.defaultSpeed();
             store.recordWatched(Ui.channelOf(video));
             playVideo();
         }
@@ -288,7 +296,9 @@ public class NativePlayer extends Activity {
                 }
                 channel = ch;
                 store.recordWatched(ch);
+                reportNow();
                 liveBar.show(ch);
+                if (chatQr != null) chatQr.update(ch, store);
                 if (liveChat != null) liveChat.show(ch, store.liveChat());
                 if (!ch.live || ch.playUrl.isEmpty()) {
                     showMessage(ch.name + " is offline.");
@@ -331,6 +341,16 @@ public class NativePlayer extends Activity {
                 store.setLiveChat(!store.liveChat());
                 liveChat.show(channel, store.liveChat());
             }, true));
+            if (channel.live && store.liveChat()) {
+                rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(store.chatPosition()), () -> {
+                    store.setChatPosition(ChatLayout.next(store.chatPosition()));
+                    liveChat.relayout();
+                }, true));
+                rows.add(new Sheet.Row("↔  Chat size", ChatLayout.sizeLabel(store.chatArea()), () -> {
+                    store.setChatArea((store.chatArea() + 1) % 4);
+                    liveChat.relayout();
+                }, true));
+            }
             rows.add(new Sheet.Row("🌑  Dim screen (audio only)", "Keep listening with a black screen", () -> dimOverlay.setVisibility(View.VISIBLE), false));
             rows.add(new Sheet.Row("📊  Stream info", showStats ? "Shown" : "Hidden", () -> {
                 showStats = !showStats;
@@ -338,6 +358,10 @@ public class NativePlayer extends Activity {
                 if (showStats) updateStats();
             }, true));
             rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), SleepTimer::next, true));
+            rows.add(new Sheet.Row("💬  Chat on your phone", store.chatQr() ? "QR code shown · scan it to open the channel and chat" : "Show a QR code in the corner to open the channel and chat", () -> {
+                store.setChatQr(!store.chatQr());
+                chatQr.update(channel, store);
+            }, true));
             rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this channel", () -> QrActivity.open(this, channel.name, QrActivity.link(channel)), false));
             boolean fol = store.isFollowed(channel);
             rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
@@ -502,6 +526,7 @@ public class NativePlayer extends Activity {
                 seekStream(0);
                 player.play();
             }, false));
+            rows.add(new Sheet.Row("⏭  Jump ahead / to time", "Skip intros or jump halfway", () -> jumpSheet(), false));
             rows.add(new Sheet.Row("⏩  Speed", speed == 1f ? "Normal" : WebPlayer.speedLabel(speed), () -> {
                 catchUp = false;
                 setSpeed(WebPlayer.nextSpeed(speed));
@@ -685,7 +710,8 @@ public class NativePlayer extends Activity {
             case KeyEvent.KEYCODE_DPAD_RIGHT:
                 if (down) {
                     int rc = e.getRepeatCount();
-                    long step = rc < 6 ? 10_000 : rc < 20 ? 30_000 : 120_000;
+                    long baseStep = store.seekStepSec() * 1000L;
+                    long step = rc < 6 ? baseStep : rc < 20 ? Math.max(30_000, baseStep * 2) : 120_000;
                     nudge(k == KeyEvent.KEYCODE_DPAD_LEFT ? -step : step);
                 }
                 return true;
@@ -716,12 +742,42 @@ public class NativePlayer extends Activity {
         return false;
     }
 
+    private void jumpSheet() {
+        long cur = streamPos(), dur = streamDur();
+        long max = video.live ? liveEdgeMs() - 10_000 : Math.max(0, dur - 1000);
+        Sheet.show(this, "Jump to", rows -> {
+            for (int min : new int[]{5, 15, 30}) {
+                long target = Math.min(max, cur + min * 60_000L);
+                if (target > cur + 10_000) rows.add(new Sheet.Row("⏩  +" + min + " min", "To " + Ui.clock(target), () -> jumpNow(target), false));
+            }
+            if (!video.live && dur > 10 * 60_000) {
+                rows.add(new Sheet.Row("◐  Halfway", Ui.clock(dur / 2), () -> jumpNow(dur / 2), false));
+            }
+            rows.add(new Sheet.Row("⏮  Beginning", "0:00", () -> jumpNow(0), false));
+        }).onClose(this::scheduleHide);
+    }
+
+    private void jumpNow(long ms) {
+        seekStream(ms);
+        player.play();
+        showOverlay();
+    }
+
+    private void reportNow() {
+        if (video != null) {
+            PhoneLink.setNow(this, J.first(video.title, video.channelName), video.channelName, video.service.label, video.live, QrActivity.link(video, streamPos()));
+        } else if (channel != null) {
+            PhoneLink.setNow(this, J.first(channel.liveTitle, channel.name), channel.name, channel.service.label, channel.live, QrActivity.link(channel));
+        }
+    }
+
     // ---------------- lifecycle ----------------
 
     @Override
     protected void onStart() {
         super.onStart();
         stats.start();
+        reportNow();
         if (player != null && video == null && channel != null && channel.live) {
             player.seekToDefaultPosition();
             player.play();
@@ -732,6 +788,7 @@ public class NativePlayer extends Activity {
     protected void onStop() {
         super.onStop();
         stats.stop();
+        PhoneLink.clearNow(this);
         if (player == null) return;
         if (pendingSeekMs >= 0) {
             main.removeCallbacks(applySeek);
