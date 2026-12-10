@@ -153,7 +153,11 @@ final class PhoneLink {
                         String k = URLDecoder.decode(kv[0], "UTF-8"), v = URLDecoder.decode(kv[1], "UTF-8").trim();
                         for (String known : Keys.ALL) if (known.equals(k) && !v.isEmpty()) Keys.set(k, v.equals("-") ? "" : v);
                     }
-                    main.post(() -> toast("Keys saved"));
+                    main.post(() -> {
+                        toast("Keys saved");
+                        Activity a = App.current();
+                        if (a instanceof SettingsActivity) a.recreate();
+                    });
                 }
                 JSONObject o = new JSONObject();
                 for (String k : Keys.ALL) o.put(k, Keys.get(k).isEmpty() ? "" : (Keys.entered(k) ? "entered" : "built in"));
@@ -191,6 +195,20 @@ final class PhoneLink {
             case "/search":
                 main.post(() -> SearchActivity.open(Provider.app, text.trim()));
                 break;
+            case "/import": {
+                String svc = "";
+                for (String part : query.split("&")) {
+                    if (part.startsWith("service=")) svc = URLDecoder.decode(part.substring(8), "UTF-8");
+                }
+                reply = Importer.run(text, svc);
+                final String toastMsg = reply;
+                main.post(() -> {
+                    toast(toastMsg);
+                    Activity a = App.current();
+                    if (a instanceof MainActivity) a.recreate();
+                });
+                break;
+            }
             case "/restore":
                 try {
                     int n = Backup.restore(new JSONObject(text));
@@ -243,6 +261,11 @@ final class PhoneLink {
         out.flush();
     }
 
+    private static String names(String svc, String label, String example) {
+        return "<label>" + label + "</label><input type=text id=n_" + svc + " placeholder='" + example + "'>"
+                + "<button onclick=\"addNames('" + svc + "')\">Add " + label + " channels</button>";
+    }
+
     private static String page() {
         String k = "/" + KEY;
         StringBuilder keys = new StringBuilder();
@@ -255,7 +278,7 @@ final class PhoneLink {
                 + "<title>Rewind</title><style>"
                 + "body{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;margin:0;padding:18px 20px 40px;max-width:560px}"
                 + "h1{font-size:24px;margin:0 0 4px;color:#5ee37a}h2{font-size:18px;margin:26px 0 6px}p{color:#8b949e;margin:0 0 12px;line-height:1.4}"
-                + "input[type=text],input[type=password],input[type=url]{width:100%;box-sizing:border-box;font-size:18px;padding:12px;border-radius:10px;border:1px solid #30363d;background:#161b22;color:#fff;margin-top:6px}"
+                + "input[type=text],input[type=password],input[type=url],textarea,select{width:100%;box-sizing:border-box;font-size:17px;padding:12px;border-radius:10px;border:1px solid #30363d;background:#161b22;color:#fff;margin-top:6px;font-family:inherit}"
                 + "button,.b{display:inline-block;font-size:17px;padding:12px 16px;border-radius:10px;border:0;margin:10px 8px 0 0;background:#21262d;color:#e6edf3;text-decoration:none}"
                 + ".go{background:#5ee37a;color:#06210d;font-weight:700}label{display:block;margin-top:12px;color:#8b949e}.ks{color:#5ee37a}"
                 + "#st{position:sticky;top:0;background:#0d1117;padding:6px 0;color:#5ee37a;font-weight:600;min-height:20px}</style></head><body>"
@@ -267,9 +290,22 @@ final class PhoneLink {
                 + "<h2>Open on the TV</h2><p>Paste a link from Kick, Twitch, YouTube or Rumble: a channel, a video or a live stream.</p>"
                 + "<input id=l type=url placeholder='https://…'><button class=go onclick=\"go('link',l.value,'Opening on the TV');l.value=''\">Open</button>"
                 + "<h2>Search on the TV</h2><input id=q type=text placeholder='Streamer name'><button class=go onclick=\"go('search',q.value,'Searching on the TV');q.value=''\">Search</button>"
-                + "<h2>Your API keys</h2><p>For signing in to Twitch and YouTube (see the README for how to get them). They're kept on the TV only. Type a single - to remove one.</p>"
+                + "<h2>Your API keys</h2><p>Twitch needs a client ID, then sign in on the TV (Settings → Twitch), or add the client secret instead. A YouTube API key is optional. See the README for how to get them. They're kept on the TV only. Type a single - to remove one.</p>"
                 + "<form id=kf onsubmit='return saveKeys()'>" + keys + "<button class=go>Save keys</button></form>"
-                + "<h2>Backup</h2><p>Follows, places in streams, settings and saved multi-views. Restore it here or on another TV.</p>"
+                + "<h2>Add channels by name</h2><p>Type names separated by commas, then Add. They're followed on the TV.</p>"
+                + names("kick", "Kick", "xqc, adinross") + names("twitch", "Twitch", "shroud, pokimane") + names("youtube", "YouTube", "@mkbhd, @veritasium") + names("rumble", "Rumble", "GrahamAllen, RussellBrand")
+                + "<h2>Import followed channels</h2>"
+                + "<p><b>YouTube:</b> at <a style='color:#5ee37a' href='https://takeout.google.com/takeout/custom/youtube' target='_blank'>takeout.google.com</a> choose <i>All YouTube data included</i> → only <i>subscriptions</i>, export, and choose <i>subscriptions.csv</i> from the download below. "
+                + "A NewPipe, LibreTube or FreeTube subscriptions export works too.<br>"
+                + "<b>Kick:</b> open <a style='color:#5ee37a' href='https://kick.com/api/v2/channels/followed-page' target='_blank'>kick.com/api/v2/channels/followed-page</a> while signed in, copy all (Ctrl+A, Ctrl+C), and paste below.<br>"
+                + "<b>Rumble:</b> open <a style='color:#5ee37a' href='https://rumble.com/account/subscriptions' target='_blank'>rumble.com/account/subscriptions</a> while signed in, save the page (Ctrl+S), and choose the saved .html file below.<br>"
+                + "Or paste channel links or names (one per line).</p>"
+                + "<select id=impSvc><option value='auto'>Find them automatically (links and files)</option><option value='kick'>Kick usernames</option><option value='rumble'>Rumble channel names</option><option value='youtube'>YouTube @handles</option></select>"
+                + "<textarea id=imp rows=4 placeholder='Paste links, names or Kick JSON (one per line)…'></textarea>"
+                + "<label>Or choose a file (subscriptions.csv, an app export, a saved Rumble page)</label><input type=file id=impFile accept='.csv,.json,.db,.html,.htm,.txt'>"
+                + "<button class=go onclick='runImport()'>Import follows</button>"
+                + "<h2>Your stats</h2><p>" + Stats.summaryHtml() + "</p>"
+                + "<h2>Backup</h2><p>Follows, places in streams, settings, saved multi-views and stats. Restore it here or on another TV.</p>"
                 + "<a class=b id=dl href='" + k + "/backup'>Download backup</a><label><input type=checkbox onchange=\"dl.href='" + k + "/backup'+(this.checked?'?keys=1':'')\"> Include my API keys</label>"
                 + "<label>Restore from a backup file</label><input type=file id=f accept='.json,application/json'><button onclick='restore()'>Restore</button>"
                 + "<script>var st=document.getElementById('st');"
@@ -279,6 +315,10 @@ final class PhoneLink {
                 + "function saveKeys(){var p=[];var els=document.getElementById('kf').elements;for(var i=0;i<els.length;i++){var e=els[i];if(e.name&&e.value)p.push(encodeURIComponent(e.name)+'='+encodeURIComponent(e.value));}"
                 + "fetch('" + k + "/keys',{method:'POST',body:p.join('&')}).then(function(){say('Keys saved on the TV');for(var i=0;i<els.length;i++)if(els[i].name)els[i].value='';keyState();});return false;}"
                 + "function restore(){var file=document.getElementById('f').files[0];if(!file){say('Choose a backup file first');return;}var r=new FileReader();r.onload=function(){go('restore',r.result,'Restored');};r.readAsText(file);}"
+                + "function addNames(svc){var e=document.getElementById('n_'+svc);var t=e.value.trim();if(!t){say('Type some names first');return;}say('Adding…');go('import?service='+svc,t,'Added').then(function(){e.value='';});}"
+                + "function runImport(){var svc=document.getElementById('impSvc').value;var txt=document.getElementById('imp').value.trim();var file=document.getElementById('impFile').files[0];"
+                + "function send(data){say('Importing…');go('import?service='+encodeURIComponent(svc),data,'Imported').then(function(){document.getElementById('imp').value='';document.getElementById('impFile').value='';});}"
+                + "if(file){var r=new FileReader();r.onload=function(){send(r.result);};r.readAsText(file);}else if(txt){send(txt);}else{say('Paste channels or choose a file first');}}"
                 + "document.getElementById('v').addEventListener('keydown',function(e){if(e.key=='Enter'){e.preventDefault();go('type',v.value,'Sent');v.value='';}});"
                 + "keyState();setInterval(function(){fetch('" + k + "/status').then(function(r){return r.text()}).then(function(s){if(s)say(s);}).catch(function(){});},2500);"
                 + "</script></body></html>";

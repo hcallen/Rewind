@@ -60,17 +60,6 @@ abstract class Provider {
         return out;
     }
 
-    /** Channels the signed-in account follows; empty when not signed in. */
-    List<Store.Followed> accountFollows() throws IOException {
-        return Collections.emptyList();
-    }
-
-    boolean signedIn() {
-        return false;
-    }
-
-    void signOut() {}
-
     /** Chat replay for past streams, or null if the site doesn't offer it. */
     ChatSource chat(Video v) {
         return null;

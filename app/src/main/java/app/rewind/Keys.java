@@ -9,10 +9,9 @@ import android.content.SharedPreferences;
  */
 final class Keys {
     static final String TWITCH_CLIENT_ID = "TWITCH_CLIENT_ID";
-    static final String GOOGLE_CLIENT_ID = "GOOGLE_CLIENT_ID";
-    static final String GOOGLE_CLIENT_SECRET = "GOOGLE_CLIENT_SECRET";
+    static final String TWITCH_CLIENT_SECRET = "TWITCH_CLIENT_SECRET";
     static final String GOOGLE_API_KEY = "GOOGLE_API_KEY";
-    static final String[] ALL = {TWITCH_CLIENT_ID, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_API_KEY};
+    static final String[] ALL = {TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET, GOOGLE_API_KEY};
 
     private Keys() {
     }
@@ -38,8 +37,6 @@ final class Keys {
     static String built(String name) {
         switch (name) {
             case TWITCH_CLIENT_ID: return BuildConfig.TWITCH_CLIENT_ID;
-            case GOOGLE_CLIENT_ID: return BuildConfig.GOOGLE_CLIENT_ID;
-            case GOOGLE_CLIENT_SECRET: return BuildConfig.GOOGLE_CLIENT_SECRET;
             case GOOGLE_API_KEY: return BuildConfig.GOOGLE_API_KEY;
             default: return "";
         }
@@ -48,9 +45,8 @@ final class Keys {
     static String label(String name) {
         switch (name) {
             case TWITCH_CLIENT_ID: return "Twitch client ID";
-            case GOOGLE_CLIENT_ID: return "Google OAuth client ID";
-            case GOOGLE_CLIENT_SECRET: return "Google OAuth client secret";
-            default: return "Google API key";
+            case TWITCH_CLIENT_SECRET: return "Twitch client secret";
+            default: return "YouTube API key (optional)";
         }
     }
 }

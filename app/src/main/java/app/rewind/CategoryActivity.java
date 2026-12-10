@@ -227,7 +227,7 @@ public class CategoryActivity extends Activity {
         io.execute(() -> {
             ExecutorService pool = Executors.newFixedThreadPool(4);
             List<Future<List<Channel>>> fs = new ArrayList<>();
-            for (Provider p : providers) fs.add(pool.submit(() -> p.liveInCategory(cat)));
+            for (Provider p : providers) fs.add(pool.submit(() -> Store.dropHidden(p.liveInCategory(cat))));
             List<List<Channel>> lists = new ArrayList<>();
             for (Future<List<Channel>> f : fs) {
                 try {

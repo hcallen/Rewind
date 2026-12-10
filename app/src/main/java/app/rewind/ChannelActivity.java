@@ -14,6 +14,7 @@ import android.widget.GridLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -167,6 +168,8 @@ public class ChannelActivity extends Activity {
         String line = c.live ? Ui.join("LIVE", c.liveCategory, c.viewers > 0 ? Ui.count(c.viewers) + " watching" : null)
                 : Ui.join(c.followers > 0 ? Ui.count(c.followers) + " followers" : null, videos != null ? "Offline" : null);
         info.addView(Ui.text(this, line, 15, c.live ? Ui.LIVE : Ui.MUTED, c.live));
+        long watched = Stats.channel(c);
+        if (watched >= 60_000) info.addView(Ui.text(this, "📊 You've watched " + Stats.time(watched), 14, Ui.MUTED, false));
         String desc = c.live ? c.liveTitle : c.bio;
         if (!desc.isEmpty()) {
             TextView d = Ui.text(this, desc, 14, Ui.MUTED, false);
@@ -190,7 +193,7 @@ public class ChannelActivity extends Activity {
             if (rec != null) {
                 Store.Progress p = store.get(rec);
                 TextView start = Ui.button(this, p != null && p.resumable() ? "Resume at " + Ui.clock(p.positionMs) : "From the start");
-                start.setOnClickListener(v -> Ui.openVideo(this, rec, store));
+                start.setOnClickListener(v -> Ui.openFromStart(this, rec, store));
                 actions.addView(start, Ui.gap(this));
             }
         }
@@ -201,6 +204,14 @@ public class ChannelActivity extends Activity {
         TextView groups = Ui.button(this, gs.isEmpty() ? "Groups" : "Groups (" + gs.size() + ")");
         groups.setOnClickListener(v -> Ui.groupSheet(this, store, c, this::fillHeader));
         actions.addView(groups, Ui.gap(this));
+        boolean hidden = store.isHidden(c);
+        TextView hide = Ui.button(this, hidden ? "Hidden ✓" : "Hide");
+        hide.setOnClickListener(v -> {
+            store.setHidden(c, !store.isHidden(c));
+            Toast.makeText(this, store.isHidden(c) ? c.name + " won't be suggested in Categories, live lists or zapping" : c.name + " is shown again", Toast.LENGTH_LONG).show();
+            fillHeader();
+        });
+        actions.addView(hide, Ui.gap(this));
         info.addView(actions);
         header.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
     }

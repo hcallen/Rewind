@@ -282,11 +282,13 @@ final class Ui {
     /** Subtitle under a past-stream card, including where you left off. */
     static String videoSubtitle(Context c, Video v, Store.Progress p) {
         if (v.live) {
-            return p != null && p.resumable() ? join("Live now", "you're at " + clock(p.positionMs)) : join("Live now · watch from the start", v.category);
+            return p != null && p.resumable() ? join("Live now", "you're at " + clock(p.positionMs)) : join("Live now · joins where it is now", v.category);
         }
         if (p != null && p.finished()) return join("Watched", when(c, v.startedAt), v.category);
         if (p != null && p.resumable()) return join(clock(p.durationMs - p.positionMs) + " left", when(c, v.startedAt));
-        return join(when(c, v.startedAt), v.category);
+        // Not opened yet and from the last day.
+        boolean fresh = p == null && v.startedAt > 0 && System.currentTimeMillis() - v.startedAt < 86_400_000L;
+        return join(fresh ? "🆕 NEW" : "", when(c, v.startedAt), v.category);
     }
 
     // ---------------- service badges ----------------
@@ -320,6 +322,55 @@ final class Ui {
     /** Opens a video; if there is a saved position, asks whether to resume. */
     static void openVideo(Activity a, Video v, Store store) {
         Store.Progress p = store.get(v);
+        if (v.live && v.startedAt > 0 && !v.liveChecked) {
+            // Saved as live: check it still is (it may have ended since), then open it.
+            android.widget.Toast.makeText(a, "Checking the stream…", android.widget.Toast.LENGTH_SHORT).show();
+            new Thread(() -> {
+                boolean live = true;
+                long dur = v.durationMs;
+                try {
+                    for (Video x : Provider.of(v.service).videos(channelOf(v))) {
+                        if (x.id.equals(v.id)) {
+                            live = x.live;
+                            dur = Math.max(dur, x.durationMs);
+                            break;
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+                final boolean stillLive = live;
+                final long d = dur;
+                a.runOnUiThread(() -> {
+                    if (a.isFinishing()) return;
+                    if (!stillLive) {
+                        store.markEnded(v, d);
+                        v.live = false;
+                        v.durationMs = d;
+                    }
+                    v.liveChecked = true;
+                    openVideo(a, v, store);
+                });
+            }, "live-check").start();
+            return;
+        }
+        if (v.live && v.startedAt > 0) {
+            // Still live: join where the stream is now; the beginning (or your place) is one step away.
+            v.liveChecked = false;
+            if (p != null && p.resumable()) {
+                Sheet.show(a, v.title.isEmpty() ? "Live stream" : v.title, rows -> {
+                    rows.add(new Sheet.Row("🔴  Where it is now", "The live point", () -> startVideoAtLive(a, v), false));
+                    rows.add(new Sheet.Row("▶  Resume", "From " + clock(p.positionMs), () -> startVideo(a, v, p.positionMs), false));
+                    rows.add(new Sheet.Row("⏮  Start from the beginning", null, () -> startVideo(a, v, 0), false));
+                });
+            } else startVideoAtLive(a, v);
+            return;
+        }
+        openFromStart(a, v, store);
+    }
+
+    /** From the beginning, or where you left off (asks which). Also for "From the start" on a live stream. */
+    static void openFromStart(Activity a, Video v, Store store) {
+        Store.Progress p = store.get(v);
         if (p != null && p.resumable()) {
             Sheet.show(a, v.title.isEmpty() ? "Video" : v.title, rows -> {
                 rows.add(new Sheet.Row("▶  Resume", "From " + clock(p.positionMs), () -> startVideo(a, v, p.positionMs), false));
@@ -328,6 +379,14 @@ final class Ui {
         } else {
             startVideo(a, v, 0);
         }
+    }
+
+    /** A stream that's still live, from its newest point (the player's options can go back to the start). */
+    static void startVideoAtLive(Activity a, Video v) {
+        Class<?> cls = v.service == Service.RUMBLE ? NativePlayer.class : WebPlayer.class;
+        a.startActivity(new Intent(a, cls).putExtra(WebPlayer.EXTRA_VIDEO, v)
+                .putExtra(WebPlayer.EXTRA_START_MS, Math.max(0, System.currentTimeMillis() - v.startedAt - LiveScrub.MIN_BEHIND_MS))
+                .putExtra(WebPlayer.EXTRA_AT_LIVE, true));
     }
 
     /** Rumble plays in the app's own player; the others in their site's player. */
@@ -367,7 +426,7 @@ final class Ui {
                     android.widget.Toast.makeText(a, "This stream's recording isn't available.", android.widget.Toast.LENGTH_LONG).show();
                     return;
                 }
-                openVideo(a, v, store);
+                openFromStart(a, v, store);
             });
         });
     }
@@ -449,18 +508,14 @@ final class Ui {
         });
     }
 
-    /** Follow / Following button; channels followed on a signed-in account show as such. */
+    /** Follow / Following button. */
     static TextView followButton(Activity a, Store store, Channel c, Runnable onChange) {
         TextView b = button(a, "");
-        Runnable label = () -> b.setText(store.isFollowed(c) ? "Following ✓"
-                : store.isAccountFollowed(c) ? "Followed on " + c.service.label + " ✓" : "Follow");
+        Runnable label = () -> b.setText(store.isFollowed(c) ? "Following ✓" : "Follow");
         label.run();
         b.setOnClickListener(v -> {
             if (store.isFollowed(c)) store.unfollow(c);
-            else if (store.isAccountFollowed(c)) {
-                android.widget.Toast.makeText(a, "You follow " + c.name + " on your " + c.service.label + " account; change that on " + c.service.label + ".", android.widget.Toast.LENGTH_LONG).show();
-                return;
-            } else store.follow(c);
+            else store.follow(c);
             label.run();
             if (onChange != null) onChange.run();
         });

@@ -59,6 +59,19 @@ public class NativePlayer extends Activity {
     private ProgressBar spinner;
     private TextView message;
     private LiveBar liveBar;
+    private LiveScrub scrub;
+    /** Watch time for Settings → Stats. */
+    private final Stats.Ticker stats = new Stats.Ticker(new Stats.Source() {
+        @Override
+        public Stats.Item item() {
+            return video != null ? Stats.Item.of(video) : channel != null ? Stats.Item.of(channel, "live") : null;
+        }
+
+        @Override
+        public boolean playing() {
+            return player != null && player.isPlaying();
+        }
+    });
     private SeekBar seekBar;
     private LiveChat liveChat;
     private TextView statsView;
@@ -153,6 +166,7 @@ public class NativePlayer extends Activity {
             liveChat = new LiveChat(this, io, main);
             liveChat.attach(outer, root);
             liveBar = new LiveBar(this, images, store, this::watchFromStart, this::multiView, this::showOverlay);
+            scrub = new LiveScrub(this, root, store, io, main);
             liveBar.show(channel);
             liveBar.setVisibility(View.GONE);
             root.addView(liveBar, bottom);
@@ -175,6 +189,12 @@ public class NativePlayer extends Activity {
         setContentView(outer);
 
         player = new ExoPlayer.Builder(this).build();
+        int maxQ = store.maxQuality();
+        if (maxQ > 0) {
+            // Settings → Highest quality, for slower connections.
+            player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                    .setMaxVideoSize(maxQ * 16 / 9 + 8, maxQ).setMaxVideoBitrate(MultiView.bitrateFor(maxQ)).build());
+        }
         player.setVideoSurfaceView(surface);
         player.setPlayWhenReady(true);
         player.addListener(new Player.Listener() {
@@ -318,14 +338,13 @@ public class NativePlayer extends Activity {
                 if (showStats) updateStats();
             }, true));
             rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), SleepTimer::next, true));
-            if (!store.isAccountFollowed(channel)) {
-                boolean fol = store.isFollowed(channel);
-                rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
-                    if (store.isFollowed(channel)) store.unfollow(channel);
-                    else store.follow(channel);
-                    liveBar.show(channel);
-                }, true));
-            }
+            rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this channel", () -> QrActivity.open(this, channel.name, QrActivity.link(channel)), false));
+            boolean fol = store.isFollowed(channel);
+            rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
+                if (store.isFollowed(channel)) store.unfollow(channel);
+                else store.follow(channel);
+                liveBar.show(channel);
+            }, true));
         });
     }
 
@@ -469,8 +488,6 @@ public class NativePlayer extends Activity {
         main.removeCallbacks(hideOverlay);
         Sheet.show(this, video.title.isEmpty() ? "Video" : video.title, rows -> {
             rows.add(new Sheet.Row(player.getPlayWhenReady() ? "⏸  Pause" : "▶  Play", null, this::togglePlay, false));
-            rows.add(new Sheet.Row("⏪  Back 10 minutes", null, () -> nudge(-10 * 60_000), false));
-            rows.add(new Sheet.Row(video.live ? "⏩  Skip ahead 10 minutes" : "⏩  Forward 10 minutes", null, () -> nudge(10 * 60_000), false));
             if (video.live) rows.add(new Sheet.Row("🔴  Jump to live", null, () -> {
                 player.seekToDefaultPosition();
                 player.play();
@@ -489,11 +506,12 @@ public class NativePlayer extends Activity {
                 catchUp = false;
                 setSpeed(WebPlayer.nextSpeed(speed));
             }, true));
-            if (video.live && !atLiveEdge()) rows.add(new Sheet.Row("🏃  Catch up to live", catchUp ? "On · 1.5× until you reach live" : "Plays at 1.5× until you reach live", () -> {
+            if (video.live && !atLiveEdge()) rows.add(new Sheet.Row("🏃  Catch up to live", catchUp ? "On · " + WebPlayer.speedLabel(store.catchUpSpeed()) + " until you reach live" : "Plays at " + WebPlayer.speedLabel(store.catchUpSpeed()) + " until you reach live", () -> {
                 catchUp = !catchUp;
-                setSpeed(catchUp ? 1.5f : 1f);
+                setSpeed(catchUp ? store.catchUpSpeed() : 1f);
             }, true));
             rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), SleepTimer::next, true));
+            rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this stream at this moment", () -> QrActivity.open(this, video.title, QrActivity.link(video, streamPos())), false));
             long at = streamPos();
             rows.add(new Sheet.Row("🔖  Bookmark this spot", "Save " + Ui.clock(at), () -> {
                 store.addBookmark(video, at);
@@ -570,6 +588,8 @@ public class NativePlayer extends Activity {
             return true;
         }
         if (Sheet.key(this, e)) return true;
+        // ◀ on a live stream rewinds through it (while the channel bar is up, ◀ moves between its buttons).
+        if (video == null && scrub != null && (scrub.active() || liveBar.getVisibility() != View.VISIBLE) && scrub.key(e, channel)) return true;
         if (video != null) return videoKey(e) || super.dispatchKeyEvent(e);
         int k = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
@@ -701,6 +721,7 @@ public class NativePlayer extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        stats.start();
         if (player != null && video == null && channel != null && channel.live) {
             player.seekToDefaultPosition();
             player.play();
@@ -710,6 +731,7 @@ public class NativePlayer extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        stats.stop();
         if (player == null) return;
         if (pendingSeekMs >= 0) {
             main.removeCallbacks(applySeek);
@@ -721,6 +743,7 @@ public class NativePlayer extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (scrub != null) scrub.release();
         main.removeCallbacksAndMessages(null);
         io.shutdownNow();
         if (images != null) images.shutdown();

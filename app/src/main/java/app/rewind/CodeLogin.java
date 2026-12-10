@@ -12,11 +12,10 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Sign in to Twitch or YouTube with a code entered on a phone or computer. */
+/** Sign in to Twitch with a code entered on a phone or computer. */
 public class CodeLogin extends Activity {
     static final String EXTRA_SERVICE = "service";
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -38,7 +37,7 @@ public class CodeLogin extends Activity {
         Provider.init(this);
         Ui.fullScreenBg(this);
         service = Service.of(getIntent().getStringExtra(EXTRA_SERVICE));
-        auth = service == Service.TWITCH ? ((TwitchProvider) Provider.of(service)).auth() : ((YouTubeProvider) Provider.of(service)).auth();
+        auth = ((TwitchProvider) Provider.of(Service.TWITCH)).auth();
 
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -79,11 +78,13 @@ public class CodeLogin extends Activity {
                     code = c;
                     url.setText(c.verifyUrl.replaceFirst("^https?://(www\\.)?", "").replaceFirst("\\?.*$", ""));
                     codeView.setText(c.userCode);
-                    String link = c.verifyUrlComplete != null ? c.verifyUrlComplete : c.verifyUrl;
-                    if (link != null) qr.setImageBitmap(PhoneLink.qr(link, Ui.dp(this, 140)));
+                    String link = J.first(c.verifyUrlComplete, c.verifyUrl);
+                    if (!link.isEmpty()) qr.setImageBitmap(PhoneLink.qr(link, Ui.dp(this, 140)));
                     status.setText("Waiting for you to enter the code… (Back cancels)");
                     main.postDelayed(this::poll, c.intervalSec * 1000L);
                 });
+            } catch (Http.HttpError e) {
+                main.post(() -> status.setText("Couldn't start sign-in: " + OAuth.friendlyError(e)));
             } catch (Exception e) {
                 main.post(() -> status.setText("Couldn't start sign-in: " + e.getMessage()));
             }
@@ -104,21 +105,9 @@ public class CodeLogin extends Activity {
                     return;
                 }
                 done = true;
-                main.post(() -> status.setText("Signed in. Getting the channels you follow…"));
-                Provider p = Provider.of(service);
-                if (p instanceof TwitchProvider) ((TwitchProvider) p).loadMe();
-                else ((YouTubeProvider) p).loadMe();
-                String msg;
-                try {
-                    List<Store.Followed> list = p.accountFollows();
-                    new Store(this).setAccountFollowed(service, list);
-                    msg = "Signed in to " + service.label + " · " + list.size() + " followed channel" + (list.size() == 1 ? "" : "s") + " added";
-                } catch (Exception e) {
-                    msg = "Signed in to " + service.label + ", but couldn't read your followed channels (" + e.getMessage() + ")";
-                }
-                final String m = msg;
+                final String msg = "Signed in to Twitch";
                 main.post(() -> {
-                    Toast.makeText(this, m, Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
                     finish();
                 });
             } catch (Exception e) {

@@ -4,6 +4,8 @@ import java.io.Serializable;
 
 /** A past stream or video on any service (or the recording of a stream that is still live). */
 final class Video implements Serializable {
+    /** Checked just now that it is still live (not saved). */
+    transient boolean liveChecked;
     Service service = Service.KICK;
     String id = "";
     String title = "";

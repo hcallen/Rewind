@@ -13,7 +13,7 @@ import java.util.Set;
 /** Rewind's follows, places in streams, settings and saved multi-views as one JSON file. */
 final class Backup {
     /** Never in a backup: sign-ins and cookies stay on the TV they were made on. */
-    private static final String[] FILES = {"settings", "follows", "progress"};
+    private static final String[] FILES = {"settings", "follows", "progress", "stats"};
 
     private Backup() {
     }
@@ -32,7 +32,7 @@ final class Backup {
     static int restore(JSONObject o) throws Exception {
         if (!"Rewind".equals(o.optString("app"))) throw new Exception("not a Rewind backup");
         int n = 0;
-        for (String f : new String[]{"settings", "follows", "progress", "keys"}) {
+        for (String f : new String[]{"settings", "follows", "progress", "stats", "keys"}) {
             JSONObject d = o.optJSONObject(f);
             if (d == null) continue;
             SharedPreferences.Editor e = prefs(f).edit();

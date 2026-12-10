@@ -115,7 +115,7 @@ final class ChatPanel extends LinearLayout {
         TextView t = new TextView(getContext());
         t.setText(b);
         t.setTextColor(Ui.TEXT);
-        t.setTextSize(13);
+        t.setTextSize(store.chatSize());
         t.setPadding(0, Ui.dp(getContext(), 3), 0, Ui.dp(getContext(), 3));
         shadow(t);
         addView(t);

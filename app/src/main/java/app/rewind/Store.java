@@ -27,6 +27,22 @@ final class Store {
         progress = c.getSharedPreferences("progress", Context.MODE_PRIVATE);
         follows = c.getSharedPreferences("follows", Context.MODE_PRIVATE);
         settings = c.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        keepAccountFollows(c);
+    }
+
+    /**
+     * Rewind no longer signs in to accounts: channels that came from a signed-in account or a
+     * username import become ordinary follows (once), and old sign-in tokens are deleted.
+     */
+    private void keepAccountFollows(Context c) {
+        boolean old = false;
+        for (String k : follows.getAll().keySet()) if (k.startsWith("acct_") || k.startsWith("imp_")) old = true;
+        if (!old) return;
+        List<Followed> all = allFollowed();
+        SharedPreferences.Editor e = follows.edit().putString("local", toJson(all));
+        for (String k : follows.getAll().keySet()) if (k.startsWith("acct") || k.startsWith("imp")) e.remove(k);
+        e.apply();
+        for (String s : new String[]{"twitch", "youtube"}) c.getSharedPreferences("auth_" + s, 0).edit().clear().apply();
     }
 
     // ---------------- settings ----------------
@@ -64,6 +80,88 @@ final class Store {
 
     void setMultiFocus(boolean on) {
         settings.edit().putBoolean("mvFocus", on).apply();
+    }
+
+    // ---------------- hidden channels: never suggested in Categories, live lists or zapping ----------------
+
+    private static volatile java.util.Set<String> hiddenCache;
+
+    List<Followed> hiddenChannels() {
+        return readList(settings.getString("hidden", "[]"));
+    }
+
+    boolean isHidden(Channel c) {
+        for (Followed f : hiddenChannels()) if (f.key().equalsIgnoreCase(c.key())) return true;
+        return false;
+    }
+
+    void setHidden(Channel c, boolean hide) {
+        List<Followed> list = hiddenChannels();
+        for (int i = list.size() - 1; i >= 0; i--) if (list.get(i).key().equalsIgnoreCase(c.key())) list.remove(i);
+        if (hide) list.add(Followed.of(c));
+        settings.edit().putString("hidden", toJson(list)).apply();
+        hiddenCache = null;
+    }
+
+    /** The list without hidden channels (safe from any thread). */
+    static List<Channel> dropHidden(List<Channel> list) {
+        java.util.Set<String> h = hiddenCache;
+        if (h == null) {
+            h = new java.util.HashSet<>();
+            for (Followed f : new Store(Provider.app).hiddenChannels()) h.add(f.key().toLowerCase());
+            hiddenCache = h;
+        }
+        if (h.isEmpty() || list == null) return list;
+        List<Channel> out = new ArrayList<>();
+        for (Channel c : list) if (!h.contains(c.key().toLowerCase())) out.add(c);
+        return out;
+    }
+
+    // ---------------- more settings ----------------
+
+    /** "home", "last" (the last live channel, if it's live) or "lineup:<name>". */
+    String startScreen() {
+        return settings.getString("startScreen", "home");
+    }
+
+    void setStartScreen(String s) {
+        settings.edit().putString("startScreen", s).apply();
+    }
+
+    /** Highest quality for a single stream: 0 = best available, else 1080 / 720 / 480. */
+    int maxQuality() {
+        return settings.getInt("maxQuality", 0);
+    }
+
+    void setMaxQuality(int h) {
+        settings.edit().putInt("maxQuality", h).apply();
+    }
+
+    /** Live now order: "viewers", "newest" or "name". */
+    String liveSort() {
+        return settings.getString("liveSort", "viewers");
+    }
+
+    void setLiveSort(String s) {
+        settings.edit().putString("liveSort", s).apply();
+    }
+
+    /** Chat text size in sp: 11, 13, 16 or 19. */
+    int chatSize() {
+        return settings.getInt("chatSize", 13);
+    }
+
+    void setChatSize(int sp) {
+        settings.edit().putInt("chatSize", sp).apply();
+    }
+
+    /** How fast "Catch up to live" plays (1.25× to 2×). */
+    float catchUpSpeed() {
+        return settings.getFloat("catchUpSpeed", 1.5f);
+    }
+
+    void setCatchUpSpeed(float s) {
+        settings.edit().putFloat("catchUpSpeed", s).apply();
     }
 
     boolean liveChat() {
@@ -153,6 +251,20 @@ final class Store {
             o.put("play", v.playUrl);
             progress.edit().putString(v.key(), o.toString()).apply();
             if (!v.live && durationMs - positionMs < FINISHED_REMAINING_MS) removeWatchLater(v);
+        } catch (JSONException ignored) {
+        }
+    }
+
+    /** A saved stream turned out to have ended: it isn't live any more (and may be longer). */
+    void markEnded(Video v, long durationMs) {
+        String s = progress.getString(v.key(), null);
+        if (s == null) return;
+        try {
+            JSONObject o = new JSONObject(s);
+            if (!o.optBoolean("live") && durationMs <= o.optLong("dur")) return;
+            o.put("live", false);
+            if (durationMs > o.optLong("dur")) o.put("dur", durationMs);
+            progress.edit().putString(v.key(), o.toString()).apply();
         } catch (JSONException ignored) {
         }
     }
@@ -257,52 +369,17 @@ final class Store {
         follows.edit().putString("local", toJson(list)).apply();
     }
 
-    /** Channels the signed-in account follows on a service. */
-    List<Followed> accountFollowed(Service s) {
+    /** Channels a signed-in account followed (before 0.5); only read to keep them. */
+    private List<Followed> accountFollowed(Service s) {
         return readList(follows.getString("acct_" + s.name(), "[]"));
     }
 
-    boolean isAccountFollowed(Channel c) {
-        for (Followed f : accountFollowed(c.service)) if (f.id.equalsIgnoreCase(c.id)) return true;
-        for (Followed f : importedFollowed(c.service)) if (f.id.equalsIgnoreCase(c.id)) return true;
-        return false;
-    }
-
-    void setAccountFollowed(Service s, List<Followed> list) {
-        follows.edit().putString("acct_" + s.name(), toJson(list)).putLong("acctAt_" + s.name(), System.currentTimeMillis()).apply();
-    }
-
-    long accountSyncedAt(Service s) {
-        return follows.getLong("acctAt_" + s.name(), 0);
-    }
-
-    void clearAccountFollowed(Service s) {
-        follows.edit().remove("acct_" + s.name()).remove("acctAt_" + s.name()).apply();
-    }
-
-    /** Channels imported from someone's public follow list (by username), and that username. */
-    List<Followed> importedFollowed(Service s) {
+    /** Channels imported from a public follow list (before 0.5); only read to keep them. */
+    private List<Followed> importedFollowed(Service s) {
         return readList(follows.getString("imp_" + s.name(), "[]"));
     }
 
-    String importedFrom(Service s) {
-        return follows.getString("impFrom_" + s.name(), "");
-    }
-
-    long importedAt(Service s) {
-        return follows.getLong("impAt_" + s.name(), 0);
-    }
-
-    void setImported(Service s, String from, List<Followed> list) {
-        follows.edit().putString("imp_" + s.name(), toJson(list)).putString("impFrom_" + s.name(), from)
-                .putLong("impAt_" + s.name(), System.currentTimeMillis()).apply();
-    }
-
-    void clearImported(Service s) {
-        follows.edit().remove("imp_" + s.name()).remove("impFrom_" + s.name()).remove("impAt_" + s.name()).apply();
-    }
-
-    /** Followed here, on signed-in accounts, and imported by username; without repeats. */
+    /** Followed channels, without repeats. */
     List<Followed> allFollowed() {
         List<Followed> out = followed();
         for (Service s : Service.values()) {
@@ -511,8 +588,58 @@ final class Store {
             break;
         }
         writeGroups(all);
-        if (added && !isFollowed(c) && !isAccountFollowed(c)) follow(c);
+        if (added && !isFollowed(c)) follow(c);
         return added;
+    }
+
+    // ---------------- home screen rows: order and which are shown ----------------
+
+    static final String[] HOME_ROWS = {"continue", "watchlater", "live", "past", "following", "groups", "recent", "lineups"};
+
+    static String homeRowLabel(String id) {
+        switch (id) {
+            case "continue": return "Continue watching";
+            case "watchlater": return "Watch later";
+            case "live": return "Live now";
+            case "past": return "Past streams";
+            case "following": return "Following";
+            case "groups": return "Your groups";
+            case "recent": return "Recently watched";
+            case "lineups": return "Multi-view line-ups";
+            default: return id;
+        }
+    }
+
+    /** Saved order, plus any row added in a later version, in its default place at the end. */
+    List<String> homeRows() {
+        List<String> out = new ArrayList<>();
+        for (String id : settings.getString("homeRows", "").split(",")) {
+            for (String known : HOME_ROWS) if (known.equals(id) && !out.contains(id)) out.add(id);
+        }
+        for (String id : HOME_ROWS) if (!out.contains(id)) out.add(id);
+        return out;
+    }
+
+    void setHomeRows(List<String> order) {
+        settings.edit().putString("homeRows", android.text.TextUtils.join(",", order)).apply();
+    }
+
+    boolean homeRowShown(String id) {
+        return !settings.getStringSet("homeHidden", java.util.Collections.emptySet()).contains(id);
+    }
+
+    void setHomeRowShown(String id, boolean shown) {
+        java.util.Set<String> h = new java.util.HashSet<>(settings.getStringSet("homeHidden", java.util.Collections.emptySet()));
+        if (shown) h.remove(id);
+        else h.add(id);
+        settings.edit().putStringSet("homeHidden", h).apply();
+    }
+
+    /** Changes whenever the order or a shown/hidden choice changes. */
+    String homeLayoutKey() {
+        StringBuilder b = new StringBuilder();
+        for (String id : homeRows()) b.append(id).append(homeRowShown(id) ? "+" : "-").append(',');
+        return b.toString();
     }
 
     List<String> groupsOf(Channel c) {

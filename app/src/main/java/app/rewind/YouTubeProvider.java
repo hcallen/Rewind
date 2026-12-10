@@ -17,28 +17,14 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * YouTube: through the official YouTube Data API when there is a key or a sign-in, otherwise from
+ * YouTube: through the official YouTube Data API when there is an API key, otherwise from
  * YouTube's public mobile pages and channel feeds ({@link YouTubeWeb}), so it works with no setup.
  * Channel id = "UC…" id; video id = YouTube video id. Live status of followed channels comes
  * from each channel's public feed plus one cheap batched API call, to stay well inside the daily quota.
  */
 final class YouTubeProvider extends Provider {
-    private OAuth auth;
     private List<Channel> liveCache;
     private long liveCachedAt;
-
-    OAuth auth() {
-        if (auth == null || !auth.clientIs(Keys.get(Keys.GOOGLE_CLIENT_ID))) {
-            OAuth.Config c = new OAuth.Config();
-            c.deviceUrl = "https://oauth2.googleapis.com/device/code";
-            c.tokenUrl = "https://oauth2.googleapis.com/token";
-            c.clientId = Keys.get(Keys.GOOGLE_CLIENT_ID);
-            c.clientSecret = Keys.get(Keys.GOOGLE_CLIENT_SECRET);
-            c.scope = "https://www.googleapis.com/auth/youtube.readonly";
-            auth = new OAuth("youtube", c);
-        }
-        return auth;
-    }
 
     @Override
     Service service() {
@@ -49,9 +35,9 @@ final class YouTubeProvider extends Provider {
         return !Keys.get(Keys.GOOGLE_API_KEY).isEmpty();
     }
 
-    /** The official API can be used (a key, or signed in). */
+    /** The official API is used when there is an API key. */
     private boolean useApi() {
-        return (auth().configured() && auth().signedIn()) || hasKey();
+        return hasKey();
     }
 
     @Override
@@ -88,43 +74,9 @@ final class YouTubeProvider extends Provider {
         return p;
     }
 
-    @Override
-    String notReadyReason() {
-        if (!auth().configured() && !hasKey()) return "Not set up: add a Google API key or OAuth client (see README).";
-        return "Sign in to use YouTube.";
-    }
-
-    @Override
-    boolean signedIn() {
-        return auth().signedIn();
-    }
-
-    @Override
-    void signOut() {
-        auth().signOut();
-    }
-
-    void loadMe() throws IOException {
-        JSONArray a = api("channels?part=snippet&mine=true").optJSONArray("items");
-        JSONObject me = a == null ? null : a.optJSONObject(0);
-        if (me != null) auth().setUser(J.str(me, "id"), J.str(me.optJSONObject("snippet"), "title"));
-        else auth().setUser("", "YouTube account");
-    }
-
     private JSONObject api(String path) throws IOException {
-        if (!(auth().configured() && auth().signedIn())) {
-            if (!hasKey()) throw new Http.HttpError(401, "not signed in");
-            return (JSONObject) Http.getJson("https://www.googleapis.com/youtube/v3/" + path + "&key=" + Http.enc(Keys.get(Keys.GOOGLE_API_KEY)), null);
-        }
-        for (int attempt = 0; ; attempt++) {
-            Map<String, String> h = new HashMap<>();
-            h.put("Authorization", "Bearer " + auth().token(attempt > 0));
-            try {
-                return (JSONObject) Http.getJson("https://www.googleapis.com/youtube/v3/" + path, h);
-            } catch (Http.HttpError e) {
-                if (e.code != 401 || attempt > 0) throw e;
-            }
-        }
+        if (!hasKey()) throw new IOException("No YouTube API key");
+        return (JSONObject) Http.getJson("https://www.googleapis.com/youtube/v3/" + path + "&key=" + Http.enc(Keys.get(Keys.GOOGLE_API_KEY)), null);
     }
 
     private static String thumb(JSONObject snippet) {
@@ -437,12 +389,6 @@ final class YouTubeProvider extends Provider {
         return out;
     }
 
-    @Override
-    List<Store.Followed> accountFollows() throws IOException {
-        if (!auth().signedIn()) return new ArrayList<>();
-        return subscriptions("mine=true");
-    }
-
     /** Resolves "@handle", a channel link or a UC… id to a channel id. */
     String resolve(String input) throws IOException {
         String s = input.trim().replaceFirst("^https?://(www\\.|m\\.)?youtube\\.com/", "");
@@ -454,41 +400,5 @@ final class YouTubeProvider extends Provider {
         JSONArray a = api("channels?part=id&forHandle=" + Http.enc(s)).optJSONArray("items");
         if (a == null || a.length() == 0) throw new IOException("No YouTube channel called " + s);
         return J.str(a.optJSONObject(0), "id");
-    }
-
-    /** The public subscriptions of any YouTube account (only when that account has made them public). */
-    List<Store.Followed> publicFollows(String handle) throws IOException {
-        String id = resolve(handle);
-        try {
-            return subscriptions("channelId=" + Http.enc(id));
-        } catch (Http.HttpError e) {
-            if (e.code == 403) throw new IOException("This account's subscriptions are private. On YouTube: Settings → Privacy → turn off \"Keep all my subscriptions private\".");
-            throw e;
-        }
-    }
-
-    private List<Store.Followed> subscriptions(String who) throws IOException {
-        List<Store.Followed> out = new ArrayList<>();
-        String page = "";
-        for (int i = 0; i < 20; i++) {
-            JSONObject o = api("subscriptions?part=snippet&" + who + "&maxResults=50&order=alphabetical" + (page.isEmpty() ? "" : "&pageToken=" + Http.enc(page)));
-            JSONArray a = o.optJSONArray("items");
-            if (a != null) for (int k = 0; k < a.length(); k++) {
-                JSONObject sn = a.optJSONObject(k).optJSONObject("snippet");
-                JSONObject rid = sn == null ? null : sn.optJSONObject("resourceId");
-                if (rid == null) continue;
-                Store.Followed f = new Store.Followed();
-                f.service = Service.YOUTUBE;
-                f.id = J.str(rid, "channelId");
-                f.name = J.str(sn, "title");
-                JSONObject t = sn.optJSONObject("thumbnails");
-                JSONObject d = t == null ? null : t.optJSONObject("default");
-                f.avatar = d == null ? "" : J.str(d, "url");
-                out.add(f);
-            }
-            page = J.str(o, "nextPageToken");
-            if (page.isEmpty()) break;
-        }
-        return out;
     }
 }
