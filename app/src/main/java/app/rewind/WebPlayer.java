@@ -40,6 +40,7 @@ import java.util.concurrent.Executors;
 public class WebPlayer extends Activity {
     static final String EXTRA_VIDEO = "video";
     static final String EXTRA_START_MS = "start";
+    static final String EXTRA_AT_LIVE = "atLive";
     static final String EXTRA_CHANNEL = "channel";
 
     private static final long POLL_MS = 1000;
@@ -99,6 +100,19 @@ public class WebPlayer extends Activity {
     private TextView pageHint;
     private SeekBar overlay;
     private LiveBar liveBar;
+    private LiveScrub scrub;
+    /** Watch time for Settings → Stats. */
+    private final Stats.Ticker stats = new Stats.Ticker(new Stats.Source() {
+        @Override
+        public Stats.Item item() {
+            return video != null ? Stats.Item.of(video) : channel != null ? Stats.Item.of(channel, "live") : null;
+        }
+
+        @Override
+        public boolean playing() {
+            return found && !paused && !ended && !ad;
+        }
+    });
     private ChatPanel chat;
     /** YouTube's own chat replay page, kept in step with the video. */
     private WebView ytChat;
@@ -226,7 +240,8 @@ public class WebPlayer extends Activity {
         cl.setOrientation(LinearLayout.VERTICAL);
         cl.setGravity(Gravity.CENTER_HORIZONTAL);
         cl.addView(new ProgressBar(this), new LinearLayout.LayoutParams(Ui.dp(this, 56), Ui.dp(this, 56)));
-        coverText = Ui.text(this, startMs > 0 ? "Resuming at " + Ui.clock(startMs) + "…" : "Loading…", 18, Ui.TEXT, false);
+        coverText = Ui.text(this, getIntent().getBooleanExtra(EXTRA_AT_LIVE, false) ? "Joining where the stream is now…\nHold OK for Start from the beginning"
+                : startMs > 0 ? "Resuming at " + Ui.clock(startMs) + "…" : "Loading…", 18, Ui.TEXT, false);
         coverText.setGravity(Gravity.CENTER);
         coverText.setPadding(0, Ui.dp(this, 14), 0, 0);
         cl.addView(coverText, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -240,6 +255,7 @@ public class WebPlayer extends Activity {
             root.addView(overlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         } else {
             liveBar = new LiveBar(this, images, store, this::watchFromStart, this::multiView, this::showOverlay);
+            scrub = new LiveScrub(this, root, store, io, main);
             liveBar.show(channel);
             liveBar.setVisibility(View.GONE);
             root.addView(liveBar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
@@ -447,6 +463,7 @@ public class WebPlayer extends Activity {
                 if (video.live && video.startedAt > 0 && liveEdgeMs() - durMs > 5 * 60_000) video.live = false;
                 if (kickPage) web.evaluateJavascript("(function(){var m=window.__ktv&&window.__ktv.main;if(m){m.muted=false;if(m.volume<0.05)m.volume=1;if(m.paused)m.play();}})()", null);
                 if (speed != 1f) setSpeed(speed);
+                if (store.maxQuality() > 0) js("", "r.quality&&r.quality(" + store.maxQuality() + ");");
                 if (startMs > 0 && Math.abs(now - startMs) > 5000) {
                     seekTo(startMs);
                     now = startMs;
@@ -596,14 +613,13 @@ public class WebPlayer extends Activity {
             }, true));
             rows.add(new Sheet.Row("🌑  Dim screen (audio only)", "Keep listening with a black screen", () -> dimOverlay.setVisibility(View.VISIBLE), false));
             rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), SleepTimer::next, true));
-            if (!store.isAccountFollowed(channel)) {
-                boolean fol = store.isFollowed(channel);
-                rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
-                    if (store.isFollowed(channel)) store.unfollow(channel);
-                    else store.follow(channel);
-                    liveBar.show(channel);
-                }, true));
-            }
+            rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this channel", () -> QrActivity.open(this, channel.name, QrActivity.link(channel)), false));
+            boolean fol = store.isFollowed(channel);
+            rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
+                if (store.isFollowed(channel)) store.unfollow(channel);
+                else store.follow(channel);
+                liveBar.show(channel);
+            }, true));
         });
     }
 
@@ -693,9 +709,7 @@ public class WebPlayer extends Activity {
         main.removeCallbacks(hideOverlay);
         Sheet.show(this, video.title.isEmpty() ? "Past stream" : video.title, rows -> {
             rows.add(new Sheet.Row(paused ? "▶  Play" : "⏸  Pause", null, this::togglePlay, false));
-            rows.add(new Sheet.Row("⏪  Back 10 minutes", null, () -> nudge(-10 * 60_000), false));
-            rows.add(new Sheet.Row(video.live ? "⏩  Skip ahead 10 minutes" : "⏩  Forward 10 minutes", null, () -> nudge(10 * 60_000), false));
-            if (video.live) rows.add(new Sheet.Row("⏭  Skip to the latest point", Ui.clock(liveEdgeMs()) + " so far", () -> reloadAt(liveEdgeMs() - 30_000), false));
+            if (video.live) rows.add(new Sheet.Row("🔴  Jump to live", "The stream is still live: go to where it is now", this::jumpToLive, false));
             rows.add(new Sheet.Row("⏮  Start from the beginning", null, () -> {
                 seekTo(0);
                 posMs = 0;
@@ -706,11 +720,12 @@ public class WebPlayer extends Activity {
                 catchUp = false;
                 setSpeed(nextSpeed(speed));
             }, true));
-            if (video.live && speedable() && !caughtUp()) rows.add(new Sheet.Row("🏃  Catch up to live", catchUp ? "On · 1.5× until you reach live" : "Plays at 1.5× until you reach live", () -> {
+            if (video.live && speedable() && !caughtUp()) rows.add(new Sheet.Row("🏃  Catch up to live", catchUp ? "On · " + WebPlayer.speedLabel(store.catchUpSpeed()) + " until you reach live" : "Plays at " + WebPlayer.speedLabel(store.catchUpSpeed()) + " until you reach live", () -> {
                 catchUp = !catchUp;
-                setSpeed(catchUp ? 1.5f : 1f);
+                setSpeed(catchUp ? store.catchUpSpeed() : 1f);
             }, true));
             rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), SleepTimer::next, true));
+            rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this stream at this moment", () -> QrActivity.open(this, video.title, QrActivity.link(video, posMs)), false));
             long at = posMs;
             rows.add(new Sheet.Row("🔖  Bookmark this spot", "Save " + Ui.clock(at), () -> {
                 store.addBookmark(video, at);
@@ -744,7 +759,6 @@ public class WebPlayer extends Activity {
                 positionTrusted = false; // keep the watched mark
                 finish();
             }, false));
-            if (video.live) rows.add(new Sheet.Row("🔴  Jump to live", null, this::jumpToLive, false));
             if (video.live) rows.add(new Sheet.Row("➕  Add stream", "Watch up to 4 live streams at once", () -> {
                 Channel c = Ui.channelOf(video);
                 c.live = true;
@@ -791,6 +805,8 @@ public class WebPlayer extends Activity {
             return true;
         }
         if (Sheet.key(this, e)) return true;
+        // ◀ on a live stream rewinds through it (while the channel bar is up, ◀ moves between its buttons).
+        if (video == null && scrub != null && (scrub.active() || liveBar.getVisibility() != View.VISIBLE) && scrub.key(e, channel)) return true;
         if (pageMode) {
             if (pageKey(e)) return true;
             return super.dispatchKeyEvent(e);
@@ -933,6 +949,7 @@ public class WebPlayer extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        stats.stop();
         if (web == null) return;
         if (pendingSeekMs >= 0) {
             main.removeCallbacks(applySeek);
@@ -948,6 +965,7 @@ public class WebPlayer extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        stats.start();
         if (web == null) return;
         web.onResume();
         main.removeCallbacks(poll);
@@ -962,6 +980,7 @@ public class WebPlayer extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (scrub != null) scrub.release();
         main.removeCallbacksAndMessages(null);
         io.shutdownNow();
         if (images != null) images.shutdown();

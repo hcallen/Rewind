@@ -32,9 +32,13 @@ final class OAuth {
         this.cfg = cfg;
     }
 
-    /** Made with this client ID (keys can change in Settings). */
-    boolean clientIs(String id) {
-        return (cfg.clientId == null ? "" : cfg.clientId).equals(id == null ? "" : id);
+    /** Made with these credentials (keys can change in Settings). */
+    boolean clientIs(String id, String secret) {
+        return eq(cfg.clientId, id) && eq(cfg.clientSecret, secret);
+    }
+
+    private static boolean eq(String a, String b) {
+        return (a == null ? "" : a).equals(b == null ? "" : b);
     }
 
     boolean configured() {
@@ -80,8 +84,9 @@ final class OAuth {
     boolean poll(DeviceCode d) throws IOException {
         Map<String, String> f = new LinkedHashMap<>();
         f.put("client_id", cfg.clientId);
-        if (cfg.clientSecret != null && !cfg.clientSecret.isEmpty()) f.put("client_secret", cfg.clientSecret);
-        f.put(cfg.scopeParam, cfg.scope);
+        boolean hasSecret = cfg.clientSecret != null && !cfg.clientSecret.isEmpty();
+        if (hasSecret) f.put("client_secret", cfg.clientSecret);
+        else f.put(cfg.scopeParam, cfg.scope);
         f.put("device_code", d.deviceCode);
         f.put("grant_type", "urn:ietf:params:oauth:grant-type:device_code");
         try {
@@ -92,8 +97,18 @@ final class OAuth {
             if (b.contains("authorization_pending") || b.contains("slow_down")) return false;
             if (b.contains("expired")) throw new IOException("The code expired. Try again.");
             if (b.contains("denied")) throw new IOException("Sign-in was declined.");
-            throw e;
+            throw new IOException(friendlyError(e));
         }
+    }
+
+    static String friendlyError(Http.HttpError e) {
+        try {
+            JSONObject o = new JSONObject(e.body);
+            String desc = J.first(J.str(o, "error_description"), J.str(o, "message"), J.str(o, "error"));
+            if (!desc.isEmpty()) return desc;
+        } catch (Exception ignored) {
+        }
+        return e.getMessage();
     }
 
     private void save(JSONObject o) {

@@ -9,12 +9,18 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Twitch, through its official Helix API. Needs a sign-in (code on your phone). Channel id = user id. */
+/**
+ * Twitch, through its official Helix API. Twitch's API needs a token: either a sign-in with a code
+ * (client ID only), or an app token from a client ID + secret (no account). Channel id = user id.
+ */
 final class TwitchProvider extends Provider {
+    private String token = "", tokenFor = "";
+    private long tokenUntil;
     private OAuth auth;
 
+    /** Sign-in with a code; used when no client secret is entered. */
     OAuth auth() {
-        if (auth == null || !auth.clientIs(Keys.get(Keys.TWITCH_CLIENT_ID))) {
+        if (auth == null || !auth.clientIs(Keys.get(Keys.TWITCH_CLIENT_ID), null)) {
             OAuth.Config c = new OAuth.Config();
             c.deviceUrl = "https://id.twitch.tv/oauth2/device";
             c.tokenUrl = "https://id.twitch.tv/oauth2/token";
@@ -26,6 +32,18 @@ final class TwitchProvider extends Provider {
         return auth;
     }
 
+    boolean hasSecret() {
+        return !Keys.get(Keys.TWITCH_CLIENT_SECRET).isEmpty();
+    }
+
+    boolean signedIn() {
+        return auth().configured() && auth().signedIn();
+    }
+
+    void signOut() {
+        auth().signOut();
+    }
+
     @Override
     Service service() {
         return Service.TWITCH;
@@ -33,37 +51,42 @@ final class TwitchProvider extends Provider {
 
     @Override
     boolean ready() {
-        return auth().configured() && auth().signedIn();
+        return !Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty() && (hasSecret() || signedIn());
     }
 
     @Override
     String notReadyReason() {
-        if (!auth().configured()) return "Not set up: add a Twitch client ID (see README).";
-        return "Sign in to use Twitch.";
+        if (Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty()) return "Add your Twitch client ID (Settings → Your API keys), then sign in.";
+        return "Sign in to Twitch in Settings.";
     }
 
-    @Override
-    boolean signedIn() {
-        return auth().signedIn();
-    }
-
-    @Override
-    void signOut() {
-        auth().signOut();
-    }
-
-    /** After the code is accepted: remember who signed in. */
-    void loadMe() throws IOException {
-        JSONArray a = helix("users").optJSONArray("data");
-        JSONObject me = a == null ? null : a.optJSONObject(0);
-        if (me != null) auth().setUser(J.str(me, "id"), J.str(me, "display_name"));
+    /** An app token: lasts about two months, renewed when it runs out or the keys change. */
+    private synchronized String token(boolean renew) throws IOException {
+        if (!hasSecret()) return auth().token(renew);
+        String id = Keys.get(Keys.TWITCH_CLIENT_ID), secret = Keys.get(Keys.TWITCH_CLIENT_SECRET);
+        String forKeys = id + "\n" + secret;
+        if (!renew && !token.isEmpty() && forKeys.equals(tokenFor) && System.currentTimeMillis() < tokenUntil) return token;
+        if (id.isEmpty() || secret.isEmpty()) throw new IOException(notReadyReason());
+        Map<String, String> f = new java.util.LinkedHashMap<>();
+        f.put("client_id", id);
+        f.put("client_secret", secret);
+        f.put("grant_type", "client_credentials");
+        try {
+            JSONObject o = (JSONObject) Http.postForm("https://id.twitch.tv/oauth2/token", f);
+            token = J.str(o, "access_token");
+            tokenFor = forKeys;
+            tokenUntil = System.currentTimeMillis() + Math.max(60, o.optLong("expires_in", 3600) - 300) * 1000L;
+            return token;
+        } catch (Http.HttpError e) {
+            throw new IOException("Twitch didn't accept the client ID and secret. Check them in Your API keys.");
+        }
     }
 
     private JSONObject helix(String path) throws IOException {
         for (int attempt = 0; ; attempt++) {
             Map<String, String> h = new HashMap<>();
             h.put("Client-Id", Keys.get(Keys.TWITCH_CLIENT_ID));
-            h.put("Authorization", "Bearer " + auth().token(attempt > 0));
+            h.put("Authorization", "Bearer " + token(attempt > 0));
             try {
                 return (JSONObject) Http.getJson("https://api.twitch.tv/helix/" + path, h);
             } catch (Http.HttpError e) {
@@ -256,35 +279,6 @@ final class TwitchProvider extends Provider {
             out.add(c);
         }
         addUsers(out);
-        return out;
-    }
-
-    @Override
-    List<Store.Followed> accountFollows() throws IOException {
-        if (!ready()) return new ArrayList<>();
-        if (auth().userId().isEmpty()) loadMe();
-        List<Channel> chans = new ArrayList<>();
-        String cursor = "";
-        for (int page = 0; page < 20; page++) {
-            JSONObject o = helix("channels/followed?first=100&user_id=" + Http.enc(auth().userId()) + (cursor.isEmpty() ? "" : "&after=" + Http.enc(cursor)));
-            JSONArray a = o.optJSONArray("data");
-            if (a == null || a.length() == 0) break;
-            for (int i = 0; i < a.length(); i++) {
-                JSONObject x = a.optJSONObject(i);
-                Channel c = new Channel();
-                c.service = Service.TWITCH;
-                c.id = J.str(x, "broadcaster_id");
-                c.login = J.str(x, "broadcaster_login");
-                c.name = J.first(J.str(x, "broadcaster_name"), c.login);
-                chans.add(c);
-            }
-            JSONObject pg = o.optJSONObject("pagination");
-            cursor = pg == null ? "" : J.str(pg, "cursor");
-            if (cursor.isEmpty()) break;
-        }
-        addUsers(chans);
-        List<Store.Followed> out = new ArrayList<>();
-        for (Channel c : chans) out.add(Store.Followed.of(c));
         return out;
     }
 }

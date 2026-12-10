@@ -59,6 +59,19 @@ public class MultiView extends Activity {
     private Store store;
     private FrameLayout root;
     private final List<Pane> panes = new ArrayList<>();
+    /** Watch time for Settings → Stats: the stream with the sound. */
+    private final Stats.Ticker stats = new Stats.Ticker(new Stats.Source() {
+        @Override
+        public Stats.Item item() {
+            Pane p = panes.isEmpty() || active >= panes.size() ? null : panes.get(active);
+            return p == null || p.ch == null ? null : Stats.Item.of(p.ch, "multi");
+        }
+
+        @Override
+        public boolean playing() {
+            return !panes.isEmpty();
+        }
+    });
     private int active;
     private int mainPane;
     private boolean focusLayout;
@@ -603,7 +616,7 @@ public class MultiView extends Activity {
         return chosen >= 0 ? chosen : autoQuality(panes.size());
     }
 
-    private static int bitrateFor(int h) {
+    static int bitrateFor(int h) {
         return h >= 1080 ? 8_000_000 : h >= 720 ? 4_500_000 : h >= 540 ? 2_500_000 : 1_200_000;
     }
 
@@ -704,7 +717,7 @@ public class MultiView extends Activity {
             followed.add(pool.submit(() -> Provider.of(e.getKey()).refresh(e.getValue())));
         }
         List<Future<List<Channel>>> live = new ArrayList<>();
-        for (Provider p : Provider.readyOnes()) live.add(pool.submit(p::liveNow));
+        for (Provider p : Provider.readyOnes()) live.add(pool.submit(() -> Store.dropHidden(p.liveNow())));
         List<Channel> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         List<Channel> fl = new ArrayList<>();
@@ -876,7 +889,7 @@ public class MultiView extends Activity {
                 rows.add(new Sheet.Row("⛶  Watch this one full screen", c.name, this::exitKeeping, false));
                 rows.add(new Sheet.Row("⏮  Watch from the start", c.name, () -> Ui.watchFromStart(this, c, store, io, main), false));
                 boolean fol = store.isFollowed(c);
-                if (!store.isAccountFollowed(c)) rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", c.name, () -> {
+                rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", c.name, () -> {
                     if (fol) store.unfollow(c);
                     else store.follow(c);
                 }, true));
@@ -1097,12 +1110,14 @@ public class MultiView extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        stats.stop();
         for (Pane p : panes) p.pause(true);
     }
 
     @Override
     protected void onStart() {
         super.onStart();
+        stats.start();
         for (Pane p : panes) p.pause(false);
     }
 
