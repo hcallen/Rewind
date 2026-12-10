@@ -14,7 +14,7 @@ import java.util.Map;
  */
 final class OAuth {
     static final class DeviceCode {
-        String deviceCode, userCode, verifyUrl;
+        String deviceCode, userCode, verifyUrl, verifyUrlComplete;
         int intervalSec = 5;
         long expiresAt;
     }
@@ -65,6 +65,7 @@ final class OAuth {
         d.deviceCode = J.str(o, "device_code");
         d.userCode = J.str(o, "user_code");
         d.verifyUrl = J.first(J.str(o, "verification_uri"), J.str(o, "verification_url"));
+        d.verifyUrlComplete = J.str(o, "verification_uri_complete");
         d.intervalSec = Math.max(2, o.optInt("interval", 5));
         d.expiresAt = System.currentTimeMillis() + o.optLong("expires_in", 600) * 1000;
         return d;

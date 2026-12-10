@@ -25,15 +25,19 @@ final class Embed {
         }
         o.append('}');
         return HEAD + "<script src=\"https://player.twitch.tv/js/embed/v1.js\"></script><script>"
-                + "var P=null,ready=false,ended=false,M=" + muted + ";"
+                + "var P=null,ready=false,ended=false,M=" + muted + ",Q=0;"
+                + "function setQ(){try{if(!Q){P.setQuality('auto');return;}var qs=P.getQualities()||[],best=null,bh=0;"
+                + "for(var i=0;i<qs.length;i++){var g=qs[i].group||qs[i].name||'',m=/(\\d+)p/.exec(g);if(!m)continue;var h=+m[1];"
+                + "if(h<=Q&&h>bh){bh=h;best=qs[i].group||qs[i].name;}}if(best)P.setQuality(best);}catch(e){}}"
                 + "function start(){P=new Twitch.Player('p'," + o + ");"
                 + "P.addEventListener(Twitch.Player.READY,function(){ready=true;try{P.setMuted(M);if(!M)P.setVolume(1);P.play();}catch(e){}});"
                 + "P.addEventListener(Twitch.Player.ENDED,function(){ended=true;});"
-                + "P.addEventListener(Twitch.Player.PLAYING,function(){ended=false;});}"
+                + "P.addEventListener(Twitch.Player.PLAYING,function(){ended=false;if(Q)setTimeout(setQ,1500);});}"
                 + "window.__rw={state:function(){if(!ready)return{f:false};var d=P.getDuration()||0;"
                 + "return{f:true,t:P.getCurrentTime()||0,d:isFinite(d)?d:0,p:P.isPaused(),e:ended||(P.getEnded&&P.getEnded()),ad:false,r:4};},"
                 + "seek:function(s){P.seek(s);},play:function(){P.play();},pause:function(){P.pause();},"
-                + "mute:function(b){M=b;if(ready){P.setMuted(b);if(!b)P.setVolume(1);}}};"
+                + "mute:function(b){M=b;if(ready){P.setMuted(b);if(!b)P.setVolume(1);}},"
+                + "quality:function(h){Q=h;if(ready)setQ();}};"
                 + "if(window.Twitch)start();else window.addEventListener('load',start);"
                 + "</script></body></html>";
     }
@@ -50,7 +54,8 @@ final class Embed {
                 + "window.__rw={state:function(){if(!ready||!P.getPlayerState)return{f:false};var s=P.getPlayerState();"
                 + "return{f:true,t:P.getCurrentTime()||0,d:P.getDuration()||0,p:s!==1&&s!==3,e:s===0,ad:false,r:s===1?4:(s===3?2:(s===-1||s===5?1:3))};},"
                 + "seek:function(s){P.seekTo(s,true);},play:function(){P.playVideo();},pause:function(){P.pauseVideo();},"
-                + "mute:function(b){M=b;if(ready)snd();}};"
+                + "mute:function(b){M=b;if(ready)snd();},"
+                + "quality:function(h){if(ready&&P.setPlaybackQuality)P.setPlaybackQuality(h>=1080?'hd1080':h>=720?'hd720':h>=540?'large':h>=360?'medium':h?'small':'default');}};"
                 + "</script><script src=\"https://www.youtube.com/iframe_api\"></script></body></html>";
     }
 }

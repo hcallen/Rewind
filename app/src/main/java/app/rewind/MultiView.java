@@ -58,7 +58,6 @@ public class MultiView extends Activity {
     private FrameLayout root;
     private final List<Pane> panes = new ArrayList<>();
     private int active;
-    private int lastTop; // 3 streams: which top one Up goes back to
     private TextView hint;
     private boolean longPressed;
 
@@ -171,7 +170,11 @@ public class MultiView extends Activity {
             if (c.service == Service.KICK || c.service == Service.RUMBLE) {
                 surface = new SurfaceView(MultiView.this);
                 box.addView(surface, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
-                player = new ExoPlayer.Builder(MultiView.this).build();
+                // Small buffers: several players share a TV with little memory.
+                player = new ExoPlayer.Builder(MultiView.this)
+                        .setLoadControl(new androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                                .setBufferDurationsMs(4000, 12000, 1500, 2500).build())
+                        .build();
                 player.setVideoSurfaceView(surface);
                 capQuality();
                 player.setVolume(muted ? 0f : 1f);
@@ -218,6 +221,7 @@ public class MultiView extends Activity {
                     @Override
                     public void onPageFinished(WebView view, String url) {
                         main.postDelayed(() -> spinner.setVisibility(View.GONE), 2500);
+                        main.postDelayed(Pane.this::capQuality, 4000);
                     }
                 });
                 web.setWebChromeClient(new WebChromeClient() {
@@ -246,12 +250,22 @@ public class MultiView extends Activity {
             if (web != null) web.evaluateJavascript("window.__rw&&window.__rw.mute(" + m + ")", null);
         }
 
+        /** -1: same as the other streams; else a height (0 = best available). */
+        int qualityOverride = -1;
+
+        int quality() {
+            return qualityOverride >= 0 ? qualityOverride : sharedQuality();
+        }
+
         void capQuality() {
-            if (player == null) return;
-            // Several streams decoding at once: keep each to 540p so the TV stays smooth.
-            player.setTrackSelectionParameters(panes.size() >= 3
-                    ? player.getTrackSelectionParameters().buildUpon().setMaxVideoSize(960, 540).build()
-                    : player.getTrackSelectionParameters().buildUpon().clearVideoSizeConstraints().build());
+            int h = quality();
+            if (player != null) {
+                androidx.media3.common.TrackSelectionParameters.Builder t = player.getTrackSelectionParameters().buildUpon();
+                if (h <= 0) t.clearVideoSizeConstraints().setMaxVideoBitrate(Integer.MAX_VALUE);
+                else t.setMaxVideoSize(h * 16 / 9 + 8, h).setMaxVideoBitrate(bitrateFor(h));
+                player.setTrackSelectionParameters(t.build());
+            }
+            if (web != null) web.evaluateJavascript("window.__rw&&window.__rw.quality&&window.__rw.quality(" + Math.max(0, h) + ")", null);
         }
 
         void fit() {
@@ -350,14 +364,28 @@ public class MultiView extends Activity {
         styleBadges();
     }
 
-    private void layout() {
+    /** Columns for n streams: 1-2 side by side, 3-4 in a 2x2 grid (3: the last one centred below). */
+    private static int columns(int n) {
+        return n <= 2 ? Math.max(1, n) : 2;
+    }
+
+    private int[][] rects() {
         int rw = Math.max(2, root.getWidth()), rh = Math.max(2, root.getHeight());
-        int hw = rw / 2, hh = rh / 2, n = panes.size();
-        int[][] r;
-        if (n <= 1) r = new int[][]{{0, 0, rw, rh}};
-        else if (n == 2) r = new int[][]{{0, 0, hw, rh}, {hw, 0, rw - hw, rh}};
-        else if (n == 3) r = new int[][]{{0, 0, hw, hh}, {hw, 0, rw - hw, hh}, {hw / 2, hh, hw, rh - hh}};
-        else r = new int[][]{{0, 0, hw, hh}, {hw, 0, rw - hw, hh}, {0, hh, hw, rh - hh}, {hw, hh, rw - hw, rh - hh}};
+        int n = panes.size(), cols = columns(n), rows = (n + cols - 1) / cols;
+        int cw = rw / cols, chh = rh / rows;
+        int[][] r = new int[n][];
+        for (int i = 0; i < n; i++) {
+            int row = i / cols, col = i % cols;
+            int inRow = Math.min(cols, n - row * cols);
+            int offset = (rw - inRow * cw) / 2; // a part-filled last row is centred
+            r[i] = new int[]{offset + col * cw, row * chh, cw, chh};
+        }
+        return r;
+    }
+
+    private void layout() {
+        int n = panes.size();
+        int[][] r = rects();
         int pad = Ui.dp(this, 3);
         for (int i = 0; i < n; i++) {
             Pane p = panes.get(i);
@@ -376,11 +404,39 @@ public class MultiView extends Activity {
         }
     }
 
+    // ---------------- quality ----------------
+
+    private static final int[] QUALITIES = {0, 1080, 720, 540, 360};
+
+    /** Picture height each stream gets with n streams on screen, unless the viewer chose one. */
+    private static int autoQuality(int n) {
+        return n <= 1 ? 0 : n == 2 ? 720 : 540;
+    }
+
+    private int sharedQuality() {
+        int chosen = store.multiQuality();
+        return chosen >= 0 ? chosen : autoQuality(panes.size());
+    }
+
+    private static int bitrateFor(int h) {
+        return h >= 1080 ? 8_000_000 : h >= 720 ? 4_500_000 : h >= 540 ? 2_500_000 : 1_200_000;
+    }
+
+    private static String qualityName(int h) {
+        return h <= 0 ? "Best" : h + "p";
+    }
+
+    private void applyQuality() {
+        for (Pane p : panes) p.capQuality();
+        styleBadges();
+    }
+
     private void styleBadges() {
         for (int i = 0; i < panes.size(); i++) {
             Pane p = panes.get(i);
             boolean on = i == active;
-            p.badge.setText((on ? "🔊  " : "🔇  ") + (p.ch == null ? "" : p.ch.name + "  ·  " + p.ch.service.label));
+            p.badge.setText((on ? "🔊  " : "🔇  ") + (p.ch == null ? "" : p.ch.name + "  ·  " + p.ch.service.label
+                    + "  ·  " + qualityName(p.quality()) + (p.qualityOverride >= 0 ? " ✱" : "")));
             p.badge.setTextColor(on ? 0xFFFFFFFF : Ui.MUTED);
             GradientDrawable bg = Ui.rounded(on ? 0xD91E3A28 : 0xCC0D1117, Ui.dp(this, 8));
             bg.setStroke(Ui.dp(this, 1), on ? Ui.ACCENT : 0x33FFFFFF);
@@ -403,33 +459,26 @@ public class MultiView extends Activity {
         showHud();
     }
 
-    /** dir: 0 up, 1 right, 2 down, 3 left. */
+    /** Moves to the nearest stream in a direction. dir: 0 up, 1 right, 2 down, 3 left. */
     private void move(int dir) {
-        int n = panes.size(), cur = active, next = cur;
-        if (n == 2) {
-            if (dir == 1) next = 1;
-            else if (dir == 3) next = 0;
-        } else if (n == 3) {
-            if (cur == 0) {
-                if (dir == 1) next = 1;
-                else if (dir == 2) { lastTop = 0; next = 2; }
-            } else if (cur == 1) {
-                if (dir == 3) next = 0;
-                else if (dir == 2) { lastTop = 1; next = 2; }
-            } else {
-                if (dir == 0) next = lastTop;
-                else if (dir == 3) next = 0;
-                else if (dir == 1) next = 1;
+        int[][] r = rects();
+        if (active >= r.length) return;
+        float cx = r[active][0] + r[active][2] / 2f, cy = r[active][1] + r[active][3] / 2f;
+        int best = -1;
+        float bestScore = Float.MAX_VALUE;
+        for (int i = 0; i < r.length; i++) {
+            if (i == active) continue;
+            float x = r[i][0] + r[i][2] / 2f, y = r[i][1] + r[i][3] / 2f;
+            float along = dir == 0 ? cy - y : dir == 2 ? y - cy : dir == 1 ? x - cx : cx - x;
+            float across = dir == 0 || dir == 2 ? Math.abs(x - cx) : Math.abs(y - cy);
+            if (along <= 1) continue;
+            float score = along + across * 2;
+            if (score < bestScore) {
+                bestScore = score;
+                best = i;
             }
-        } else if (n == 4) {
-            int row = cur / 2, col = cur % 2;
-            if (dir == 0) row = 0;
-            else if (dir == 2) row = 1;
-            else if (dir == 3) col = 0;
-            else col = 1;
-            next = row * 2 + col;
         }
-        if (next != cur) setActive(next);
+        if (best >= 0) setActive(best);
         else showHud();
     }
 
@@ -460,7 +509,7 @@ public class MultiView extends Activity {
         ExecutorService pool = Executors.newFixedThreadPool(4);
         Map<Service, List<Store.Followed>> byService = new LinkedHashMap<>();
         for (Store.Followed f : store.allFollowed()) {
-            if (!Provider.of(f.service).ready()) continue;
+            if (!Provider.usable(f.service)) continue;
             List<Store.Followed> l = byService.get(f.service);
             if (l == null) byService.put(f.service, l = new ArrayList<>());
             l.add(f);
@@ -602,6 +651,18 @@ public class MultiView extends Activity {
             rows.add(new Sheet.Row("📺  Change stream", "Followed and live channels, every service", () -> pick(false), false));
             if (panes.size() < MAX) rows.add(new Sheet.Row("➕  Add stream", panes.size() + " of " + MAX + " streams", () -> pick(true), false));
             if (panes.size() > 1) rows.add(new Sheet.Row("➖  Remove this stream", null, this::removeActive, false));
+            int chosen = store.multiQuality();
+            rows.add(new Sheet.Row("🎚  Quality, all streams", chosen < 0 ? "Auto · " + qualityName(autoQuality(panes.size())) + " with " + panes.size() + " streams" : qualityName(chosen), () -> {
+                int i = chosen < 0 ? -1 : indexOf(QUALITIES, chosen);
+                store.setMultiQuality(i + 1 >= QUALITIES.length ? -1 : QUALITIES[i + 1]);
+                applyQuality();
+            }, true));
+            if (p != null) rows.add(new Sheet.Row("🎚  Quality, this stream", p.qualityOverride < 0 ? "Same as the others" : qualityName(p.qualityOverride), () -> {
+                int i = p.qualityOverride < 0 ? -1 : indexOf(QUALITIES, p.qualityOverride);
+                p.qualityOverride = i + 1 >= QUALITIES.length ? -1 : QUALITIES[i + 1];
+                p.capQuality();
+                styleBadges();
+            }, true));
             if (p != null && p.ch != null) {
                 Channel c = p.ch;
                 rows.add(new Sheet.Row("⛶  Watch this one full screen", c.name, this::exitKeeping, false));
@@ -614,6 +675,11 @@ public class MultiView extends Activity {
             }
             rows.add(new Sheet.Row("✕  Exit multi-view", null, this::exitKeeping, false));
         });
+    }
+
+    private static int indexOf(int[] a, int v) {
+        for (int i = 0; i < a.length; i++) if (a[i] == v) return i;
+        return -1;
     }
 
     // ---------------- keys & lifecycle ----------------

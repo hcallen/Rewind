@@ -25,6 +25,7 @@ public class CodeLogin extends Activity {
     private OAuth auth;
     private OAuth.DeviceCode code;
     private TextView url, codeView, status;
+    private android.widget.ImageView qr;
     private boolean done;
 
     static void open(Context c, Service s) {
@@ -56,6 +57,13 @@ public class CodeLogin extends Activity {
         codeView = Ui.text(this, "", 44, service.color, true);
         codeView.setLetterSpacing(0.12f);
         col.addView(codeView);
+        qr = new android.widget.ImageView(this);
+        LinearLayout.LayoutParams qp = new LinearLayout.LayoutParams(Ui.dp(this, 140), Ui.dp(this, 140));
+        qp.topMargin = Ui.dp(this, 18);
+        col.addView(qr, qp);
+        TextView scan = Ui.text(this, "or scan this with your phone", 14, Ui.MUTED, false);
+        scan.setPadding(0, Ui.dp(this, 6), 0, 0);
+        col.addView(scan);
         status = Ui.text(this, "Getting a code…", 15, Ui.MUTED, false);
         status.setPadding(0, Ui.dp(this, 20), 0, 0);
         col.addView(status);
@@ -71,6 +79,8 @@ public class CodeLogin extends Activity {
                     code = c;
                     url.setText(c.verifyUrl.replaceFirst("^https?://(www\\.)?", "").replaceFirst("\\?.*$", ""));
                     codeView.setText(c.userCode);
+                    String link = c.verifyUrlComplete != null ? c.verifyUrlComplete : c.verifyUrl;
+                    if (link != null) qr.setImageBitmap(PhoneLink.qr(link, Ui.dp(this, 140)));
                     status.setText("Waiting for you to enter the code… (Back cancels)");
                     main.postDelayed(this::poll, c.intervalSec * 1000L);
                 });

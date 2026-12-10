@@ -1,0 +1,339 @@
+package app.rewind;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.json.JSONTokener;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * YouTube without any key: reads the data YouTube's own mobile pages carry (the same pages a
+ * phone browser gets), plus the public channel feeds.
+ */
+final class YouTubeWeb {
+    private static final String SITE = "https://m.youtube.com/";
+
+    private YouTubeWeb() {
+    }
+
+    private static Map<String, String> headers() {
+        Map<String, String> h = new HashMap<>();
+        Locale l = Locale.getDefault();
+        h.put("Accept-Language", l.toLanguageTag() + "," + l.getLanguage() + ";q=0.9,en;q=0.8");
+        h.put("Cookie", "SOCS=CAI"); // skip the cookie-consent page
+        return h;
+    }
+
+    static String html(String path) throws IOException {
+        return Http.getString(SITE + path, headers());
+    }
+
+    /** The page's ytInitialData. */
+    static JSONObject data(String html) throws IOException {
+        int i = html.indexOf("ytInitialData = ");
+        if (i < 0) throw new IOException("YouTube page without data");
+        i += "ytInitialData = ".length();
+        try {
+            if (html.charAt(i) == '{') return (JSONObject) new JSONTokener(html.substring(i)).nextValue();
+            if (html.charAt(i) != '\'') throw new IOException("YouTube page without data");
+            int end = html.indexOf("';", i + 1);
+            return new JSONObject(unescape(html.substring(i + 1, end)));
+        } catch (IOException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IOException("Couldn't read the YouTube page");
+        }
+    }
+
+    /** Undoes JavaScript string escapes (\x7b, \', \\, \n …). */
+    private static String unescape(String s) {
+        StringBuilder b = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c != '\\' || i + 1 >= s.length()) {
+                b.append(c);
+                continue;
+            }
+            char n = s.charAt(++i);
+            switch (n) {
+                case 'x':
+                    b.append((char) Integer.parseInt(s.substring(i + 1, i + 3), 16));
+                    i += 2;
+                    break;
+                case 'u':
+                    b.append((char) Integer.parseInt(s.substring(i + 1, i + 5), 16));
+                    i += 4;
+                    break;
+                case 'n':
+                    b.append('\n');
+                    break;
+                case 't':
+                    b.append('\t');
+                    break;
+                case 'r':
+                    b.append('\r');
+                    break;
+                default:
+                    b.append(n);
+            }
+        }
+        return b.toString();
+    }
+
+    /** Every object stored under `key`, anywhere in o. */
+    static List<JSONObject> find(Object o, String key, List<JSONObject> out) {
+        if (o instanceof JSONObject) {
+            JSONObject j = (JSONObject) o;
+            for (java.util.Iterator<String> it = j.keys(); it.hasNext(); ) {
+                String k = it.next();
+                Object v = j.opt(k);
+                if (k.equals(key) && v instanceof JSONObject) out.add((JSONObject) v);
+                else find(v, key, out);
+            }
+        } else if (o instanceof JSONArray) {
+            JSONArray a = (JSONArray) o;
+            for (int i = 0; i < a.length(); i++) find(a.opt(i), key, out);
+        }
+        return out;
+    }
+
+    static String text(JSONObject o) {
+        if (o == null) return "";
+        if (o.has("simpleText")) return J.str(o, "simpleText");
+        JSONArray runs = o.optJSONArray("runs");
+        StringBuilder b = new StringBuilder();
+        if (runs != null) for (int i = 0; i < runs.length(); i++) b.append(J.str(runs.optJSONObject(i), "text"));
+        return b.toString();
+    }
+
+    static String lastThumb(JSONObject holder) {
+        JSONArray t = holder == null ? null : holder.optJSONArray("thumbnails");
+        if (t == null || t.length() == 0) return "";
+        String u = J.str(t.optJSONObject(t.length() - 1), "url");
+        return u.startsWith("//") ? "https:" + u : u;
+    }
+
+    private static String overlay(JSONObject v) {
+        JSONArray a = v.optJSONArray("thumbnailOverlays");
+        if (a != null) for (int i = 0; i < a.length(); i++) {
+            JSONObject s = a.optJSONObject(i).optJSONObject("thumbnailOverlayTimeStatusRenderer");
+            if (s != null) return J.str(s, "style");
+        }
+        return "";
+    }
+
+    /** "17K watching", "1.2M" → a number. */
+    static long count(String s) {
+        Matcher m = Pattern.compile("([\\d.,]+)\\s*([KMB])?", Pattern.CASE_INSENSITIVE).matcher(s);
+        if (!m.find()) return 0;
+        String n = m.group(1);
+        String unit = m.group(2) == null ? "" : m.group(2).toUpperCase(Locale.ROOT);
+        double d;
+        try {
+            d = unit.isEmpty() ? Double.parseDouble(n.replace(",", "").replace(".", "")) : Double.parseDouble(n.replace(",", "."));
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+        return (long) (d * (unit.equals("K") ? 1e3 : unit.equals("M") ? 1e6 : unit.equals("B") ? 1e9 : 1));
+    }
+
+    /** "1:02:03" → ms. */
+    private static long length(String s) {
+        long t = 0;
+        for (String part : s.replace(",", "").trim().split(":")) {
+            try {
+                t = t * 60 + Long.parseLong(part.trim());
+            } catch (NumberFormatException e) {
+                return 0;
+            }
+        }
+        return t * 1000;
+    }
+
+    /** "Streamed 3 days ago" → roughly when. */
+    private static long ago(String s) {
+        Matcher m = Pattern.compile("(\\d+)\\s+(second|minute|hour|day|week|month|year)").matcher(s.toLowerCase(Locale.ROOT));
+        if (!m.find()) return 0;
+        long n = Long.parseLong(m.group(1));
+        long unit;
+        switch (m.group(2)) {
+            case "second": unit = 1000L; break;
+            case "minute": unit = 60_000L; break;
+            case "hour": unit = 3_600_000L; break;
+            case "day": unit = 86_400_000L; break;
+            case "week": unit = 7 * 86_400_000L; break;
+            case "month": unit = 30 * 86_400_000L; break;
+            default: unit = 365 * 86_400_000L;
+        }
+        return System.currentTimeMillis() - n * unit;
+    }
+
+    private static String channelIdOf(JSONObject v) {
+        JSONObject byline = v.optJSONObject("shortBylineText");
+        JSONArray runs = byline == null ? null : byline.optJSONArray("runs");
+        JSONObject nav = runs == null || runs.length() == 0 ? null : runs.optJSONObject(0).optJSONObject("navigationEndpoint");
+        JSONObject be = nav == null ? null : nav.optJSONObject("browseEndpoint");
+        return be == null ? "" : J.str(be, "browseId");
+    }
+
+    private static String avatarOf(JSONObject v) {
+        JSONObject ct = v.optJSONObject("channelThumbnail");
+        JSONObject r = ct == null ? null : ct.optJSONObject("channelThumbnailWithLinkRenderer");
+        return r == null ? "" : lastThumb(r.optJSONObject("thumbnail"));
+    }
+
+    /** A live stream in a list, as a live channel. */
+    private static Channel liveChannel(JSONObject v) {
+        Channel c = new Channel();
+        c.service = Service.YOUTUBE;
+        c.id = channelIdOf(v);
+        c.login = c.id;
+        c.name = text(v.optJSONObject("shortBylineText"));
+        c.avatar = avatarOf(v);
+        c.live = true;
+        c.liveVideoId = J.str(v, "videoId");
+        c.liveTitle = text(v.optJSONObject("headline"));
+        c.liveThumb = "https://i.ytimg.com/vi/" + c.liveVideoId + "/hqdefault_live.jpg";
+        c.viewers = count(text(v.optJSONObject("shortViewCountText")));
+        return c;
+    }
+
+    /** The most watched live gaming streams. */
+    static List<Channel> liveNow() throws IOException {
+        JSONObject d = data(html("results?search_query=gaming&sp=CAMSAkAB"));
+        List<Channel> out = new ArrayList<>();
+        Map<String, Boolean> seen = new HashMap<>();
+        for (JSONObject v : find(d, "videoWithContextRenderer", new ArrayList<>())) {
+            if (!"LIVE".equals(overlay(v))) continue;
+            Channel c = liveChannel(v);
+            if (c.id.isEmpty() || seen.put(c.id, true) != null) continue;
+            out.add(c);
+        }
+        return out;
+    }
+
+    /** A channel's page (its past streams tab): details, whether it is live, and its streams. */
+    static final class Page {
+        Channel channel;
+        final List<Video> videos = new ArrayList<>();
+    }
+
+    static Page channel(String id, String tab) throws IOException {
+        JSONObject d = data(html("channel/" + id + "/" + tab));
+        Page p = new Page();
+        Channel c = new Channel();
+        c.service = Service.YOUTUBE;
+        c.id = id;
+        c.login = id;
+        JSONObject md = d.optJSONObject("metadata") == null ? null : d.optJSONObject("metadata").optJSONObject("channelMetadataRenderer");
+        if (md != null) {
+            c.name = J.str(md, "title");
+            c.bio = J.str(md, "description");
+            c.avatar = lastThumb(md.optJSONObject("avatar"));
+            String vanity = J.str(md, "vanityChannelUrl");
+            int at = vanity.lastIndexOf("/@");
+            if (at >= 0) c.login = vanity.substring(at + 1);
+        }
+        Object header = d.opt("header");
+        Matcher subs = Pattern.compile("\"([\\d.,]+[KMB]?) subscribers\"").matcher(header == null ? "" : header.toString());
+        if (subs.find()) c.followers = count(subs.group(1));
+        for (JSONObject v : find(d, "videoWithContextRenderer", new ArrayList<>())) {
+            String style = overlay(v);
+            String vid = J.str(v, "videoId");
+            if (vid.isEmpty() || "UPCOMING".equals(style) || "SHORTS".equals(style)) continue;
+            if ("LIVE".equals(style)) {
+                if (!c.live) {
+                    c.live = true;
+                    c.liveVideoId = vid;
+                    c.liveTitle = text(v.optJSONObject("headline"));
+                    c.liveThumb = "https://i.ytimg.com/vi/" + vid + "/hqdefault_live.jpg";
+                    c.viewers = count(text(v.optJSONObject("shortViewCountText")));
+                }
+                continue;
+            }
+            Video x = new Video();
+            x.service = Service.YOUTUBE;
+            x.id = vid;
+            x.title = text(v.optJSONObject("headline"));
+            x.thumb = "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg";
+            x.durationMs = length(text(v.optJSONObject("lengthText")));
+            if (x.durationMs > 0 && x.durationMs < 61_000) continue; // Shorts
+            x.startedAt = ago(text(v.optJSONObject("publishedTimeText")));
+            p.videos.add(x);
+        }
+        p.channel = c;
+        for (Video x : p.videos) {
+            x.channelId = c.id;
+            x.channelLogin = c.login;
+            x.channelName = c.name;
+            x.avatar = c.avatar;
+        }
+        return p;
+    }
+
+    /** When a live stream started (from its watch page), or 0. */
+    static long liveStartedAt(String videoId) {
+        try {
+            Matcher m = Pattern.compile("\"startTimestamp\":\"([^\"]+)\"").matcher(html("watch?v=" + videoId));
+            return m.find() ? J.utc(m.group(1)) : 0;
+        } catch (IOException e) {
+            return 0;
+        }
+    }
+
+    static List<Channel> search(String q) throws IOException {
+        JSONObject d = data(html("results?search_query=" + Http.enc(q) + "&sp=EgIQAg%253D%253D"));
+        List<Channel> out = new ArrayList<>();
+        for (JSONObject r : find(d, "compactChannelRenderer", new ArrayList<>())) {
+            Channel c = new Channel();
+            c.service = Service.YOUTUBE;
+            c.id = J.str(r, "channelId");
+            c.login = c.id;
+            c.name = J.first(text(r.optJSONObject("displayName")), text(r.optJSONObject("title")));
+            c.avatar = lastThumb(r.optJSONObject("thumbnail"));
+            String handle = text(r.optJSONObject("subscriberCountText"));
+            if (handle.startsWith("@")) c.login = handle;
+            if (!c.id.isEmpty()) out.add(c);
+            if (out.size() >= 15) break;
+        }
+        return out;
+    }
+
+    /** "@handle" → channel id. */
+    static String resolve(String handle) throws IOException {
+        JSONObject d = data(html(handle));
+        JSONObject md = d.optJSONObject("metadata") == null ? null : d.optJSONObject("metadata").optJSONObject("channelMetadataRenderer");
+        String id = md == null ? "" : J.str(md, "externalId");
+        if (id.isEmpty()) throw new IOException("No YouTube channel called " + handle);
+        return id;
+    }
+
+    private static final Pattern ENTRY = Pattern.compile("<yt:videoId>([^<]+)</yt:videoId>.*?<published>([^<]+)</published>", Pattern.DOTALL);
+
+    /** Newest publish time in the channel's public feed (small and quick), or 0. */
+    static long newestInFeed(String channelId) {
+        try {
+            String s = Http.getString("https://www.youtube.com/feeds/videos.xml?channel_id=" + Http.enc(channelId), null);
+            long newest = 0;
+            Matcher m = ENTRY.matcher(s);
+            while (m.find()) newest = Math.max(newest, J.utc(m.group(2)));
+            return newest;
+        } catch (IOException e) {
+            return 0;
+        }
+    }
+
+    static Map<String, Channel> byId(List<Channel> list) {
+        Map<String, Channel> m = new LinkedHashMap<>();
+        for (Channel c : list) m.put(c.id, c);
+        return m;
+    }
+}

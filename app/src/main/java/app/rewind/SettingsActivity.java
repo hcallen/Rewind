@@ -51,8 +51,26 @@ public class SettingsActivity extends Activity {
         int focusIndex = -1;
         if (getCurrentFocus() != null && getCurrentFocus().getTag() instanceof Integer) focusIndex = (Integer) getCurrentFocus().getTag();
         col.removeAllViews();
-        col.addView(Ui.text(this, "Accounts", 22, Ui.TEXT, true));
+        col.addView(Ui.text(this, "Services", 22, Ui.TEXT, true));
+        col.addView(Ui.text(this, "Choose whose streams appear in Continue watching, Following, Live now, search and multi-view.", 13, Ui.MUTED, false));
         int idx = 0;
+        for (Service s : Service.values()) {
+            idx = toggle(s, s.label, Provider.shown(s), on -> {
+                if (!on) {
+                    int shown = 0;
+                    for (Service x : Service.values()) if (Provider.shown(x)) shown++;
+                    if (shown <= 1) {
+                        Toast.makeText(this, "Keep at least one service", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                }
+                Provider.setShown(s, on);
+            }, idx);
+        }
+
+        TextView acc = Ui.text(this, "Accounts", 22, Ui.TEXT, true);
+        acc.setPadding(0, Ui.dp(this, 28), 0, 0);
+        col.addView(acc);
         for (Service s : Service.values()) {
             Provider p = Provider.of(s);
             LinearLayout row = new LinearLayout(this);
@@ -199,10 +217,19 @@ public class SettingsActivity extends Activity {
     }
 
     private int toggle(String label, boolean value, Setter setter, int idx) {
+        return toggle(null, label, value, setter, idx);
+    }
+
+    private int toggle(Service chip, String label, boolean value, Setter setter, int idx) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, Ui.dp(this, 10), 0, 0);
-        TextView t = Ui.text(this, label, 16, Ui.TEXT, false);
+        if (chip != null) {
+            row.addView(Ui.serviceChip(this, chip, 14));
+            label = value ? "Shown" : "Hidden";
+        }
+        TextView t = Ui.text(this, label, 16, chip != null && !value ? Ui.MUTED : Ui.TEXT, false);
+        if (chip != null) t.setPadding(Ui.dp(this, 14), 0, 0, 0);
         row.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         TextView b = Ui.button(this, value ? "On" : "Off");
         b.setTag(idx);
@@ -211,6 +238,7 @@ public class SettingsActivity extends Activity {
             setter.set(!value);
             build();
         });
+        if (chip != null) b.setText(value ? "On" : "Off");
         row.addView(b);
         col.addView(row);
         return idx + 1;
