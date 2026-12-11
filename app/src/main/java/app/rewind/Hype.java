@@ -20,19 +20,17 @@ import java.util.function.Consumer;
 
 /**
  * How busy chat was along a past stream: chat replay is sampled at evenly spaced moments (a few seconds
- * each), the busiest stretches become "hype moments" to jump to. Worked out once per stream, kept on disk.
+ * each), the busiest stretches are marked as "hype moments". Worked out once per stream, kept on disk.
  */
 final class Hype {
-    /** The levels (0..1) per slice, which slices are hype moments, and where those start (ms into the stream). */
+    /** The levels (0..1) per slice, and which slices are hype moments. */
     static final class Map {
         final float[] levels;
         final boolean[] peak;
-        final List<Long> moments;
 
-        Map(float[] levels, boolean[] peak, List<Long> moments) {
+        Map(float[] levels, boolean[] peak) {
             this.levels = levels;
             this.peak = peak;
-            this.moments = moments;
         }
     }
 
@@ -70,7 +68,7 @@ final class Hype {
                 dir.mkdirs();
                 write(f, counts);
             }
-            Map m = build(counts, dur);
+            Map m = build(counts);
             if (m != null) main.post(() -> done.accept(m));
         }, "hype-map").start();
     }
@@ -125,7 +123,7 @@ final class Hype {
         return -1;
     }
 
-    static Map build(int[] counts, long dur) {
+    static Map build(int[] counts) {
         int n = counts.length;
         if (n < 3) return null;
         int[] known = Arrays.stream(counts).filter(x -> x >= 0).sorted().toArray();
@@ -162,13 +160,9 @@ final class Hype {
             kept.add(i);
             peak[i] = true;
         }
-        Collections.sort(kept);
-        long slice = dur / n;
-        List<Long> moments = new ArrayList<>();
-        for (int i : kept) moments.add(i * slice);
         float[] levels = new float[n];
         for (int i = 0; i < n; i++) levels[i] = s[i] / max;
-        return new Map(levels, peak, moments);
+        return new Map(levels, peak);
     }
 
     private static float median(float[] a) {

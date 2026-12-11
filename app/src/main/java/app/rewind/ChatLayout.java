@@ -11,21 +11,38 @@ import android.widget.FrameLayout;
  * to make room; in a corner the chat floats over the video.
  */
 final class ChatLayout {
-    static final String[] POSITIONS = {"right", "left", "top-right", "bottom-right", "top-left", "bottom-left"};
+    /** The choices in the Chat position list: a side beside or over ("-over") the video, or a corner (always over it). */
+    static final String[] PLACES = {"right", "right-over", "left", "left-over", "top-right", "bottom-right", "top-left", "bottom-left"};
     static final float[] WIDTH = {0.20f, 0.25f, 0.32f, 0.40f};
     static final float CORNER_HEIGHT = 0.50f;
 
     private ChatLayout() {
     }
 
-    static String label(String pos) {
-        switch (pos) {
-            case "left": return "Left side";
+    /** The saved position and background as one of {@link #PLACES}. */
+    static String place(Store store) {
+        String pos = store.chatPosition();
+        return isSide(pos) && store.chatClear() ? pos + "-over" : pos;
+    }
+
+    /** Saves one of {@link #PLACES}. */
+    static void setPlace(Store store, String place) {
+        boolean over = place.endsWith("-over");
+        String pos = over ? place.substring(0, place.length() - "-over".length()) : place;
+        store.setChatPosition(pos);
+        if (isSide(pos)) store.setChatClear(over);
+    }
+
+    static String label(String place) {
+        switch (place) {
+            case "right-over": return "Right side, over the video";
+            case "left": return "Left side, beside the video";
+            case "left-over": return "Left side, over the video";
             case "top-right": return "Top right, over the video";
             case "bottom-right": return "Bottom right, over the video";
             case "top-left": return "Top left, over the video";
             case "bottom-left": return "Bottom left, over the video";
-            default: return "Right side";
+            default: return "Right side, beside the video";
         }
     }
 
@@ -33,15 +50,15 @@ final class ChatLayout {
         return s <= 0 ? "Small" : s == 1 ? "Medium" : s == 2 ? "Large" : "Extra large";
     }
 
-    /** Every position's label, in {@link #POSITIONS} order. */
+    /** Every place's label, in {@link #PLACES} order. */
     static String[] labels() {
-        String[] out = new String[POSITIONS.length];
-        for (int i = 0; i < out.length; i++) out[i] = label(POSITIONS[i]);
+        String[] out = new String[PLACES.length];
+        for (int i = 0; i < out.length; i++) out[i] = label(PLACES[i]);
         return out;
     }
 
-    static int indexOf(String pos) {
-        return Math.max(0, java.util.Arrays.asList(POSITIONS).indexOf(pos));
+    static int indexOf(String place) {
+        return Math.max(0, java.util.Arrays.asList(PLACES).indexOf(place));
     }
 
     /** Every chat size's label, in {@link #WIDTH} order. */
@@ -49,11 +66,6 @@ final class ChatLayout {
         String[] out = new String[WIDTH.length];
         for (int i = 0; i < out.length; i++) out[i] = sizeLabel(i);
         return out;
-    }
-
-    static String next(String pos) {
-        int i = java.util.Arrays.asList(POSITIONS).indexOf(pos);
-        return POSITIONS[(i + 1) % POSITIONS.length];
     }
 
     static boolean isSide(String pos) {

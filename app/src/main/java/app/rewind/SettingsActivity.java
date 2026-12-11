@@ -531,16 +531,13 @@ public class SettingsActivity extends Activity {
         group("When to show");
         toggle("Live chat", "Show chat on live streams", store.liveChat(), store::setLiveChat);
         toggle("Chat replay on past streams", "Show synchronized chat replay on past streams (Kick, Twitch and YouTube)", store.chatVisible(), store::setChatVisible);
-        toggle("Hype map", "Kick past streams: how busy chat was, drawn over the seek bar; ▲ ▼ jump to the busiest moments", store.hypeMap(), store::setHypeMap);
+        toggle("Hype map", "Kick past streams: how busy chat was, drawn over the seek bar", store.hypeMap(), store::setHypeMap);
         group("Position & size");
-        choose("Chat position", "At a side, beside or over the video; or floating in a corner (half height)", ChatLayout.label(store.chatPosition()),
-                ChatLayout.labels(), ChatLayout.indexOf(store.chatPosition()), i -> store.setChatPosition(ChatLayout.POSITIONS[i]));
+        choose("Chat position", "At a side, beside or over the video; or floating in a corner (half height)", ChatLayout.label(ChatLayout.place(store)),
+                ChatLayout.labels(), ChatLayout.indexOf(ChatLayout.place(store)), i -> ChatLayout.setPlace(store, ChatLayout.PLACES[i]));
         choose("Chat width", "How wide the chat panel is (all services)", ChatLayout.sizeLabel(store.chatArea()),
                 ChatLayout.sizeLabels(), store.chatArea(), store::setChatArea);
         group("Appearance");
-        if (ChatLayout.isSide(store.chatPosition())) {
-            toggle("Clear background, over the video", "Overlay chat over the video instead of shrinking it · Kick, Odysee, Twitch, Vaughn and YouTube chat", store.chatClear(), store::setChatClear);
-        }
         int[] textSteps = {11, 13, 16, 19};
         choose("Chat text size", "Kick, Odysee, Twitch, Vaughn and YouTube chat", chatSizeLabel(store.chatSize()),
                 names(textSteps, SettingsActivity::chatSizeLabel), at(textSteps, store.chatSize()), i -> store.setChatSize(textSteps[i]));
