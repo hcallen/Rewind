@@ -30,6 +30,25 @@ import java.net.URL;
 final class Updater {
     static final String RELEASES = "https://api.github.com/repos/hcallen/Rewind/releases/latest";
     private static final String ACTION = "app.rewind.INSTALL_RESULT";
+    // Before Android 13 a runtime receiver can be reached by any app; only the installer's reply carries this secret.
+    private static final String TOKEN = java.util.UUID.randomUUID().toString();
+    private static final java.util.concurrent.ExecutorService BG = java.util.concurrent.Executors.newSingleThreadExecutor();
+
+    /** Checks for an update on a dedicated background thread and offers it on the TV if newer. */
+    static void checkAndOffer(Activity a) {
+        Handler main = new Handler(Looper.getMainLooper());
+        BG.execute(() -> {
+            try {
+                Release r = check();
+                main.post(() -> {
+                    if (r == null) Toast.makeText(Provider.app, I18n.t("Rewind " + BuildConfig.VERSION_NAME + " is the latest version."), Toast.LENGTH_SHORT).show();
+                    else if (!a.isFinishing() && !a.isDestroyed()) offer(a, r, BG);
+                });
+            } catch (Exception e) {
+                main.post(() -> Toast.makeText(Provider.app, I18n.t("Couldn't check for updates: " + e.getMessage()), Toast.LENGTH_LONG).show());
+            }
+        });
+    }
 
     /** A newer release, or null. */
     static final class Release {
@@ -134,25 +153,28 @@ final class Updater {
     /** Downloads the APK and asks Android to install it. */
     static void install(Activity a, Release r, java.util.concurrent.ExecutorService io) {
         if (Build.VERSION.SDK_INT >= 26 && !a.getPackageManager().canRequestPackageInstalls()) {
-            Toast.makeText(a, "Allow Rewind to install apps, then choose Install again.", Toast.LENGTH_LONG).show();
+            Toast.makeText(a, I18n.t("Allow Rewind to install apps, then choose Install again."), Toast.LENGTH_LONG).show();
             try {
                 a.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.getPackageName())));
             } catch (Exception e) {
-                Toast.makeText(a, "Turn on \"Install unknown apps\" for Rewind in the TV's settings.", Toast.LENGTH_LONG).show();
+                Toast.makeText(a, I18n.t("Turn on \"Install unknown apps\" for Rewind in the TV's settings."), Toast.LENGTH_LONG).show();
             }
             return;
         }
-        Toast.makeText(a, "Downloading Rewind " + r.version + "…", Toast.LENGTH_SHORT).show();
+        Toast.makeText(a, I18n.t("Downloading Rewind " + r.version + "…"), Toast.LENGTH_SHORT).show();
         Context app = a.getApplicationContext();
         Handler main = new Handler(Looper.getMainLooper());
-        io.execute(() -> {
+        BG.execute(() -> {
+            PackageInstaller pi = app.getPackageManager().getPackageInstaller();
+            int id = -1;
+            boolean committed = false;
+            HttpURLConnection c = null;
             try {
-                PackageInstaller pi = app.getPackageManager().getPackageInstaller();
                 PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
                 params.setAppPackageName(app.getPackageName());
-                int id = pi.createSession(params);
+                id = pi.createSession(params);
                 try (PackageInstaller.Session session = pi.openSession(id)) {
-                    HttpURLConnection c = (HttpURLConnection) new URL(r.apkUrl).openConnection();
+                    c = (HttpURLConnection) new URL(r.apkUrl).openConnection();
                     c.setRequestProperty("User-Agent", Http.UA);
                     c.setConnectTimeout(15_000);
                     c.setReadTimeout(30_000);
@@ -166,11 +188,17 @@ final class Updater {
                     }
                     listen(app);
                     int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
-                    PendingIntent done = PendingIntent.getBroadcast(app, id, new Intent(ACTION).setPackage(app.getPackageName()), flags);
+                    PendingIntent done = PendingIntent.getBroadcast(app, id, new Intent(ACTION).setPackage(app.getPackageName()).putExtra("token", TOKEN), flags);
                     session.commit(done.getIntentSender());
+                    committed = true;
                 }
             } catch (Exception e) {
-                main.post(() -> Toast.makeText(app, "Couldn't install the update: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                if (id >= 0 && !committed) {
+                    try { pi.abandonSession(id); } catch (Exception ignored) {}
+                }
+                main.post(() -> Toast.makeText(app, I18n.t("Couldn't install the update: " + e.getMessage()), Toast.LENGTH_LONG).show());
+            } finally {
+                if (c != null) c.disconnect();
             }
         });
     }
@@ -184,6 +212,7 @@ final class Updater {
         BroadcastReceiver r = new BroadcastReceiver() {
             @Override
             public void onReceive(Context c, Intent i) {
+                if (!TOKEN.equals(i.getStringExtra("token"))) return;
                 int status = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
                 if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                     Intent confirm = i.getParcelableExtra(Intent.EXTRA_INTENT);
@@ -193,7 +222,7 @@ final class Updater {
                     }
                 } else if (status != PackageInstaller.STATUS_SUCCESS) {
                     String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-                    Toast.makeText(c, "The update wasn't installed" + (msg == null ? "." : ": " + msg), Toast.LENGTH_LONG).show();
+                    Toast.makeText(c, I18n.t("The update wasn't installed" + (msg == null ? "." : ": " + msg)), Toast.LENGTH_LONG).show();
                 }
             }
         };

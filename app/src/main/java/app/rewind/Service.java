@@ -2,10 +2,11 @@ package app.rewind;
 
 /** The streaming sites Rewind mixes together. */
 enum Service {
+    // Alphabetical: every list, chip row and filter shows the services in this order.
     KICK("Kick", 0xFF53FC18, 0xFF0B0D0E),
+    RUMBLE("Rumble", 0xFF85C742, 0xFF0B0D0E),
     TWITCH("Twitch", 0xFF9146FF, 0xFFFFFFFF),
-    YOUTUBE("YouTube", 0xFFFF0033, 0xFFFFFFFF),
-    RUMBLE("Rumble", 0xFF85C742, 0xFF0B0D0E);
+    YOUTUBE("YouTube", 0xFFFF0033, 0xFFFFFFFF);
 
     final String label;
     final int color;

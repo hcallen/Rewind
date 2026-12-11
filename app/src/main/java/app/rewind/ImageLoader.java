@@ -15,20 +15,25 @@ import java.util.concurrent.Executors;
 
 /** Minimal logo loader: background download, downsampling, memory cache. */
 final class ImageLoader {
-    private final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(24 * 1024 * 1024) {
+    /** One cache for every screen (each used to keep its own 24 MB), sized to what the device allows. */
+    private static final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(
+            (int) Math.min(32L << 20, Runtime.getRuntime().maxMemory() / 6)) {
         @Override
         protected int sizeOf(String key, Bitmap value) {
             return value.getByteCount();
         }
     };
-    private final Set<String> failed = Collections.synchronizedSet(new HashSet<>());
+    private final java.util.Map<String, Long> failed = Collections.synchronizedMap(new java.util.HashMap<>());
+    private final java.util.Map<ImageView, String> targets = Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private final ExecutorService pool = Executors.newFixedThreadPool(4);
     private final Handler main = new Handler(Looper.getMainLooper());
 
     void load(final String url, final ImageView iv, final int maxPx) {
         final String key = url + "@" + maxPx;
         iv.setTag(key);
-        if (url == null || url.isEmpty() || failed.contains(url)) {
+        targets.put(iv, key);
+        Long failedAt = url == null ? null : failed.get(url);
+        if (url == null || url.isEmpty() || (failedAt != null && System.currentTimeMillis() - failedAt < 60_000)) {
             iv.setImageDrawable(null);
             return;
         }
@@ -41,7 +46,7 @@ final class ImageLoader {
         if (pool.isShutdown()) return; // the screen is closing
         try {
             pool.execute(() -> {
-                if (!key.equals(iv.getTag())) return; // row was recycled before we started
+                if (!key.equals(targets.get(iv))) return; // row was recycled before we started
                 Bitmap bmp = null;
                 try {
                     byte[] data = Http.getBytes(url, 3 * 1024 * 1024);
@@ -56,7 +61,7 @@ final class ImageLoader {
                 } catch (Exception | OutOfMemoryError ignored) {
                 }
                 final Bitmap result = bmp;
-                if (result == null) failed.add(url);
+                if (result == null) failed.put(url, System.currentTimeMillis());
                 else cache.put(key, result);
                 main.post(() -> {
                     if (key.equals(iv.getTag())) iv.setImageBitmap(result);

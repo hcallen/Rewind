@@ -47,6 +47,17 @@ final class Store {
 
     // ---------------- settings ----------------
 
+    /** The service a home row is filtered to (null = all), remembered between launches. */
+    Service homeFilter(String row) {
+        String v = settings.getString("filter_" + row, "");
+        for (Service x : Service.values()) if (x.name().equals(v)) return x;
+        return null;
+    }
+
+    void setHomeFilter(String row, Service s) {
+        settings.edit().putString("filter_" + row, s == null ? "" : s.name()).apply();
+    }
+
     boolean chatVisible() {
         return settings.getBoolean("chat", true);
     }
@@ -85,6 +96,12 @@ final class Store {
     // ---------------- hidden channels: never suggested in Categories, live lists or zapping ----------------
 
     private static volatile java.util.Set<String> hiddenCache;
+    private static final Object WRITE_LOCK = new Object();
+
+    /** Clears in-memory caches after a backup restore or sync. */
+    static void invalidateCaches() {
+        hiddenCache = null;
+    }
 
     List<Followed> hiddenChannels() {
         return readList(settings.getString("hidden", "[]"));
@@ -108,12 +125,12 @@ final class Store {
         java.util.Set<String> h = hiddenCache;
         if (h == null) {
             h = new java.util.HashSet<>();
-            for (Followed f : new Store(Provider.app).hiddenChannels()) h.add(f.key().toLowerCase());
+            for (Followed f : new Store(Provider.app).hiddenChannels()) h.add(f.key().toLowerCase(java.util.Locale.ROOT));
             hiddenCache = h;
         }
         if (h.isEmpty() || list == null) return list;
         List<Channel> out = new ArrayList<>();
-        for (Channel c : list) if (!h.contains(c.key().toLowerCase())) out.add(c);
+        for (Channel c : list) if (!h.contains(c.key().toLowerCase(java.util.Locale.ROOT))) out.add(c);
         return out;
     }
 
@@ -140,7 +157,9 @@ final class Store {
     /** Live now order: "viewers", "newest" or "name". */
     /** Categories screen: one service only (null = all), and followed channels only. */
     Service categoryService() {
-        Service s = Service.of(settings.getString("catService", ""));
+        String raw = settings.getString("catService", "");
+        if (raw == null || raw.isEmpty()) return null;
+        Service s = Service.of(raw);
         return s != null && Provider.usable(s) ? s : null;
     }
 
@@ -215,6 +234,24 @@ final class Store {
 
     void setLiveChat(boolean on) {
         settings.edit().putBoolean("liveChat", on).apply();
+    }
+
+    /** Menu language: "auto" follows the TV, or one of {@link I18n#CODES}. */
+    String language() {
+        return settings.getString("language", "auto");
+    }
+
+    void setLanguage(String code) {
+        settings.edit().putString("language", code).apply();
+    }
+
+    /** Closed captions on YouTube videos (off by default). */
+    boolean captions() {
+        return settings.getBoolean("captions", false);
+    }
+
+    void setCaptions(boolean on) {
+        settings.edit().putBoolean("captions", on).apply();
     }
 
     boolean autoNext() {
@@ -316,8 +353,33 @@ final class Store {
             o.put("play", v.playUrl);
             progress.edit().putString(v.key(), o.toString()).apply();
             if (!v.live && durationMs - positionMs < FINISHED_REMAINING_MS) removeWatchLater(v);
+            if (++savesSincePrune >= 50) {
+                savesSincePrune = 0;
+                pruneProgress();
+            }
         } catch (JSONException ignored) {
         }
+    }
+
+    private static int savesSincePrune;
+
+    /** Keeps watch positions from growing forever: past 400, only the 300 most recently watched stay. */
+    private void pruneProgress() {
+        Map<String, ?> all = progress.getAll();
+        if (all.size() <= 400) return;
+        List<Map.Entry<String, Long>> at = new ArrayList<>();
+        for (Map.Entry<String, ?> e : all.entrySet()) {
+            long t = 0;
+            try {
+                t = new JSONObject(String.valueOf(e.getValue())).optLong("at");
+            } catch (JSONException ignored) {
+            }
+            at.add(new java.util.AbstractMap.SimpleEntry<>(e.getKey(), t));
+        }
+        Collections.sort(at, (x, y) -> Long.compare(y.getValue(), x.getValue()));
+        SharedPreferences.Editor ed = progress.edit();
+        for (int i = 300; i < at.size(); i++) ed.remove(at.get(i).getKey());
+        ed.apply();
     }
 
     /** A saved stream turned out to have ended: it isn't live any more (and may be longer). */
@@ -422,16 +484,20 @@ final class Store {
     }
 
     void follow(Channel c) {
-        List<Followed> list = followed();
-        for (Followed f : list) if (f.key().equalsIgnoreCase(c.key())) return;
-        list.add(Followed.of(c));
-        follows.edit().putString("local", toJson(list)).apply();
+        synchronized (WRITE_LOCK) {
+            List<Followed> list = followed();
+            for (Followed f : list) if (f.key().equalsIgnoreCase(c.key())) return;
+            list.add(Followed.of(c));
+            follows.edit().putString("local", toJson(list)).apply();
+        }
     }
 
     void unfollow(Channel c) {
-        List<Followed> list = followed();
-        for (int i = list.size() - 1; i >= 0; i--) if (list.get(i).key().equalsIgnoreCase(c.key())) list.remove(i);
-        follows.edit().putString("local", toJson(list)).apply();
+        synchronized (WRITE_LOCK) {
+            List<Followed> list = followed();
+            for (int i = list.size() - 1; i >= 0; i--) if (list.get(i).key().equalsIgnoreCase(c.key())) list.remove(i);
+            follows.edit().putString("local", toJson(list)).apply();
+        }
     }
 
     /** Channels a signed-in account followed (before 0.5); only read to keep them. */
@@ -462,37 +528,39 @@ final class Store {
     /** Keeps stored names and pictures current when a channel's page is opened. */
     void refreshFollowed(Channel c) {
         boolean goodName = !c.name.isEmpty() && !c.name.equals(c.id);
-        List<Followed> list = followed();
-        boolean changed = false;
-        for (Followed f : list) {
-            if (f.key().equalsIgnoreCase(c.key())) {
-                if (goodName && !c.name.equals(f.name)) {
-                    f.name = c.name;
-                    changed = true;
-                }
-                if (!c.avatar.isEmpty() && !c.avatar.equals(f.avatar)) {
-                    f.avatar = c.avatar;
-                    changed = true;
-                }
-            }
-        }
-        if (changed) follows.edit().putString("local", toJson(list)).apply();
-        // Also repair a matching entry in Recently watched if it still shows an ID or lacks a picture.
-        List<Channel> rec = recentChannels();
-        boolean recChanged = false;
-        for (Channel r : rec) {
-            if (r.key().equalsIgnoreCase(c.key())) {
-                if (goodName && (r.name.isEmpty() || r.name.equals(r.id))) {
-                    r.name = c.name;
-                    recChanged = true;
-                }
-                if (!c.avatar.isEmpty() && r.avatar.isEmpty()) {
-                    r.avatar = c.avatar;
-                    recChanged = true;
+        synchronized (WRITE_LOCK) {
+            List<Followed> list = followed();
+            boolean changed = false;
+            for (Followed f : list) {
+                if (f.key().equalsIgnoreCase(c.key())) {
+                    if (goodName && !c.name.equals(f.name)) {
+                        f.name = c.name;
+                        changed = true;
+                    }
+                    if (!c.avatar.isEmpty() && !c.avatar.equals(f.avatar)) {
+                        f.avatar = c.avatar;
+                        changed = true;
+                    }
                 }
             }
+            if (changed) follows.edit().putString("local", toJson(list)).apply();
+            // Also repair a matching entry in Recently watched if it still shows an ID or lacks a picture.
+            List<Channel> rec = recentChannels();
+            boolean recChanged = false;
+            for (Channel r : rec) {
+                if (r.key().equalsIgnoreCase(c.key())) {
+                    if (goodName && (r.name.isEmpty() || r.name.equals(r.id))) {
+                        r.name = c.name;
+                        recChanged = true;
+                    }
+                    if (!c.avatar.isEmpty() && r.avatar.isEmpty()) {
+                        r.avatar = c.avatar;
+                        recChanged = true;
+                    }
+                }
+            }
+            if (recChanged) writeRecentChannels(rec);
         }
-        if (recChanged) writeRecentChannels(rec);
     }
 
     private static List<Followed> readList(String json) {
@@ -626,7 +694,7 @@ final class Store {
                 g.name = o.optString("name", "");
                 JSONArray ks = o.optJSONArray("keys");
                 if (ks != null) for (int j = 0; j < ks.length(); j++) {
-                    String k = ks.optString(j, "").toLowerCase();
+                    String k = ks.optString(j, "").toLowerCase(java.util.Locale.ROOT);
                     if (!k.isEmpty() && !g.keys.contains(k)) g.keys.add(k);
                 }
                 if (!g.name.isEmpty()) out.add(g);
@@ -656,13 +724,13 @@ final class Store {
     }
 
     boolean inGroup(String groupName, Channel c) {
-        String k = c.key().toLowerCase();
+        String k = c.key().toLowerCase(java.util.Locale.ROOT);
         for (Group g : groups()) if (g.name.equalsIgnoreCase(groupName)) return g.keys.contains(k);
         return false;
     }
 
     boolean toggleGroup(String groupName, Channel c) {
-        String k = c.key().toLowerCase();
+        String k = c.key().toLowerCase(java.util.Locale.ROOT);
         List<Group> all = groups();
         boolean added = false;
         for (Group g : all) {
@@ -680,7 +748,7 @@ final class Store {
     }
 
     void setInGroup(String groupName, Channel c, boolean in) {
-        String k = c.key().toLowerCase();
+        String k = c.key().toLowerCase(java.util.Locale.ROOT);
         List<Group> all = groups();
         boolean changed = false;
         for (Group g : all) {
@@ -698,7 +766,7 @@ final class Store {
     }
 
     List<String> groupsOf(Channel c) {
-        String k = c.key().toLowerCase();
+        String k = c.key().toLowerCase(java.util.Locale.ROOT);
         List<String> out = new ArrayList<>();
         for (Group g : groups()) if (g.keys.contains(k)) out.add(g.name);
         return out;
@@ -757,6 +825,44 @@ final class Store {
     }
 
     /** Show a one-click "Watch N live together" multi-view card in Live now (off by default). */
+    // ---------------- Past streams row on home ----------------
+
+    static final int[] PAST_COUNTS = {12, 24, 36, 48};
+    static final int[] PAST_DAYS = {0, 1, 3, 7, 14, 30};
+    static final int[] PAST_PER_SERVICE = {0, 3, 6, 12};
+
+    /** How many past streams the home row shows. */
+    int pastCount() {
+        return settings.getInt("pastCount", 24);
+    }
+
+    void setPastCount(int n) {
+        settings.edit().putInt("pastCount", n).apply();
+    }
+
+    /** Only streams from the last N days; 0 = any age. */
+    int pastDays() {
+        return settings.getInt("pastDays", 0);
+    }
+
+    void setPastDays(int d) {
+        settings.edit().putInt("pastDays", d).apply();
+    }
+
+    /** At most N from each service, so one doesn't crowd out the rest; 0 = no limit. */
+    int pastPerService() {
+        return settings.getInt("pastPerService", 0);
+    }
+
+    void setPastPerService(int n) {
+        settings.edit().putInt("pastPerService", n).apply();
+    }
+
+    /** "Past streams" settings in one string, so the row reloads when they change. */
+    String pastSettingsKey() {
+        return pastCount() + "/" + pastDays() + "/" + pastPerService();
+    }
+
     boolean watchTogetherCard() {
         return settings.getBoolean("watchTogetherCard", false);
     }
@@ -780,6 +886,29 @@ final class Store {
     }
 
 
+
+    // ---------------- clearing history (Settings → History) ----------------
+
+    /** Empties Continue watching: unfinished past streams and live streams you left. "Watched" marks stay. */
+    int clearContinueWatching() {
+        int n = 0;
+        SharedPreferences.Editor ed = progress.edit();
+        for (Progress p : continueWatching()) {
+            ed.remove(p.video.key());
+            n++;
+        }
+        ed.apply();
+        return n;
+    }
+
+    /** Every resume point and "watched" mark. */
+    void clearWatchHistory() {
+        progress.edit().clear().apply();
+    }
+
+    void clearWatchLater() {
+        settings.edit().remove("watchLater").apply();
+    }
 
     // ---------------- recent searches ----------------
 

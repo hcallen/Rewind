@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -66,6 +67,20 @@ public class SearchActivity extends Activity {
     private static final int LIVE_COLUMNS = 3;
     private static final List<String> DEFAULT_CATS = Arrays.asList(
             "Just Chatting", "Gaming", "News", "Politics", "Sports", "Music", "Podcasts", "Finance", "IRL", "Tech");
+    /** Rumble's own sections (rumble.com/category/…); it has no Just Chatting or IRL. */
+    private static final List<String> RUMBLE_CATS = Arrays.asList(
+            "Gaming", "News", "Podcasts", "Sports", "Music", "Finance", "Entertainment", "Viral", "Vlogs");
+    /** YouTube looks a category up as a search, so anything works except site-specific names. */
+    private static final List<String> YOUTUBE_CATS = Arrays.asList(
+            "Gaming", "News", "Politics", "Sports", "Music", "Podcasts", "Finance", "Tech");
+
+    /** The chips to start from for a service filter: Kick and Twitch then add their own popular categories. */
+    private static List<String> startingCategories(Service s) {
+        if (s == Service.RUMBLE) return RUMBLE_CATS;
+        if (s == Service.YOUTUBE) return YOUTUBE_CATS;
+        if (s == Service.KICK || s == Service.TWITCH) return Collections.emptyList(); // their real categories load next
+        return DEFAULT_CATS;
+    }
 
     private final ExecutorService io = Executors.newFixedThreadPool(4);
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -81,7 +96,7 @@ public class SearchActivity extends Activity {
 
     private Service filter; // null = all services
     private boolean followingOnly;
-    private final List<String> categories = new ArrayList<>(DEFAULT_CATS);
+    private final List<String> categories = new ArrayList<>();
     private String selectedCat;
     private int searchGen, liveGen;
     private final Runnable runSearch = this::refreshAll;
@@ -100,9 +115,11 @@ public class SearchActivity extends Activity {
         images = new ImageLoader();
         filter = store.categoryService();
         followingOnly = store.categoryFollowingOnly();
+        categories.addAll(startingCategories(filter));
         String cat = getIntent().getStringExtra(EXTRA_CATEGORY);
         if (cat != null && !cat.trim().isEmpty()) addCategory(cat.trim(), true);
-        selectedCat = cat != null && !cat.trim().isEmpty() ? cat.trim() : categories.get(0);
+        // null = no category: what's popular live right now.
+        selectedCat = cat != null && !cat.trim().isEmpty() ? cat.trim() : null;
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -118,7 +135,7 @@ public class SearchActivity extends Activity {
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 8), 0);
         field = new EditText(this);
-        field.setHint("Search channels, games or topics");
+        field.setHint(I18n.t("Search channels, games or topics"));
         field.setHintTextColor(Ui.MUTED);
         field.setTextColor(Ui.TEXT);
         field.setTextSize(20);
@@ -168,7 +185,9 @@ public class SearchActivity extends Activity {
         top.addView(langBtn, Ui.gap(this));
         TextView refresh = Ui.button(this, "Refresh", R.drawable.ic_refresh);
         refresh.setOnClickListener(v -> {
-            followedLive = null;
+            synchronized (this) {
+                followedLive = null;
+            }
             refreshAll();
         });
         top.addView(refresh, Ui.gap(this));
@@ -212,7 +231,7 @@ public class SearchActivity extends Activity {
         } else {
             refreshAll();
             if (cat != null) catRow.post(() -> {
-                View v = catRow.findViewWithTag(selectedCat.toLowerCase(Locale.ROOT));
+                View v = selectedCat == null ? null : catRow.findViewWithTag(selectedCat.toLowerCase(Locale.ROOT));
                 if (v != null) v.requestFocus();
             });
             else field.requestFocus();
@@ -296,10 +315,16 @@ public class SearchActivity extends Activity {
             filter = svc;
             store.setCategoryService(svc);
             fillFilters(true);
-            // Popular categories differ by service: start the chips again from the defaults.
+            // Categories differ by service: start the chips again from that service's own.
             categories.clear();
-            categories.addAll(DEFAULT_CATS);
-            addCategory(selectedCat, true);
+            categories.addAll(startingCategories(svc));
+            if (selectedCat != null && svc != Service.KICK && svc != Service.TWITCH) {
+                boolean has = false;
+                for (String c : categories) has |= c.equalsIgnoreCase(selectedCat);
+                if (!has) selectedCat = null; // e.g. Just Chatting when switching to Rumble
+            } else if (selectedCat != null) {
+                pendingCat = selectedCat; // kept if that service's categories have it
+            }
             fillCategories(false);
             loadTopCategories();
             main.removeCallbacks(runSearch);
@@ -391,8 +416,12 @@ public class SearchActivity extends Activity {
             TextView b = chip(cat, active, Ui.ACCENT, 0xFF0B0D0E);
             b.setTag(cat.toLowerCase(Locale.ROOT));
             b.setOnClickListener(v -> {
-                selectedCat = cat;
+                selectedCat = active ? null : cat; // choosing the selected one again clears it
                 fillCategories(true);
+                if (selectedCat == null) {
+                    View again = catRow.findViewWithTag(cat.toLowerCase(Locale.ROOT));
+                    if (again != null) again.requestFocus();
+                }
                 loadLive();
             });
             catRow.addView(b, chipLp());
@@ -401,8 +430,14 @@ public class SearchActivity extends Activity {
         if (focusSelected && sel != null) sel.requestFocus();
     }
 
+    private int catGen;
+    /** A category chosen before switching to Kick or Twitch: kept selected if that service has it. */
+    private String pendingCat;
+
     private void loadTopCategories() {
+        final int gen = ++catGen;
         List<Provider> providers = providers();
+        if (io.isShutdown()) return;
         io.execute(() -> {
             List<String> extra = new ArrayList<>();
             for (Provider p : providers) {
@@ -411,13 +446,22 @@ public class SearchActivity extends Activity {
                 } catch (Exception ignored) {
                 }
             }
-            if (extra.isEmpty()) return;
             main.post(() -> {
-                if (isFinishing()) return;
+                if (gen != catGen || isFinishing() || isDestroyed()) return;
                 int before = categories.size();
                 for (String c : extra) {
                     if (categories.size() >= 28) break;
                     addCategory(c, false);
+                }
+                if (pendingCat != null) {
+                    String keep = null;
+                    for (String c : categories) if (c.equalsIgnoreCase(pendingCat)) keep = c;
+                    pendingCat = null;
+                    if (keep == null && selectedCat != null) {
+                        selectedCat = null;
+                        loadLive();
+                    }
+                    before = -1;
                 }
                 if (categories.size() > before) {
                     View f = getCurrentFocus();
@@ -490,7 +534,7 @@ public class SearchActivity extends Activity {
                 if (gen != searchGen || isFinishing()) return;
                 String err = errors.isEmpty() ? "" : " · couldn't search " + Ui.join(errors.toArray(new String[0]));
                 String title = res.isEmpty() ? (only == null ? "No channels found." : "No " + only.label + " channels found.")
-                        : (only == null ? "Channels" : only.label + " channels");
+                        : (only == null ? "Channels" : I18n.f("%s channels", only.label));
                 showChannels(q, res, title + err);
             });
         });
@@ -503,7 +547,7 @@ public class SearchActivity extends Activity {
         int availDp = Math.round(getResources().getDisplayMetrics().widthPixels / density) - 96;
         int w = Math.min(Ui.CHANNEL_W + 20, availDp / CHANNEL_COLUMNS - 16);
         for (Channel c : res) {
-            String st = c.live ? "LIVE" : (c.followers > 0 ? Ui.count(c.followers) + " followers" : "");
+            String st = c.live ? "LIVE" : (c.followers > 0 ? I18n.f("%s followers", Ui.count(c.followers)) : "");
             LinearLayout card = Ui.channelCard(this, images, c.service, c.name, c.avatar, c.live, st);
             card.setOnClickListener(v -> {
                 store.addSearch(q);
@@ -519,34 +563,39 @@ public class SearchActivity extends Activity {
     /** Live streams: in the chosen category, or about what was typed. */
     private void loadLive() {
         final String q = query();
-        final String topic = q.isEmpty() ? selectedCat : q;
+        final String topic = q.isEmpty() ? selectedCat : q; // null: popular live, no category
         final boolean mine = followingOnly;
         final int gen = ++liveGen;
         final Service only = filter;
         liveGrid.removeAllViews();
         String where = only == null ? "" : " on " + only.label;
-        liveTitle.setText((q.isEmpty() ? topic : "Live now: \"" + topic + "\"") + where + (mine ? " · channels you follow" : ""));
+        liveTitle.setText((topic == null ? I18n.t("Popular live now") : q.isEmpty() ? I18n.t(topic) : "Live now: \"" + topic + "\"") + where + (mine ? " · channels you follow" : ""));
         List<Provider> providers = providers();
+        if (io.isShutdown()) return;
         io.execute(() -> {
             ExecutorService pool = Executors.newFixedThreadPool(4);
-            List<Future<List<Channel>>> fs = new ArrayList<>();
-            for (Provider p : providers) fs.add(pool.submit(() -> Store.dropHidden(p.liveInCategory(topic))));
-            List<Channel> followed = mine ? followedLive() : null;
             List<List<Channel>> lists = new ArrayList<>();
-            for (Future<List<Channel>> f : fs) {
-                try {
-                    lists.add(f.get());
-                } catch (Exception ignored) {
+            List<Channel> followed;
+            try {
+                List<Future<List<Channel>>> fs = new ArrayList<>();
+                for (Provider p : providers) fs.add(pool.submit(() -> Store.dropHidden(topic == null ? p.liveNow() : p.liveInCategory(topic))));
+                followed = mine ? followedLive(only) : null;
+                for (Future<List<Channel>> f : fs) {
+                    try {
+                        lists.add(f.get());
+                    } catch (Exception ignored) {
+                    }
                 }
+            } finally {
+                pool.shutdownNow();
             }
-            pool.shutdown();
             List<Channel> res;
             List<String> theirCats = new ArrayList<>();
             if (mine) {
                 Map<String, Channel> out = new LinkedHashMap<>();
-                String tl = topic.toLowerCase(Locale.ROOT);
+                String tl = topic == null ? "" : topic.toLowerCase(Locale.ROOT);
                 for (Channel c : followed) {
-                    if (matches(c.liveCategory, topic) || (!q.isEmpty() && (c.liveTitle.toLowerCase(Locale.ROOT).contains(tl) || c.name.toLowerCase(Locale.ROOT).contains(tl)))) {
+                    if (topic == null || matches(c.liveCategory, topic) || (!q.isEmpty() && (c.liveTitle.toLowerCase(Locale.ROOT).contains(tl) || c.name.toLowerCase(Locale.ROOT).contains(tl)))) {
                         out.put(c.key().toLowerCase(Locale.ROOT), c);
                     }
                     if (!c.liveCategory.isEmpty() && !theirCats.contains(c.liveCategory)) theirCats.add(c.liveCategory);
@@ -586,7 +635,9 @@ public class SearchActivity extends Activity {
         liveGrid.removeAllViews();
         if (list.isEmpty()) {
             String where = filter == null ? "" : " on " + filter.label;
-            liveTitle.setText(mine ? "None of the channels you follow are live in " + topic + where + " right now."
+            liveTitle.setText(topic == null ? (mine ? "None of the channels you follow are live" + where + " right now."
+                    : "No live streams" + where + " right now.")
+                    : mine ? "None of the channels you follow are live in " + topic + where + " right now."
                     : "No live streams in " + topic + where + " right now.");
             return;
         }
@@ -594,7 +645,7 @@ public class SearchActivity extends Activity {
         int availDp = Math.round(getResources().getDisplayMetrics().widthPixels / density) - 96;
         int cardWdp = availDp / LIVE_COLUMNS - 16;
         for (Channel c : list) {
-            String sub = Ui.join(c.name, c.viewers > 0 ? Ui.count(c.viewers) + " watching" : null);
+            String sub = Ui.join(c.name, c.viewers > 0 ? I18n.f("%s watching", Ui.count(c.viewers)) : null);
             LinearLayout card = Ui.tag(Ui.wideCard(this, cardWdp, images, c.thumbUrl(), "LIVE", Ui.LIVE, 0,
                     c.liveTitle.isEmpty() ? c.name : c.liveTitle, sub), c.service);
             card.setOnClickListener(v -> Ui.openLive(this, c));
@@ -634,29 +685,32 @@ public class SearchActivity extends Activity {
     }
 
     /** Followed channels (for the chosen service) that are live; cached for a minute. */
-    private List<Channel> followedLive() {
-        String key = (filter == null ? "all" : filter.name()) + "|" + store.allFollowed().size();
+    private List<Channel> followedLive(Service only) {
+        String key = (only == null ? "all" : only.name()) + "|" + store.allFollowed().size();
         synchronized (this) {
             if (followedLive != null && key.equals(followedFor) && System.currentTimeMillis() - followedAt < 60_000) return followedLive;
         }
         Map<Service, List<Store.Followed>> byService = new EnumMap<>(Service.class);
         for (Store.Followed f : store.allFollowed()) {
-            if (!Provider.usable(f.service) || (filter != null && f.service != filter)) continue;
+            if (!Provider.usable(f.service) || (only != null && f.service != only)) continue;
             List<Store.Followed> l = byService.get(f.service);
             if (l == null) byService.put(f.service, l = new ArrayList<>());
             l.add(f);
         }
         List<Channel> out = new ArrayList<>();
         ExecutorService pool = Executors.newFixedThreadPool(4);
-        List<Future<List<Channel>>> fs = new ArrayList<>();
-        for (Map.Entry<Service, List<Store.Followed>> e : byService.entrySet()) fs.add(pool.submit(() -> Provider.of(e.getKey()).refresh(e.getValue())));
-        for (Future<List<Channel>> f : fs) {
-            try {
-                for (Channel c : f.get()) if (c.live) out.add(c);
-            } catch (Exception ignored) {
+        try {
+            List<Future<List<Channel>>> fs = new ArrayList<>();
+            for (Map.Entry<Service, List<Store.Followed>> e : byService.entrySet()) fs.add(pool.submit(() -> Provider.of(e.getKey()).refresh(e.getValue())));
+            for (Future<List<Channel>> f : fs) {
+                try {
+                    for (Channel c : f.get()) if (c.live) out.add(c);
+                } catch (Exception ignored) {
+                }
             }
+        } finally {
+            pool.shutdownNow();
         }
-        pool.shutdown();
         synchronized (this) {
             followedLive = out;
             followedAt = System.currentTimeMillis();
@@ -667,14 +721,27 @@ public class SearchActivity extends Activity {
 
     // ---------------- keys ----------------
 
+    private boolean keyboardOpen, eatBackUp;
+
     private void showKeyboard() {
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (imm != null) imm.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT);
+        keyboardOpen = true;
     }
 
     private void hideKeyboard() {
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (imm != null) imm.hideSoftInputFromWindow(field.getWindowToken(), 0);
+        keyboardOpen = false;
+    }
+
+    /** Whether the on-screen keyboard is up (Android 11+ says so; before that, whether we opened it). */
+    private boolean keyboardShowing() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsets in = getWindow().getDecorView().getRootWindowInsets();
+            if (in != null && in.isVisible(android.view.WindowInsets.Type.ime())) return true;
+        }
+        return keyboardOpen && field.hasFocus();
     }
 
     private View firstResult() {
@@ -702,7 +769,7 @@ public class SearchActivity extends Activity {
             View v = filters.findViewWithTag(filter == null ? "all" : filter.name());
             if (v != null) return v;
         }
-        if (row == catRow) {
+        if (row == catRow && selectedCat != null) {
             View v = catRow.findViewWithTag(selectedCat.toLowerCase(Locale.ROOT));
             if (v != null) return v;
         }
@@ -713,6 +780,18 @@ public class SearchActivity extends Activity {
     public boolean dispatchKeyEvent(KeyEvent e) {
         if (Sheet.key(this, e)) return true;
         int k = e.getKeyCode();
+        // Back closes the keyboard first; only the next Back leaves Search.
+        if (k == KeyEvent.KEYCODE_BACK) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN && keyboardShowing()) {
+                hideKeyboard();
+                eatBackUp = true;
+                return true;
+            }
+            if (e.getAction() == KeyEvent.ACTION_UP && eatBackUp) {
+                eatBackUp = false;
+                return true;
+            }
+        }
         if (e.getAction() == KeyEvent.ACTION_DOWN && (k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_DPAD_UP)) {
             View f = getCurrentFocus();
             List<ViewGroup> rows = rows();
@@ -748,6 +827,7 @@ public class SearchActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        main.removeCallbacksAndMessages(null);
         io.shutdownNow();
         images.shutdown();
         super.onDestroy();

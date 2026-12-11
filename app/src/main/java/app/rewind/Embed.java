@@ -48,7 +48,7 @@ final class Embed {
                 + "if(wantPlay&&!ended&&P.isPaused()&&Date.now()-t0<45000){applyMute();P.play();}}catch(e){}},1800);}"
                 + "window.__rw={state:function(){if(!ready)return{f:false};var d=P.getDuration()||0;"
                 + "return{f:true,t:P.getCurrentTime()||0,d:isFinite(d)?d:0,p:P.isPaused(),e:ended||(P.getEnded&&P.getEnded()),ad:false,r:4};},"
-                + "seek:function(s){P.seek(s);},play:function(){wantPlay=true;if(ready){applyMute();P.play();}},pause:function(){wantPlay=false;if(ready)P.pause();},"
+                + "seek:function(s){if(ready)P.seek(s);},play:function(){wantPlay=true;if(ready){applyMute();P.play();}},pause:function(){wantPlay=false;if(ready)P.pause();},"
                 + "mute:function(b){M=b;if(ready)applyMute();},"
                 + "quality:function(h){Q=h;if(ready)setQ();}};"
                 + "if(window.Twitch)start();else window.addEventListener('load',start);"
@@ -56,27 +56,40 @@ final class Embed {
     }
 
     /** A YouTube video (also a live one) from startMs. */
+    /** The Closed captions setting (Settings → Watching). */
+    private static boolean captionsOn() {
+        try {
+            return Provider.app.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE).getBoolean("captions", false);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     static String youtube(String videoId, long startMs, boolean live, boolean muted) {
         return youtube(videoId, startMs, live, muted, 0);
     }
 
     static String youtube(String videoId, long startMs, boolean live, boolean muted, int maxQuality) {
-        String vars = "{autoplay:1,controls:0,rel:0,playsinline:1,iv_load_policy:3,disablekb:1,fs:0,modestbranding:1,origin:'https://localhost'"
+        boolean cc = captionsOn();
+        String vars = "{autoplay:1,controls:0,rel:0,playsinline:1,iv_load_policy:3,cc_load_policy:" + (cc ? "1,cc_lang_pref:"
+                + JSONObject.quote(java.util.Locale.getDefault().getLanguage()) : "0") + ",disablekb:1,fs:0,modestbranding:1,origin:'https://localhost'"
                 + (startMs > 0 ? ",start:" + (startMs / 1000) : "") + "}";
         return HEAD + "<script>"
-                + "var P=null,ready=false,M=" + muted + ",Q=" + Math.max(0, maxQuality) + ";"
+                + "var P=null,ready=false,CC=" + cc + ",M=" + muted + ",Q=" + Math.max(0, maxQuality) + ";"
                 + "function snd(){try{if(M){P.mute();P.setVolume(0);}else{P.unMute();P.setVolume(100);}}catch(e){}}"
+                // Captions follow the setting: YouTube would otherwise turn them on from the video's or the TV's own settings.
+                + "function nocc(){try{if(CC){P.loadModule('captions');}else{P.unloadModule('captions');P.unloadModule('cc');}}catch(e){}}"
                 + "function setQ(h){if(ready&&P.setPlaybackQuality)P.setPlaybackQuality(h>=1080?'hd1080':h>=720?'hd720':h>=540?'large':h>=360?'medium':h?'small':'default');}"
                 + "function onYouTubeIframeAPIReady(){P=new YT.Player('p',{width:'100%',height:'100%',videoId:" + JSONObject.quote(videoId)
-                + ",playerVars:" + vars + ",events:{onReady:function(){ready=true;snd();if(Q)setQ(Q);P.playVideo();},"
-                + "onStateChange:function(e){if(e.data===1||e.data===3)snd();}}});"
+                + ",playerVars:" + vars + ",events:{onReady:function(){ready=true;snd();nocc();if(Q)setQ(Q);P.playVideo();},"
+                + "onStateChange:function(e){if(e.data===1||e.data===3)snd();if(e.data===1)nocc();}}});"
                 + "setInterval(function(){try{if(ready&&M&&P.isMuted&&!P.isMuted())snd();}catch(e){}},1000);}"
                 + "window.__rw={state:function(){if(!ready||!P.getPlayerState)return{f:false};var s=P.getPlayerState();"
                 + "return{f:true,t:P.getCurrentTime()||0,d:P.getDuration()||0,p:s!==1&&s!==3,e:s===0,ad:false,r:s===1?4:(s===3?2:(s===-1||s===5?1:3))};},"
-                + "seek:function(s){P.seekTo(s,true);},play:function(){if(ready){snd();P.playVideo();}},pause:function(){if(ready)P.pauseVideo();},"
+                + "seek:function(s){if(ready)P.seekTo(s,true);},play:function(){if(ready){snd();P.playVideo();}},pause:function(){if(ready)P.pauseVideo();},"
                 + "mute:function(b){M=b;if(ready)snd();},"
                 + "rate:function(x){if(ready&&P.setPlaybackRate)P.setPlaybackRate(x);},"
-                + "quality:function(h){Q=h;setQ(h);}};"
+                + "quality:function(h){Q=h;setQ(h);},cc:function(b){CC=b;if(ready)nocc();}};"
                 + "</script><script src=\"https://www.youtube.com/iframe_api\"></script></body></html>";
     }
 }

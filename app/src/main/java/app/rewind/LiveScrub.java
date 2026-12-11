@@ -50,7 +50,7 @@ final class LiveScrub {
         if (!active()) {
             if (!back || !down || c == null || !c.live) return false;
             if (c.liveStartedAt <= 0) {
-                Toast.makeText(a, "This stream's start time isn't known, so it can't be rewound.", Toast.LENGTH_SHORT).show();
+                Toast.makeText(a, I18n.t("This stream's start time isn't known, so it can't be rewound."), Toast.LENGTH_SHORT).show();
                 return true;
             }
             start(c);
@@ -62,7 +62,7 @@ final class LiveScrub {
         if (k == KeyEvent.KEYCODE_BACK) {
             if (down) {
                 cancel();
-                Toast.makeText(a, "Back to live", Toast.LENGTH_SHORT).show();
+                Toast.makeText(a, I18n.t("Back to live"), Toast.LENGTH_SHORT).show();
             }
             return true;
         }
@@ -96,10 +96,10 @@ final class LiveScrub {
         pending = Math.max(0, Math.min(edge - MIN_BEHIND_MS + 1, pending + dir * step));
         if (dir > 0 && pending > edge - MIN_BEHIND_MS) {
             cancel();
-            Toast.makeText(a, "Back to live", Toast.LENGTH_SHORT).show();
+            Toast.makeText(a, I18n.t("Back to live"), Toast.LENGTH_SHORT).show();
             return;
         }
-        bar.update(edge, pending, edge, "◀◀ " + Ui.clock(edge - pending) + " behind live", Ui.clock(edge) + " so far");
+        bar.update(edge, pending, edge, "◀◀ " + I18n.f("%s behind live", Ui.clock(edge - pending)), I18n.f("%s so far", Ui.clock(edge)));
         main.removeCallbacks(commit);
         main.postDelayed(commit, COMMIT_AFTER_MS);
     }
@@ -117,7 +117,7 @@ final class LiveScrub {
         final long at = pending;
         final Channel ch = channel;
         cancel();
-        Toast.makeText(a, "Going back to " + Ui.clock(at) + "…", Toast.LENGTH_SHORT).show();
+        Toast.makeText(a, I18n.t("Going back to " + Ui.clock(at) + "…"), Toast.LENGTH_SHORT).show();
         io.execute(() -> {
             Video rec = null;
             try {
@@ -127,7 +127,7 @@ final class LiveScrub {
             final Video v = rec;
             main.post(() -> {
                 if (a.isFinishing()) return;
-                if (v == null) Toast.makeText(a, "This stream's recording isn't available.", Toast.LENGTH_LONG).show();
+                if (v == null) Toast.makeText(a, I18n.t("This stream's recording isn't available."), Toast.LENGTH_LONG).show();
                 else Ui.startVideo(a, v, at);
             });
         });

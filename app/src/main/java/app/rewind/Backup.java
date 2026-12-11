@@ -40,6 +40,8 @@ final class Backup {
     static int restore(JSONObject o) throws Exception {
         if (!"Rewind".equals(o.optString("app"))) throw new Exception("not a Rewind backup");
         int n = 0;
+        // Everything is read first; nothing is saved unless the whole file is good (no half-restored TV).
+        java.util.List<SharedPreferences.Editor> ready = new java.util.ArrayList<>();
         for (String f : new String[]{"settings", "follows", "progress", "stats", "keys"}) {
             JSONObject d = o.optJSONObject(f);
             if (d == null) continue;
@@ -66,8 +68,13 @@ final class Backup {
                 }
                 n++;
             }
-            e.commit();
+            ready.add(e);
         }
+        for (SharedPreferences.Editor e : ready) e.commit();
+        I18n.set(Provider.app, prefs("settings").getString("language", "auto"));
+        Store.invalidateCaches();
+        Stats.clearPending();
+        MultiView.clearCache();
         return n;
     }
 

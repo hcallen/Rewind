@@ -178,11 +178,8 @@ final class Stats {
 
     // ---------------- reading ----------------
 
-    static long get(String key) {
-        Long extra;
-        synchronized (Stats.class) {
-            extra = pending.get(key);
-        }
+    static synchronized long get(String key) {
+        Long extra = pending.get(key);
         return prefs().getLong(key, 0) + (extra == null ? 0 : extra);
     }
 
@@ -191,8 +188,12 @@ final class Stats {
     }
 
     static long lastDays(int n) {
-        long sum = 0, now = System.currentTimeMillis();
-        for (int i = 0; i < n; i++) sum += get("day:" + day(now - i * 86_400_000L));
+        long sum = 0;
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        for (int i = 0; i < n; i++) {
+            sum += get("day:" + day(cal.getTimeInMillis()));
+            cal.add(java.util.Calendar.DAY_OF_MONTH, -1);
+        }
         return sum;
     }
 
@@ -207,9 +208,10 @@ final class Stats {
         int days = (int) Math.min(800, (System.currentTimeMillis() - since) / 86_400_000L + 2);
         int current = 0, longest = 0, run = 0;
         boolean counting = true;
-        long now = System.currentTimeMillis();
+        java.util.Calendar cal = java.util.Calendar.getInstance();
         for (int i = 0; i < days; i++) {
-            boolean watched = get("day:" + day(now - i * 86_400_000L)) >= 60_000;
+            boolean watched = get("day:" + day(cal.getTimeInMillis())) >= 60_000;
+            cal.add(java.util.Calendar.DAY_OF_MONTH, -1);
             if (watched) {
                 run++;
                 if (counting) current++;
@@ -240,21 +242,24 @@ final class Stats {
         return n.isEmpty() ? key.substring(key.indexOf(':') + 1) : n;
     }
 
-    static void reset() {
-        synchronized (Stats.class) {
-            pending.clear();
-            names.clear();
-            pendingSessions = 0;
-            pendingSince = 0;
-        }
+    /** Discards unflushed in-memory counters (called when restoring a backup). */
+    static synchronized void clearPending() {
+        pending.clear();
+        names.clear();
+        pendingSessions = 0;
+        pendingSince = 0;
+    }
+
+    static synchronized void reset() {
+        clearPending();
         prefs().edit().clear().apply();
     }
 
     /** "3 h 20 m", "45 m" or "under a minute". */
     static String time(long ms) {
         long m = ms / 60_000;
-        if (m < 1) return ms > 0 ? "under a minute" : "0 m";
-        return m >= 60 ? (m / 60) + " h " + (m % 60) + " m" : m + " m";
+        if (m < 1) return ms > 0 ? I18n.t("under a minute") : I18n.f("%d m", 0);
+        return m >= 60 ? I18n.f("%d h %d m", m / 60, m % 60) : I18n.f("%d m", m);
     }
 
     // ---------------- daily reminder and weekly recap ----------------
@@ -275,8 +280,7 @@ final class Stats {
         if (today.equals(p.getString("remindedOn", ""))) return;
         if (p.getLong("day:" + today, 0) < h * 3_600_000L) return;
         p.edit().putString("remindedOn", today).apply();
-        new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(Provider.app,
-                "⏰ You've watched " + Stats.time(p.getLong("day:" + today, 0)) + " today", Toast.LENGTH_LONG).show());
+        new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(Provider.app, I18n.t("⏰ You've watched " + Stats.time(p.getLong("day:" + today, 0)) + " today"), Toast.LENGTH_LONG).show());
     }
 
     /** Once a week, on the first visit: a short look back at last week. */

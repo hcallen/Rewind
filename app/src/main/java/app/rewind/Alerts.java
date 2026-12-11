@@ -24,7 +24,7 @@ final class Alerts {
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static ScheduledExecutorService timer;
     /** null until the first check, so channels already live don't pop up when Rewind opens. */
-    private static Set<String> wasLive;
+    private static volatile Set<String> wasLive;
 
     private Alerts() {
     }
@@ -59,6 +59,7 @@ final class Alerts {
             if (l == null) by.put(f.service, l = new ArrayList<>());
             l.add(f);
         }
+        Set<String> before = wasLive;
         Set<String> live = new HashSet<>();
         List<Channel> fresh = new ArrayList<>();
         for (Map.Entry<Service, List<Store.Followed>> e : by.entrySet()) {
@@ -70,9 +71,13 @@ final class Alerts {
                     }
                 }
             } catch (Exception ignored) {
+                // Keep previously known live keys for this service so a transient error doesn't cause false pop-ups later.
+                if (before != null) {
+                    String pfx = e.getKey().name() + ":";
+                    for (String k : before) if (k.startsWith(pfx)) live.add(k);
+                }
             }
         }
-        Set<String> before = wasLive;
         wasLive = live;
         if (before == null) return;
         for (Channel c : fresh) if (!before.contains(c.key())) main.post(() -> show(c));

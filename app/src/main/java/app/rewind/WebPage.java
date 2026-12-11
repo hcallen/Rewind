@@ -19,7 +19,15 @@ final class WebPage {
 
     /** Text for inside a JavaScript string in single quotes. */
     private static String js(String t) {
-        return t.replace("\\", "\\\\").replace("'", "\\'").replace("<", "\\x3c").replace("\"", "\\x22");
+        if (t == null) return "";
+        return t.replace("\\", "\\\\").replace("'", "\\'").replace("<", "\\x3c").replace("\"", "\\x22")
+                .replace("\r", "\\r").replace("\n", "\\n").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
+    }
+
+    /** Escapes JSON text safely for embedding directly inside a <script> block. */
+    private static String scriptJson(String json) {
+        if (json == null || json.isEmpty()) return "{}";
+        return json.replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
     }
 
     private static byte[] icon;
@@ -57,33 +65,44 @@ final class WebPage {
             initial = "{}";
         }
 
-        return PAGE
-                .replace("{{K}}", k)
-                .replace("{{DEVICE}}", esc(device))
-                .replace("{{DEVICE_JS}}", js(device))
-                .replace("{{MODEL}}", esc(android.os.Build.MODEL.toLowerCase(java.util.Locale.ROOT).startsWith(android.os.Build.MANUFACTURER.toLowerCase(java.util.Locale.ROOT))
-                        ? android.os.Build.MODEL : android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL))
-                .replace("{{IP}}", esc(PhoneLink.localIp()))
-                .replace("{{ADDR}}", esc(PhoneLink.address()))
-                .replace("{{VERSION}}", esc(BuildConfig.VERSION_NAME))
-                .replace("{{FOLLOWS}}", follows + (follows == 1 ? " channel" : " channels"))
-                .replace("{{TODAY}}", esc(Stats.time(Stats.today())))
-                .replace("{{TW_STATE}}", esc(twState))
-                .replace("{{TW_CLASS}}", signed || secret ? "ok" : "warn")
-                .replace("{{NAMES}}", names())
-                .replace("{{IMPORT_OPTIONS}}", importOptions())
-                .replace("{{TWITCH}}", twitch(hasId, signed, secret, user))
-                .replace("{{TWITCH_TURBO}}", twitchTurbo())
-                .replace("{{GUIDE}}", TwitchGuide.html().replace("<details>", hasId ? "<details>" : "<details open>"))
-                .replace("{{KEYS}}", keyInputs())
-                .replace("{{KEYS_CHOICE}}", keysChoice(k))
-                .replace("{{STATS}}", Stats.summaryHtml())
-                .replace("{{TW_INITIAL}}", initial);
+        String model = android.os.Build.MODEL.toLowerCase(java.util.Locale.ROOT).startsWith(android.os.Build.MANUFACTURER.toLowerCase(java.util.Locale.ROOT))
+                ? android.os.Build.MODEL : android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL;
+        java.util.Map<String, String> vars = new java.util.HashMap<>();
+        vars.put("K", k);
+        vars.put("DEVICE", esc(device));
+        vars.put("DEVICE_JS", js(device));
+        vars.put("MODEL", esc(model));
+        vars.put("IP", esc(PhoneLink.localIp()));
+        vars.put("ADDR", esc(PhoneLink.address()));
+        vars.put("VERSION", esc(BuildConfig.VERSION_NAME));
+        vars.put("FOLLOWS", follows + (follows == 1 ? " channel" : " channels"));
+        vars.put("TODAY", esc(Stats.time(Stats.today())));
+        vars.put("TW_STATE", esc(twState));
+        vars.put("TW_CLASS", signed || secret ? "ok" : "warn");
+        vars.put("NAMES", names());
+        vars.put("IMPORT_OPTIONS", importOptions());
+        vars.put("TWITCH", twitch(hasId, signed, secret, user));
+        vars.put("TWITCH_TURBO", twitchTurbo());
+        vars.put("GUIDE", TwitchGuide.html().replace("<details>", hasId ? "<details>" : "<details open>"));
+        vars.put("KEYS", keyInputs());
+        vars.put("KEYS_CHOICE", keysChoice(k));
+        vars.put("STATS", Stats.summaryHtml());
+        vars.put("TW_INITIAL", scriptJson(initial));
+
+        // Single-pass template replacement so user data containing {{...}} is never expanded.
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\{\\{([A-Z_]+)\\}\\}").matcher(PAGE);
+        StringBuffer out = new StringBuffer(PAGE.length() + 1024);
+        while (m.find()) {
+            String val = vars.get(m.group(1));
+            m.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(val == null ? "" : val));
+        }
+        m.appendTail(out);
+        return out.toString();
     }
 
     private static String names() {
         StringBuilder b = new StringBuilder();
-        String[][] all = {{"kick", "Kick", "channelname, anotherchannel"}, {"twitch", "Twitch", "channelname, anotherchannel"}, {"youtube", "YouTube", "@channelhandle, @anotherhandle"}, {"rumble", "Rumble", "ChannelName, AnotherChannel"}};
+        String[][] all = {{"kick", "Kick", "channelname, anotherchannel"}, {"rumble", "Rumble", "ChannelName, AnotherChannel"}, {"twitch", "Twitch", "channelname, anotherchannel"}, {"youtube", "YouTube", "@channelhandle, @anotherhandle"}};
         String setup = Importer.twitchSetupNeeded();
         for (String[] n : all) {
             boolean off = n[0].equals("twitch") && setup != null;
@@ -99,8 +118,9 @@ final class WebPage {
     private static String importOptions() {
         boolean tw = Importer.twitchSetupNeeded() == null;
         return "<option value='auto'>Find them automatically (links and files)</option><option value='kick'>Kick usernames</option>"
+                + "<option value='rumble'>Rumble channels</option>"
                 + (tw ? "<option value='twitch'>Twitch usernames</option>" : "<option value='twitch' disabled>Twitch usernames (set up Twitch first)</option>")
-                + "<option value='youtube'>YouTube channels</option><option value='rumble'>Rumble channels</option>";
+                + "<option value='youtube'>YouTube channels</option>";
     }
 
     /** The three Twitch steps, each marked done or not. */
@@ -153,9 +173,13 @@ final class WebPage {
         StringBuilder b = new StringBuilder();
         for (String n : Keys.ALL) {
             if (n.equals(Keys.TWITCH_CLIENT_SECRET)) continue; // not needed: Twitch uses the client ID and a sign-in
+            boolean set = !Keys.get(n).isEmpty();
+            String ph = !set ? "Not set"
+                    : Keys.entered(n) ? "Saved — click eye to view, or paste a new one"
+                    : "Built into the app — paste to override";
             b.append("<label class=lbl for=k_").append(n).append(">").append(esc(Keys.label(n))).append(" <span class=ks id='s_").append(n).append("'></span></label>")
                     .append("<div class=pw><input type=text id=k_").append(n).append(" data-key=").append(n)
-                    .append(" autocomplete=off autocorrect=off autocapitalize=none spellcheck=false data-1p-ignore data-lpignore=true data-bwignore=true placeholder='Not set'>")
+                    .append(" autocomplete=off autocorrect=off autocapitalize=none spellcheck=false data-1p-ignore data-lpignore=true data-bwignore=true placeholder='").append(ph).append("'>")
                     .append("<button type=button class=eye onclick=\"eye('").append(n).append("')\" aria-label='Show or hide'>").append(EYE).append("</button></div>");
         }
         return b.toString();
@@ -179,6 +203,9 @@ final class WebPage {
 <meta name=theme-color content='#0e1012'><link rel=icon type='image/png' href='{{K}}/icon.png'><link rel=apple-touch-icon href='{{K}}/icon.png'><title>Rewind · {{DEVICE}}</title><style>
 :root{--bg:#0e1012;--card:#1b1f22;--card2:#2a3035;--sel:#1e3224;--line:#262c31;--text:#f2f4f5;--muted:#9aa3a8;--acc:#5ee37a;--accd:#06210d;--warn:#f0b429;--tw:#9146ff;--bad:#ff6b6b}
 *{box-sizing:border-box}[hidden]{display:none!important}
+input[type=file]{font-size:16px;color:#c9d1d9;padding:6px 0;max-width:100%}
+input[type=file]::file-selector-button,input[type=file]::-webkit-file-upload-button{font-family:inherit;font-weight:600;font-size:17px;padding:14px 26px;margin-right:14px;border:0;border-radius:10px;background:#5ee37a;color:#0e1012;cursor:pointer}
+input[type=file]::file-selector-button:hover{filter:brightness(1.1)}
 body{margin:0;font:16px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:var(--text);background:var(--bg)}
 a{color:var(--acc)}
 .app{display:grid;grid-template-columns:270px minmax(0,1fr);max-width:1180px;margin:0 auto;min-height:100vh}
@@ -305,10 +332,10 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 <div class=grp>Import</div>
 <div class=card><h2>Import from another app or site</h2><p class=sub>Bring over the channels you follow elsewhere. Pick a source for the steps:</p>
 <div class=svc>
-<details><summary>YouTube</summary><p>At <a href='https://takeout.google.com/takeout/custom/youtube' target=_blank rel=noopener>takeout.google.com</a> choose <i>All YouTube data included</i> → only <i>subscriptions</i>, export, and choose <i>subscriptions.csv</i> below. A NewPipe, LibreTube or FreeTube export works too.</p></details>
 <details><summary>Kick</summary><p>Open <a href='https://kick.com/api/v2/channels/followed-page' target=_blank rel=noopener>kick.com/api/v2/channels/followed-page</a> while signed in, copy everything (Ctrl+A, Ctrl+C) and paste it below.</p></details>
-<details><summary>Twitch</summary><p>Easiest: sign in on the <a href='#twitch'>Twitch tab</a> and import your follows. Or open <a href='https://www.twitch.tv/directory/following/channels' target=_blank rel=noopener>twitch.tv/directory/following/channels</a>, scroll to the bottom until every channel has loaded, save the page (Ctrl+S) and choose the .html file below. Twitch needs setting up first.</p></details>
 <details><summary>Rumble</summary><p>Open <a href='https://rumble.com/account/subscriptions' target=_blank rel=noopener>rumble.com/account/subscriptions</a> while signed in, save the page (Ctrl+S) and choose the .html file below.</p></details>
+<details><summary>Twitch</summary><p>Easiest: sign in on the <a href='#twitch'>Twitch tab</a> and import your follows. Or open <a href='https://www.twitch.tv/directory/following/channels' target=_blank rel=noopener>twitch.tv/directory/following/channels</a>, scroll to the bottom until every channel has loaded, save the page (Ctrl+S) and choose the .html file below. Twitch needs setting up first.</p></details>
+<details><summary>YouTube</summary><p>At <a href='https://takeout.google.com/takeout/custom/youtube' target=_blank rel=noopener>takeout.google.com</a> choose <i>All YouTube data included</i> → only <i>subscriptions</i>, export, and choose <i>subscriptions.csv</i> below. A NewPipe, LibreTube or FreeTube export works too.</p></details>
 </div>
 <label class=lbl>What's in it</label><select id=impSvc>{{IMPORT_OPTIONS}}</select>
 <label class=lbl>Paste links, names or Kick's page</label><textarea id=imp rows=4 placeholder='One per line…'></textarea>
@@ -324,7 +351,7 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 <div class=card><h2>How to get a client ID</h2>{{GUIDE}}</div>
 </section>
 
-<section class=tab id=t_keys><h1>Keys</h1><p class=desc>Twitch needs only your client ID, then a sign-in on the <a href='#twitch'>Twitch tab</a>. Kick, YouTube and Rumble need no keys. Keys stay on this TV, also when Rewind updates. Saved keys show as dots: the eye shows or hides one. Clear a box to remove that key.</p>
+<section class=tab id=t_keys><h1>Keys</h1><p class=desc>Twitch needs only your client ID, then a sign-in on the <a href='#twitch'>Twitch tab</a>. Kick, Rumble and YouTube need no keys. Keys stay on this TV, also when Rewind updates. Saved keys show as dots: the eye shows or hides one. Clear a box to remove that key.</p>
 <div class=grp>Your API keys</div><div class=card><div id=kf>{{KEYS}}<div class=btns><button type=button class=go onclick='saveKeys()'>Save keys</button></div></div></div>
 </section>
 
@@ -347,11 +374,11 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 <div class=card><p class=sub style='margin:0'>{{STATS}}</p><p class=muted>More on the TV: side menu → Stats.</p></div>
 </section>
 
-<section class=tab id=t_about><h1>About &amp; updates</h1><p class=desc>Rewind {{VERSION}} · a lightweight TV app for Kick, Twitch, YouTube and Rumble.</p>
+<section class=tab id=t_about><h1>About &amp; updates</h1><p class=desc>Rewind {{VERSION}} · a lightweight TV app for Kick, Rumble, Twitch and YouTube.</p>
 <div class=grp>Updates</div>
 <div class=card><h2>Check for updates</h2><p class=sub>Looks for a newer Rewind on GitHub; your follows, settings and keys stay when it updates.</p><div class=btns><button class=go onclick="go('update','','Checking for updates on the TV')">Check on the TV</button></div></div>
 <div class=grp>Privacy</div>
-<div class=card><h2>Nothing is tracked or sent anywhere</h2><p class=sub style='margin:0'>Rewind has no ads, no analytics and no Rewind servers. Your follows, groups, watch history, resume positions, stats, settings and API keys stay on this TV. This page runs only on your local Wi-Fi, and Rewind only talks directly to Kick, Twitch, YouTube and Rumble (and GitHub when checking for updates).</p></div>
+<div class=card><h2>Nothing is tracked or sent anywhere</h2><p class=sub style='margin:0'>Rewind has no ads, no analytics and no Rewind servers. Your follows, groups, watch history, resume positions, stats, settings and API keys stay on this TV. This page runs only on your local Wi-Fi, and Rewind only talks directly to Kick, Rumble, Twitch and YouTube (and GitHub when checking for updates).</p></div>
 <div class=grp>This TV</div>
 <div class=card><h2>{{DEVICE}}</h2><p class=sub>{{MODEL}} · {{IP}}</p><p class=muted>This page: <code>{{ADDR}}</code><br>It works while Rewind is open on the TV and your phone or computer is on the same Wi-Fi.</p>
 </div>
@@ -387,13 +414,13 @@ function pollNow(){fetch(K+'/now',{cache:'no-store'}).then(function(r){return r.
  var b=$('nowBox');b.hidden=!o.watching;
  if(o.watching){$('nowTitle').textContent=o.title;$('nowSub').textContent=(o.channel&&o.channel!=o.title?o.channel+' · ':'')+o.service+(o.live?' · LIVE':'');
   var bg=$('nowBadge');bg.textContent=o.live?'LIVE':o.service;bg.style.background=o.live?'#e03e3e':'var(--acc)';bg.style.color=o.live?'#fff':'var(--accd)';
-  var op=$('nowOpen');op.hidden=!o.url;if(o.url)op.href=o.url}
+  var op=$('nowOpen');var safeUrl=o.url&&/^https?:\\/\\//i.test(o.url)?o.url:'';op.hidden=!safeUrl;if(safeUrl)op.href=safeUrl}
  var sb=$('sleepBtn');if(sb)sb.textContent='🌙 Sleep: '+(o.sleep||'Off');
  var tw=$('twTurboWrap'),td=$('twTurboDone'),tb=$('twTypeBtn');if(typeof o.twitchPlayer=='boolean'){if(tw)tw.hidden=o.twitchPlayer;if(td)td.hidden=!o.twitchPlayer}
  if(tb&&typeof o.twitchLoginOpen=='boolean')tb.hidden=!o.twitchLoginOpen;
 }).catch(function(){})}
 $('v').addEventListener('keydown',function(e){if(e.key=='Enter'){e.preventDefault();sendSmart()}});
-function keyState(){fetch(K+'/keys').then(function(r){return r.json()}).then(function(o){for(var n in o){var e=$('s_'+n);if(e)e.textContent=o[n]?'· '+o[n]:''}}).catch(function(){})}
+function keyState(){fetch(K+'/keys',{cache:'no-store'}).then(function(r){return r.json()}).then(function(o){for(var n in o){var e=$('s_'+n);if(e)e.textContent=o[n]?'· '+o[n]:'';var inp=$('k_'+n);if(inp&&!inp.value){inp.placeholder=o[n]=='entered'?'Saved — click eye to view, or paste a new one':o[n]=='built in'?'Built into the app — paste to override':'Not set'}}}).catch(function(){})}
 function saveKeys(){var p=[],els=document.querySelectorAll('#kf input[data-key]');for(var i=0;i<els.length;i++){var e=els[i],k=e.dataset.key,v=e.value.trim(),o=e.dataset.orig||'';
  if(v==o)continue;p.push(encodeURIComponent(k)+'='+encodeURIComponent(v||'-'))}
  if(!p.length){say('Nothing changed');return false}
@@ -412,7 +439,7 @@ function saveBulkNewG(){var inp=$('fbnewIn'),g=(inp.value||'').trim();if(!g){say
  inp.value='';$('fbnew').hidden=true;editF({action:'group_add',keys:Object.keys(fsel),group:g})}
 function renderF(){var q=($('fq').value||'').trim().toLowerCase(),n={};
  F.follows.forEach(function(f){n[f.service]=(n[f.service]||0)+1});
- var ch=[['','All',F.follows.length]];[['KICK','Kick'],['TWITCH','Twitch'],['YOUTUBE','YouTube'],['RUMBLE','Rumble']].forEach(function(s){if(n[s[0]])ch.push([s[0],s[1],n[s[0]]])});
+ var ch=[['','All',F.follows.length]];[['KICK','Kick'],['RUMBLE','Rumble'],['TWITCH','Twitch'],['YOUTUBE','YouTube']].forEach(function(s){if(n[s[0]])ch.push([s[0],s[1],n[s[0]]])});
  $('fchips').innerHTML=ch.map(function(c){return "<button class='chip"+(fsvc==c[0]?" on":"")+"' data-s='"+c[0]+"' onclick='fsvc=this.dataset.s;renderF()'>"+c[1]+" <small>"+c[2]+"</small></button>"}).join('');
  var gc=$('fgchips');
  if(F.groups.length){gc.hidden=false;gc.innerHTML="<button class='chip"+(!fgrp?" on":"")+"' onclick='setGrp(this.dataset.g)' data-g=''>All groups</button>"
@@ -430,12 +457,13 @@ function renderF(){var q=($('fq').value||'').trim().toLowerCase(),n={};
  var bs=$('fbgrp');if(bs){bs.innerHTML="<option value=''>Add to group…</option>"+F.groups.map(function(g){return "<option value=\\""+esc(g.name)+"\\">"+esc(g.name)+"</option>"}).join('')+"<option value='__new__'>＋ New group…</option>"}
  var gl=$('fglist');if(gl){gl.innerHTML=F.groups.length?F.groups.map(function(g){return "<div class=gl><span><b>📁 "+esc(g.name)+"</b> <small>"+g.count+(g.count==1?" channel":" channels")+"</small></span><button class=ghost data-g=\\""+esc(g.name)+"\\" onclick='delGrp(this.dataset.g)'>Delete</button></div>"}).join(''):"<p class=muted>No groups yet. Create one above to add a custom row to the TV home screen.</p>"}
 }
-function rowF(f){var on=!!fsel[f.key],open=fopen==f.key,gs=f.groups||[];
+function avErr(img){var d=document.createElement('div');d.className='av';d.textContent=img.dataset.ch||'?';img.replaceWith(d)}
+function rowF(f){var on=!!fsel[f.key],open=fopen==f.key,gs=f.groups||[],ch=(f.name||'?').charAt(0).toUpperCase();
  var gp=open?"<div class=gp><div class=chips>"+(F.groups.length?F.groups.map(function(g){var has=gs.indexOf(g.name)>=0;
   return "<button class='chip"+(has?" on":"")+"' data-g=\\""+esc(g.name)+"\\" onclick='togG(kOf(this),this.dataset.g,"+(has?"false":"true")+")'>"+(has?"✓ ":"＋ ")+esc(g.name)+"</button>"}).join(''):"<span class=muted>No groups yet — create one below</span>")
   +"</div><div class=row><input type=text placeholder='New group name…' onkeydown='keyNewG(event,this)'><button onclick='addNewG(kOf(this),this.previousElementSibling)'>Add</button></div></div>":"";
  return "<div class='fr"+(on?" sel":"")+"' data-k=\\""+esc(f.key)+"\\"><label class=fc><input type=checkbox"+(on?" checked":"")+" onchange='selF(kOf(this),this.checked)'></label>"
- +(f.avatar?"<img class=av src=\\""+esc(f.avatar)+"\\" alt='' referrerpolicy=no-referrer loading=lazy onerror=\\"this.outerHTML='<div class=av>"+esc(f.name.charAt(0).toUpperCase())+"</div>'\\">":"<div class=av>"+esc(f.name.charAt(0).toUpperCase())+"</div>")
+ +(f.avatar?"<img class=av src=\\""+esc(f.avatar)+"\\" alt='' referrerpolicy=no-referrer loading=lazy data-ch=\\""+esc(ch)+"\\" onerror='avErr(this)'>":"<div class=av>"+esc(ch)+"</div>")
  +"<div class=fm><b>"+esc(f.name)+"</b><span class=sv style='background:"+f.color+";color:"+f.text+"'>"+f.label+"</span>"+(f.hidden?"<span class=tag>hidden</span>":"")
  +gs.map(function(g){return "<span class=tag>📁 "+esc(g)+"</span>"}).join('')+"</div>"
  +"<div class=fa><button class=ghost onclick='togOpen(this)'>Groups"+(gs.length?" ("+gs.length+")":"")+"</button>"
@@ -456,7 +484,8 @@ function unF(keys){if(!keys.length)return;var items=F.follows.filter(function(f)
 function hideSel(){editF({action:'hide',keys:Object.keys(fsel)})}
 function loadKeys(){fetch(K+'/keys?show=1',{cache:'no-store'}).then(function(r){return r.json()}).then(function(o){
  for(var n in o){var e=$('k_'+n);if(e&&document.activeElement!==e){e.value=o[n];e.dataset.orig=o[n]}}}).catch(function(){})}
-function eye(n){var e=$('k_'+n);e.parentNode.classList.toggle('shown')}
+var keysLoaded=false;
+function eye(n){var e=$('k_'+n);e.parentNode.classList.toggle('shown');if(!keysLoaded){keysLoaded=true;loadKeys()}}
 function saveId(){var v=$('twid').value.trim();if(!v){say('Paste your client ID first');return}
  fetch(K+'/keys',{method:'POST',body:'TWITCH_CLIENT_ID='+encodeURIComponent(v)}).then(function(){say('Client ID saved. Next: sign in.');setTimeout(function(){location.reload()},900)}).catch(lost)}
 function restore(){var file=$('f').files[0];if(!file){say('Choose a backup file first');return}var r=new FileReader();r.onload=function(){go('restore',r.result,'Restored')};r.readAsText(file)}
@@ -480,7 +509,7 @@ function runImport(){var svc=$('impSvc').value,txt=$('imp').value.trim(),file=$(
  function send(d){say('Importing…');go('import?service='+encodeURIComponent(svc),d,'Imported').then(function(){$('imp').value='';$('impFile').value=''})}
  if(file){var r=new FileReader();r.onload=function(){send(r.result)};r.readAsText(file)}else if(txt)send(txt);else say('Paste channels or choose a file first')}
 var twT;
-function twShow(o){$('twbox').hidden=false;$('twcode').textContent=o.code;$('twopen').href=o.link;$('twbtn').textContent='Get a new code';
+function twShow(o){$('twbox').hidden=false;$('twcode').textContent=o.code;var lnk=o.link&&/^https?:\\/\\//i.test(o.link)?o.link:'https://www.twitch.tv/activate';$('twopen').href=lnk;$('twbtn').textContent='Get a new code';
  $('twmsg').textContent='Waiting for you to enter the code on Twitch…'}
 function twStart(){say('Getting a code from Twitch…');fetch(K+'/twitch/start',{method:'POST'}).then(function(r){return r.json()}).then(function(o){
  if(o.error){say(o.error);return}twShow(o);twPoll()}).catch(lost)}
@@ -497,7 +526,7 @@ function poll(){fetch(K+'/status',{cache:'no-store'}).then(function(r){if(!r.ok)
 setInterval(function(){if(offline){var left=Math.max(0,Math.ceil((next-Date.now())/1000));$('offt').textContent='Trying again in '+left+' s';if(left<=0){next=Date.now()+5000;poll()}}},500);
 setInterval(function(){if(!offline)poll()},5000);
 document.addEventListener('visibilitychange',function(){if(!document.hidden)poll()});
-keyState();loadKeys();poll();
+keyState();poll();
 </script></body></html>
 """;
 }

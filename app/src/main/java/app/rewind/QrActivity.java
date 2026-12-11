@@ -56,6 +56,10 @@ public class QrActivity extends Activity {
         super.onCreate(b);
         Ui.fullScreenBg(this);
         String url = getIntent().getStringExtra(EXTRA_URL);
+        if (url == null || url.isEmpty()) {
+            finish();
+            return;
+        }
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER);

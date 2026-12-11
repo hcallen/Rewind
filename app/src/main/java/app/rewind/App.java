@@ -83,7 +83,17 @@ final class App implements Application.ActivityLifecycleCallbacks {
     public void onActivityResumed(Activity a) {
         current = new WeakReference<>(a);
         show(a); // also counts a screen whose start was missed
+        // A screen drawn before the menu language changed redraws itself in the new language.
+        Integer drawnIn = language.get(a);
+        if (drawnIn == null) language.put(a, I18n.generation()); // the first screen opens before this tracker starts
+        else if (drawnIn != I18n.generation()) {
+            language.put(a, I18n.generation());
+            main.post(a::recreate);
+        }
     }
+
+    /** The language generation each open screen was drawn in. */
+    private static final java.util.Map<Activity, Integer> language = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
 
     @Override
     public void onActivityPaused(Activity a) {
@@ -92,6 +102,8 @@ final class App implements Application.ActivityLifecycleCallbacks {
 
     @Override
     public void onActivityCreated(Activity a, Bundle b) {
+        I18n.followTv(a);
+        language.put(a, I18n.generation());
     }
 
     @Override

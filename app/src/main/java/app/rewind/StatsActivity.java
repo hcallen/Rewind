@@ -20,6 +20,7 @@ public class StatsActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        Provider.init(this);
         Ui.fullScreenBg(this);
         scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
@@ -69,7 +70,7 @@ public class StatsActivity extends Activity {
         long[] days = new long[14];
         String[] labels = new String[14];
         long now = System.currentTimeMillis();
-        java.text.SimpleDateFormat dow = new java.text.SimpleDateFormat("EEE", java.util.Locale.getDefault());
+        java.text.SimpleDateFormat dow = new java.text.SimpleDateFormat("EEE", I18n.locale());
         for (int i = 0; i < 14; i++) {
             long t = now - (13 - i) * 86_400_000L;
             days[i] = Stats.get("day:" + Stats.day(t));
@@ -105,11 +106,13 @@ public class StatsActivity extends Activity {
             long max = ch.get(0).getValue();
             for (Map.Entry<String, Long> e : ch) {
                 String key = e.getKey();
-                Service s = Service.of(key.substring(0, key.indexOf(':')));
+                int colon = key.indexOf(':');
+                if (colon < 0) continue;
+                Service s = Service.of(key.substring(0, colon));
                 Runnable open = s == null ? null : () -> {
                     Channel c = new Channel();
                     c.service = s;
-                    c.id = key.substring(key.indexOf(':') + 1);
+                    c.id = key.substring(colon + 1);
                     c.login = c.id;
                     c.name = Stats.channelName(key);
                     ChannelActivity.open(this, c);

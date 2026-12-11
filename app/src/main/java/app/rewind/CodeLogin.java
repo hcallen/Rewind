@@ -25,7 +25,7 @@ public class CodeLogin extends Activity {
     private OAuth.DeviceCode code;
     private TextView url, codeView, status;
     private android.widget.ImageView qr;
-    private boolean done;
+    private volatile boolean done;
 
     static void open(Context c, Service s) {
         c.startActivity(new Intent(c, CodeLogin.class).putExtra(EXTRA_SERVICE, s.name()));
@@ -75,12 +75,13 @@ public class CodeLogin extends Activity {
             try {
                 OAuth.DeviceCode c = auth.start();
                 main.post(() -> {
+                    if (done || isFinishing() || isDestroyed()) return;
                     code = c;
                     url.setText(c.verifyUrl.replaceFirst("^https?://(www\\.)?", "").replaceFirst("\\?.*$", ""));
                     codeView.setText(c.userCode);
                     String link = J.first(c.verifyUrlComplete, c.verifyUrl);
                     if (!link.isEmpty()) qr.setImageBitmap(PhoneLink.qr(link, Ui.dp(this, 140)));
-                    status.setText("Waiting for you to enter the code… (Back cancels)");
+                    status.setText(I18n.t("Waiting for you to enter the code… (Back cancels)"));
                     main.postDelayed(this::poll, c.intervalSec * 1000L);
                 });
             } catch (Http.HttpError e) {
@@ -94,7 +95,7 @@ public class CodeLogin extends Activity {
     private void poll() {
         if (done || isFinishing() || code == null) return;
         if (System.currentTimeMillis() > code.expiresAt) {
-            status.setText("The code expired. Getting a new one…");
+            status.setText(I18n.t("The code expired. Getting a new one…"));
             start();
             return;
         }
@@ -105,10 +106,14 @@ public class CodeLogin extends Activity {
                     return;
                 }
                 done = true;
+                try {
+                    ((TwitchProvider) Provider.of(Service.TWITCH)).loadUser();
+                } catch (Exception ignored) {
+                }
                 final String msg = "Signed in to Twitch. To follow the same channels here: Settings → Twitch → Import my follows.";
                 main.post(() -> {
-                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
-                    finish();
+                    Toast.makeText(this, I18n.t(msg), Toast.LENGTH_LONG).show();
+                    if (!isFinishing() && !isDestroyed()) finish();
                 });
             } catch (Exception e) {
                 main.post(() -> status.setText(e.getMessage() + " Press Back and try again."));

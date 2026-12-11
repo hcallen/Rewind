@@ -76,14 +76,18 @@ final class SideBar {
         return row;
     }
 
+    private final java.util.Map<View, String> jumpNames = new java.util.WeakHashMap<>();
+
     /** Fills the "Jump to" list (labels only; shown while the menu is open). */
     void jumpTo(List<String> names, List<Runnable> actions) {
         // Keep the highlight on the same entry when the list is rebuilt.
-        String was = current != null && current.getParent() == jump ? ((TextView) ((LinearLayout) current).getChildAt(0)).getText().toString() : null;
+        // Compared by the English name kept on the row (the label shown may be translated).
+        String was = current != null && current.getParent() == jump ? jumpNames.get(current) : null;
         for (int i = 0; i < jump.getChildCount(); i++) labels.remove(((LinearLayout) jump.getChildAt(i)).getChildAt(0));
         jump.removeAllViews();
         for (int i = 0; i < names.size(); i++) {
             LinearLayout row = entry(names.get(i), actions.get(i));
+            jumpNames.put(row, names.get(i));
             row.getChildAt(0).setPadding(Ui.dp(a, 2), 0, 0, 0);
             jump.addView(row);
             if (names.get(i).equals(was)) current = row;

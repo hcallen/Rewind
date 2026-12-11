@@ -22,7 +22,7 @@ final class TwitchProvider extends Provider {
      * Sign-in with a code: for everything when no client secret is entered, and always for reading
      * the channels your account follows. A secret, when there is one, goes along with the code.
      */
-    OAuth auth() {
+    synchronized OAuth auth() {
         String secret = Keys.get(Keys.TWITCH_CLIENT_SECRET);
         if (auth == null || !auth.clientIs(Keys.get(Keys.TWITCH_CLIENT_ID), secret.isEmpty() ? null : secret)) {
             OAuth.Config c = new OAuth.Config();
@@ -122,7 +122,8 @@ final class TwitchProvider extends Provider {
         c.language = J.str(s, "language");
         c.viewers = s.optLong("viewer_count");
         c.liveStartedAt = J.utc(J.str(s, "started_at"));
-        c.liveThumb = size(J.str(s, "thumbnail_url"), 480, 270) + "?t=" + (System.currentTimeMillis() / 300_000);
+        String rawThumb = size(J.str(s, "thumbnail_url"), 480, 270);
+        c.liveThumb = rawThumb.isEmpty() ? "" : rawThumb + "?t=" + (System.currentTimeMillis() / 300_000);
         c.liveVideoId = J.str(s, "id"); // stream id, matched against the archive video's stream_id
         return c;
     }
@@ -208,12 +209,19 @@ final class TwitchProvider extends Provider {
     private void addUsers(List<Channel> list) throws IOException {
         for (int i = 0; i < list.size(); i += 100) {
             StringBuilder q = new StringBuilder();
-            for (int j = i; j < Math.min(list.size(), i + 100); j++) q.append(q.length() == 0 ? "?" : "&").append("id=").append(list.get(j).id);
+            for (int j = i; j < Math.min(list.size(), i + 100); j++) {
+                String id = list.get(j).id;
+                if (id == null || id.isEmpty()) continue;
+                q.append(q.length() == 0 ? "?" : "&").append("id=").append(Http.enc(id));
+            }
             if (q.length() == 0) continue;
             JSONArray a = helix("users" + q).optJSONArray("data");
             if (a == null) continue;
             Map<String, JSONObject> byId = new HashMap<>();
-            for (int k = 0; k < a.length(); k++) byId.put(J.str(a.optJSONObject(k), "id"), a.optJSONObject(k));
+            for (int k = 0; k < a.length(); k++) {
+                JSONObject obj = a.optJSONObject(k);
+                if (obj != null) byId.put(J.str(obj, "id"), obj);
+            }
             for (int j = i; j < Math.min(list.size(), i + 100); j++) {
                 Channel c = list.get(j);
                 JSONObject u = byId.get(c.id);
@@ -230,7 +238,10 @@ final class TwitchProvider extends Provider {
     List<Channel> liveNow() throws IOException {
         JSONArray a = helix("streams?first=24" + lang()).optJSONArray("data");
         List<Channel> out = new ArrayList<>();
-        if (a != null) for (int i = 0; i < a.length(); i++) out.add(fromStream(a.optJSONObject(i)));
+        if (a != null) for (int i = 0; i < a.length(); i++) {
+            JSONObject obj = a.optJSONObject(i);
+            if (obj != null) out.add(fromStream(obj));
+        }
         addUsers(out);
         return out;
     }
@@ -259,7 +270,10 @@ final class TwitchProvider extends Provider {
         if (gid.isEmpty()) return new ArrayList<>();
         JSONArray a = helix("streams?first=20&game_id=" + Http.enc(gid) + lang()).optJSONArray("data");
         List<Channel> out = new ArrayList<>();
-        if (a != null) for (int i = 0; i < a.length(); i++) out.add(fromStream(a.optJSONObject(i)));
+        if (a != null) for (int i = 0; i < a.length(); i++) {
+            JSONObject obj = a.optJSONObject(i);
+            if (obj != null) out.add(fromStream(obj));
+        }
         addUsers(out);
         return out;
     }
@@ -329,6 +343,7 @@ final class TwitchProvider extends Provider {
         if (a == null) return out;
         for (int i = 0; i < a.length(); i++) {
             JSONObject o = a.optJSONObject(i);
+            if (o == null) continue;
             Channel c = new Channel();
             c.service = Service.TWITCH;
             c.id = J.str(o, "id");
@@ -352,7 +367,9 @@ final class TwitchProvider extends Provider {
             for (int j = i; j < Math.min(list.size(), i + 100); j++) q.append("&user_id=").append(Http.enc(list.get(j).id));
             JSONArray a = helix(q.toString()).optJSONArray("data");
             if (a != null) for (int k = 0; k < a.length(); k++) {
-                Channel c = fromStream(a.optJSONObject(k));
+                JSONObject obj = a.optJSONObject(k);
+                if (obj == null) continue;
+                Channel c = fromStream(obj);
                 live.put(c.id, c);
             }
         }

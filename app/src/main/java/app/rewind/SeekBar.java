@@ -18,7 +18,6 @@ final class SeekBar extends LinearLayout {
     private final TextView state, title, sub, left, right;
     private final FrameLayout bar;
     private final View fill, seek;
-    private final Heat heat;
     private final List<View> markViews = new ArrayList<>();
     private List<Long> marks = new ArrayList<>();
     private long lastTotal;
@@ -45,12 +44,6 @@ final class SeekBar extends LinearLayout {
         sub.setPadding(0, Ui.dp(c, 2), 0, Ui.dp(c, 14));
         addView(sub);
 
-        heat = new Heat(c);
-        heat.setVisibility(GONE);
-        LayoutParams hp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(c, 22));
-        hp.bottomMargin = Ui.dp(c, 3);
-        addView(heat, hp);
-
         bar = new FrameLayout(c);
         bar.setBackground(Ui.rounded(0x55FFFFFF, Ui.dp(c, 3)));
         fill = new View(c);
@@ -74,11 +67,6 @@ final class SeekBar extends LinearLayout {
     }
 
     /** Chat activity along the stream (0..1 per slice), or null to hide it. */
-    void setHeat(float[] v) {
-        heat.set(v);
-        heat.setVisibility(v == null ? GONE : VISIBLE);
-    }
-
     void setTitle(String t) {
         title.setText(t);
     }

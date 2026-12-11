@@ -53,9 +53,17 @@ final class LiveBar extends LinearLayout {
             info.addView(t);
         }
         info.addView(Ui.text(a, Ui.join(c.live ? "LIVE" : "Offline", c.liveCategory,
-                c.live && c.viewers > 0 ? Ui.count(c.viewers) + " watching" : null), 13, c.live ? Ui.LIVE : Ui.MUTED, false));
+                c.live && c.viewers > 0 ? I18n.f("%s watching", Ui.count(c.viewers)) : null), 13, c.live ? Ui.LIVE : Ui.MUTED, false));
         top.addView(info, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         addView(top);
+        first = null;
+        // While a stream plays, hold OK / Menu has all of these (and more), so the bar only says what's on.
+        if (c.live) {
+            TextView hint = Ui.text(a, "OK: options", 13, Ui.MUTED, false);
+            hint.setPadding(0, Ui.dp(a, 10), 0, 0);
+            addView(hint);
+            return;
+        }
 
         LinearLayout buttons = new LinearLayout(a);
         buttons.setOrientation(HORIZONTAL);
@@ -76,6 +84,11 @@ final class LiveBar extends LinearLayout {
         buttons.addView(past, Ui.gap(a));
         buttons.addView(Ui.followButton(a, store, c, touched), Ui.gap(a));
         addView(buttons);
+    }
+
+    /** False while live: the bar is just information then. */
+    boolean hasButtons() {
+        return first != null;
     }
 
     void focusFirst() {

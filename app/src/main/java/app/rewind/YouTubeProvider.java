@@ -51,6 +51,10 @@ final class YouTubeProvider extends Provider {
         if (p.channel.live) seenLive.add(id);
         else seenLive.remove(id);
         synchronized (pageCache) {
+            if (pageCache.size() > 80) {
+                pageCache.clear();
+                pageCachedAt.clear();
+            }
             pageCache.put(id, p);
             pageCachedAt.put(id, System.currentTimeMillis());
         }
@@ -114,51 +118,66 @@ final class YouTubeProvider extends Provider {
     @Override
     List<Channel> refresh(List<Store.Followed> list) {
         ExecutorService pool = Executors.newFixedThreadPool(4);
-        long recent = System.currentTimeMillis() - 3 * 86_400_000L;
-        Map<String, Future<Long>> feeds = new LinkedHashMap<>();
-        for (Store.Followed f : list) if (!seenLive.contains(f.id)) feeds.put(f.id, pool.submit(() -> YouTubeWeb.newestInFeed(f.id)));
-        List<String> check = new ArrayList<>();
-        for (Store.Followed f : list) {
-            if (seenLive.contains(f.id)) {
-                check.add(f.id);
-                continue;
-            }
-            try {
-                if (feeds.get(f.id).get() > recent) check.add(f.id);
-            } catch (Exception ignored) {
-            }
-        }
-        if (check.size() > 15) check = check.subList(0, 15);
-        Map<String, Future<YouTubeWeb.Page>> pages = new HashMap<>();
-        for (String id : check) pages.put(id, pool.submit(() -> page(id)));
-        List<Channel> out = new ArrayList<>();
-        for (Store.Followed f : list) {
-            Channel c = null;
-            Future<YouTubeWeb.Page> fu = pages.get(f.id);
-            if (fu != null) {
+        try {
+            long recent = System.currentTimeMillis() - 3 * 86_400_000L;
+            Map<String, Future<Long>> feeds = new LinkedHashMap<>();
+            for (Store.Followed f : list) if (!seenLive.contains(f.id)) feeds.put(f.id, pool.submit(() -> newestInFeed(f.id)));
+            List<String> check = new ArrayList<>();
+            for (Store.Followed f : list) {
+                if (seenLive.contains(f.id)) {
+                    check.add(f.id);
+                    continue;
+                }
                 try {
-                    c = fu.get().channel;
+                    if (feeds.get(f.id).get() > recent) check.add(f.id);
                 } catch (Exception ignored) {
                 }
             }
-            if (c == null || !c.live) {
-                c = new Channel();
-                c.service = Service.YOUTUBE;
-                c.id = f.id;
-                c.login = f.id;
+            if (check.size() > 15) check = check.subList(0, 15);
+            Map<String, Future<YouTubeWeb.Page>> pages = new HashMap<>();
+            for (String id : check) pages.put(id, pool.submit(() -> page(id)));
+            List<Channel> out = new ArrayList<>();
+            for (Store.Followed f : list) {
+                Channel c = null;
+                Future<YouTubeWeb.Page> fu = pages.get(f.id);
+                if (fu != null) {
+                    try {
+                        c = fu.get().channel;
+                    } catch (Exception ignored) {
+                    }
+                }
+                if (c == null || !c.live) {
+                    c = new Channel();
+                    c.service = Service.YOUTUBE;
+                    c.id = f.id;
+                    c.login = f.id;
+                }
+                String resolvedName = c.name;
+                String resolvedAvatar = c.avatar;
+                c.name = isChannelId(f.name) && !isChannelId(resolvedName) ? resolvedName : J.first(f.name, resolvedName);
+                c.avatar = J.first(f.avatar, resolvedAvatar);
+                if ((isChannelId(f.name) && !isChannelId(c.name)) || (f.avatar.isEmpty() && !c.avatar.isEmpty())) {
+                    Channel fixed = c;
+                    new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> new Store(Provider.app).refreshFollowed(fixed));
+                }
+                out.add(c);
             }
-            String resolvedName = c.name;
-            String resolvedAvatar = c.avatar;
-            c.name = isChannelId(f.name) && !isChannelId(resolvedName) ? resolvedName : J.first(f.name, resolvedName);
-            c.avatar = J.first(f.avatar, resolvedAvatar);
-            if ((isChannelId(f.name) && !isChannelId(c.name)) || (f.avatar.isEmpty() && !c.avatar.isEmpty())) {
-                Channel fixed = c;
-                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> new Store(Provider.app).refreshFollowed(fixed));
-            }
-            out.add(c);
+            return out;
+        } finally {
+            pool.shutdownNow();
         }
-        pool.shutdown();
-        return out;
+    }
+
+    /** Feed checks, reused for 10 minutes: home, alerts, search and multi-view all ask every few minutes. */
+    private static final Map<String, long[]> feedCache = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static long newestInFeed(String id) throws IOException {
+        long[] hit = feedCache.get(id);
+        long now = System.currentTimeMillis();
+        if (hit != null && now - hit[1] < 10 * 60_000) return hit[0];
+        long newest = YouTubeWeb.newestInFeed(id);
+        feedCache.put(id, new long[]{newest, now});
+        return newest;
     }
 
     private static boolean isChannelId(String s) {
