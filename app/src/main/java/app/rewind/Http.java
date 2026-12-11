@@ -111,6 +111,23 @@ final class Http {
         }
     }
 
+    /** A small file (an emote picture) with short timeouts, so one slow host can't hold chat up. */
+    static byte[] getSmall(String url, int maxBytes, int timeoutMs) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setConnectTimeout(timeoutMs);
+            c.setReadTimeout(timeoutMs);
+            c.setRequestProperty("User-Agent", UA);
+            int code = c.getResponseCode();
+            if (code >= 400) throw new HttpError(code, "");
+            try (InputStream in = c.getInputStream()) {
+                return readAll(in, maxBytes);
+            }
+        } finally {
+            c.disconnect();
+        }
+    }
+
     /** Where url redirects to, or null when it answers directly. */
     static String redirectOf(String url, Map<String, String> headers) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();

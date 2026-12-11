@@ -4,6 +4,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.util.regex.Pattern;
+import java.util.regex.Matcher;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -245,6 +247,23 @@ final class KickProvider extends Provider {
         return out;
     }
 
+    private static final java.util.Map<String, String> RECORDINGS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Pattern RECORDING = Pattern.compile("recording_url\\\\?\"\\s*:\\s*\\\\?\"(https://[^\"\\\\]+?\\.m3u8)");
+
+    /**
+     * The recording's HLS playlist (every quality, plays in the app's own player), from Kick's public
+     * video page. A recording that is still live gives a snapshot of the stream so far.
+     */
+    static String recordingUrl(Video v) throws IOException {
+        String cached = v.live ? null : RECORDINGS.get(v.id);
+        if (cached != null) return cached;
+        Matcher m = RECORDING.matcher(Http.getString(videoPageUrl(v, 0), null));
+        if (!m.find()) return null;
+        String u = m.group(1).replace("\\u0026", "&");
+        if (!v.live) RECORDINGS.put(v.id, u);
+        return u;
+    }
+
     static String videoPageUrl(Video v, long startMs) {
         String u = SITE + "/" + Http.enc(v.channelLogin.isEmpty() ? v.channelId : v.channelLogin) + "/videos/" + Http.enc(v.id);
         if (startMs > 0) u += "?t=" + (startMs / 1000);
@@ -273,7 +292,8 @@ final class KickProvider extends Provider {
                 x.id = J.str(m, "id");
                 x.at = J.utc(J.str(m, "created_at"));
                 String raw = J.str(m, "content");
-                x.emoteOnly = ChatSource.onlyEmoji(raw.replaceAll("\\[emote:\\d+:[^\\]]*\\]", ""));
+                x.parts = Emotes.kickParts(raw);
+                x.emoteOnly = Emotes.emoteOnly(x.parts);
                 x.text = raw.replaceAll("\\[emote:\\d+:([^\\]]+)\\]", "$1");
                 JSONObject s = m.optJSONObject("sender");
                 if (s != null) {

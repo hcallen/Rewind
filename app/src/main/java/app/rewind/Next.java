@@ -49,7 +49,6 @@ final class Next {
                     cancelled[0] = true;
                     Sheet.close(a);
                     Store.Progress p = store.get(v);
-                    a.finish();
                     Ui.startVideo(a, v, p != null && p.resumable() ? p.positionMs : 0);
                 };
                 Runnable autoPlay = () -> {

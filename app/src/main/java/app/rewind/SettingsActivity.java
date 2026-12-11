@@ -408,8 +408,13 @@ public class SettingsActivity extends Activity {
             store.setStartScreen(opts.get((i + 1) % opts.size()));
         });
         toggle("Watch together card in Live now", "Show a one-click multi-view card when 2+ followed channels are live", store.watchTogetherCard(), store::setWatchTogetherCard);
+        group("Continue watching row");
+        cycle("How many", "Most recently watched first",
+                store.continueLimit() == 0 ? I18n.t("No limit") : I18n.streams(store.continueLimit()), () -> {
+            store.setContinueLimit(nextOf(Store.CONTINUE_COUNTS, store.continueLimit()));
+        });
         group("Past streams row");
-        cycle("How many", "Past streams shown on the home screen", I18n.streams(store.pastCount()), () -> {
+        cycle("How many", "Past streams per service on the home screen", I18n.streams(store.pastCount()), () -> {
             store.setPastCount(nextOf(Store.PAST_COUNTS, store.pastCount()));
         });
         cycle("How far back", "Leave out older streams", pastDaysLabel(store.pastDays()), () -> {
@@ -447,9 +452,6 @@ public class SettingsActivity extends Activity {
         title("Watching", "Playing past streams and how video looks.");
         toggle("Play the next past stream", "When one ends", store.autoNext(), store::setAutoNext);
         toggle("Closed captions", "Subtitles on YouTube videos and streams, in your TV's language when there are some", store.captions(), store::setCaptions);
-        cycle("Default playback speed", "Starting speed for past streams (Kick, Rumble and YouTube)",
-                store.defaultSpeed() == 1f ? "Normal (1×)" : WebPlayer.speedLabel(store.defaultSpeed()),
-                () -> store.setDefaultSpeed(WebPlayer.nextSpeed(store.defaultSpeed())));
         cycle("Seek step", "How far each tap of ◀ or ▶ jumps in a past stream", store.seekStepSec() + " s", () -> {
             int[] steps = {10, 15, 30};
             int i = 0;
@@ -483,8 +485,8 @@ public class SettingsActivity extends Activity {
 
     private void live() {
         title("Live streams", "Joining, catching up and finding live streams.");
-        cycle("Catch-up speed", "How fast \"Catch up to live\" plays until you reach live", WebPlayer.speedLabel(store.catchUpSpeed()), () -> {
-            float next = WebPlayer.nextSpeed(store.catchUpSpeed());
+        cycle("Catch-up speed", "How fast \"Catch up to live\" plays until you reach live", StreamView.speedLabel(store.catchUpSpeed()), () -> {
+            float next = StreamView.nextSpeed(store.catchUpSpeed());
             store.setCatchUpSpeed(next == 1f ? 1.25f : next); // 1.25× → 1.5× → 1.75× → 2× → 1.25×
         });
         toggle("Pop-up when a channel you follow goes live", null, Alerts.enabled(), Alerts::setEnabled);
@@ -500,23 +502,25 @@ public class SettingsActivity extends Activity {
     }
 
     private void chat() {
-        title("Chat", "Live chat beside live streams, and chat replay beside past streams (Kick and YouTube). Hold OK while watching to change these for the stream you're on.");
-        group("Live");
-        toggle("Live chat beside live streams", null, store.liveChat(), store::setLiveChat);
-        group("Layout");
-        cycle("Chat position", "Beside the video at a side, or over it in a corner", ChatLayout.label(store.chatPosition()),
+        title("Chat", "Configure live chat and past-stream chat replay. Hold OK while watching to change these for the stream you're on.");
+        group("When to show");
+        toggle("Live chat", "Show chat on live streams (Kick, Rumble, Twitch and YouTube)", store.liveChat(), store::setLiveChat);
+        toggle("Chat replay on past streams", "Show synchronized chat replay on past streams (Kick, Twitch and YouTube)", store.chatVisible(), store::setChatVisible);
+        group("Position & size");
+        cycle("Chat position", "Left or right side of the video, or floating in a corner (half height)", ChatLayout.label(store.chatPosition()),
                 () -> store.setChatPosition(ChatLayout.next(store.chatPosition())));
-        cycle("Chat size", "How much of the screen chat takes", ChatLayout.sizeLabel(store.chatArea()), () -> store.setChatArea((store.chatArea() + 1) % 4));
-        group("Replay");
-        toggle("Show chat beside past streams", null, store.chatVisible(), store::setChatVisible);
-        toggle("Clear background, over the video", null, store.chatClear(), store::setChatClear);
-        toggle("Hide messages that are only emotes or emoji", null, store.hideEmoteOnly(), store::setHideEmoteOnly);
-        cycle("Chat text size", null, chatSizeLabel(store.chatSize()), () -> {
+        cycle("Chat width", "How wide the chat panel is (all services)", ChatLayout.sizeLabel(store.chatArea()), () -> store.setChatArea((store.chatArea() + 1) % 4));
+        group("Appearance");
+        if (ChatLayout.isSide(store.chatPosition())) {
+            toggle("Clear background, over the video", "Overlay chat over the video instead of shrinking it · Twitch live & past, Kick past", store.chatClear(), store::setChatClear);
+        }
+        cycle("Chat text size", "Twitch live & past chat, Kick past chat", chatSizeLabel(store.chatSize()), () -> {
             int[] steps = {11, 13, 16, 19};
             int i = 1;
             for (int k = 0; k < steps.length; k++) if (steps[k] == store.chatSize()) i = k;
             store.setChatSize(steps[(i + 1) % steps.length]);
         });
+        toggle("Hide emote-only messages", "Skip messages with only emotes or emoji · Twitch live chat, Kick past chat", store.hideEmoteOnly(), store::setHideEmoteOnly);
     }
 
     private void channels() {

@@ -13,6 +13,10 @@ interface ChatSource {
         String text = "";
         /** Nothing but emotes and emoji (hidden when that setting is on). */
         boolean emoteOnly;
+        /** The message in pieces (text and emote pictures); null: just {@link #text}. */
+        java.util.List<Emotes.Part> parts;
+        /** Filled in off the main thread before showing: pieces with their pictures loaded. */
+        Emotes.Rendered rendered;
     }
 
     /** True when the text has no letters or digits once the site's emotes are taken out (only emoji, symbols, spaces). */

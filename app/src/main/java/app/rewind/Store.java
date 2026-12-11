@@ -264,15 +264,6 @@ final class Store {
         settings.edit().putBoolean("autoNext", on).apply();
     }
 
-    /** Starting playback speed for past streams (1× to 2×). */
-    float defaultSpeed() {
-        float s = settings.getFloat("defaultSpeed", 1f);
-        return s >= 1f && s <= 2f ? s : 1f;
-    }
-
-    void setDefaultSpeed(float s) {
-        settings.edit().putFloat("defaultSpeed", s).apply();
-    }
 
     /** First seek step when tapping ◀ / ▶ in a past stream: 10, 15 or 30 seconds. */
     int seekStepSec() {
@@ -414,8 +405,15 @@ final class Store {
         progress.edit().remove(v.key()).apply();
     }
 
-    /** Videos started but not finished, most recently watched first. */
+    /** Videos started but not finished, most recently watched first, capped to {@link #continueLimit()}. */
     List<Progress> continueWatching() {
+        List<Progress> out = allContinueWatching();
+        int max = continueLimit();
+        if (max > 0 && out.size() > max) return new ArrayList<>(out.subList(0, max));
+        return out;
+    }
+
+    private List<Progress> allContinueWatching() {
         List<Progress> out = new ArrayList<>();
         for (Map.Entry<String, ?> e : progress.getAll().entrySet()) {
             if (!(e.getValue() instanceof String)) continue;
@@ -839,9 +837,21 @@ final class Store {
     /** Show a one-click "Watch N live together" multi-view card in Live now (off by default). */
     // ---------------- Past streams row on home ----------------
 
+    static final int[] CONTINUE_COUNTS = {5, 10, 15, 20, 30, 50, 0};
     static final int[] PAST_COUNTS = {12, 24, 36, 48};
     static final int[] PAST_DAYS = {0, 1, 3, 7, 14, 30};
     static final int[] PAST_PER_SERVICE = {0, 3, 6, 12};
+
+    /** Maximum unfinished streams saved in Continue watching before the oldest drop off; 0 = no limit. */
+    int continueLimit() {
+        return settings.getInt("continueLimit", 0); // 0: no limit
+    }
+
+    void setContinueLimit(int n) {
+        synchronized (WRITE_LOCK) {
+            settings.edit().putInt("continueLimit", Math.max(0, n)).apply(); // only how many the row shows; resume points stay
+        }
+    }
 
     /** How many past streams the home row shows. */
     int pastCount() {

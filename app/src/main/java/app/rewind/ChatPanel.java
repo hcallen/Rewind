@@ -41,6 +41,10 @@ final class ChatPanel extends LinearLayout {
     private int generation;
     private boolean fetching;
     private final TextView empty;
+    /** The channel's emote words (Twitch / 7TV), loaded with the first batch. */
+    private Service emoteService;
+    private String emoteChannel = "";
+    private volatile java.util.Map<String, String> emoteWords;
 
     ChatPanel(Context c, ChatSource source, Store store) {
         super(c);
@@ -54,17 +58,22 @@ final class ChatPanel extends LinearLayout {
         addView(empty);
     }
 
+    /** Whose emotes to show as pictures: Twitch's numeric user id, or Kick's channel slug. */
+    void emotesFor(Service service, String channel) {
+        emoteService = service;
+        emoteChannel = channel == null ? "" : channel;
+        emoteWords = null;
+        Emotes.preload(service, emoteChannel);
+    }
+
     /** Call about once a second with the moment being watched (epoch ms). */
     void update(long nowMs) {
         if (nowMs <= 0) return;
         if (fetchedUntil < 0 || nowMs < lastNow - 5000 || nowMs > lastNow + 90_000) reset(nowMs - CONTEXT_MS);
         lastNow = nowMs;
         boolean hide = store.hideEmoteOnly();
-        while (!pending.isEmpty() && pending.peekFirst().at <= nowMs) {
-            ChatSource.Message m = pending.pollFirst();
-            if (hide && m.emoteOnly) continue;
-            show(m);
-        }
+        if (hide != shownHide) applyEmoteOnly();
+        while (!pending.isEmpty() && pending.peekFirst().at <= nowMs) show(pending.pollFirst());
         if (!fetching && pending.size() < 40 && fetchedUntil < nowMs + AHEAD_MS) fetch();
     }
 
@@ -88,6 +97,17 @@ final class ChatPanel extends LinearLayout {
             try {
                 got = source.after(from);
             } catch (Exception ignored) {
+            }
+            if (got != null) {
+                java.util.Map<String, String> words = emoteWords;
+                if (words == null && emoteService != null) emoteWords = words = Emotes.words(emoteService, emoteChannel);
+                for (ChatSource.Message m : got) {
+                    if (Thread.currentThread().isInterrupted()) break;
+                    List<Emotes.Part> parts = m.parts != null ? m.parts : java.util.Collections.singletonList(new Emotes.Part(m.text, null));
+                    parts = Emotes.withWords(parts, words);
+                    m.rendered = Emotes.render(parts);
+                    m.emoteOnly = m.rendered.emoteOnly;
+                }
             }
             final List<ChatSource.Message> list = got;
             main.post(() -> {
@@ -119,19 +139,35 @@ final class ChatPanel extends LinearLayout {
 
     private void show(ChatSource.Message m) {
         if (empty.getParent() != null) removeView(empty);
-        SpannableStringBuilder b = new SpannableStringBuilder();
-        b.append(m.user);
-        b.setSpan(new ForegroundColorSpan(readable(m.color)), 0, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        b.setSpan(new StyleSpan(Typeface.BOLD), 0, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        b.append("  ").append(m.text);
+        SpannableStringBuilder b;
+        if (m.rendered != null) {
+            b = Emotes.spannable(getContext(), m.user, readable(m.color), m.rendered, store.chatSize());
+        } else {
+            b = new SpannableStringBuilder();
+            b.append(m.user);
+            b.setSpan(new ForegroundColorSpan(readable(m.color)), 0, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            b.setSpan(new StyleSpan(Typeface.BOLD), 0, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            b.append("  ").append(m.text);
+        }
         TextView t = new TextView(getContext());
         t.setText(b);
         t.setTextColor(Ui.TEXT);
         t.setTextSize(store.chatSize());
         t.setPadding(0, Ui.dp(getContext(), 3), 0, Ui.dp(getContext(), 3));
         shadow(t);
+        // Emote-only lines stay in the list, hidden, so switching the setting applies at once both ways.
+        t.setTag(m.emoteOnly ? LiveChat.EMOTE_ONLY : null);
+        if (m.emoteOnly && store.hideEmoteOnly()) t.setVisibility(View.GONE);
         addView(t);
         while (getChildCount() > MAX_LINES) removeViewAt(0);
+    }
+
+    private boolean shownHide;
+
+    /** Shows or hides the emote-only lines already on screen (after the setting changes). */
+    void applyEmoteOnly() {
+        shownHide = store.hideEmoteOnly();
+        LiveChat.applyEmoteOnly(this, shownHide);
     }
 
     /** After the text size changes: resize the lines already shown. */
@@ -144,12 +180,21 @@ final class ChatPanel extends LinearLayout {
 
     private boolean clear;
 
-    /** Clear: no background, text with a shadow so it reads over the video. */
+    /** Clear: translucent over the video with a text shadow; solid dark panel when beside the video. */
     void setClear(boolean on) {
         clear = on;
-        setBackground(on ? new android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.RIGHT_LEFT,
-                new int[]{0x66000000, 0x00000000}) : null);
-        if (!on) setBackgroundColor(0xF0101315);
+        boolean side = ChatLayout.isSide(store.chatPosition());
+        if (!side) {
+            setBackground(Ui.rounded(0x940E0E10, Ui.dp(getContext(), 12)));
+        } else if (on) {
+            android.graphics.drawable.GradientDrawable.Orientation dir = store.chatPosition().equals("left")
+                    ? android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT
+                    : android.graphics.drawable.GradientDrawable.Orientation.RIGHT_LEFT;
+            setBackground(new android.graphics.drawable.GradientDrawable(dir, new int[]{0x66000000, 0x00000000}));
+        } else {
+            setBackground(null);
+            setBackgroundColor(0xF0101315);
+        }
         for (int i = 0; i < getChildCount(); i++) if (getChildAt(i) instanceof TextView) shadow((TextView) getChildAt(i));
     }
 

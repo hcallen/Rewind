@@ -448,25 +448,30 @@ final class Ui {
 
     /** A stream that's still live, from its newest point (the player's options can go back to the start). */
     static void startVideoAtLive(Activity a, Video v) {
-        Class<?> cls = v.service == Service.RUMBLE ? NativePlayer.class : WebPlayer.class;
-        a.startActivity(new Intent(a, cls).putExtra(WebPlayer.EXTRA_VIDEO, v)
-                .putExtra(WebPlayer.EXTRA_START_MS, Math.max(0, System.currentTimeMillis() - v.startedAt - LiveScrub.MIN_BEHIND_MS))
-                .putExtra(WebPlayer.EXTRA_AT_LIVE, true));
+        if (v.service == Service.KICK) {
+            // Kick's recording is a snapshot that ends short of live: the live stream itself is "now".
+            Channel c = channelOf(v);
+            c.live = true;
+            openLive(a, c);
+            return;
+        }
+        play(a, null, v, Math.max(0, System.currentTimeMillis() - v.startedAt - LiveScrub.MIN_BEHIND_MS), true);
     }
 
-    /** Rumble plays in the app's own player; the others in their site's player. */
+    /** A past stream (or a live stream's recording) from a spot. */
     static void startVideo(Activity a, Video v, long startMs) {
-        Class<?> cls = v.service == Service.RUMBLE ? NativePlayer.class : WebPlayer.class;
-        Intent i = new Intent(a, cls);
-        i.putExtra(WebPlayer.EXTRA_VIDEO, v);
-        i.putExtra(WebPlayer.EXTRA_START_MS, startMs);
-        a.startActivity(i);
+        play(a, null, v, startMs, false);
     }
 
-    /** Live: Kick and Rumble in the app's own player; Twitch and YouTube in their site's player. */
+    /** A live stream. */
     static void openLive(Activity a, Channel c) {
-        Class<?> cls = c.service == Service.KICK || c.service == Service.RUMBLE ? NativePlayer.class : WebPlayer.class;
-        a.startActivity(new Intent(a, cls).putExtra(WebPlayer.EXTRA_CHANNEL, c));
+        play(a, c, null, 0, false);
+    }
+
+    /** From inside the player, the highlighted stream changes in place; elsewhere the player opens. */
+    private static void play(Activity a, Channel c, Video v, long startMs, boolean atLive) {
+        if (a instanceof MultiView && !a.isFinishing()) ((MultiView) a).playHere(c, v, startMs, atLive);
+        else MultiView.play(a, c, v, startMs, atLive);
     }
 
     /** Fetches the recording of a live stream and opens it from the start (or where you left off). */
