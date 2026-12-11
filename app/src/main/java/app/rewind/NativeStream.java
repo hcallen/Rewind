@@ -155,7 +155,7 @@ final class NativeStream extends StreamView {
             }
             if (startApplied && SystemClock.uptimeMillis() - lastSave > SAVE_EVERY_MS) save();
             if (chat != null && startApplied && chat.getVisibility() == View.VISIBLE) chat.update(video.startedAt + streamPos());
-            if (catchUp && video.live && atLiveEdge()) {
+            if (catchUp && video.live && reachedLive()) {
                 catchUp = false;
                 setSpeed(1f);
                 Toast.makeText(a, I18n.t("Caught up with live"), Toast.LENGTH_SHORT).show();
@@ -750,6 +750,23 @@ final class NativeStream extends StreamView {
             Toast.makeText(a, I18n.t("Rumble keeps the last " + Ui.clock(liveEdgeMs() - off) + " of a live stream; starting at the earliest point."), Toast.LENGTH_LONG).show();
         }
         player.seekTo(Math.max(0, ms - off));
+    }
+
+    /**
+     * Catch-up is done once the player is as close to live as it normally plays (the stream's own target
+     * distance, plus a little), or it runs out of stream ahead while near it.
+     */
+    private boolean reachedLive() {
+        if (!growing() || !player.isCurrentMediaItemLive()) return false;
+        long off = player.getCurrentLiveOffset();
+        if (off == C.TIME_UNSET) return false;
+        long target = 12_000;
+        Timeline tl = player.getCurrentTimeline();
+        if (!tl.isEmpty()) {
+            Timeline.Window w = tl.getWindow(player.getCurrentMediaItemIndex(), new Timeline.Window());
+            if (w.liveConfiguration != null && w.liveConfiguration.targetOffsetMs != C.TIME_UNSET) target = w.liveConfiguration.targetOffsetMs;
+        }
+        return off <= target + 3000 || (player.getPlaybackState() == Player.STATE_BUFFERING && off <= target + 15_000);
     }
 
     private boolean atLiveEdge() {

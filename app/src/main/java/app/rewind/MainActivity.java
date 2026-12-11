@@ -1013,7 +1013,18 @@ public class MainActivity extends Activity {
         lastFollowKeys = followKeys();
         List<Store.Followed> list = store.allFollowed();
         list.removeIf(f -> !Provider.shown(f.service));
-        if (list.isEmpty()) {
+        // Recently watched channels you don't follow are checked too, so their cards can say LIVE.
+        List<Store.Followed> extra = new ArrayList<>();
+        java.util.Set<String> have = new java.util.HashSet<>();
+        for (Store.Followed f : list) have.add(f.key().toLowerCase(java.util.Locale.ROOT));
+        if (store.homeRowShown("recent")) {
+            List<Channel> recent = store.recentChannels();
+            for (int i = 0; i < Math.min(store.recentLimit(), recent.size()); i++) {
+                Channel rc = recent.get(i);
+                if (Provider.shown(rc.service) && have.add(rc.key().toLowerCase(java.util.Locale.ROOT))) extra.add(Store.Followed.of(rc));
+            }
+        }
+        if (list.isEmpty() && extra.isEmpty()) {
             followLoading = false;
             pastAll.videos.clear();
             pastAll.lastKeys = "";
@@ -1024,7 +1035,9 @@ public class MainActivity extends Activity {
         followLoading = true;
         fillFollowing();
         Map<Service, List<Store.Followed>> byService = new EnumMap<>(Service.class);
-        for (Store.Followed f : list) {
+        List<Store.Followed> all = new ArrayList<>(list);
+        all.addAll(extra);
+        for (Store.Followed f : all) {
             if (!Provider.usable(f.service)) continue;
             List<Store.Followed> l = byService.get(f.service);
             if (l == null) byService.put(f.service, l = new ArrayList<>());
