@@ -14,6 +14,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -1044,11 +1045,80 @@ public class MultiView extends Activity implements StreamView.Host {
         openAll(l.channels);
     }
 
+    // ---------------- go-live card ----------------
+
+    private static final long ALERT_MS = 12_000;
+    private View alertCard;
+    private Channel alertChannel;
+    private boolean alertHeld, alertEatUp;
+    private final Runnable hideAlert = this::dismissAlert;
+
+    /** A followed channel just went live: a card you can act on (OK watch, hold OK add beside, BACK dismiss). */
+    void liveAlert(Channel c) {
+        if (isFinishing() || isDestroyed() || c == null) return;
+        for (Pane p : panes) if (p.s.key().equals(c.key().toLowerCase(java.util.Locale.ROOT))) return; // already on screen
+        dismissAlert();
+        LinearLayout box = Alerts.card(this, c);
+        TextView how = Ui.text(this, I18n.t(panes.size() < MAX ? "OK  watch  ·  Hold OK  add beside  ·  BACK  dismiss" : "OK  watch  ·  BACK  dismiss"),
+                13, Ui.ACCENT, true);
+        how.setPadding(0, Ui.dp(this, 8), 0, 0);
+        box.addView(how);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Ui.dp(this, 380), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
+        lp.setMargins(0, Ui.dp(this, 24), Ui.dp(this, 24), 0);
+        box.setElevation(Ui.dp(this, 12));
+        root.addView(box, lp);
+        alertCard = box;
+        alertChannel = c;
+        alertHeld = false;
+        main.removeCallbacks(hideAlert);
+        main.postDelayed(hideAlert, ALERT_MS);
+    }
+
+    private void dismissAlert() {
+        main.removeCallbacks(hideAlert);
+        if (alertCard != null) root.removeView(alertCard);
+        alertCard = null;
+        alertChannel = null;
+    }
+
+    /** While the card is up, OK / hold OK / BACK act on it. */
+    private boolean alertKey(KeyEvent e) {
+        int k = e.getKeyCode();
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        if (alertEatUp && !down && (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER || k == KeyEvent.KEYCODE_BACK)) {
+            alertEatUp = false;
+            return true;
+        }
+        if (alertCard == null || Sheet.current(this) != null) return false;
+        if (k == KeyEvent.KEYCODE_BACK) {
+            if (down) {
+                dismissAlert();
+                alertEatUp = true;
+            }
+            return true;
+        }
+        if (k != KeyEvent.KEYCODE_DPAD_CENTER && k != KeyEvent.KEYCODE_ENTER) return false;
+        Channel c = alertChannel;
+        if (down) {
+            if (e.getRepeatCount() > 0 && !alertHeld && panes.size() < MAX) {
+                alertHeld = true;
+                dismissAlert();
+                alertEatUp = true;
+                addPane(c, null, 0);
+            }
+            return true;
+        }
+        dismissAlert();
+        playHere(c, null, 0, false);
+        return true;
+    }
+
     // ---------------- keys & lifecycle ----------------
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         if (Sheet.key(this, e)) return true;
+        if (alertKey(e)) return true;
         Pane p = activePane();
         StreamView s = p == null ? null : p.s;
         int k = e.getKeyCode();

@@ -487,6 +487,15 @@ final class Ui {
     }
 
     /** A live stream. */
+    /** "Live for 2 h 13 min", or null when the start isn't known. */
+    static String liveFor(Channel c) {
+        if (c == null || !c.live || c.liveStartedAt <= 0) return null;
+        long min = Math.max(1, (System.currentTimeMillis() - c.liveStartedAt) / 60_000);
+        if (min > 7 * 24 * 60) return null; // a 24/7 channel's old start time says nothing
+        String d = min < 60 ? min + " min" : min % 60 == 0 ? (min / 60) + " h" : (min / 60) + " h " + (min % 60) + " min";
+        return I18n.f("Live for %s", d);
+    }
+
     static void openLive(Activity a, Channel c) {
         play(a, c, null, 0, false);
     }
@@ -571,7 +580,7 @@ final class Ui {
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         box.addView(title);
-        TextView hint = text(c, "Screen dimmed · audio playing · press any key to wake", 13, 0xFF3E464D, false);
+        TextView hint = text(c, "Audio only · lowest picture quality · press any key for the picture", 13, 0xFF3E464D, false);
         hint.setPadding(0, dp(c, 8), 0, 0);
         box.addView(hint);
         f.addView(box, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));

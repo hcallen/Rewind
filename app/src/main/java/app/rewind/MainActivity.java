@@ -700,7 +700,7 @@ public class MainActivity extends Activity {
     }
 
     private void addFollowedLiveCard(LinearLayout row, Channel c) {
-        String sub = Ui.join(c.liveCategory, c.viewers > 0 ? I18n.f("%s watching", Ui.count(c.viewers)) : null);
+        String sub = Ui.join(c.liveCategory, c.viewers > 0 ? I18n.f("%s watching", Ui.count(c.viewers)) : null, Ui.liveFor(c));
         String title = c.name + ": " + c.liveTitle;
         LinearLayout card = Ui.tag(Ui.wideCard(this, images, c.thumbUrl(), "LIVE", Ui.LIVE, 0, title, sub), c.service);
         card.setOnClickListener(v -> Ui.openLive(this, c));
@@ -745,6 +745,10 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** The group pill just picked ("group_name|SERVICE"), to keep focus on it after the rows are rebuilt. */
+    private String groupPillFocus;
+    private View pillToFocus;
+
     private void fillGroups(List<Store.Followed> allFollowed) {
         View focused = getCurrentFocus();
         boolean hadFocus = focused != null && isInside(focused, groupsCol);
@@ -768,18 +772,150 @@ public class MainActivity extends Activity {
                 (c.live ? live : off).add(c);
             }
             if (live.isEmpty() && off.isEmpty()) continue;
+            // Each group row has its own service pills, like the other rows.
+            Map<Service, Integer> counts = new HashMap<>();
+            for (Channel c : live) counts.merge(c.service, 1, Integer::sum);
+            for (Channel c : off) counts.merge(c.service, 1, Integer::sum);
+            LinearLayout sec = new LinearLayout(this);
+            sec.setOrientation(LinearLayout.VERTICAL);
+            groupsCol.addView(sec);
+            LinearLayout row = Ui.row(this, sec, g.name);
+            LinearLayout bar = addFilterBar(sec);
+            String fk = "group_" + g.name.toLowerCase(java.util.Locale.ROOT);
+            Service sel = fillFilterBar(bar, counts, store.homeFilter(fk), x -> {
+                store.setHomeFilter(fk, x);
+                groupPillFocus = fk + "|" + (x == null ? "" : x.name());
+                fillGroups(allFollowed);
+            });
+            if (sel != null) {
+                live.removeIf(c -> c.service != sel);
+                off.removeIf(c -> c.service != sel);
+            }
+            if (groupPillFocus != null && groupPillFocus.startsWith(fk + "|")) {
+                String want = groupPillFocus.substring(fk.length() + 1);
+                for (int i = 0; i < bar.getChildCount(); i++) {
+                    Object t = bar.getChildAt(i).getTag();
+                    if (want.isEmpty() ? t == null : t instanceof Service && ((Service) t).name().equals(want)) {
+                        pillToFocus = bar.getChildAt(i);
+                        break;
+                    }
+                }
+            }
             sortLive(live);
-            LinearLayout row = Ui.row(this, groupsCol, g.name);
-            for (Channel c : live) addFollowedCard(row, c);
-            for (Channel c : off) addFollowedCard(row, c);
+            // Each group's newest streams: who's live first, then past streams newest first.
+            int total = store.groupTotal() <= 0 ? Integer.MAX_VALUE : store.groupTotal(), per = store.groupPerStreamer(), shownN = 0;
+            for (Channel c : live) {
+                if (shownN >= total) break;
+                addFollowedLiveCard(row, c);
+                shownN++;
+            }
+            List<Video> vids = new ArrayList<>();
+            List<Channel> noStreams = new ArrayList<>();
+            boolean waiting = false;
+            for (Channel c : off) {
+                String k = c.key().toLowerCase(java.util.Locale.ROOT);
+                List<Video> vs = groupVideos.get(k);
+                if (vs == null) {
+                    waiting = true;
+                    continue;
+                }
+                if (vs.isEmpty()) noStreams.add(c);
+                for (int i = 0; i < vs.size() && i < per; i++) vids.add(vs.get(i));
+            }
+            for (Channel c : live) { // the live stream counts as one of theirs
+                List<Video> vs = groupVideos.get(c.key().toLowerCase(java.util.Locale.ROOT));
+                for (int i = 0; vs != null && i < vs.size() && i < per - 1; i++) vids.add(vs.get(i));
+            }
+            Collections.sort(vids, (x, y) -> Long.compare(y.startedAt, x.startedAt));
+            for (Video v : vids) {
+                if (shownN >= total) break;
+                if (!Provider.shown(v.service)) continue;
+                addVideoCard(row, v);
+                shownN++;
+            }
+            // Not loaded yet: the channels for now. Members with no past streams to show keep their channel card.
+            if (shownN == 0 && waiting) for (Channel c : off) addFollowedCard(row, c);
+            else for (Channel c : noStreams) {
+                if (shownN >= total) break;
+                addFollowedCard(row, c);
+                shownN++;
+            }
         }
-        if (hadFocus) {
+        if (!groupsLoading) loadGroupVideos(allFollowed);
+        if (pillToFocus != null) {
+            pillToFocus.requestFocus();
+            pillToFocus = null;
+            groupPillFocus = null;
+        } else if (hadFocus) {
             View f = firstIn(groupsCol);
             if (f == null) f = firstIn(col);
             if (f != null) f.requestFocus();
         }
     }
 
+
+    /** Each group member's newest past streams, by channel key (refreshed at most every 5 minutes). */
+    private static final Map<String, List<Video>> groupVideos = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<String, Long> groupVideosAt = new java.util.concurrent.ConcurrentHashMap<>();
+    private boolean groupsLoading;
+
+    private void loadGroupVideos(List<Store.Followed> allFollowed) {
+        Map<String, Store.Followed> byKey = new HashMap<>();
+        for (Store.Followed f : allFollowed) byKey.put(f.key().toLowerCase(java.util.Locale.ROOT), f);
+        List<Channel> targets = new ArrayList<>();
+        List<String> tkeys = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        long now = System.currentTimeMillis();
+        for (Store.Group g : store.groups()) {
+            for (String k : g.keys) {
+                Store.Followed f = byKey.get(k);
+                if (f == null || !Provider.usable(f.service) || !seen.add(k)) continue;
+                Long at = groupVideosAt.get(k);
+                if (at != null && now - at < 5 * 60_000) continue;
+                Channel c = fresh == null ? null : fresh.get(k);
+                if (c == null) {
+                    c = new Channel();
+                    c.service = f.service;
+                    c.id = f.id;
+                    c.login = f.id;
+                    c.name = f.name;
+                    c.avatar = f.avatar;
+                }
+                targets.add(c);
+                tkeys.add(k);
+            }
+        }
+        if (targets.isEmpty() || !store.homeRowShown("groups")) return;
+        groupsLoading = true;
+        io.execute(() -> {
+            ExecutorService pool = Executors.newFixedThreadPool(3);
+            List<Video> all = new ArrayList<>();
+            try {
+                List<Future<List<Video>>> fs = new ArrayList<>();
+                for (Channel c : targets) fs.add(pool.submit(() -> Provider.of(c.service).videos(c)));
+                for (int i = 0; i < targets.size(); i++) {
+                    String k = tkeys.get(i);
+                    List<Video> mine = new ArrayList<>();
+                    try {
+                        for (Video v : fs.get(i).get()) if (!v.live && mine.size() < 5) mine.add(v);
+                    } catch (Exception ignored) {
+                    }
+                    Collections.sort(mine, (x, y) -> Long.compare(y.startedAt, x.startedAt));
+                    groupVideos.put(k, mine);
+                    groupVideosAt.put(k, System.currentTimeMillis());
+                    all.addAll(mine);
+                }
+            } finally {
+                pool.shutdownNow();
+            }
+            main.post(() -> {
+                if (gone()) return;
+                if (store.updateFrom(all)) fillContinue();
+                fillGroups(store.allFollowed());
+                groupsLoading = false;
+            });
+        });
+    }
 
     private void fillRecent() {
         View focused = getCurrentFocus();
@@ -937,23 +1073,27 @@ public class MainActivity extends Activity {
             fillPast(st);
         });
         Ui.setRowVisible(row, !shown.isEmpty());
-        for (Video v : pastToShow(shown, effPast)) {
-            Store.Progress p = store.getFor(v);
-            float frac = p == null ? 0 : p.fraction();
-            String sub = Ui.join(v.channelName, Ui.videoSubtitle(this, v, p));
-            LinearLayout card = Ui.tag(Ui.wideCard(this, images, v.thumb, Ui.clock(v.durationMs), 0xCC000000, frac, v.title, sub), v.service);
-            card.setOnClickListener(x -> Ui.openVideo(this, v, store));
-            card.setOnLongClickListener(x -> {
-                Ui.videoOptions(this, v, store, () -> {
-                    fillContinue();
-                    fillWatchLater();
-                    fillPast();
-                });
-                return true;
-            });
-            row.addView(card, Ui.cardParams(this, Ui.WIDE_W));
-        }
+        for (Video v : pastToShow(shown, effPast)) addVideoCard(row, v);
         if (hadFocus) restoreFocus(row, pastFilterBar);
+    }
+
+    /** A past stream's card: thumbnail, length, how far you got. */
+    private void addVideoCard(LinearLayout row, Video v) {
+        Store.Progress p = store.getFor(v);
+        float frac = p == null ? 0 : p.fraction();
+        String sub = Ui.join(v.channelName, Ui.videoSubtitle(this, v, p));
+        LinearLayout card = Ui.tag(Ui.wideCard(this, images, v.thumb, Ui.clock(v.durationMs), 0xCC000000, frac, v.title, sub), v.service);
+        card.setOnClickListener(x -> Ui.openVideo(this, v, store));
+        card.setOnLongClickListener(x -> {
+            Ui.videoOptions(this, v, store, () -> {
+                fillContinue();
+                fillWatchLater();
+                fillPast();
+                fillGroups(store.allFollowed());
+            });
+            return true;
+        });
+        row.addView(card, Ui.cardParams(this, Ui.WIDE_W));
     }
 
     private void loadPast(boolean force) {
@@ -1084,12 +1224,34 @@ public class MainActivity extends Activity {
         return super.dispatchKeyEvent(e);
     }
 
-    /** ← at the left edge (or Back) opens the menu; → goes back to where you were; Back in the menu leaves Rewind. */
+    /** Back just closed the menu: the next Back leaves Rewind (any other key and Back opens the menu again). */
+    private boolean backExits, eatBackUp;
+
+    /**
+     * ← at the left edge (or Back) opens the menu; → goes back to where you were; Back in the menu closes it,
+     * and Back again leaves Rewind.
+     */
     private boolean sideKey(android.view.KeyEvent e) {
         int k = e.getKeyCode();
         boolean down = e.getAction() == android.view.KeyEvent.ACTION_DOWN;
         View f = getCurrentFocus();
         boolean inSide = f != null && side.contains(f);
+        if (down && k != android.view.KeyEvent.KEYCODE_BACK) backExits = false;
+        if (k == android.view.KeyEvent.KEYCODE_BACK && !down && eatBackUp) { // the rest of the press that closed the menu
+            eatBackUp = false;
+            return true;
+        }
+        if (k == android.view.KeyEvent.KEYCODE_BACK && backExits && !inSide) return false; // leaves Rewind
+        if (k == android.view.KeyEvent.KEYCODE_BACK && inSide) {
+            View back = lastContent != null && lastContent.isShown() ? lastContent : firstIn(col);
+            if (back == null) return false;
+            if (down && e.getRepeatCount() == 0) {
+                back.requestFocus();
+                backExits = true;
+                eatBackUp = true;
+            }
+            return true;
+        }
         if ((k == android.view.KeyEvent.KEYCODE_DPAD_LEFT || k == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) && !inSide && f != null) {
             // Inside a horizontal row, step cleanly between adjacent cards and never jump to another row or overshoot into SideBar.
             if (f.getParent() instanceof LinearLayout && f.getParent().getParent() instanceof android.widget.HorizontalScrollView) {

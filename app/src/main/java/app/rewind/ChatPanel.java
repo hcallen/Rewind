@@ -71,8 +71,7 @@ final class ChatPanel extends ChatLines {
         if (nowMs <= 0) return;
         if (fetchedUntil < 0 || nowMs < lastNow - 5000 || nowMs > lastNow + 90_000) reset(nowMs - CONTEXT_MS);
         lastNow = nowMs;
-        boolean hide = store.hideEmoteOnly();
-        if (hide != shownHide) applyEmoteOnly();
+        if (filters() != shownFilters) applyEmoteOnly();
         while (!pending.isEmpty() && pending.peekFirst().at <= nowMs) show(pending.pollFirst());
         if (!fetching && pending.size() < 40 && fetchedUntil < nowMs + AHEAD_MS) fetch();
     }
@@ -155,19 +154,22 @@ final class ChatPanel extends ChatLines {
         t.setTextSize(store.chatSize());
         t.setPadding(0, Ui.dp(getContext(), 3), 0, Ui.dp(getContext(), 3));
         shadow(t);
-        // Emote-only lines stay in the list, hidden, so switching the setting applies at once both ways.
-        t.setTag(m.emoteOnly ? LiveChat.EMOTE_ONLY : null);
-        if (m.emoteOnly && store.hideEmoteOnly()) t.setVisibility(View.GONE);
+        // Filtered lines stay in the list, hidden, so switching a setting applies at once both ways.
+        LiveChat.tag(t, m.emoteOnly, LiveChat.isBot(m.user, m.text), store);
         addView(t);
         while (getChildCount() > MAX_LINES) removeViewAt(0);
     }
 
-    private boolean shownHide;
+    private int shownFilters;
 
-    /** Shows or hides the emote-only lines already on screen (after the setting changes). */
+    private int filters() {
+        return (store.hideEmoteOnly() ? 1 : 0) | (store.hideBots() ? 2 : 0);
+    }
+
+    /** Shows or hides the filtered lines already on screen (after a filter setting changes). */
     void applyEmoteOnly() {
-        shownHide = store.hideEmoteOnly();
-        LiveChat.applyEmoteOnly(this, shownHide);
+        shownFilters = filters();
+        LiveChat.applyFilters(this, store);
     }
 
     /** After the text size changes: resize the lines already shown. */

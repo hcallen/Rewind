@@ -15,7 +15,8 @@ import java.util.List;
 
 /** The bottom overlay of a video: state, title, progress bar with seek marker, bookmark ticks, times. */
 final class SeekBar extends LinearLayout {
-    private final TextView state, title, sub, left, right;
+    private final TextView state, title, sub, left, right, hint;
+    private final HypeGraph graph;
     private final FrameLayout bar;
     private final View fill, seek;
     private final List<View> markViews = new ArrayList<>();
@@ -44,6 +45,12 @@ final class SeekBar extends LinearLayout {
         sub.setPadding(0, Ui.dp(c, 2), 0, Ui.dp(c, 14));
         addView(sub);
 
+        graph = new HypeGraph(c);
+        graph.setVisibility(GONE);
+        LayoutParams glp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(c, 22));
+        glp.bottomMargin = Ui.dp(c, 4);
+        addView(graph, glp);
+
         bar = new FrameLayout(c);
         bar.setBackground(Ui.rounded(0x55FFFFFF, Ui.dp(c, 3)));
         fill = new View(c);
@@ -59,14 +66,22 @@ final class SeekBar extends LinearLayout {
         times.setPadding(0, Ui.dp(c, 8), 0, 0);
         left = Ui.text(c, "", 15, Ui.TEXT, true);
         times.addView(left, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        times.addView(Ui.text(c, hintText, 13, Ui.MUTED, false));
+        hint = Ui.text(c, hintText, 13, Ui.MUTED, false);
+        times.addView(hint);
         right = Ui.text(c, "", 15, Ui.TEXT, true);
         right.setGravity(Gravity.END);
         times.addView(right, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         addView(times);
     }
 
-    /** Chat activity along the stream (0..1 per slice), or null to hide it. */
+    /** How busy chat was along the stream, drawn just above the bar (hype moments in orange). */
+    void setHype(Hype.Map m, String hintText) {
+        graph.map = m;
+        graph.setVisibility(m == null ? GONE : VISIBLE);
+        graph.invalidate();
+        if (hintText != null) hint.setText(I18n.t(hintText));
+    }
+
     void setTitle(String t) {
         title.setText(t);
     }
@@ -90,6 +105,29 @@ final class SeekBar extends LinearLayout {
             lp.leftMargin = Math.max(0, Math.min(w - tickW, Math.round(w * Math.min(1f, ms / (float) total)) - tickW / 2));
             bar.addView(tick, lp);
             markViews.add(tick);
+        }
+    }
+
+    /** Chat activity as thin columns: faint white, hype moments orange. */
+    private static final class HypeGraph extends View {
+        Hype.Map map;
+        private final android.graphics.Paint paint = new android.graphics.Paint();
+
+        HypeGraph(Context c) {
+            super(c);
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas cv) {
+            Hype.Map m = map;
+            if (m == null) return;
+            int n = m.levels.length, w = getWidth(), h = getHeight();
+            float colW = w / (float) n, gap = colW > 4 ? 1 : 0;
+            for (int i = 0; i < n; i++) {
+                float bh = Math.max(2, h * m.levels[i]);
+                paint.setColor(m.peak[i] ? 0xFFFF7A45 : 0x47FFFFFF);
+                cv.drawRect(i * colW, h - bh, (i + 1) * colW - gap, h, paint);
+            }
         }
     }
 

@@ -25,12 +25,15 @@ final class Alerts {
     private static ScheduledExecutorService timer;
     /** null until the first check, so channels already live don't pop up when Rewind opens. */
     private static volatile Set<String> wasLive;
+    /** When each channel last popped up: a stream that drops and comes back doesn't pop up again. */
+    private static final Map<String, Long> alertedAt = new java.util.HashMap<>();
+    private static final long AGAIN_AFTER_MS = 30 * 60_000L;
 
     private Alerts() {
     }
 
     static boolean enabled() {
-        return Provider.app.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("liveAlerts", false);
+        return Provider.app.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("liveAlerts", true);
     }
 
     static void setEnabled(boolean on) {
@@ -80,12 +83,35 @@ final class Alerts {
         }
         wasLive = live;
         if (before == null) return;
-        for (Channel c : fresh) if (!before.contains(c.key().toLowerCase(java.util.Locale.ROOT))) main.post(() -> show(c));
+        long now = System.currentTimeMillis();
+        for (Channel c : fresh) {
+            String k = c.key().toLowerCase(java.util.Locale.ROOT);
+            if (before.contains(k)) continue;
+            // Went live a while ago (we just couldn't see it, e.g. a failed check): not news.
+            if (c.liveStartedAt > 0 && now - c.liveStartedAt > (EVERY_MIN + 5) * 60_000L) continue;
+            Long last = alertedAt.get(k);
+            if (last != null && now - last < AGAIN_AFTER_MS) continue;
+            alertedAt.put(k, now);
+            main.post(() -> show(c));
+        }
     }
 
     private static void show(Channel c) {
         if (!App.visible()) return;
-        Context ctx = Provider.app;
+        android.app.Activity a = App.current();
+        if (a instanceof MultiView && !a.isFinishing()) {
+            ((MultiView) a).liveAlert(c);
+            return;
+        }
+        Toast toast = new Toast(Provider.app);
+        toast.setView(card(Provider.app, c));
+        toast.setDuration(Toast.LENGTH_LONG);
+        toast.setGravity(Gravity.TOP | Gravity.END, Ui.dp(Provider.app, 24), Ui.dp(Provider.app, 24));
+        toast.show();
+    }
+
+    /** "🔴 Name is live" with the stream title. */
+    static LinearLayout card(Context ctx, Channel c) {
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackground(Ui.rounded(0xF2121619, Ui.dp(ctx, 12)));
@@ -94,7 +120,7 @@ final class Alerts {
         LinearLayout top = new LinearLayout(ctx);
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.addView(Ui.serviceChip(ctx, c.service, 12));
-        TextView name = Ui.text(ctx, "  🔴 " + c.name + " is live", 16, Ui.TEXT, true);
+        TextView name = Ui.text(ctx, "  🔴 " + I18n.f("%s is live", c.name), 16, Ui.TEXT, true);
         top.addView(name);
         box.addView(top);
         if (!c.liveTitle.isEmpty()) {
@@ -103,10 +129,6 @@ final class Alerts {
             t.setPadding(0, Ui.dp(ctx, 4), 0, 0);
             box.addView(t);
         }
-        Toast toast = new Toast(ctx);
-        toast.setView(box);
-        toast.setDuration(Toast.LENGTH_LONG);
-        toast.setGravity(Gravity.TOP | Gravity.END, Ui.dp(ctx, 24), Ui.dp(ctx, 24));
-        toast.show();
+        return box;
     }
 }

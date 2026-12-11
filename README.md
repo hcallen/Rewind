@@ -17,21 +17,22 @@ A lightweight Android TV / Google TV / Fire TV app for watching **Kick, Rumble, 
 ## Features
 
 ### One home screen for all four services
-- **Everything in one place**: **Continue watching**, **Watch later**, **Live now**, **Past streams**, **Following**, your **Follow groups**, **Recently watched**, and **Multi-view line-ups** — each card badged by service, its details line scrolling into view when it's too long to fit.
+- **Everything in one place**: **Continue watching**, **Watch later**, **Live now**, **Past streams**, **Following**, your **Follow groups**, **Recently watched**, and **Multi-view line-ups** — each row filtered by service with one press, each card badged by service, live cards showing how long the stream has been live, past Twitch streams showing a picture from inside the stream, and the details line scrolling into view when it's too long to fit.
 - **Per-row service filters**: Filter any row with `All`, `Kick`, `Rumble`, `Twitch`, and `YouTube` pills (with counts). Every row remembers your filter.
 - **Custom layout & row controls**: Reorder or hide any home row, set how many **Continue watching** streams to show (`5–50` or no limit), sort **Live now** by viewers, start time, or name, and tune **Past streams** by count (`12–48` per service), age (`1–30 days` or any), and max per service (`3`, `6`, `12`, or no limit). Streams from the last 24 hours are badged **NEW**.
-- **Quick side menu**: Press ◀ at the left edge (or **Back**) for Home, Search & browse, Stats, Phone & computer, Settings, Refresh, and **Jump to** any row.
+- **Quick side menu**: Press ◀ at the left edge (or **Back**) for Home, Search & browse, Stats, Phone & computer, Settings, Refresh, and **Jump to** any row. **Back** again closes the menu, and once more leaves Rewind.
 
 ### Live streams
 - **Watch live — or from the start**: Jump straight to live, or pick **Watch from the start** to play everything streamed so far.
 - **Rewind & catch up**: Press ◀ on live streams to rewind; use **Catch up to live** (`1.25×`–`2×`, customizable) to automatically return to normal speed when you hit live.
 - **Channel zapping & switcher**: Press **CH+ / CH-** to zap through live follows, or open **Change stream** for followed live & past streams plus instant search.
-- **Live chat with emotes & phone QR**: Show live chat beside or over the video in any corner and size. Kick and Twitch chat is drawn by the app itself, flowing in smoothly, with each channel's emotes as pictures (Kick's own, Twitch's global and channel emotes, 7TV's global and channel emotes, and BetterTTV's and FrankerFaceZ's on Twitch; animated ones play, and all are loaded as the stream starts and kept on the TV so they show right away), a solid or clear background, text size, and an option to hide emote-only messages. Or scan a corner QR code to open the channel and chat on your phone.
-- **Quick controls**: Switch stream **Quality** (`Auto`, `Best`, `1080p`, `720p`, `480p`, `360p`) on every stream, live or past, toggle YouTube **Closed captions**, view **Stream info** (Kick & Rumble), or **Dim screen** for audio-only listening.
+- **Live chat with emotes & phone QR**: Show live chat beside or over the video in any corner and size. Kick and Twitch chat is drawn by the app itself, flowing in smoothly, with each channel's emotes as pictures (Kick's own, Twitch's global and channel emotes, 7TV's global and channel emotes, and BetterTTV's and FrankerFaceZ's on Twitch; animated ones play, and all are loaded as the stream starts and kept on the TV so they show right away), a solid or clear background, text size, and options to hide emote-only messages and chat bots & `!commands` (Nightbot, StreamElements, Fossabot, BotRix and many more). Every chat setting lives in one **Chat** menu. Or scan a corner QR code to open the channel and chat on your phone.
+- **Quick controls**: Switch stream **Quality** (`Auto`, `Best`, `1080p`, `720p`, `480p`, `360p`) on every stream, live or past, toggle YouTube **Closed captions**, view **Stream info** (Kick & Rumble), or switch to **Audio only**: a black screen with the picture at its lowest quality, to save data.
 
 ### Past streams & resume
 - **Pick up where you left off**: Every past stream — and every live stream you watch — remembers your spot in **Continue watching**, even after a live stream ends (its **LIVE** badge goes once it's over).
 - **Watch later**: Hold **OK** on any past stream (or send a link from your phone) to save it to your home screen queue.
+- **Hype map**: On Kick past streams, a small graph over the seek bar shows how busy chat was all the way through, with the busiest moments in orange; press ▲ ▼ to jump between them. Turn it on or off in the player's **Chat** menu or **Settings → Chat**.
 - **Fast navigation**: Seek with ◀ ▶ (`10`, `15`, or `30 s` steps, accelerating as you hold) and save **Bookmarks** shown as gold ticks on the progress bar. The **Bookmarks** menu adds a bookmark, jumps to one, deletes one (hold **OK** on it), or deletes them all.
 - **Playback speed, quality & chat replay**: Watch at `1×`–`2×` (Kick, Rumble, YouTube, and Twitch past streams with chat replay; every stream starts at normal speed), pick the **Quality**, and view synchronized chat replay beside or over past streams (Kick, Twitch, and YouTube) with emotes, the emote-only filter, and adjustable position, width, background, and text size. Kick and Rumble past streams play in the app's own smooth player.
 - **Up next & sleep timer**: Automatically plays the channel's next past stream (or next Watch later item) when one finishes, or stops cleanly with the **Sleep timer** (`15 min` to `3 h`, or *End of video*).
@@ -44,10 +45,10 @@ A lightweight Android TV / Google TV / Fire TV app for watching **Kick, Rumble, 
 - **Saved line-ups & Watch together**: Save favorite combinations to reopen from Home or cycle with **CH+ / CH-**, and optionally enable a one-click **Watch together** card in **Live now**.
 
 ### Following, groups & discovery
-- **Follow groups**: Organize followed channels into custom groups that each appear as their own row on the home screen.
+- **Follow groups**: Organize followed channels into custom groups that each appear as their own row on the home screen, showing the group's newest streams — who's live first, then the latest past streams (how many in all and per streamer is up to you in **Settings → Home screen**), with service pills like every other row.
 - **Easy follow imports**: Follow by name, search, or import existing follows from YouTube (Google Takeout, NewPipe, LibreTube, FreeTube), Kick, Rumble, or your signed-in Twitch account.
 - **Search & browse**: Search channels across all services at once, browse popular live streams or each service's own live categories, filter by service, language, or *Following only*, and revisit recent searches.
-- **Go-live alerts & hidden channels**: Turn on optional pop-up alerts when followed channels go live, and hide channels you never want suggested.
+- **Go-live alerts & hidden channels**: A card pops up when a followed channel goes live; while you're watching, press **OK** to switch to it, hold **OK** to add it beside what you're watching, or **Back** to dismiss it. Hide channels you never want suggested.
 
 ### Phone & computer companion
 Open **Phone & computer** in the side menu and scan the QR code, or visit `http://<tv-ip>:13390/rewind` on the same network:
@@ -113,6 +114,7 @@ Rewind appears in the TV's app row (on Fire TV, under **Your Apps & Games**). Ne
 | Where | Button | Does |
 |---|---|---|
 | Lists | OK | Open |
+| Home screen | Back | Open the side menu; Back again closes it, and once more leaves Rewind |
 | Live card | Hold OK | Open the channel page |
 | Followed channel card | Hold OK | Options: watch live, multi-view, open channel, groups, unfollow |
 | Recently watched card | Hold OK | Options: watch live, open channel, follow, remove, clear history |
@@ -121,11 +123,11 @@ Rewind appears in the TV's app row (on Fire TV, under **Your Apps & Games**). Ne
 | Past stream | OK / Play-Pause | Pause or play |
 | Past stream | ◀ ▶ | Seek by your chosen step (10/15/30 s; hold for bigger steps up to 2 min) |
 | Past stream | Rewind / Fast-forward | Seek 1 min |
-| Past stream | ▲ ▼ | Show progress (with gold bookmark ticks) |
-| Past stream | Hold OK / Menu | Options: add stream, change stream, jump to live (while the stream is still live), start from the beginning, speed, catch up to live, quality, sleep timer (15 min to 3 h, or end of video), bookmarks (add, jump to, delete), dim screen, stream info (Kick & Rumble), closed captions (YouTube), chat replay (position, width, background, emote-only messages, text size), mark watched, open the channel, open on your phone |
+| Past stream | ▲ ▼ | Show progress (with gold bookmark ticks); while it shows, jump to the next / previous busiest chat moment (Kick hype map) |
+| Past stream | Hold OK / Menu | Options: add stream, change stream, jump to live (while the stream is still live), start from the beginning, speed, catch up to live, quality, sleep timer (15 min to 3 h, or end of video), bookmarks (add, jump to, delete), audio only, stream info (Kick & Rumble), closed captions (YouTube), chat (show, hype map on Kick, position, width, background, emote-only messages, bots & !commands, text size), mark watched, open the channel, open on your phone |
 | Live stream | ◀ | Rewind through the stream (hold for bigger steps, OK plays from there, Back returns to live) |
 | Live stream | ▲ ▼ ▶ | Info bar (channel, title, viewers; press OK while visible to open options) |
-| Live stream | OK (with bar) / Hold OK / Menu | Options: add stream (instantly over the video), change stream, watch from the start, past streams, quality, live chat (position, width, background, emote-only messages, text size), dim screen, stream info (Kick & Rumble), sleep timer, chat on your phone (QR), follow, open on your phone |
+| Live stream | OK (with bar) / Hold OK / Menu | Options: add stream (instantly over the video), change stream, watch from the start, past streams, quality, chat (show, position, width, background, emote-only messages, bots & !commands, text size, chat on your phone QR), audio only, stream info (Kick & Rumble), sleep timer, follow, open on your phone |
 | Live stream | CH+ / CH- | Zap to the next / previous live stream |
 | Multi-view | ◀ ▲ ▼ ▶ | Pick a stream (it gets the sound and the chat); while its progress bar shows, ◀ ▶ seek it |
 | Multi-view | OK | The picked stream's own OK: pause / play, or its info bar |
