@@ -12,7 +12,7 @@ import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Opens a Kick, Twitch, YouTube or Rumble link sent from a phone: a channel, a video or a live stream. */
+/** Opens a Kick, Rumble, Twitch or YouTube link sent from a phone: a channel, a video or a live stream. */
 final class Links {
     private static final ExecutorService io = Executors.newSingleThreadExecutor();
     private static final Handler main = new Handler(Looper.getMainLooper());
@@ -97,7 +97,7 @@ final class Links {
                 }
             }
         }
-        throw new Exception("not a Kick, Twitch, YouTube or Rumble link Rewind knows");
+        throw new Exception("not a Kick, Rumble, Twitch or YouTube link Rewind knows");
     }
 
     /** Resolves a video link and saves it to the TV's Watch later queue without interrupting playback. */
@@ -109,7 +109,7 @@ final class Links {
             if (v == null || v.id.isEmpty()) return "Paste a YouTube, Kick or Rumble video link to save to Watch later.";
             main.post(() -> {
                 new Store(Provider.app).addWatchLater(v);
-                Toast.makeText(Provider.app, "Saved to Watch later: " + J.first(v.title, v.channelName), Toast.LENGTH_SHORT).show();
+                Toast.makeText(Provider.app, I18n.t("Saved to Watch later: " + J.first(v.title, v.channelName)), Toast.LENGTH_SHORT).show();
                 Activity a = activity();
                 if (a instanceof MainActivity) a.recreate();
             });
@@ -171,7 +171,7 @@ final class Links {
     }
 
     private static void toast(String s) {
-        main.post(() -> Toast.makeText(Provider.app, s, Toast.LENGTH_SHORT).show());
+        main.post(() -> Toast.makeText(Provider.app, I18n.t(s), Toast.LENGTH_SHORT).show());
     }
 
     static Intent newTask(Intent i) {

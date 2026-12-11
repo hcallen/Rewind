@@ -122,7 +122,7 @@ final class WebTwitch {
                     }
                     finish(my, "done", "Signed in to Twitch" + (name.isEmpty() ? "" : " as " + name) + ".");
                     new Handler(Looper.getMainLooper()).post(() -> {
-                        Toast.makeText(Provider.app, "Signed in to Twitch from the phone & computer page", Toast.LENGTH_LONG).show();
+                        Toast.makeText(Provider.app, I18n.t("Signed in to Twitch from the phone & computer page"), Toast.LENGTH_LONG).show();
                         Activity a = App.current();
                         if (a instanceof SettingsActivity || a instanceof MainActivity) a.recreate();
                     });

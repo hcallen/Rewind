@@ -34,7 +34,8 @@ final class ChatPanel extends LinearLayout {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ArrayDeque<ChatSource.Message> pending = new ArrayDeque<>();
-    private final Set<String> seen = new HashSet<>();
+    private final java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
+    private static final int MAX_SEEN = 5000;
     private long fetchedUntil = -1;
     private long lastNow = -1;
     private int generation;
@@ -78,6 +79,7 @@ final class ChatPanel extends LinearLayout {
     }
 
     private void fetch() {
+        if (io.isShutdown()) return;
         fetching = true;
         final int gen = generation;
         final long from = fetchedUntil;
@@ -98,7 +100,16 @@ final class ChatPanel extends LinearLayout {
                 long last = from;
                 for (ChatSource.Message m : list) {
                     if (m.at > last) last = m.at;
-                    if (m.id.isEmpty() || seen.add(m.id)) pending.addLast(m);
+                    if (m.id.isEmpty() || seen.add(m.id)) {
+                        pending.addLast(m);
+                        if (seen.size() > MAX_SEEN) {
+                            java.util.Iterator<String> it = seen.iterator();
+                            if (it.hasNext()) {
+                                it.next();
+                                it.remove();
+                            }
+                        }
+                    }
                 }
                 // An empty answer means a quiet stretch; a batch stuck on one second moves on by a second.
                 fetchedUntil = list.isEmpty() ? from + 15_000 : (last <= from ? from + 1000 : last);

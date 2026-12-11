@@ -41,12 +41,12 @@ final class PhoneLink {
     private static volatile boolean running;
     private static volatile String status = "";
     private static String url;
-    private static volatile Activity nowOwner;
+    private static volatile java.lang.ref.WeakReference<Activity> nowOwner = new java.lang.ref.WeakReference<>(null);
     private static volatile String nowTitle = "", nowChannel = "", nowService = "", nowUrl = "";
     private static volatile boolean nowLive;
 
     static void setNow(Activity owner, String title, String channel, String service, boolean live, String link) {
-        nowOwner = owner;
+        nowOwner = new java.lang.ref.WeakReference<>(owner);
         nowTitle = title == null ? "" : title;
         nowChannel = channel == null ? "" : channel;
         nowService = service == null ? "" : service;
@@ -55,8 +55,8 @@ final class PhoneLink {
     }
 
     static void clearNow(Activity owner) {
-        if (nowOwner == owner) {
-            nowOwner = null;
+        if (nowOwner.get() == owner) {
+            nowOwner = new java.lang.ref.WeakReference<>(null);
             nowTitle = "";
             nowChannel = "";
             nowService = "";
@@ -159,24 +159,98 @@ final class PhoneLink {
 
     // ---------------- requests ----------------
 
+    private static final int MAX_LINE_BYTES = 8 * 1024;
+    private static final int MAX_HEADERS = 64;
+    private static final int MAX_BODY_BYTES = 8 << 20;
+    private static final int MAX_SMALL_BODY = 256 << 10;
+
     private static String readLine(InputStream in) throws Exception {
         ByteArrayOutputStream b = new ByteArrayOutputStream();
         int ch;
-        while ((ch = in.read()) >= 0 && ch != '\n') if (ch != '\r') b.write(ch);
+        while ((ch = in.read()) >= 0 && ch != '\n') {
+            if (ch != '\r') {
+                if (b.size() >= MAX_LINE_BYTES) throw new java.io.IOException("Header line too long");
+                b.write(ch);
+            }
+        }
         return ch < 0 && b.size() == 0 ? null : b.toString("UTF-8");
+    }
+
+    /** Validates that a Host header or Origin host refers to this LAN/localhost (blocks DNS rebinding & cross-site CSRF). */
+    private static boolean isAllowedHost(String hostPort) {
+        if (hostPort == null || hostPort.isEmpty()) return false;
+        String host = hostPort.trim().toLowerCase(java.util.Locale.ROOT);
+        int colon = host.lastIndexOf(':');
+        if (colon > 0 && !host.endsWith("]")) host = host.substring(0, colon);
+        if (host.equals("localhost") || host.equals("127.0.0.1")) return true;
+        if (TvSync.isLocalLanIp(host)) return true;
+        String self = localIp(); // e.g. a 100.64.x.x address from a mesh router: the address on the TV's QR code
+        return self != null && self.equalsIgnoreCase(host);
+    }
+
+    private static boolean isSameOrigin(String origin, String hostHeader) {
+        if (origin == null || origin.isEmpty()) return true; // non-browser LAN tools (curl, TvSync)
+        if ("null".equalsIgnoreCase(origin.trim())) return false;
+        try {
+            java.net.URI u = new java.net.URI(origin.trim());
+            String oh = u.getHost();
+            if (oh == null || !isAllowedHost(oh)) return false;
+            if (hostHeader != null && !hostHeader.isEmpty()) {
+                // Scheme, host and port must all match: another server on the TV's address (a different port) is another site.
+                String o = origin.trim().replaceFirst("/+$", "");
+                if (!o.equalsIgnoreCase("http://" + hostHeader.trim())) return false;
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private static void handle(Socket c) throws Exception {
         InputStream in = c.getInputStream();
+        OutputStream out = c.getOutputStream();
         String line = readLine(in);
         if (line == null) return;
         String[] req = line.split(" ");
         String method = req[0], full = req.length > 1 ? req[1] : "/";
         String path = full.replaceFirst("\\?.*$", ""), query = full.contains("?") ? full.substring(full.indexOf('?') + 1) : "";
         int len = 0;
+        String hostHeader = null, originHeader = null;
         String h;
+        int hCount = 0;
         while ((h = readLine(in)) != null && !h.isEmpty()) {
-            if (h.toLowerCase().startsWith("content-length:")) len = Math.min(8 << 20, Integer.parseInt(h.substring(15).trim()));
+            if (++hCount > MAX_HEADERS) {
+                send(out, "431 Request Header Fields Too Large", "text/plain", "Too many headers");
+                return;
+            }
+            String low = h.toLowerCase(java.util.Locale.ROOT);
+            if (low.startsWith("content-length:")) {
+                try {
+                    long parsed = Long.parseLong(h.substring(15).trim());
+                    if (parsed < 0 || parsed > MAX_BODY_BYTES) {
+                        send(out, "413 Payload Too Large", "text/plain", "Invalid Content-Length");
+                        return;
+                    }
+                    len = (int) parsed;
+                } catch (NumberFormatException e) {
+                    send(out, "400 Bad Request", "text/plain", "Bad Content-Length");
+                    return;
+                }
+            } else if (low.startsWith("host:")) {
+                hostHeader = h.substring(5).trim();
+            } else if (low.startsWith("origin:")) {
+                originHeader = h.substring(7).trim();
+            }
+        }
+        if ((hostHeader != null && !isAllowedHost(hostHeader)) || !isSameOrigin(originHeader, hostHeader)) {
+            send(out, "403 Forbidden", "text/plain", "Forbidden");
+            return;
+        }
+        // Only imports, restores and TV-to-TV transfers carry big bodies; everything else is a line of text.
+        boolean big = path.endsWith("/import") || path.endsWith("/restore") || path.endsWith("/sync-offer");
+        if (len > (big ? MAX_BODY_BYTES : MAX_SMALL_BODY)) {
+            send(out, "413 Payload Too Large", "text/plain", "Too large");
+            return;
         }
         byte[] body = new byte[len];
         int got = 0;
@@ -186,17 +260,20 @@ final class PhoneLink {
             got += n;
         }
         String text = new String(body, 0, got, StandardCharsets.UTF_8);
-        OutputStream out = c.getOutputStream();
         boolean syncCall = path.endsWith("/sync") || path.endsWith("/sync-offer");
-        if (method.equals("POST") && !syncCall) {
-            synchronized (EDITS) { // changes one at a time; pages, checks and interactive sync prompts never wait for them
-                respond(method, path, query, text, out);
-            }
-        } else respond(method, path, query, text, out);
+        try {
+            if (method.equals("POST") && !syncCall) {
+                synchronized (EDITS) { // changes one at a time; pages, checks and interactive sync prompts never wait for them
+                    respond(method, path, query, text, out);
+                }
+            } else respond(method, path, query, text, out);
+        } catch (IllegalArgumentException e) {
+            send(out, "400 Bad Request", "text/plain", "Bad request");
+        }
     }
 
     private static final Object EDITS = new Object();
-    private static final ExecutorService POOL = Executors.newFixedThreadPool(4);
+    private static final ExecutorService POOL = Executors.newFixedThreadPool(12);
 
     private static void respond(String method, String path, String query, String text, OutputStream out) throws Exception {
         String base = "/" + KEY;
@@ -227,7 +304,7 @@ final class PhoneLink {
                 return;
             case "/now": {
                 JSONObject o = new JSONObject();
-                boolean watching = nowOwner != null && !nowTitle.isEmpty();
+                boolean watching = nowOwner.get() != null && !nowTitle.isEmpty();
                 o.put("watching", watching);
                 o.put("title", watching ? nowTitle : "");
                 o.put("channel", watching ? nowChannel : "");
@@ -258,7 +335,9 @@ final class PhoneLink {
                 boolean show = query.contains("show=1");
                 for (String k : Keys.ALL) {
                     String v = Keys.get(k);
-                    if (show) o.put(k, v); // the values, when you choose Show key values
+                    // The values only when you press the eye button, and only ones typed in on this TV:
+                    // keys built into the app and the client secret (which the page never shows) stay on the TV.
+                    if (show) o.put(k, Keys.entered(k) && !k.equals(Keys.TWITCH_CLIENT_SECRET) ? v : "");
                     else o.put(k, v.isEmpty() ? "" : (Keys.entered(k) ? "entered" : "built in"));
                 }
                 send(out, "200 OK", "application/json", o.toString());
@@ -375,19 +454,8 @@ final class PhoneLink {
             case "/update":
                 main.post(() -> {
                     Activity a = App.current();
-                    if (a == null) return;
-                    ExecutorService ex = Executors.newSingleThreadExecutor();
-                    ex.execute(() -> {
-                        try {
-                            Updater.Release r = Updater.check();
-                            main.post(() -> {
-                                if (r == null) toast("Rewind " + BuildConfig.VERSION_NAME + " is the latest version.");
-                                else if (!a.isFinishing()) Updater.offer(a, r, ex);
-                            });
-                        } catch (Exception e) {
-                            main.post(() -> toast("Couldn't check for updates: " + e.getMessage()));
-                        }
-                    });
+                    if (a == null || a.isFinishing()) return;
+                    Updater.checkAndOffer(a);
                 });
                 reply = "Checking for updates on the TV. If there's one, the TV asks to install it.";
                 break;
@@ -463,7 +531,7 @@ final class PhoneLink {
     }
 
     private static void toast(String s) {
-        Toast.makeText(Provider.app, s, Toast.LENGTH_SHORT).show();
+        Toast.makeText(Provider.app, I18n.t(s), Toast.LENGTH_SHORT).show();
     }
 
     /** Typing from the phone: into the focused box, Twitch login WebView, or a search. */
@@ -474,6 +542,10 @@ final class PhoneLink {
             return;
         }
         View f = a == null ? null : a.getCurrentFocus();
+        if (!(f instanceof EditText)) {
+            Sheet s = a == null ? null : Sheet.current(a);
+            if (s != null && s.searchBox() != null) f = s.searchBox();
+        }
         if (f instanceof EditText) {
             EditText e = (EditText) f;
             if (what.equals("text")) {

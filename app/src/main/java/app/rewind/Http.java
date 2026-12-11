@@ -31,40 +31,57 @@ final class Http {
 
     private static HttpURLConnection open(String url, Map<String, String> headers, String method, byte[] body, String contentType) throws IOException {
         String u = url;
+        URL origUrl = new URL(url);
         for (int i = 0; i < 6; i++) {
-            HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
-            c.setConnectTimeout(15000);
-            c.setReadTimeout(30000);
-            c.setInstanceFollowRedirects(false);
-            c.setRequestProperty("User-Agent", UA);
-            c.setRequestProperty("Accept", "application/json, text/html;q=0.9, */*;q=0.5");
-            if (headers != null) for (Map.Entry<String, String> h : headers.entrySet()) c.setRequestProperty(h.getKey(), h.getValue());
-            if (body != null) {
-                c.setRequestMethod(method);
-                c.setDoOutput(true);
-                c.setRequestProperty("Content-Type", contentType);
-                try (OutputStream out = c.getOutputStream()) {
-                    out.write(body);
+            URL curUrl = new URL(u);
+            boolean sameOrigin = origUrl.getProtocol().equalsIgnoreCase(curUrl.getProtocol())
+                    && origUrl.getHost().equalsIgnoreCase(curUrl.getHost())
+                    && origUrl.getPort() == curUrl.getPort();
+            HttpURLConnection c = (HttpURLConnection) curUrl.openConnection();
+            try {
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(30000);
+                c.setInstanceFollowRedirects(false);
+                c.setRequestProperty("User-Agent", UA);
+                c.setRequestProperty("Accept", "application/json, text/html;q=0.9, */*;q=0.5");
+                if (headers != null) {
+                    for (Map.Entry<String, String> h : headers.entrySet()) {
+                        String k = h.getKey();
+                        if (!sameOrigin && k != null && (k.equalsIgnoreCase("Authorization")
+                                || k.equalsIgnoreCase("Client-Id") || k.equalsIgnoreCase("Cookie"))) continue;
+                        c.setRequestProperty(k, h.getValue());
+                    }
                 }
-            }
-            int code = c.getResponseCode();
-            if (code >= 300 && code < 400 && body == null) {
-                String loc = c.getHeaderField("Location");
-                c.disconnect();
-                if (loc == null) throw new IOException("Redirect without location");
-                u = new URL(new URL(u), loc).toString();
-                continue;
-            }
-            if (code >= 400) {
-                String err = "";
-                try (InputStream in = c.getErrorStream()) {
-                    if (in != null) err = new String(readAll(in, 64 * 1024), StandardCharsets.UTF_8);
-                } catch (IOException ignored) {
+                if (body != null) {
+                    c.setRequestMethod(method);
+                    c.setDoOutput(true);
+                    c.setRequestProperty("Content-Type", contentType);
+                    try (OutputStream out = c.getOutputStream()) {
+                        out.write(body);
+                    }
                 }
+                int code = c.getResponseCode();
+                if (code >= 300 && code < 400 && body == null) {
+                    String loc = c.getHeaderField("Location");
+                    c.disconnect();
+                    if (loc == null) throw new IOException("Redirect without location");
+                    u = new URL(curUrl, loc).toString();
+                    continue;
+                }
+                if (code >= 400) {
+                    String err = "";
+                    try (InputStream in = c.getErrorStream()) {
+                        if (in != null) err = new String(readAll(in, 64 * 1024), StandardCharsets.UTF_8);
+                    } catch (IOException ignored) {
+                    }
+                    c.disconnect();
+                    throw new HttpError(code, err);
+                }
+                return c;
+            } catch (IOException e) {
                 c.disconnect();
-                throw new HttpError(code, err);
+                throw e;
             }
-            return c;
         }
         throw new IOException("Too many redirects");
     }

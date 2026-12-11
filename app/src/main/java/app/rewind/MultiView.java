@@ -50,6 +50,7 @@ import java.util.concurrent.Future;
 public class MultiView extends Activity {
     static final String EXTRA_CHANNEL = "channel";
     static final String EXTRA_CHANNELS = "channels";
+    static final String EXTRA_VIDEO2 = "video2";
     static final String EXTRA_FOCUS = "focus";
     private static final int MAX = 4;
     private static final long HUD_MS = 5000;
@@ -79,9 +80,46 @@ public class MultiView extends Activity {
     private TextView hint;
     private boolean longPressed;
 
-    /** Live streams to pick from, kept for a couple of minutes. */
-    private static List<Channel> liveCache;
-    private static long liveCachedAt;
+    /** Followed live streams for multi-view add/change and channel switcher. */
+    private static List<Channel> followedLiveCache;
+    private static long followedLiveCachedAt;
+    private static String followedLiveKey = "";
+    /** Recent past streams from followed channels for add/change and channel switcher. */
+    private static List<Video> followedPastCache;
+    private static long followedPastCachedAt;
+    private static String followedPastKey = "";
+
+    static void clearCache() {
+        // The caches are read and written on the main thread; a restore can come from a background thread.
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            new Handler(Looper.getMainLooper()).post(MultiView::clearCache);
+            return;
+        }
+        followedLiveCache = null;
+        followedLiveCachedAt = 0;
+        followedLiveKey = "";
+        followedPastCache = null;
+        followedPastCachedAt = 0;
+        followedPastKey = "";
+    }
+
+    /** Called by Home once past streams finish loading so the stream switcher has them instantly. */
+    static void seedPastCache(Store store, List<Video> videos) {
+        if (store == null || videos == null) return;
+        followedPastCache = new ArrayList<>(videos);
+        followedPastCachedAt = System.currentTimeMillis();
+        followedPastKey = followedCacheKey(store);
+    }
+
+    private static String followedCacheKey(Store store) {
+        StringBuilder b = new StringBuilder();
+        for (Service s : Service.values()) if (Provider.usable(s)) b.append(s.name()).append(',');
+        b.append('|');
+        for (Store.Followed f : store.allFollowed()) b.append(f.key().toLowerCase(java.util.Locale.ROOT)).append(',');
+        b.append('|');
+        for (Store.Followed h : store.hiddenChannels()) b.append(h.key().toLowerCase(java.util.Locale.ROOT)).append(',');
+        return b.toString();
+    }
 
     static void open(Activity a, Channel c) {
         a.startActivity(new Intent(a, MultiView.class).putExtra(EXTRA_CHANNEL, c));
@@ -94,77 +132,97 @@ public class MultiView extends Activity {
         a.startActivity(new Intent(a, MultiView.class).putExtra(EXTRA_CHANNELS, pair));
     }
 
+    static void openPairWithVideo(Activity a, Channel first, Video second) {
+        a.startActivity(new Intent(a, MultiView.class)
+                .putExtra(EXTRA_CHANNEL, first)
+                .putExtra(EXTRA_VIDEO2, second));
+    }
+
     /** Dedicated background pool for live-stream picker fetches so single-thread player executors never block. */
     private static final ExecutorService pickerPool = Executors.newCachedThreadPool();
 
     /** WorldTV-style: opens the right-side stream picker IMMEDIATELY over a full-screen stream without interrupting it. */
     static void pickToAdd(Activity a, Channel current, Store store, ExecutorService unusedIo, Handler main) {
         if (current == null) return;
-        List<Channel> cached = liveCache != null && System.currentTimeMillis() - liveCachedAt < 120_000 ? new ArrayList<>(liveCache) : null;
-        final List<Channel> initial = new ArrayList<>();
-        if (cached != null) {
-            initial.addAll(cached);
-        } else {
-            // Show followed & recently watched channels immediately while live lists load in the background.
-            Set<String> seen = new HashSet<>();
-            for (Store.Followed f : store.allFollowed()) {
-                if (!Provider.usable(f.service)) continue;
-                Channel c = new Channel();
-                c.service = f.service;
-                c.id = f.id;
-                c.login = f.id;
-                c.name = f.name;
-                c.avatar = f.avatar;
-                c.bio = "following";
-                if (seen.add(c.key().toLowerCase())) initial.add(c);
-            }
-            for (Channel rc : store.recentChannels()) {
-                if (!Provider.usable(rc.service)) continue;
-                if (seen.add(rc.key().toLowerCase())) initial.add(rc);
-            }
-        }
-        final boolean[] loading = {cached == null};
-        final List<Channel>[] listRef = new List[]{initial};
-        Sheet sheet = showAddSheet(a, current, listRef, loading, pickerPool, main);
-        if (cached == null) {
-            pickerPool.execute(() -> {
-                List<Channel> fresh = loadLive(store);
-                main.post(() -> {
-                    liveCache = fresh;
-                    liveCachedAt = System.currentTimeMillis();
-                    loading[0] = false;
-                    if (a.isFinishing() || sheet.getParent() == null) return;
-                    listRef[0] = fresh;
-                    sheet.refresh();
-                });
-            });
-        }
+        Set<String> exclude = new HashSet<>();
+        exclude.add(current.key().toLowerCase(java.util.Locale.ROOT));
+        openStreamPicker(a, "Add a stream", store, exclude, main, c -> {
+            openPair(a, current, c);
+            a.finish();
+        }, v -> {
+            openPairWithVideo(a, current, v);
+            a.finish();
+        });
     }
 
-    private static Sheet showAddSheet(Activity a, Channel current, List<Channel>[] listRef, boolean[] loading, ExecutorService io, Handler main) {
+    /**
+     * Unified stream picker (used for Add stream, Change stream, and Switch channel).
+     * Shows followed live channels first, followed by recent past streams from followed channels;
+     * typing searches any streamer across all services or filtered by the selected service chip.
+     */
+    private static Sheet openStreamPicker(Activity a, String title, Store store, Set<String> excludeKeys, Handler main,
+                                          java.util.function.Consumer<Channel> onPickLive,
+                                          java.util.function.Consumer<Video> onPickVideo) {
+        final String cacheKey = followedCacheKey(store);
+        List<Channel> cached = followedLiveCache != null
+                && cacheKey.equals(followedLiveKey)
+                && System.currentTimeMillis() - followedLiveCachedAt < 60_000
+                ? new ArrayList<>(followedLiveCache) : null;
+        List<Video> cachedPast = followedPastCache != null
+                && cacheKey.equals(followedPastKey)
+                && System.currentTimeMillis() - followedPastCachedAt < 5 * 60_000
+                ? new ArrayList<>(followedPastCache) : null;
+        final boolean[] loading = {cached == null};
+        final boolean[] loadingPast = {cachedPast == null};
+        final List<Channel>[] followedRef = new List[]{cached != null ? cached : new ArrayList<>()};
+        final List<Video>[] pastRef = new List[]{cachedPast != null ? cachedPast : new ArrayList<>()};
         final String[] qRef = {""};
         final Service[] filterRef = {null};
         final List<Channel>[] foundRef = new List[]{new ArrayList<>()};
+        final boolean[] searching = {false};
         final int[] genRef = {0};
         final Sheet[] sheetRef = {null};
+
+        final List<Service> services = new ArrayList<>();
+        final List<String> chipLabels = new ArrayList<>();
+        chipLabels.add("All");
+        for (Provider p : Provider.readyOnes()) {
+            services.add(p.service());
+            chipLabels.add(p.service().label);
+        }
+        final int[] chipColors = new int[chipLabels.size()];
+        chipColors[0] = Ui.ACCENT;
+        for (int i = 0; i < services.size(); i++) chipColors[i + 1] = services.get(i).color;
+
         final Runnable runSearch = () -> {
             final String q = qRef[0];
+            if (q.isEmpty()) {
+                searching[0] = false;
+                foundRef[0] = new ArrayList<>();
+                if (sheetRef[0] != null) sheetRef[0].refresh();
+                return;
+            }
             final Service f = filterRef[0];
             final int gen = ++genRef[0];
+            searching[0] = true;
+            if (sheetRef[0] != null) sheetRef[0].refresh();
             List<Provider> ps = new ArrayList<>();
             for (Provider p : Provider.readyOnes()) if (f == null || p.service() == f) ps.add(p);
-            io.execute(() -> {
+            pickerPool.execute(() -> {
                 List<Future<List<Channel>>> fs = new ArrayList<>();
                 ExecutorService pool = Executors.newFixedThreadPool(4);
-                for (Provider p : ps) fs.add(pool.submit(() -> p.search(q)));
                 List<List<Channel>> lists = new ArrayList<>();
-                for (Future<List<Channel>> fut : fs) {
-                    try {
-                        lists.add(fut.get(6, java.util.concurrent.TimeUnit.SECONDS));
-                    } catch (Exception ignored) {
+                try {
+                    for (Provider p : ps) fs.add(pool.submit(() -> p.search(q)));
+                    for (Future<List<Channel>> fut : fs) {
+                        try {
+                            lists.add(fut.get(6, java.util.concurrent.TimeUnit.SECONDS));
+                        } catch (Exception ignored) {
+                        }
                     }
+                } finally {
+                    pool.shutdownNow();
                 }
-                pool.shutdownNow();
                 List<Channel> live = new ArrayList<>(), off = new ArrayList<>();
                 for (int i = 0; ; i++) {
                     boolean any = false;
@@ -179,48 +237,251 @@ public class MultiView extends Activity {
                 live.addAll(off);
                 main.post(() -> {
                     if (gen != genRef[0] || sheetRef[0] == null || a.isFinishing()) return;
+                    searching[0] = false;
                     foundRef[0] = live;
                     sheetRef[0].refresh();
                 });
             });
         };
-        final String curKey = current.key().toLowerCase();
-        sheetRef[0] = Sheet.show(a, "Add a stream", rows -> {
-            List<Service> services = new ArrayList<>();
-            for (Provider p : Provider.readyOnes()) services.add(p.service());
-            rows.add(new Sheet.Row("🔀  Service", filterRef[0] == null ? "All services" : filterRef[0].label, () -> {
-                int i = filterRef[0] == null ? -1 : services.indexOf(filterRef[0]);
-                filterRef[0] = i + 1 >= services.size() ? null : services.get(i + 1);
-                main.removeCallbacks(runSearch);
-                if (!qRef[0].isEmpty()) main.post(runSearch);
-            }, true));
-            if (loading[0] && qRef[0].isEmpty()) {
-                rows.add(new Sheet.Row("⏳  Loading live streams…", "Type above to search right away", () -> {}, true));
+
+        sheetRef[0] = Sheet.show(a, title, rows -> {
+            String q = qRef[0].toLowerCase(java.util.Locale.ROOT);
+            Service f = filterRef[0];
+            if (q.isEmpty()) {
+                if (loading[0]) {
+                    rows.add(new Sheet.Row("⏳  Checking who you follow is live…", "Type above to search any streamer", () -> {}, true));
+                }
+                Set<String> added = new HashSet<>(excludeKeys);
+                int shown = 0;
+                // 1. Live followed channels FIRST
+                for (Channel c : followedRef[0]) {
+                    if (f != null && c.service != f) continue;
+                    if (!added.add(c.key().toLowerCase(java.util.Locale.ROOT))) continue;
+                    shown++;
+                    String rowTitle = "★  " + c.name + "  ·  " + c.service.label;
+                    String value = c.live ? Ui.join(c.viewers > 0 ? I18n.f("%s watching", Ui.count(c.viewers)) : "Live", c.liveTitle) : "Following";
+                    rows.add(new Sheet.Row(rowTitle, value, () -> onPickLive.accept(c), false));
+                }
+                // 2. Recent past streams from followed channels NEXT
+                if (onPickVideo != null) {
+                    if (loadingPast[0] && !loading[0]) {
+                        rows.add(new Sheet.Row("⏳  Loading followed past streams…", null, () -> {}, true));
+                    }
+                    Set<String> addedVid = new HashSet<>(excludeKeys);
+                    for (Video v : pastRef[0]) {
+                        if (v.live || !Provider.shown(v.service)) continue;
+                        if (f != null && v.service != f) continue;
+                        if (!addedVid.add(v.key().toLowerCase(java.util.Locale.ROOT))) continue;
+                        shown++;
+                        Store.Progress pr = store.getFor(v);
+                        String rowTitle = "🎞  " + J.first(v.channelName, v.channelLogin) + "  ·  " + v.service.label;
+                        String when = pr != null && pr.resumable() ? I18n.f("%s left", Ui.clock(pr.durationMs - pr.positionMs))
+                                : Ui.join(v.durationMs > 0 ? Ui.clock(v.durationMs) : null, Ui.when(a, v.startedAt));
+                        String value = Ui.join("Past", when, v.title);
+                        rows.add(new Sheet.Row(rowTitle, value, () -> onPickVideo.accept(v), false));
+                    }
+                }
+                if (!loading[0] && !loadingPast[0] && shown == 0) {
+                    String msg = f == null ? "No followed streams available" : "No followed " + f.label + " streams available";
+                    rows.add(new Sheet.Row(msg, "Press OK or ▲ to search any streamer", () -> {
+                        if (sheetRef[0] != null) sheetRef[0].focusSearch();
+                    }, true));
+                }
+                return;
             }
-            String q = qRef[0].toLowerCase();
-            Set<String> added = new HashSet<>();
-            added.add(curKey);
-            List<Channel> all = new ArrayList<>(listRef[0]);
-            all.addAll(foundRef[0]);
-            for (Channel c : all) {
-                if (filterRef[0] != null && c.service != filterRef[0]) continue;
-                if (!q.isEmpty() && !c.name.toLowerCase().contains(q) && !c.login.toLowerCase().contains(q)) continue;
-                if (!added.add(c.key().toLowerCase())) continue;
-                String title = ("following".equals(c.bio) ? "★  " : "") + c.name + "  ·  " + c.service.label;
-                String value = c.live ? Ui.join(c.viewers > 0 ? Ui.count(c.viewers) + " watching" : "Live", c.liveTitle)
-                        : ("following".equals(c.bio) ? "Followed" : "Channel");
-                rows.add(new Sheet.Row(title, value, () -> {
-                    openPair(a, current, c);
-                    a.finish();
+            if (searching[0]) {
+                rows.add(new Sheet.Row("🔍  Searching " + (f == null ? "all services" : f.label) + "…", null, () -> {}, true));
+            }
+            Set<String> added = new HashSet<>(excludeKeys);
+            int shown = 0;
+            // 1. Matching followed live channels first
+            for (Channel c : followedRef[0]) {
+                if (f != null && c.service != f) continue;
+                if (!c.name.toLowerCase(java.util.Locale.ROOT).contains(q) && !c.login.toLowerCase(java.util.Locale.ROOT).contains(q)) continue;
+                if (!added.add(c.key().toLowerCase(java.util.Locale.ROOT))) continue;
+                shown++;
+                String rowTitle = "★  " + c.name + "  ·  " + c.service.label;
+                String value = c.live ? Ui.join(c.viewers > 0 ? I18n.f("%s watching", Ui.count(c.viewers)) : "Live", c.liveTitle) : "Following";
+                rows.add(new Sheet.Row(rowTitle, value, () -> onPickLive.accept(c), false));
+            }
+            // 2. Matching followed past streams next
+            if (onPickVideo != null) {
+                Set<String> addedVid = new HashSet<>(excludeKeys);
+                for (Video v : pastRef[0]) {
+                    if (v.live || !Provider.shown(v.service)) continue;
+                    if (f != null && v.service != f) continue;
+                    if (!v.channelName.toLowerCase(java.util.Locale.ROOT).contains(q) && !v.channelLogin.toLowerCase(java.util.Locale.ROOT).contains(q)
+                            && !v.title.toLowerCase(java.util.Locale.ROOT).contains(q)) continue;
+                    if (!addedVid.add(v.key().toLowerCase(java.util.Locale.ROOT))) continue;
+                    shown++;
+                    String rowTitle = "🎞  " + J.first(v.channelName, v.channelLogin) + "  ·  " + v.service.label;
+                    String value = Ui.join("Past", v.durationMs > 0 ? Ui.clock(v.durationMs) : null, v.title);
+                    rows.add(new Sheet.Row(rowTitle, value, () -> onPickVideo.accept(v), false));
+                }
+            }
+            // 3. Search results from any streamer (including unfollowed)
+            for (Channel c : foundRef[0]) {
+                if (f != null && c.service != f) continue;
+                if (!added.add(c.key().toLowerCase(java.util.Locale.ROOT))) continue;
+                shown++;
+                String rowTitle = c.name + "  ·  " + c.service.label;
+                // YouTube's search doesn't say who is live: plays the live stream if there is one.
+                boolean liveKnown = c.service != Service.YOUTUBE;
+                String value = c.live ? Ui.join(c.viewers > 0 ? I18n.f("%s watching", Ui.count(c.viewers)) : "Live", c.liveTitle)
+                        : liveKnown ? "Offline" : "Plays its live stream if it has one";
+                rows.add(new Sheet.Row(rowTitle, value, () -> {
+                    if (!c.live && liveKnown) {
+                        Toast.makeText(a, I18n.t(c.name + " doesn't seem to be live; trying anyway…"), Toast.LENGTH_SHORT).show();
+                    }
+                    onPickLive.accept(c);
                 }, false));
             }
-        }).search("Search streamers on every service", text -> {
+            if (!searching[0] && shown == 0) {
+                rows.add(new Sheet.Row("No channels found", "Press OK to try another name or service", () -> {
+                    if (sheetRef[0] != null) sheetRef[0].focusSearch();
+                }, true));
+            }
+        }).search("Search any streamer…", text -> {
             qRef[0] = text;
             main.removeCallbacks(runSearch);
-            if (sheetRef[0] != null) sheetRef[0].refresh();
-            if (!text.isEmpty()) main.postDelayed(runSearch, 450);
+            if (text.isEmpty()) {
+                genRef[0]++;
+                searching[0] = false;
+                foundRef[0] = new ArrayList<>();
+                if (sheetRef[0] != null) sheetRef[0].refresh();
+            } else {
+                searching[0] = true;
+                if (sheetRef[0] != null) sheetRef[0].refresh();
+                main.postDelayed(runSearch, 350);
+            }
+        }).chips(chipLabels, chipColors, 0, idx -> {
+            filterRef[0] = idx <= 0 || idx > services.size() ? null : services.get(idx - 1);
+            main.removeCallbacks(runSearch);
+            if (!qRef[0].isEmpty()) {
+                foundRef[0] = new ArrayList<>();
+                main.post(runSearch);
+            }
+        }).onClose(() -> {
+            genRef[0]++;
+            main.removeCallbacks(runSearch);
         });
+
+        if (cached == null) {
+            pickerPool.execute(() -> {
+                List<Channel> fresh = loadFollowedLive(store);
+                main.post(() -> {
+                    followedLiveCache = fresh;
+                    followedLiveCachedAt = System.currentTimeMillis();
+                    followedLiveKey = cacheKey;
+                    loading[0] = false;
+                    if (a.isFinishing() || sheetRef[0] == null || sheetRef[0].getParent() == null) return;
+                    followedRef[0] = fresh;
+                    sheetRef[0].refresh();
+                });
+            });
+        }
+        if (onPickVideo != null && cachedPast == null) {
+            pickerPool.execute(() -> {
+                List<Video> past = loadFollowedPast(store);
+                main.post(() -> {
+                    followedPastCache = past;
+                    followedPastCachedAt = System.currentTimeMillis();
+                    followedPastKey = cacheKey;
+                    loadingPast[0] = false;
+                    if (a.isFinishing() || sheetRef[0] == null || sheetRef[0].getParent() == null) return;
+                    pastRef[0] = past;
+                    sheetRef[0].refresh();
+                });
+            });
+        }
         return sheetRef[0];
+    }
+
+    /** Recent past streams from followed channels, interleaved across services and sorted newest first. */
+    static List<Video> loadFollowedPast(Store store) {
+        List<Store.Followed> all = store.allFollowed();
+        all.removeIf(f -> !Provider.usable(f.service));
+        Map<Service, List<Store.Followed>> bySvc = new LinkedHashMap<>();
+        for (Store.Followed f : all) {
+            List<Store.Followed> l = bySvc.get(f.service);
+            if (l == null) bySvc.put(f.service, l = new ArrayList<>());
+            l.add(f);
+        }
+        List<Channel> targets = new ArrayList<>();
+        for (int i = 0; targets.size() < 16; i++) {
+            boolean any = false;
+            for (List<Store.Followed> l : bySvc.values()) {
+                if (i < l.size()) {
+                    any = true;
+                    Store.Followed f = l.get(i);
+                    Channel c = new Channel();
+                    c.service = f.service;
+                    c.id = f.id;
+                    c.login = f.id;
+                    c.name = f.name;
+                    c.avatar = f.avatar;
+                    targets.add(c);
+                    if (targets.size() >= 16) break;
+                }
+            }
+            if (!any) break;
+        }
+        if (targets.isEmpty()) return new ArrayList<>();
+        int perChannel = targets.size() <= 4 ? 6 : 3;
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        List<Video> found = new ArrayList<>();
+        try {
+            List<Future<List<Video>>> fs = new ArrayList<>();
+            for (Channel c : targets) fs.add(pool.submit(() -> Provider.of(c.service).videos(c)));
+            for (Future<List<Video>> f : fs) {
+                try {
+                    int n = 0;
+                    for (Video v : f.get(6, java.util.concurrent.TimeUnit.SECONDS)) {
+                        if (v.live) continue;
+                        found.add(v);
+                        if (++n >= perChannel) break;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        Collections.sort(found, (a, b) -> Long.compare(b.startedAt, a.startedAt));
+        return found.size() > 24 ? new ArrayList<>(found.subList(0, 24)) : found;
+    }
+
+    /** Followed channels that are currently live, sorted by viewers across all usable services. */
+    static List<Channel> loadFollowedLive(Store store) {
+        ExecutorService pool = Executors.newFixedThreadPool(4);
+        Map<Service, List<Store.Followed>> byService = new LinkedHashMap<>();
+        for (Store.Followed f : store.allFollowed()) {
+            if (!Provider.usable(f.service)) continue;
+            List<Store.Followed> l = byService.get(f.service);
+            if (l == null) byService.put(f.service, l = new ArrayList<>());
+            l.add(f);
+        }
+        List<Future<List<Channel>>> followed = new ArrayList<>();
+        for (Map.Entry<Service, List<Store.Followed>> e : byService.entrySet()) {
+            followed.add(pool.submit(() -> Provider.of(e.getKey()).refresh(e.getValue())));
+        }
+        List<Channel> fl = new ArrayList<>();
+        for (Future<List<Channel>> f : followed) {
+            try {
+                for (Channel c : f.get(6, java.util.concurrent.TimeUnit.SECONDS)) if (c.live) fl.add(c);
+            } catch (Exception ignored) {
+            }
+        }
+        pool.shutdownNow();
+        Collections.sort(fl, (a, b) -> Long.compare(b.viewers, a.viewers));
+        fl = Store.dropHidden(fl);
+        List<Channel> out = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (Channel c : fl) if (seen.add(c.key().toLowerCase(java.util.Locale.ROOT))) {
+            c.bio = "following";
+            out.add(c);
+        }
+        return out;
     }
 
     static void openLineup(Activity a, Store.Lineup l) {
@@ -291,21 +552,35 @@ public class MultiView extends Activity {
         } else {
             focusLayout = store.multiFocus();
             Channel first = (Channel) getIntent().getSerializableExtra(EXTRA_CHANNEL);
+            Video secondVid = (Video) getIntent().getSerializableExtra(EXTRA_VIDEO2);
             if (first != null) {
                 Pane p = new Pane();
                 p.ch = first;
                 panes.add(p);
-                active = 0;
+                Pane p2 = null;
+                if (secondVid != null) {
+                    p2 = new Pane();
+                    p2.vid = secondVid;
+                    p2.ch = Ui.channelOf(secondVid);
+                    panes.add(p2);
+                }
+                active = secondVid != null ? 1 : 0;
                 mainPane = 0;
                 applySound();
+                final Pane secondPane = p2;
                 root.post(() -> {
                     if (isFinishing()) return;
                     layout();
                     p.play(first);
+                    if (secondPane != null) secondPane.playVideo(secondVid);
                 });
             }
-            // Straight to choosing the second stream.
-            main.postDelayed(() -> pick(true), 300);
+            if (secondVid == null) {
+                // Straight to choosing the second stream.
+                main.postDelayed(() -> pick(true), 300);
+            } else {
+                showHud();
+            }
         }
     }
 
@@ -320,6 +595,9 @@ public class MultiView extends Activity {
         ExoPlayer player;
         WebView web;
         Channel ch;
+        Video vid; // non-null when this pane is playing a past stream
+        Video liveRec;
+        long startedAtMs;
         boolean muted = true;
         boolean retried;
         int videoW, videoH;
@@ -347,6 +625,7 @@ public class MultiView extends Activity {
         void play(Channel c) {
             if (c != ch) retried = false;
             stop();
+            vid = null;
             ch = c;
             store.recordWatched(c);
             int g = ++gen;
@@ -382,6 +661,18 @@ public class MultiView extends Activity {
 
         @SuppressLint("SetJavaScriptEnabled")
         private void start(Channel c) {
+            startedAtMs = android.os.SystemClock.uptimeMillis();
+            liveRec = null;
+            final int recGen = gen;
+            pickerPool.execute(() -> {
+                try {
+                    Video rec = Provider.of(c.service).liveRecording(c);
+                    if (rec != null) main.post(() -> {
+                        if (recGen == gen && !isFinishing()) liveRec = rec;
+                    });
+                } catch (Exception ignored) {
+                }
+            });
             if (c.service == Service.KICK || c.service == Service.RUMBLE) {
                 surface = new SurfaceView(MultiView.this);
                 box.addView(surface, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
@@ -492,10 +783,13 @@ public class MultiView extends Activity {
                     }
                     return;
                 }
+                // A tap on a YouTube player pops up its title, pause button and "More videos", so YouTube
+                // gets a few play() calls first and a tap only as a last resort; Twitch needs the tap sooner.
+                boolean yt = (vid != null ? vid.service : ch == null ? null : ch.service) == Service.YOUTUBE;
                 if ("paused".equals(v)) {
                     web.evaluateJavascript("window.__rw&&window.__rw.mute(" + muted + ");window.__rw&&window.__rw.play()", null);
-                    if (step == 1 || step == 3 || step == 6 || step == 10 || step == 15) tapCenter();
-                } else if ("wait".equals(v) && (step == 4 || step == 8 || step == 13)) {
+                    if (yt ? (step == 8 || step == 15) : (step == 1 || step == 3 || step == 6 || step == 10 || step == 15)) tapCenter();
+                } else if (!yt && "wait".equals(v) && (step == 4 || step == 8 || step == 13)) {
                     tapCenter();
                 }
                 if (step >= 35) {
@@ -504,6 +798,108 @@ public class MultiView extends Activity {
                     return;
                 }
                 main.postDelayed(() -> watchWeb(webGen, step + 1), 1000);
+            });
+        }
+
+        @SuppressLint("SetJavaScriptEnabled")
+        void playVideo(Video v) {
+            retried = false;
+            stop();
+            vid = v;
+            ch = Ui.channelOf(v);
+            store.recordWatched(ch);
+            final int g = ++gen;
+            spinner.setVisibility(View.VISIBLE);
+            status.setVisibility(View.GONE);
+            Store.Progress pr = store.get(v);
+            long startMs = pr != null && pr.resumable() ? pr.positionMs : 0;
+            if (v.service == Service.RUMBLE) {
+                if (v.playUrl == null || v.playUrl.isEmpty()) {
+                    fail(ch.name + ": past stream can't be played here");
+                    return;
+                }
+                surface = new SurfaceView(MultiView.this);
+                box.addView(surface, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+                player = new ExoPlayer.Builder(MultiView.this)
+                        .setLoadControl(new androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                                .setBufferDurationsMs(4000, 12000, 1500, 2500).build())
+                        .build();
+                player.setVideoSurfaceView(surface);
+                capQuality();
+                player.setVolume(muted ? 0f : 1f);
+                player.addListener(new Player.Listener() {
+                    @Override
+                    public void onPlaybackStateChanged(int state) {
+                        spinner.setVisibility(state == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
+                        if (state == Player.STATE_READY && player != null) player.setVolume(muted ? 0f : 1f);
+                        if (state == Player.STATE_ENDED) fail(ch.name + ": past stream ended");
+                    }
+
+                    @Override
+                    public void onPlayerError(PlaybackException error) {
+                        fail(ch.name + ": playback stopped");
+                    }
+
+                    @Override
+                    public void onVideoSizeChanged(VideoSize size) {
+                        videoW = size.width;
+                        videoH = size.height;
+                        par = size.pixelWidthHeightRatio > 0 ? size.pixelWidthHeightRatio : 1f;
+                        fit();
+                    }
+                });
+                MediaItem.Builder mb = new MediaItem.Builder().setUri(Uri.parse(v.playUrl));
+                if (v.playUrl.contains(".m3u8")) mb.setMimeType(MimeTypes.APPLICATION_M3U8);
+                player.setMediaItem(mb.build(), startMs);
+                player.prepare();
+                player.play();
+            } else {
+                web = new WebView(MultiView.this);
+                web.setBackgroundColor(0xFF000000);
+                web.setFocusable(false);
+                WebSettings s = web.getSettings();
+                s.setJavaScriptEnabled(true);
+                s.setDomStorageEnabled(true);
+                s.setMediaPlaybackRequiresUserGesture(false);
+                s.setLoadWithOverviewMode(true);
+                s.setUseWideViewPort(true);
+                android.webkit.CookieManager.getInstance().setAcceptCookie(true);
+                android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
+                final boolean kickVod = v.service == Service.KICK;
+                web.setWebViewClient(new WebViewClient() {
+                    @Override
+                    public void onPageFinished(WebView view, String url) {
+                        if (kickVod) watchKickVod(g, 0);
+                        else watchWeb(g, 0);
+                    }
+                });
+                web.setWebChromeClient(new WebChromeClient() {
+                    @Override
+                    public Bitmap getDefaultVideoPoster() {
+                        return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
+                    }
+                });
+                box.addView(web, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                int q = Math.max(0, quality());
+                if (kickVod) {
+                    web.loadUrl(KickProvider.videoPageUrl(v, startMs));
+                } else {
+                    String html = v.service == Service.TWITCH ? Embed.twitch(v.channelLogin, v.id, startMs, muted, q)
+                            : Embed.youtube(v.id, startMs, false, muted, q);
+                    web.loadDataWithBaseURL(Embed.BASE, html, "text/html", "utf-8", null);
+                }
+            }
+            styleBadges();
+        }
+
+        private void watchKickVod(int webGen, int step) {
+            if (webGen != gen || web == null || isFinishing()) return;
+            web.evaluateJavascript(String.format(WebPlayer.POLL_JS, "true"), val -> {
+                if (webGen != gen || web == null || isFinishing()) return;
+                boolean found = val != null && val.contains("\\\"f\\\":true");
+                web.evaluateJavascript("(function(){var m=window.__ktv&&window.__ktv.main;if(m){m.muted=" + muted + ";m.volume=" + (muted ? 0 : 1) + ";if(m.paused)m.play();}})()", null);
+                if (found) spinner.setVisibility(View.GONE);
+                if (step < 40) main.postDelayed(() -> watchKickVod(webGen, step + 1), found ? 2000 : 1000);
             });
         }
 
@@ -516,7 +912,13 @@ public class MultiView extends Activity {
         void setMuted(boolean m) {
             muted = m;
             if (player != null) player.setVolume(m ? 0f : 1f);
-            if (web != null) web.evaluateJavascript("window.__rw&&window.__rw.mute(" + m + ")", null);
+            if (web != null) {
+                if (vid != null && vid.service == Service.KICK) {
+                    web.evaluateJavascript("(function(){var m=window.__ktv&&window.__ktv.main;if(m){m.muted=" + m + ";m.volume=" + (m ? 0 : 1) + ";}})()", null);
+                } else {
+                    web.evaluateJavascript("window.__rw&&window.__rw.mute(" + m + ")", null);
+                }
+            }
         }
 
         /** -1: same as the other streams; else a height (0 = best available). */
@@ -586,17 +988,45 @@ public class MultiView extends Activity {
             videoW = videoH = 0;
         }
 
+        /** A past stream: remembers where it's got to (Continue watching, and full screen carries on from there). */
+        void savePosition(Store store, Runnable then) {
+            if (vid == null || vid.live) {
+                if (then != null) then.run();
+                return;
+            }
+            if (player != null) {
+                long pos = Math.max(0, player.getCurrentPosition()), dur = Math.max(0, player.getDuration());
+                if (dur > 0 && pos >= Store.MIN_RESUME_MS) store.save(vid, pos, dur);
+                if (then != null) then.run();
+            } else if (web != null) {
+                web.evaluateJavascript("(function(){return JSON.stringify(window.__rw?window.__rw.state():{f:false});})()", r -> {
+                    try {
+                        org.json.JSONObject o = new org.json.JSONObject(String.valueOf(new org.json.JSONTokener(r).nextValue()));
+                        long pos = Math.round(o.optDouble("t", 0) * 1000), dur = Math.round(o.optDouble("d", 0) * 1000);
+                        if (dur > 0 && pos >= Store.MIN_RESUME_MS) store.save(vid, pos, dur);
+                    } catch (Exception ignored) {
+                    }
+                    if (then != null) then.run();
+                });
+            } else if (then != null) then.run();
+        }
+
         void pause(boolean p) {
             if (player != null) {
                 if (p) player.pause();
                 else {
-                    player.seekToDefaultPosition();
+                    if (vid == null) player.seekToDefaultPosition(); // live: back to the live edge; a past stream carries on
                     player.play();
                 }
             }
             if (web != null) {
-                if (p) web.onPause();
-                else web.onResume();
+                if (p) {
+                    web.evaluateJavascript("window.__rw&&window.__rw.pause()", null);
+                    web.onPause();
+                } else {
+                    web.onResume();
+                    web.evaluateJavascript("window.__rw&&window.__rw.play()", null);
+                }
             }
         }
     }
@@ -631,6 +1061,17 @@ public class MultiView extends Activity {
         showHud();
     }
 
+    private void addVideoPane(Video v) {
+        Pane p = new Pane();
+        panes.add(p);
+        active = panes.size() - 1;
+        for (Pane x : panes) x.capQuality();
+        layout();
+        applySound();
+        p.playVideo(v);
+        showHud();
+    }
+
     private void removeActive() {
         if (panes.size() <= 1) {
             finish();
@@ -658,7 +1099,17 @@ public class MultiView extends Activity {
     /** Leaves multi-view, carrying on with the highlighted stream full screen. */
     private void exitKeeping() {
         Pane p = panes.isEmpty() ? null : panes.get(active);
-        if (p != null && p.ch != null) Ui.openLive(this, p.ch);
+        if (p != null && p.vid != null) {
+            p.savePosition(store, () -> {
+                if (isFinishing()) return;
+                Store.Progress pr = store.get(p.vid);
+                Ui.startVideo(this, p.vid, pr != null && pr.resumable() ? pr.positionMs : 0);
+                finish();
+            });
+            return;
+        } else if (p != null && p.ch != null) {
+            Ui.openLive(this, p.ch);
+        }
         finish();
     }
 
@@ -729,6 +1180,12 @@ public class MultiView extends Activity {
 
     private static final int[] QUALITIES = {0, 1080, 720, 540, 360};
 
+    /** The next choice after h: Best, 1080p, 720p, 540p, 360p, then Best again. */
+    static int nextQuality(int h) {
+        int i = indexOf(QUALITIES, h);
+        return QUALITIES[(i + 1) % QUALITIES.length];
+    }
+
     /** Picture height each stream gets with n streams on screen, unless the viewer chose one. */
     private static int autoQuality(int n) {
         return n <= 1 ? 0 : n == 2 ? 720 : 540;
@@ -743,7 +1200,7 @@ public class MultiView extends Activity {
         return h >= 1080 ? 8_000_000 : h >= 720 ? 4_500_000 : h >= 540 ? 2_500_000 : 1_200_000;
     }
 
-    private static String qualityName(int h) {
+    static String qualityName(int h) {
         return h <= 0 ? "Best" : h + "p";
     }
 
@@ -757,6 +1214,7 @@ public class MultiView extends Activity {
             Pane p = panes.get(i);
             boolean on = i == active;
             p.badge.setText((on && !allMuted ? "🔊  " : "🔇  ") + (p.ch == null ? "" : p.ch.name + "  ·  " + p.ch.service.label
+                    + (p.vid != null ? "  ·  Past" : "")
                     + "  ·  " + qualityName(p.quality()) + (p.qualityOverride >= 0 ? " ✱" : "")));
             p.badge.setTextColor(on ? 0xFFFFFFFF : Ui.MUTED);
             GradientDrawable bg = Ui.rounded(on ? 0xD91E3A28 : 0xCC0D1117, Ui.dp(this, 8));
@@ -805,164 +1263,22 @@ public class MultiView extends Activity {
 
     // ---------------- choosing streams ----------------
 
-    /** Picks a live stream: for a new pane (add) or to replace the highlighted one. */
+    /** Picks a live stream or followed past stream: for a new pane (add) or to replace the highlighted one. */
     private void pick(boolean add) {
         if (add && panes.size() >= MAX) return;
-        List<Channel> cached = liveCache != null && System.currentTimeMillis() - liveCachedAt < 120_000 ? liveCache : null;
-        if (cached != null) {
-            showPicker(cached, add);
-            return;
-        }
-        Toast.makeText(this, "Finding live streams…", Toast.LENGTH_SHORT).show();
-        io.execute(() -> {
-            List<Channel> list = loadLive(store);
-            main.post(() -> {
-                if (isFinishing()) return;
-                liveCache = list;
-                liveCachedAt = System.currentTimeMillis();
-                showPicker(list, add);
-            });
-        });
-    }
-
-    /** Followed channels that are live, then what's live now; every service mixed. */
-    static List<Channel> loadLive(Store store) {
-        ExecutorService pool = Executors.newFixedThreadPool(4);
-        Map<Service, List<Store.Followed>> byService = new LinkedHashMap<>();
-        for (Store.Followed f : store.allFollowed()) {
-            if (!Provider.usable(f.service)) continue;
-            List<Store.Followed> l = byService.get(f.service);
-            if (l == null) byService.put(f.service, l = new ArrayList<>());
-            l.add(f);
-        }
-        List<Future<List<Channel>>> followed = new ArrayList<>();
-        for (Map.Entry<Service, List<Store.Followed>> e : byService.entrySet()) {
-            followed.add(pool.submit(() -> Provider.of(e.getKey()).refresh(e.getValue())));
-        }
-        List<Future<List<Channel>>> live = new ArrayList<>();
-        for (Provider p : Provider.readyOnes()) live.add(pool.submit(() -> Store.dropHidden(p.liveNow())));
-        List<Channel> out = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        List<Channel> fl = new ArrayList<>();
-        for (Future<List<Channel>> f : followed) {
-            try {
-                for (Channel c : f.get(6, java.util.concurrent.TimeUnit.SECONDS)) if (c.live) fl.add(c);
-            } catch (Exception ignored) {
-            }
-        }
-        Collections.sort(fl, (a, b) -> Long.compare(b.viewers, a.viewers));
-        for (Channel c : fl) if (seen.add(c.key().toLowerCase())) {
-            c.bio = "following"; // marks it in the list below
-            out.add(c);
-        }
-        List<List<Channel>> lists = new ArrayList<>();
-        for (Future<List<Channel>> f : live) {
-            try {
-                lists.add(f.get(6, java.util.concurrent.TimeUnit.SECONDS));
-            } catch (Exception ignored) {
-            }
-        }
-        for (int i = 0; ; i++) {
-            boolean any = false;
-            for (List<Channel> l : lists) if (i < l.size()) {
-                any = true;
-                Channel c = l.get(i);
-                if (seen.add(c.key().toLowerCase())) {
-                    c.bio = "";
-                    out.add(c);
-                }
-            }
-            if (!any) break;
-        }
-        pool.shutdownNow();
-        return out;
-    }
-
-    // Picker state: text typed, service shown (null = all), and search results for the text.
-    private String query = "";
-    private Service filter;
-    private List<Channel> found = new ArrayList<>();
-    private int searchGen;
-    private Sheet picker;
-    private final Runnable runSearch = this::search;
-
-    private void showPicker(List<Channel> list, boolean add) {
-        query = "";
-        found = new ArrayList<>();
         Set<String> showing = new HashSet<>();
-        for (Pane p : panes) if (p.ch != null) showing.add(p.ch.key().toLowerCase());
-        picker = Sheet.show(this, add ? "Add a stream" : "Change stream", rows -> {
-            List<Service> services = new ArrayList<>();
-            for (Provider p : Provider.readyOnes()) services.add(p.service());
-            rows.add(new Sheet.Row("🔀  Service", filter == null ? "All services" : filter.label, () -> {
-                int i = filter == null ? -1 : services.indexOf(filter);
-                filter = i + 1 >= services.size() ? null : services.get(i + 1);
-                main.removeCallbacks(runSearch);
-                if (!query.isEmpty()) main.post(runSearch);
-            }, true));
-            String q = query.toLowerCase();
-            Set<String> added = new HashSet<>(showing);
-            List<Channel> all = new ArrayList<>(list);
-            all.addAll(found);
-            for (Channel c : all) {
-                if (filter != null && c.service != filter) continue;
-                if (!q.isEmpty() && !c.name.toLowerCase().contains(q) && !c.login.toLowerCase().contains(q)) continue;
-                if (!added.add(c.key().toLowerCase())) continue;
-                String title = ("following".equals(c.bio) ? "★  " : "") + c.name + "  ·  " + c.service.label;
-                String value = c.live ? Ui.join(c.viewers > 0 ? Ui.count(c.viewers) + " watching" : "Live", c.liveTitle) : "Offline";
-                rows.add(new Sheet.Row(title, value, () -> {
-                    if (!c.live && found.contains(c)) {
-                        // Search results don't always know; check before giving it a pane.
-                        Toast.makeText(this, c.name + " doesn't seem to be live; trying anyway…", Toast.LENGTH_SHORT).show();
-                    }
-                    if (add) addPane(c);
-                    else panes.get(active).play(c);
-                    showHud();
-                }, false));
-            }
-        }).search("Search streamers on every service", text -> {
-            query = text;
-            main.removeCallbacks(runSearch);
-            picker.refresh(); // instant: matching live streams
-            if (!text.isEmpty()) main.postDelayed(runSearch, 450);
-        });
-    }
-
-    /** Looks the typed name up on each service (or the chosen one). */
-    private void search() {
-        final String q = query;
-        final int gen = ++searchGen;
-        List<Provider> ps = new ArrayList<>();
-        for (Provider p : Provider.readyOnes()) if (filter == null || p.service() == filter) ps.add(p);
-        io.execute(() -> {
-            List<Future<List<Channel>>> fs = new ArrayList<>();
-            ExecutorService pool = Executors.newFixedThreadPool(4);
-            for (Provider p : ps) fs.add(pool.submit(() -> p.search(q)));
-            List<List<Channel>> lists = new ArrayList<>();
-            for (Future<List<Channel>> f : fs) {
-                try {
-                    lists.add(f.get());
-                } catch (Exception ignored) {
-                }
-            }
-            pool.shutdown();
-            List<Channel> live = new ArrayList<>(), off = new ArrayList<>();
-            for (int i = 0; ; i++) {
-                boolean any = false;
-                for (List<Channel> l : lists) if (i < l.size()) {
-                    any = true;
-                    Channel c = l.get(i);
-                    c.bio = "";
-                    (c.live ? live : off).add(c);
-                }
-                if (!any) break;
-            }
-            live.addAll(off);
-            main.post(() -> {
-                if (gen != searchGen || picker == null) return;
-                found = live;
-                picker.refresh();
-            });
+        for (Pane p : panes) {
+            if (p.vid != null) showing.add(p.vid.key().toLowerCase(java.util.Locale.ROOT));
+            else if (p.ch != null) showing.add(p.ch.key().toLowerCase(java.util.Locale.ROOT));
+        }
+        openStreamPicker(this, add ? "Add a stream" : "Change stream", store, showing, main, c -> {
+            if (add) addPane(c);
+            else panes.get(active).play(c);
+            showHud();
+        }, v -> {
+            if (add) addVideoPane(v);
+            else panes.get(active).playVideo(v);
+            showHud();
         });
     }
 
@@ -973,17 +1289,19 @@ public class MultiView extends Activity {
                 rows.add(new Sheet.Row("⭐  Put in main view", p != null && p.ch != null ? p.ch.name : null, () -> {
                     mainPane = active;
                     layout();
+                    applyQuality();
                     showHud();
                 }, false));
             }
-            rows.add(new Sheet.Row("📺  Change stream", "Followed and live channels, every service", () -> pick(false), false));
-            if (panes.size() < MAX) rows.add(new Sheet.Row("➕  Add stream", panes.size() + " of " + MAX + " streams", () -> pick(true), false));
+            rows.add(new Sheet.Row("📺  Change stream", "Followed live & past streams, or search any streamer", () -> pick(false), false));
+            if (panes.size() < MAX) rows.add(new Sheet.Row("➕  Add stream", I18n.f("%d of %d streams", panes.size(), MAX), () -> pick(true), false));
             if (panes.size() > 1) rows.add(new Sheet.Row("➖  Remove this stream", null, this::removeActive, false));
             if (panes.size() > 1) rows.add(new Sheet.Row("📐  Layout", focusLayout ? "Focus · one large, rest on side" : "Grid · equal tiles", () -> {
                 focusLayout = !focusLayout;
                 store.setMultiFocus(focusLayout);
                 mainPane = active;
                 layout();
+                applyQuality();
                 showHud();
             }, true));
             if (panes.size() >= 2) rows.add(new Sheet.Row("💾  Save this line-up", "Reopen these streams together", this::saveLineupSheet, false));
@@ -1039,13 +1357,13 @@ public class MultiView extends Activity {
         final String def = defaultLineupName();
         saveSheet = Sheet.show(this, "Save line-up", rows -> {
             String name = saveName.isEmpty() ? def : saveName;
-            rows.add(new Sheet.Row("💾  Save as \"" + name + "\"", (focusLayout ? "Focus" : "Grid") + " · " + panes.size() + " streams", () -> {
+            rows.add(new Sheet.Row("💾  Save as \"" + name + "\"", I18n.t(focusLayout ? "Focus" : "Grid") + " · " + I18n.streams(panes.size()), () -> {
                 Store.Lineup l = new Store.Lineup();
                 l.name = name;
                 l.focus = focusLayout;
                 for (Pane x : panes) if (x.ch != null) l.channels.add(x.ch);
                 store.saveLineup(l);
-                Toast.makeText(this, "Saved line-up \"" + name + "\"", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, I18n.t("Saved line-up \"" + name + "\""), Toast.LENGTH_SHORT).show();
             }, false));
         }).search("Name (optional — or type from phone)", text -> {
             saveName = text;
@@ -1057,7 +1375,7 @@ public class MultiView extends Activity {
         Sheet.show(this, "Saved line-ups", rows -> {
             List<Store.Lineup> all = store.lineups();
             for (Store.Lineup l : all) {
-                rows.add(new Sheet.Row("▶  " + l.name, (l.focus ? "Focus" : "Grid") + " · " + l.channels.size() + " streams", () -> loadLineup(l), false));
+                rows.add(new Sheet.Row("▶  " + l.name, I18n.t(l.focus ? "Focus" : "Grid") + " · " + I18n.streams(l.channels.size()), () -> loadLineup(l), false));
             }
             if (!all.isEmpty()) {
                 rows.add(new Sheet.Row("🗑  Delete a line-up", null, this::deleteLineupSheet, false));
@@ -1068,9 +1386,9 @@ public class MultiView extends Activity {
     private void deleteLineupSheet() {
         Sheet.show(this, "Delete line-up", rows -> {
             for (Store.Lineup l : store.lineups()) {
-                rows.add(new Sheet.Row("🗑  " + l.name, l.channels.size() + " streams", () -> {
+                rows.add(new Sheet.Row("🗑  " + l.name, I18n.streams(l.channels.size()), () -> {
                     store.deleteLineup(l.name);
-                    Toast.makeText(this, "Deleted \"" + l.name + "\"", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, I18n.t("Deleted \"" + l.name + "\""), Toast.LENGTH_SHORT).show();
                 }, true));
             }
         });
@@ -1083,69 +1401,31 @@ public class MultiView extends Activity {
         if (all.isEmpty()) return;
         lineupIdx = (lineupIdx + dir + all.size()) % all.size();
         Store.Lineup l = all.get(lineupIdx);
-        Toast.makeText(this, "Line-up: " + l.name, Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, I18n.t("Line-up: " + l.name), Toast.LENGTH_SHORT).show();
         loadLineup(l);
     }
 
-    /** Opens a quick channel switcher over a live stream (or zaps directly to the next/prev live channel). */
+    /** Opens a quick channel switcher over a live stream (followed live channels first, then followed past streams, plus search & service filter). */
     static void pickToSwitch(Activity a, Channel current, Store store, Handler main) {
         if (current == null) return;
-        List<Channel> cached = liveCache != null && System.currentTimeMillis() - liveCachedAt < 120_000 ? new ArrayList<>(liveCache) : null;
-        final List<Channel> initial = new ArrayList<>();
-        if (cached != null) {
-            initial.addAll(cached);
-        } else {
-            Set<String> seen = new HashSet<>();
-            for (Store.Followed f : store.allFollowed()) {
-                if (!Provider.usable(f.service)) continue;
-                Channel c = new Channel();
-                c.service = f.service;
-                c.id = f.id;
-                c.login = f.id;
-                c.name = f.name;
-                c.avatar = f.avatar;
-                c.bio = "following";
-                if (seen.add(c.key().toLowerCase())) initial.add(c);
-            }
-        }
-        final boolean[] loading = {cached == null};
-        final List<Channel>[] listRef = new List[]{initial};
-        final String curKey = current.key().toLowerCase();
-        Sheet sheet = Sheet.show(a, "Switch channel", rows -> {
-            if (loading[0]) rows.add(new Sheet.Row("⏳  Checking who's live…", null, () -> {}, true));
-            Set<String> seen = new HashSet<>();
-            seen.add(curKey);
-            for (Channel c : listRef[0]) {
-                if (!seen.add(c.key().toLowerCase())) continue;
-                String title = ("following".equals(c.bio) ? "★  " : "") + c.name + "  ·  " + c.service.label;
-                String value = c.live ? Ui.join(c.viewers > 0 ? Ui.count(c.viewers) + " watching" : "Live", c.liveTitle) : "Followed";
-                rows.add(new Sheet.Row(title, value, () -> {
-                    Ui.openLive(a, c);
-                    a.finish();
-                }, false));
-            }
+        Set<String> exclude = new HashSet<>();
+        exclude.add(current.key().toLowerCase(java.util.Locale.ROOT));
+        openStreamPicker(a, "Switch channel", store, exclude, main, c -> {
+            Ui.openLive(a, c);
+            a.finish();
+        }, v -> {
+            Store.Progress pr = store.get(v);
+            Ui.startVideo(a, v, pr != null && pr.resumable() ? pr.positionMs : 0);
+            a.finish();
         });
-        if (cached == null) {
-            pickerPool.execute(() -> {
-                List<Channel> fresh = loadLive(store);
-                main.post(() -> {
-                    liveCache = fresh;
-                    liveCachedAt = System.currentTimeMillis();
-                    loading[0] = false;
-                    if (a.isFinishing() || sheet.getParent() == null) return;
-                    listRef[0] = fresh;
-                    sheet.refresh();
-                });
-            });
-        }
     }
 
-    /** Zaps directly to the next (+1) or previous (-1) live stream in the cache (or opens the switcher if none cached yet). */
+    /** Zaps directly to the next (+1) or previous (-1) live followed stream (or opens the switcher if none cached yet). */
     static void zap(Activity a, Channel current, int dir, Store store, Handler main) {
         if (current == null) return;
         List<Channel> live = new ArrayList<>();
-        if (liveCache != null && System.currentTimeMillis() - liveCachedAt < 180_000) {
-            for (Channel c : liveCache) if (c.live) live.add(c);
+        if (followedLiveCache != null && System.currentTimeMillis() - followedLiveCachedAt < 180_000) {
+            for (Channel c : followedLiveCache) if (c.live) live.add(c);
         }
         if (live.size() < 2) {
             pickToSwitch(a, current, store, main);
@@ -1155,7 +1435,7 @@ public class MultiView extends Activity {
         for (int i = 0; i < live.size(); i++) if (live.get(i).key().equalsIgnoreCase(current.key())) { idx = i; break; }
         int next = idx < 0 ? 0 : (idx + dir + live.size()) % live.size();
         Channel target = live.get(next);
-        Toast.makeText(a, target.name + " · " + target.service.label, Toast.LENGTH_SHORT).show();
+        Toast.makeText(a, I18n.t(target.name + " · " + target.service.label), Toast.LENGTH_SHORT).show();
         Ui.openLive(a, target);
         a.finish();
     }
@@ -1169,13 +1449,22 @@ public class MultiView extends Activity {
         focusLayout = l.focus;
         store.setMultiFocus(focusLayout);
         for (int i = 0; i < l.channels.size() && panes.size() < MAX; i++) {
-            addPane(l.channels.get(i));
+            Pane p = new Pane();
+            p.ch = l.channels.get(i);
+            panes.add(p);
         }
         active = 0;
         mainPane = 0;
-        layout();
         applySound();
+        layout();
         showHud();
+        List<Pane> webQueue = new ArrayList<>();
+        for (Pane p : panes) {
+            if (p.ch == null) continue;
+            if (p.ch.service == Service.TWITCH || p.ch.service == Service.YOUTUBE) webQueue.add(p);
+            else p.play(p.ch);
+        }
+        startWebQueue(webQueue, 0);
     }
 
     private static int indexOf(int[] a, int v) {
@@ -1246,9 +1535,35 @@ public class MultiView extends Activity {
     protected void onStop() {
         super.onStop();
         stats.stop();
+        main.removeCallbacks(savePast);
         PhoneLink.clearNow(this);
-        for (Pane p : panes) p.pause(true);
+        Pane cur = panes.isEmpty() || active >= panes.size() ? null : panes.get(active);
+        if (cur != null && cur.liveRec != null && cur.startedAtMs > 0
+                && android.os.SystemClock.uptimeMillis() - cur.startedAtMs >= 5_000
+                && cur.liveRec.startedAt > 0) {
+            long dur = Math.max(0, System.currentTimeMillis() - cur.liveRec.startedAt);
+            if (!(cur.liveRec.service == Service.YOUTUBE && dur > 12 * 3600_000L)) {
+                long pos = Math.max(0, dur - 15_000L);
+                if (pos >= Store.MIN_RESUME_MS) {
+                    cur.liveRec.durationMs = dur;
+                    store.save(cur.liveRec, pos, dur);
+                }
+            }
+        }
+        for (Pane p : panes) {
+            p.savePosition(store, null); // runs before the pause below takes effect
+            p.pause(true);
+        }
     }
+
+    /** Every 30 s: past streams in the panes remember where they've got to. */
+    private final Runnable savePast = new Runnable() {
+        @Override
+        public void run() {
+            for (Pane p : panes) p.savePosition(store, null);
+            main.postDelayed(this, 30_000);
+        }
+    };
 
     @Override
     protected void onStart() {
@@ -1256,6 +1571,8 @@ public class MultiView extends Activity {
         stats.start();
         reportNow();
         for (Pane p : panes) p.pause(false);
+        main.removeCallbacks(savePast);
+        main.postDelayed(savePast, 30_000);
     }
 
     @Override

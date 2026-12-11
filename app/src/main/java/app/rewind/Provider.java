@@ -74,6 +74,7 @@ abstract class Provider {
         if (app != null) return;
         app = c.getApplicationContext();
         if (app instanceof android.app.Application) App.register((android.app.Application) app);
+        I18n.set(app, app.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("language", "auto"));
         all.put(Service.KICK, new KickProvider());
         all.put(Service.TWITCH, new TwitchProvider());
         all.put(Service.YOUTUBE, new YouTubeProvider());

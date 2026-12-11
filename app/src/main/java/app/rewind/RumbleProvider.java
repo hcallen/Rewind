@@ -76,7 +76,7 @@ final class RumbleProvider extends Provider {
     @Override
     List<Channel> liveInCategory(String category) throws IOException {
         if (category == null || category.trim().isEmpty()) return new ArrayList<>();
-        String slug = category.trim().toLowerCase().replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
+        String slug = category.trim().toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
         if (slug.isEmpty()) return new ArrayList<>();
         JSONArray a;
         try {
@@ -150,7 +150,8 @@ final class RumbleProvider extends Provider {
         }
         if (by == null) {
             JSONArray vids = items(path + "/videos");
-            if (vids.length() > 0) by = vids.optJSONObject(0).optJSONObject("by");
+            JSONObject firstVid = vids.length() > 0 ? vids.optJSONObject(0) : null;
+            if (firstVid != null) by = firstVid.optJSONObject("by");
         }
         if (by != null) {
             c.name = J.first(J.str(by, "name"), c.name);

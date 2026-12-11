@@ -106,7 +106,9 @@ final class KickProvider extends Provider {
     @Override
     List<String> topCategories() throws IOException {
         loadCategories();
-        return new ArrayList<>(topCats);
+        synchronized (this) {
+            return new ArrayList<>(topCats);
+        }
     }
 
     @Override
@@ -117,11 +119,14 @@ final class KickProvider extends Provider {
         } catch (IOException ignored) {
         }
         String key = category.trim().toLowerCase(Locale.ROOT);
-        String parent = parentCats.get(key);
+        String parent, slug;
+        synchronized (this) {
+            parent = parentCats.get(key);
+            slug = catSlugs.get(key);
+        }
         if (parent != null) {
             return live(20, "&category=" + Http.enc(parent));
         }
-        String slug = catSlugs.get(key);
         if (slug != null) {
             return live(20, "&subcategory=" + Http.enc(slug));
         }

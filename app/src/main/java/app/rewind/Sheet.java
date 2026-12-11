@@ -46,6 +46,13 @@ final class Sheet extends FrameLayout {
     private final ScrollView scroll;
     private final LinearLayout panel;
     private android.widget.EditText search;
+    private android.widget.HorizontalScrollView chipBar;
+    private LinearLayout chipRow;
+    private final List<TextView> chipViews = new ArrayList<>();
+    private final List<Integer> chipColors = new ArrayList<>();
+    private java.util.function.IntConsumer onChipSelect;
+    private int chipSelected;
+    private int chipFocus;
     private final List<Row> rows = new ArrayList<>();
     private Runnable onClose;
     private int focus;
@@ -100,7 +107,7 @@ final class Sheet extends FrameLayout {
     /** Adds a search box above the rows; onChange gets the text as it is typed. */
     Sheet search(String hint, java.util.function.Consumer<String> onChange) {
         search = new android.widget.EditText(a);
-        search.setHint(hint);
+        search.setHint(I18n.t(hint));
         search.setHintTextColor(Ui.MUTED);
         search.setTextColor(Ui.TEXT);
         search.setTextSize(15);
@@ -131,12 +138,98 @@ final class Sheet extends FrameLayout {
         return this;
     }
 
+    /** Adds selectable filter chips (e.g. service filter) under the search box. */
+    Sheet chips(List<String> labels, int[] colors, int selected, java.util.function.IntConsumer onSelect) {
+        onChipSelect = onSelect;
+        chipSelected = Math.max(0, Math.min(selected, labels.size() - 1));
+        chipFocus = chipSelected;
+        chipViews.clear();
+        chipColors.clear();
+        chipBar = new android.widget.HorizontalScrollView(a);
+        chipBar.setHorizontalScrollBarEnabled(false);
+        chipBar.setFocusable(false);
+        chipRow = new LinearLayout(a);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < labels.size(); i++) {
+            final int idx = i;
+            int col = colors != null && i < colors.length ? colors[i] : Ui.ACCENT;
+            chipColors.add(col);
+            TextView tv = Ui.text(a, labels.get(i), 12, Ui.TEXT, true);
+            tv.setSingleLine(true);
+            tv.setPadding(Ui.dp(a, 10), Ui.dp(a, 6), Ui.dp(a, 10), Ui.dp(a, 6));
+            tv.setFocusable(true);
+            tv.setOnClickListener(v -> selectChip(idx));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.rightMargin = Ui.dp(a, 6);
+            chipRow.addView(tv, clp);
+            chipViews.add(tv);
+        }
+        chipBar.addView(chipRow);
+        styleChips();
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = Ui.dp(a, 10);
+        int pos = search != null ? 3 : 2;
+        panel.addView(chipBar, pos, lp);
+        return this;
+    }
+
+    private void selectChip(int idx) {
+        if (idx < 0 || idx >= chipViews.size()) return;
+        chipSelected = idx;
+        chipFocus = idx;
+        styleChips();
+        if (onChipSelect != null) onChipSelect.accept(idx);
+        if (getParent() != null) refresh();
+    }
+
+    private void focusChip(int idx) {
+        if (idx < 0 || idx >= chipViews.size()) return;
+        chipFocus = idx;
+        View v = chipViews.get(idx);
+        v.requestFocus();
+        if (chipBar != null) chipBar.post(() -> chipBar.smoothScrollTo(Math.max(0, v.getLeft() - Ui.dp(a, 16)), 0));
+    }
+
+    private boolean hasChipFocus() {
+        for (View v : chipViews) if (v.hasFocus()) return true;
+        return false;
+    }
+
+    private void styleChips() {
+        for (int i = 0; i < chipViews.size(); i++) {
+            TextView tv = chipViews.get(i);
+            boolean sel = i == chipSelected;
+            int col = chipColors.get(i);
+            StateListDrawable bg = new StateListDrawable();
+            GradientDrawable on = Ui.rounded(sel ? col : 0xFF28323B, Ui.dp(a, 14));
+            on.setStroke(Ui.dp(a, 2), sel ? 0xFFFFFFFF : Ui.ACCENT);
+            bg.addState(new int[]{android.R.attr.state_focused}, on);
+            GradientDrawable off = Ui.rounded(sel ? col : 0xFF1B2023, Ui.dp(a, 14));
+            if (sel) off.setStroke(Ui.dp(a, 1), 0x55FFFFFF);
+            bg.addState(new int[]{}, off);
+            tv.setBackground(bg);
+            tv.setTextColor(sel && (col == Ui.ACCENT || col == 0xFF53FC18 || col == 0xFF85C742) ? 0xFF0A0D0F : 0xFFFFFFFF);
+        }
+    }
+
+    android.widget.EditText searchBox() {
+        return search;
+    }
+
+    void focusSearch() {
+        post(() -> {
+            if (search != null && getParent() != null) search.requestFocus();
+        });
+    }
+
     /** Rebuilds the rows (new data arrived), keeping the place. */
     void refresh() {
         if (getParent() == null) return;
         boolean inSearch = search != null && search.hasFocus();
+        boolean inChips = hasChipFocus();
         refill(focus);
         if (inSearch) search.requestFocus();
+        else if (inChips && chipFocus < chipViews.size()) focusChip(chipFocus);
     }
 
     static Sheet current(Activity a) {
@@ -169,7 +262,8 @@ final class Sheet extends FrameLayout {
         list.removeAllViews();
         for (Row r : rows) list.addView(rowView(r), rowParams());
         if (rows.isEmpty()) {
-            if (search == null) dismiss();
+            if (search == null && chipViews.isEmpty()) dismiss();
+            else if (!chipViews.isEmpty()) focusChip(chipSelected);
             else search.requestFocus();
             return;
         }
@@ -232,9 +326,12 @@ final class Sheet extends FrameLayout {
         int k = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
         if (s.search != null && s.search.hasFocus()) {
-            // Typing in the search box: Down goes to the results; Back closes; the rest is the box's.
+            // Typing in the search box: Down goes to chips or results; Back closes; the rest is the box's.
             if (k == KeyEvent.KEYCODE_DPAD_DOWN) {
-                if (down && !s.rows.isEmpty()) s.setFocus(0);
+                if (down) {
+                    if (!s.chipViews.isEmpty()) s.focusChip(s.chipSelected);
+                    else if (!s.rows.isEmpty()) s.setFocus(0);
+                }
                 return true;
             }
             if (k == KeyEvent.KEYCODE_BACK) {
@@ -245,8 +342,44 @@ final class Sheet extends FrameLayout {
             a.getWindow().superDispatchKeyEvent(e); // OK opens the keyboard, typing goes in the box
             return true;
         }
-        if (k == KeyEvent.KEYCODE_DPAD_UP && s.focus == 0 && s.search != null) {
-            if (down) s.search.requestFocus();
+        if (s.hasChipFocus()) {
+            switch (k) {
+                case KeyEvent.KEYCODE_BACK:
+                case KeyEvent.KEYCODE_MENU:
+                    if (down && e.getRepeatCount() == 0) s.dismiss();
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_LEFT:
+                    if (down) {
+                        if (s.chipFocus > 0) s.focusChip(s.chipFocus - 1);
+                        else if (e.getRepeatCount() == 0) s.dismiss();
+                    }
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_RIGHT:
+                    if (down && s.chipFocus + 1 < s.chipViews.size()) s.focusChip(s.chipFocus + 1);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_UP:
+                    if (down && s.search != null) s.search.requestFocus();
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_DOWN:
+                    if (down && !s.rows.isEmpty()) s.setFocus(0);
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_CENTER:
+                case KeyEvent.KEYCODE_ENTER:
+                    if (!down && e.getRepeatCount() == 0 && !e.isCanceled() && s.armed) {
+                        s.armed = false;
+                        s.selectChip(s.chipFocus);
+                    }
+                    if (down && e.getRepeatCount() == 0) s.armed = true;
+                    return true;
+                default:
+                    return true;
+            }
+        }
+        if (k == KeyEvent.KEYCODE_DPAD_UP && s.focus == 0 && (!s.chipViews.isEmpty() || s.search != null)) {
+            if (down) {
+                if (!s.chipViews.isEmpty()) s.focusChip(s.chipSelected);
+                else s.search.requestFocus();
+            }
             return true;
         }
         switch (k) {
@@ -264,7 +397,10 @@ final class Sheet extends FrameLayout {
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
                 // Act on release, so the press that opened the panel (a long press) doesn't also choose.
-                if (!down && e.getRepeatCount() == 0 && !e.isCanceled() && s.armed) s.choose(s.focus);
+                if (!down && e.getRepeatCount() == 0 && !e.isCanceled() && s.armed) {
+                    s.armed = false;
+                    s.choose(s.focus);
+                }
                 if (down && e.getRepeatCount() == 0) s.armed = true;
                 return true;
             default:

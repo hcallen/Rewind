@@ -9,15 +9,15 @@ import android.widget.Toast;
 final class SleepTimer {
     private static final int[] STEPS = {0, 15, 30, 60, 90};
     private static final Handler main = new Handler(Looper.getMainLooper());
-    private static long endsAt;
-    private static boolean atEnd;
+    private static volatile long endsAt;
+    private static volatile boolean atEnd;
     private static final Runnable fire = () -> {
         endsAt = 0;
         atEnd = false;
         Activity a = App.current();
         if (a instanceof WebPlayer || a instanceof NativePlayer || a instanceof MultiView) {
             a.finish();
-            Toast.makeText(Provider.app, "Sleep timer: playback stopped", Toast.LENGTH_LONG).show();
+            Toast.makeText(Provider.app, I18n.t("Sleep timer: playback stopped"), Toast.LENGTH_LONG).show();
         }
     };
 
@@ -38,7 +38,7 @@ final class SleepTimer {
         main.removeCallbacks(fire);
         endsAt = 0;
         if (a != null && !a.isFinishing()) a.finish();
-        Toast.makeText(Provider.app, "Sleep timer: stopped at end of video", Toast.LENGTH_LONG).show();
+        Toast.makeText(Provider.app, I18n.t("Sleep timer: stopped at end of video"), Toast.LENGTH_LONG).show();
         return true;
     }
 

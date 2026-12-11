@@ -27,6 +27,8 @@ final class LiveChat {
     private WebView web;
     private View video;
     private String loaded;
+    private int gen;
+    Runnable onVisibilityChanged;
 
     LiveChat(Activity a, ExecutorService io, Handler main) {
         this.a = a;
@@ -52,6 +54,7 @@ final class LiveChat {
     /** Shows (or hides) chat for the channel's current stream. */
     void show(Channel c, boolean on) {
         if (web == null) return;
+        final int g = ++gen;
         if (!on || c == null || !c.live) {
             setVisible(false);
             return;
@@ -59,7 +62,7 @@ final class LiveChat {
         io.execute(() -> {
             String url = url(c);
             main.post(() -> {
-                if (web == null) return;
+                if (web == null || g != gen || a.isFinishing() || a.isDestroyed()) return;
                 if (url == null) {
                     setVisible(false);
                     return;
@@ -80,6 +83,13 @@ final class LiveChat {
     private void setVisible(boolean on) {
         web.setVisibility(on ? View.VISIBLE : View.GONE);
         ChatLayout.place(web, video, on, false, new Store(a));
+        if (onVisibilityChanged != null) onVisibilityChanged.run();
+    }
+
+    void pause(boolean p) {
+        if (web == null) return;
+        if (p) web.onPause();
+        else web.onResume();
     }
 
     /** After the position or size changes in the options. */
@@ -111,7 +121,10 @@ final class LiveChat {
     }
 
     void release() {
+        gen++;
         if (web != null) {
+            if (web.getParent() instanceof ViewGroup) ((ViewGroup) web.getParent()).removeView(web);
+            web.loadUrl("about:blank");
             web.destroy();
             web = null;
         }

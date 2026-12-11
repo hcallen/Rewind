@@ -124,7 +124,8 @@ final class YouTubeWeb {
     private static String overlay(JSONObject v) {
         JSONArray a = v.optJSONArray("thumbnailOverlays");
         if (a != null) for (int i = 0; i < a.length(); i++) {
-            JSONObject s = a.optJSONObject(i).optJSONObject("thumbnailOverlayTimeStatusRenderer");
+            JSONObject item = a.optJSONObject(i);
+            JSONObject s = item == null ? null : item.optJSONObject("thumbnailOverlayTimeStatusRenderer");
             if (s != null) return J.str(s, "style");
         }
         return "";
@@ -179,7 +180,8 @@ final class YouTubeWeb {
     private static String channelIdOf(JSONObject v) {
         JSONObject byline = v.optJSONObject("shortBylineText");
         JSONArray runs = byline == null ? null : byline.optJSONArray("runs");
-        JSONObject nav = runs == null || runs.length() == 0 ? null : runs.optJSONObject(0).optJSONObject("navigationEndpoint");
+        JSONObject firstRun = runs == null || runs.length() == 0 ? null : runs.optJSONObject(0);
+        JSONObject nav = firstRun == null ? null : firstRun.optJSONObject("navigationEndpoint");
         JSONObject be = nav == null ? null : nav.optJSONObject("browseEndpoint");
         return be == null ? "" : J.str(be, "browseId");
     }

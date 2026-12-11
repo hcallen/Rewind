@@ -32,6 +32,8 @@ public class MainActivity extends Activity {
     private Store store;
 
     private LinearLayout continueRow, watchLaterRow, liveRow, pastRow, followRow, groupsCol, recentRow, lineupsRow;
+    private LinearLayout continueFilterBar, liveFilterBar, pastFilterBar, followFilterBar, watchLaterFilterBar, recentFilterBar;
+    private Service continueFilter, liveFilter, pastFilter, followFilter, watchLaterFilter, recentFilter;
     /** One block per home row, so rows can be put in the order chosen in Settings. */
     private final Map<String, LinearLayout> sections = new HashMap<>();
     private LinearLayout col;
@@ -85,26 +87,39 @@ public class MainActivity extends Activity {
         side.item(R.drawable.ic_refresh, "Refresh", () -> {
             pastAll.lastLoad = 0;
             loadFollowing();
-            Toast.makeText(this, "Refreshing…", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, I18n.t("Refreshing…"), Toast.LENGTH_SHORT).show();
         });
         this.scroll = scroll;
         side.onOpen = this::fillJump;
 
         continueRow = Ui.row(this, section("continue"), "Continue watching");
+        continueFilterBar = addFilterBar(section("continue"));
         watchLaterRow = Ui.row(this, section("watchlater"), "Watch later");
+        watchLaterFilterBar = addFilterBar(section("watchlater"));
         Ui.setRowVisible(watchLaterRow, false);
         liveRow = Ui.row(this, section("live"), "Live now");
+        liveFilterBar = addFilterBar(section("live"));
         liveStatus = Ui.message(this, "");
         liveStatus.setPadding(Ui.dp(this, 22), Ui.dp(this, 8), Ui.dp(this, 22), Ui.dp(this, 8));
         liveStatus.setVisibility(View.GONE);
         section("live").addView(liveStatus);
         pastRow = Ui.row(this, section("past"), "Past streams");
+        pastFilterBar = addFilterBar(section("past"));
         Ui.setRowVisible(pastRow, false);
         pastAll.row = pastRow;
         followRow = Ui.row(this, section("following"), "Following");
+        followFilterBar = addFilterBar(section("following"));
         groupsCol = section("groups");
         recentRow = Ui.row(this, section("recent"), "Recently watched");
+        recentFilterBar = addFilterBar(section("recent"));
         Ui.setRowVisible(recentRow, false);
+        // Each row keeps the service it was filtered to.
+        continueFilter = store.homeFilter("continue");
+        watchLaterFilter = store.homeFilter("watchlater");
+        liveFilter = store.homeFilter("live");
+        pastFilter = store.homeFilter("past");
+        followFilter = store.homeFilter("following");
+        recentFilter = store.homeFilter("recent");
         lineupsRow = Ui.row(this, section("lineups"), "Multi-view line-ups");
         applyLayout();
         Importer.fillMissingPictures(store);
@@ -190,7 +205,7 @@ public class MainActivity extends Activity {
     void picturesUpdated() {
         if (gone()) return;
         if (fresh != null) for (Store.Followed f : store.allFollowed()) {
-            Channel c = fresh.get(f.key().toLowerCase());
+            Channel c = fresh.get(f.key().toLowerCase(java.util.Locale.ROOT));
             if (c == null) continue;
             if (!f.avatar.isEmpty()) c.avatar = f.avatar;
             if (!f.name.isEmpty()) c.name = f.name;
@@ -220,7 +235,7 @@ public class MainActivity extends Activity {
                         if (c != null && c.live) {
                             main.post(() -> {
                                 if (gone()) return;
-                                Toast.makeText(this, "Back to " + c.name, Toast.LENGTH_SHORT).show();
+                                Toast.makeText(this, I18n.t("Back to " + c.name), Toast.LENGTH_SHORT).show();
                                 Ui.openLive(this, c);
                             });
                             return;
@@ -290,7 +305,7 @@ public class MainActivity extends Activity {
 
     private String followKeys() {
         StringBuilder b = new StringBuilder();
-        for (Store.Followed f : store.allFollowed()) if (Provider.shown(f.service)) b.append(f.key().toLowerCase()).append(',');
+        for (Store.Followed f : store.allFollowed()) if (Provider.shown(f.service)) b.append(f.key().toLowerCase(java.util.Locale.ROOT)).append(',');
         return b.toString();
     }
 
@@ -309,6 +324,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        main.removeCallbacksAndMessages(null);
         io.shutdownNow();
         images.shutdown();
         super.onDestroy();
@@ -316,7 +332,112 @@ public class MainActivity extends Activity {
 
     // ---------------- accounts ----------------
 
+    /** Adds a compact horizontal service-filter pill bar right below a section's title. */
+    private LinearLayout addFilterBar(LinearLayout sec) {
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.setClipToPadding(false);
+        hs.setPadding(Ui.dp(this, 22), Ui.dp(this, 4), Ui.dp(this, 22), Ui.dp(this, 2));
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        hs.addView(bar);
+        hs.setVisibility(View.GONE);
+        // Insert right after the section title (index 1, before the card row's HorizontalScrollView).
+        sec.addView(hs, Math.min(1, sec.getChildCount()));
+        return bar;
+    }
+
+    /** Populates service filter pills (All + each service present) when 2+ services exist in the row. */
+    private Service fillFilterBar(LinearLayout bar, Map<Service, Integer> counts, Service selected, java.util.function.Consumer<Service> onSelect) {
+        return fillFilterBar(bar, counts, Collections.emptySet(), selected, onSelect);
+    }
+
+    /** As above; services in {@code always} get a pill even with nothing in the row right now. */
+    private Service fillFilterBar(LinearLayout bar, Map<Service, Integer> counts, java.util.Set<Service> always, Service selected,
+                                  java.util.function.Consumer<Service> onSelect) {
+        return fillFilterBar(bar, counts, always, selected, -1, onSelect);
+    }
+
+    /** {@code allTotal}: the number on the All pill when it isn't the sum of the services (-1: the sum). */
+    private Service fillFilterBar(LinearLayout bar, Map<Service, Integer> counts, java.util.Set<Service> always, Service selected,
+                                  int allTotal, java.util.function.Consumer<Service> onSelect) {
+        View barHost = (View) bar.getParent();
+        List<Service> present = new ArrayList<>();
+        int total = 0;
+        for (Service s : Service.values()) {
+            Integer c = counts.get(s);
+            if ((c != null && c > 0) || always.contains(s)) {
+                present.add(s);
+                if (c != null) total += c;
+            }
+        }
+        if (present.size() < 2) {
+            bar.removeAllViews();
+            barHost.setVisibility(View.GONE);
+            return null;
+        }
+        if (selected != null && !present.contains(selected)) selected = null;
+        View focused = getCurrentFocus();
+        Service focusedTag = null;
+        boolean hadAllFocus = false;
+        if (focused != null && isInside(focused, bar)) {
+            Object tag = focused.getTag();
+            if (tag instanceof Service) focusedTag = (Service) tag;
+            else hadAllFocus = true;
+        }
+        bar.removeAllViews();
+        barHost.setVisibility(View.VISIBLE);
+        View restoreFocus = null;
+
+        View allPill = serviceFilterPill("All (" + (allTotal >= 0 ? allTotal : total) + ")", Ui.ACCENT, selected == null, () -> onSelect.accept(null));
+        bar.addView(allPill);
+        if (hadAllFocus) restoreFocus = allPill;
+
+        for (Service s : present) {
+            Integer cnt = counts.get(s);
+            if (cnt == null) cnt = 0;
+            View pill = serviceFilterPill(s.label + " (" + cnt + ")", s.color, selected == s, () -> onSelect.accept(s));
+            pill.setTag(s);
+            bar.addView(pill);
+            if (focusedTag == s) restoreFocus = pill;
+        }
+        if (restoreFocus != null) restoreFocus.requestFocus();
+        return selected;
+    }
+
+    private TextView serviceFilterPill(String label, int color, boolean active, Runnable onClick) {
+        TextView tv = Ui.text(this, label, 12, Ui.TEXT, true);
+        tv.setSingleLine(true);
+        tv.setPadding(Ui.dp(this, 12), Ui.dp(this, 5), Ui.dp(this, 12), Ui.dp(this, 5));
+        tv.setFocusable(true);
+        tv.setClickable(true);
+        android.graphics.drawable.StateListDrawable bg = new android.graphics.drawable.StateListDrawable();
+        android.graphics.drawable.GradientDrawable on = Ui.rounded(active ? color : 0xFF28323B, Ui.dp(this, 14));
+        on.setStroke(Ui.dp(this, 2), active ? 0xFFFFFFFF : Ui.ACCENT);
+        bg.addState(new int[]{android.R.attr.state_focused}, on);
+        android.graphics.drawable.GradientDrawable off = Ui.rounded(active ? color : 0xFF1B1F22, Ui.dp(this, 14));
+        if (active) off.setStroke(Ui.dp(this, 1), 0x55FFFFFF);
+        bg.addState(new int[]{}, off);
+        tv.setBackground(bg);
+        boolean lightBg = active && (color == Ui.ACCENT || color == 0xFF53FC18 || color == 0xFF85C742);
+        tv.setTextColor(lightBg ? 0xFF0A0D0F : 0xFFFFFFFF);
+        tv.setOnClickListener(v -> onClick.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = Ui.dp(this, 8);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
     // ---------------- Continue watching ----------------
+
+    /** "5 min ago", "3 h ago", "2 days ago". */
+    private static String since(long at) {
+        long m = Math.max(0, (System.currentTimeMillis() - at) / 60_000);
+        if (m < 1) return I18n.t("just now");
+        if (m < 60) return I18n.f("%d min ago", m);
+        if (m < 48 * 60) return I18n.f("%d h ago", m / 60);
+        return I18n.f("%d days ago", m / 1440);
+    }
 
     private void fillContinue() {
         View focused = getCurrentFocus();
@@ -324,11 +445,21 @@ public class MainActivity extends Activity {
         continueRow.removeAllViews();
         List<Store.Progress> list = store.continueWatching();
         list.removeIf(pr -> !Provider.shown(pr.video.service));
+        Map<Service, Integer> counts = new EnumMap<>(Service.class);
+        for (Store.Progress p : list) counts.put(p.video.service, (counts.get(p.video.service) == null ? 0 : counts.get(p.video.service)) + 1);
+        continueFilter = fillFilterBar(continueFilterBar, counts, continueFilter, s -> {
+            continueFilter = s;
+            store.setHomeFilter("continue", s);
+            ((android.widget.HorizontalScrollView) continueRow.getParent()).scrollTo(0, 0);
+            fillContinue();
+        });
         Ui.setRowVisible(continueRow, !list.isEmpty());
         for (Store.Progress p : list) {
+            if (continueFilter != null && p.video.service != continueFilter) continue;
             Video v = p.video;
-            String sub = p.live ? Ui.join(v.channelName, "watching from the start · at " + Ui.clock(p.positionMs))
-                    : Ui.join(v.channelName, Ui.clock(p.durationMs - p.positionMs) + " left");
+            // Round-the-clock streams have run for days: an hour count like 892:34:55 means nothing there.
+            String sub = p.live ? Ui.join(v.channelName, p.positionMs < 24 * 3_600_000L ? I18n.f("left off at %s", Ui.clock(p.positionMs)) : I18n.f("watched %s", since(p.updatedAt)))
+                    : Ui.join(v.channelName, I18n.f("%s left", Ui.clock(p.durationMs - p.positionMs)));
             LinearLayout card = Ui.tag(Ui.wideCard(this, images, v.thumb, p.live ? "LIVE" : Ui.clock(p.durationMs),
                     p.live ? Ui.LIVE : 0xCC000000, p.fraction(), v.title, sub), v.service);
             card.setOnClickListener(x -> Ui.startVideo(this, v, p.positionMs));
@@ -357,8 +488,17 @@ public class MainActivity extends Activity {
         watchLaterRow.removeAllViews();
         List<Video> list = store.watchLater();
         list.removeIf(v -> !Provider.shown(v.service));
+        Map<Service, Integer> wlCounts = new EnumMap<>(Service.class);
+        for (Video v : list) wlCounts.merge(v.service, 1, Integer::sum);
+        watchLaterFilter = fillFilterBar(watchLaterFilterBar, wlCounts, watchLaterFilter, s -> {
+            watchLaterFilter = s;
+            store.setHomeFilter("watchlater", s);
+            ((android.widget.HorizontalScrollView) watchLaterRow.getParent()).scrollTo(0, 0);
+            fillWatchLater();
+        });
         Ui.setRowVisible(watchLaterRow, !list.isEmpty());
         for (Video v : list) {
+            if (watchLaterFilter != null && v.service != watchLaterFilter) continue;
             Store.Progress p = store.getFor(v);
             float frac = p == null ? 0 : p.fraction();
             String sub = Ui.join(v.channelName, Ui.videoSubtitle(this, v, p));
@@ -390,6 +530,8 @@ public class MainActivity extends Activity {
         Ui.setRowVisible(followRow, true);
         if (list.isEmpty()) {
             Ui.setRowVisible(liveRow, false);
+            liveFilter = fillFilterBar(liveFilterBar, Collections.emptyMap(), liveFilter, s -> {});
+            followFilter = fillFilterBar(followFilterBar, Collections.emptyMap(), followFilter, s -> {});
             liveStatus.setVisibility(View.GONE);
             LinearLayout hint = Ui.wideCard(this, images, null, null, 0, 0, "Follow channels to see them here",
                     "Search for a channel and choose Follow");
@@ -397,8 +539,10 @@ public class MainActivity extends Activity {
             followRow.addView(hint, Ui.cardParams(this, Ui.WIDE_W));
         } else {
             List<Channel> live = new ArrayList<>(), off = new ArrayList<>();
+            Map<Service, Integer> liveCounts = new EnumMap<>(Service.class);
+            Map<Service, Integer> followCounts = new EnumMap<>(Service.class);
             for (Store.Followed f : list) {
-                Channel c = fresh == null ? null : fresh.get(f.key().toLowerCase());
+                Channel c = fresh == null ? null : fresh.get(f.key().toLowerCase(java.util.Locale.ROOT));
                 if (c == null) {
                     c = new Channel();
                     c.service = f.service;
@@ -407,24 +551,50 @@ public class MainActivity extends Activity {
                     c.name = f.name;
                     c.avatar = f.avatar;
                 }
-                (c.live ? live : off).add(c);
+                followCounts.put(c.service, (followCounts.get(c.service) == null ? 0 : followCounts.get(c.service)) + 1);
+                if (c.live) {
+                    live.add(c);
+                    liveCounts.put(c.service, (liveCounts.get(c.service) == null ? 0 : liveCounts.get(c.service)) + 1);
+                } else {
+                    off.add(c);
+                }
             }
             // Live now: only followed channels that are live right now, in the order chosen in Settings.
             sortLive(live);
-            if (!live.isEmpty()) {
+            // Pills for every service you follow, so you can see at a glance which have someone live.
+            liveFilter = fillFilterBar(liveFilterBar, liveCounts, live.isEmpty() ? Collections.emptySet() : followCounts.keySet(), liveFilter, s -> {
+                liveFilter = s;
+                store.setHomeFilter("live", s);
+                ((android.widget.HorizontalScrollView) liveRow.getParent()).scrollTo(0, 0);
+                fillFollowing();
+            });
+            List<Channel> filteredLive = new ArrayList<>();
+            for (Channel c : live) if (liveFilter == null || c.service == liveFilter) filteredLive.add(c);
+            if (!filteredLive.isEmpty()) {
                 Ui.setRowVisible(liveRow, true);
                 liveStatus.setVisibility(View.GONE);
-                if (store.watchTogetherCard() && live.size() >= 2) addWatchTogetherCard(liveRow, live);
-                for (Channel c : live) addFollowedLiveCard(liveRow, c);
+                if (store.watchTogetherCard() && filteredLive.size() >= 2) addWatchTogetherCard(liveRow, filteredLive);
+                for (Channel c : filteredLive) addFollowedLiveCard(liveRow, c);
+            } else if (!live.isEmpty()) {
+                Ui.setRowVisible(liveRow, false);
+                if (liveRow.getTag() instanceof View) ((View) liveRow.getTag()).setVisibility(View.VISIBLE); // keep the title and pills
+                liveStatus.setVisibility(View.VISIBLE);
+                liveStatus.setText(I18n.f("None of the %s channels you follow are live right now.", liveFilter.label));
             } else {
                 Ui.setRowVisible(liveRow, false);
                 if (liveRow.getTag() instanceof View) ((View) liveRow.getTag()).setVisibility(View.VISIBLE);
                 liveStatus.setVisibility(View.VISIBLE);
                 liveStatus.setText(followLoading && fresh == null ? "Checking who's live…" : "None of your followed channels are live right now.");
             }
-            // Following: all followed channels (live ones first with live ring), click opens channel page.
-            for (Channel c : live) addChannelCard(followRow, c);
-            for (Channel c : off) addChannelCard(followRow, c);
+            // Following: all followed channels (live ones first with live ring), filterable by service.
+            followFilter = fillFilterBar(followFilterBar, followCounts, followFilter, s -> {
+                followFilter = s;
+                store.setHomeFilter("following", s);
+                ((android.widget.HorizontalScrollView) followRow.getParent()).scrollTo(0, 0);
+                fillFollowing();
+            });
+            for (Channel c : live) if (followFilter == null || c.service == followFilter) addChannelCard(followRow, c);
+            for (Channel c : off) if (followFilter == null || c.service == followFilter) addChannelCard(followRow, c);
         }
         fillGroups(list);
         fillRecent();
@@ -457,7 +627,7 @@ public class MainActivity extends Activity {
     }
 
     private void addFollowedLiveCard(LinearLayout row, Channel c) {
-        String sub = Ui.join(c.liveCategory, c.viewers > 0 ? Ui.count(c.viewers) + " watching" : null);
+        String sub = Ui.join(c.liveCategory, c.viewers > 0 ? I18n.f("%s watching", Ui.count(c.viewers)) : null);
         String title = c.name + ": " + c.liveTitle;
         LinearLayout card = Ui.tag(Ui.wideCard(this, images, c.thumbUrl(), "LIVE", Ui.LIVE, 0, title, sub), c.service);
         card.setOnClickListener(v -> Ui.openLive(this, c));
@@ -507,7 +677,7 @@ public class MainActivity extends Activity {
         boolean hadFocus = focused != null && isInside(focused, groupsCol);
         groupsCol.removeAllViews();
         Map<String, Store.Followed> byKey = new HashMap<>();
-        for (Store.Followed f : allFollowed) byKey.put(f.key().toLowerCase(), f);
+        for (Store.Followed f : allFollowed) byKey.put(f.key().toLowerCase(java.util.Locale.ROOT), f);
         for (Store.Group g : store.groups()) {
             List<Channel> live = new ArrayList<>(), off = new ArrayList<>();
             for (String k : g.keys) {
@@ -540,9 +710,18 @@ public class MainActivity extends Activity {
         recentRow.removeAllViews();
         List<Channel> list = store.recentChannels();
         list.removeIf(c -> !Provider.shown(c.service));
+        Map<Service, Integer> recCounts = new EnumMap<>(Service.class);
+        for (Channel rc : list) recCounts.merge(rc.service, 1, Integer::sum);
+        recentFilter = fillFilterBar(recentFilterBar, recCounts, recentFilter, s -> {
+            recentFilter = s;
+            store.setHomeFilter("recent", s);
+            ((android.widget.HorizontalScrollView) recentRow.getParent()).scrollTo(0, 0);
+            fillRecent();
+        });
         Ui.setRowVisible(recentRow, !list.isEmpty());
         for (Channel rc : list) {
-            Channel liveMatch = fresh == null ? null : fresh.get(rc.key().toLowerCase());
+            if (recentFilter != null && rc.service != recentFilter) continue;
+            Channel liveMatch = fresh == null ? null : fresh.get(rc.key().toLowerCase(java.util.Locale.ROOT));
             Channel c = liveMatch != null ? liveMatch : rc;
             String st = c.live ? Ui.join("LIVE", c.viewers > 0 ? Ui.count(c.viewers) : null) : "";
             LinearLayout card = Ui.channelCard(this, images, c.service, c.name, c.avatar, c.live, st);
@@ -626,19 +805,22 @@ public class MainActivity extends Activity {
             l.add(f);
         }
         io.execute(() -> {
-            List<Future<List<Channel>>> fs = new ArrayList<>();
             ExecutorService pool = Executors.newFixedThreadPool(4);
-            for (Map.Entry<Service, List<Store.Followed>> e : byService.entrySet()) {
-                fs.add(pool.submit(() -> Provider.of(e.getKey()).refresh(e.getValue())));
-            }
             Map<String, Channel> out = new HashMap<>();
-            for (Future<List<Channel>> f : fs) {
-                try {
-                    for (Channel c : f.get()) out.put(c.key().toLowerCase(), c);
-                } catch (Exception ignored) {
+            try {
+                List<Future<List<Channel>>> fs = new ArrayList<>();
+                for (Map.Entry<Service, List<Store.Followed>> e : byService.entrySet()) {
+                    fs.add(pool.submit(() -> Provider.of(e.getKey()).refresh(e.getValue())));
                 }
+                for (Future<List<Channel>> f : fs) {
+                    try {
+                        for (Channel c : f.get()) out.put(c.key().toLowerCase(java.util.Locale.ROOT), c);
+                    } catch (Exception ignored) {
+                    }
+                }
+            } finally {
+                pool.shutdownNow();
             }
-            pool.shutdown();
             main.post(() -> {
                 followLoading = false;
                 if (gone()) return;
@@ -663,8 +845,20 @@ public class MainActivity extends Activity {
         row.removeAllViews();
         List<Video> shown = new ArrayList<>();
         for (Video v : st.videos) if (Provider.shown(v.service)) shown.add(v);
+        Map<Service, Integer> counts = new EnumMap<>(Service.class);
+        for (Service s : Service.values()) {
+            int c = pastToShow(shown, s).size();
+            if (c > 0) counts.put(s, c);
+        }
+        int allCount = pastToShow(shown, null).size();
+        pastFilter = fillFilterBar(pastFilterBar, counts, Collections.emptySet(), pastFilter, allCount, s -> {
+            pastFilter = s;
+            store.setHomeFilter("past", s);
+            ((android.widget.HorizontalScrollView) row.getParent()).scrollTo(0, 0);
+            fillPast(st);
+        });
         Ui.setRowVisible(row, !shown.isEmpty());
-        for (Video v : shown) {
+        for (Video v : pastToShow(shown, pastFilter)) {
             Store.Progress p = store.getFor(v);
             float frac = p == null ? 0 : p.fraction();
             String sub = Ui.join(v.channelName, Ui.videoSubtitle(this, v, p));
@@ -692,7 +886,8 @@ public class MainActivity extends Activity {
 
     private void loadPast(PastState st, List<Store.Followed> list, boolean force) {
         StringBuilder keys = new StringBuilder();
-        for (Store.Followed f : list) keys.append(f.key().toLowerCase()).append(',');
+        for (Store.Followed f : list) keys.append(f.key().toLowerCase(java.util.Locale.ROOT)).append(',');
+        keys.append(store.pastSettingsKey());
         String keyStr = keys.toString();
         if (list.isEmpty()) {
             st.videos.clear();
@@ -708,39 +903,59 @@ public class MainActivity extends Activity {
         st.lastLoad = System.currentTimeMillis();
         final int gen = ++st.gen;
         final List<Channel> targets = new ArrayList<>();
-        for (int i = 0; i < list.size() && targets.size() < 16; i++) {
-            Store.Followed f = list.get(i);
-            Channel c = fresh == null ? null : fresh.get(f.key().toLowerCase());
-            if (c == null) {
-                c = new Channel();
-                c.service = f.service;
-                c.id = f.id;
-                c.login = f.id;
-                c.name = f.name;
-                c.avatar = f.avatar;
-            }
-            targets.add(c);
+        // Round-robin across services so followed channels on smaller-count services (e.g. Kick/YouTube) are always included.
+        Map<Service, List<Store.Followed>> bySvc = new EnumMap<>(Service.class);
+        for (Store.Followed f : list) {
+            List<Store.Followed> l = bySvc.get(f.service);
+            if (l == null) bySvc.put(f.service, l = new ArrayList<>());
+            l.add(f);
         }
-        final int perChannel = targets.size() <= 4 ? 8 : 4;
-        io.execute(() -> {
-            ExecutorService pool = Executors.newFixedThreadPool(3);
-            List<Future<List<Video>>> fs = new ArrayList<>();
-            for (Channel c : targets) fs.add(pool.submit(() -> Provider.of(c.service).videos(c)));
-            List<Video> found = new ArrayList<>();
-            for (Future<List<Video>> f : fs) {
-                try {
-                    int n = 0;
-                    for (Video v : f.get()) {
-                        if (v.live) continue;
-                        found.add(v);
-                        if (++n >= perChannel) break;
+        for (int i = 0; targets.size() < 16; i++) {
+            boolean any = false;
+            for (List<Store.Followed> l : bySvc.values()) {
+                if (i < l.size()) {
+                    any = true;
+                    Store.Followed f = l.get(i);
+                    Channel c = fresh == null ? null : fresh.get(f.key().toLowerCase(java.util.Locale.ROOT));
+                    if (c == null) {
+                        c = new Channel();
+                        c.service = f.service;
+                        c.id = f.id;
+                        c.login = f.id;
+                        c.name = f.name;
+                        c.avatar = f.avatar;
                     }
-                } catch (Exception ignored) {
+                    targets.add(c);
+                    if (targets.size() >= 16) break;
                 }
             }
-            pool.shutdown();
+            if (!any) break;
+        }
+        // Each service's channels already come back with their recent streams in one request: keep up to a row's worth.
+        final int perChannel = store.pastCount();
+        io.execute(() -> {
+            ExecutorService pool = Executors.newFixedThreadPool(3);
+            List<Video> found = new ArrayList<>();
+            try {
+                List<Future<List<Video>>> fs = new ArrayList<>();
+                for (Channel c : targets) fs.add(pool.submit(() -> Provider.of(c.service).videos(c)));
+                for (Future<List<Video>> f : fs) {
+                    try {
+                        int n = 0;
+                        for (Video v : f.get()) {
+                            if (v.live) continue;
+                            found.add(v);
+                            if (++n >= perChannel) break;
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            } finally {
+                pool.shutdownNow();
+            }
             Collections.sort(found, (a, b) -> Long.compare(b.startedAt, a.startedAt));
-            if (found.size() > 24) found = new ArrayList<>(found.subList(0, 24));
+            found = withinAge(found); // all of them: "All" is trimmed when shown, a service pill shows that service's own
+            
             final List<Video> out = found;
             main.post(() -> {
                 if (gen != st.gen || gone()) return;
@@ -755,9 +970,39 @@ public class MainActivity extends Activity {
                 }
                 if (ended) fillContinue();
                 st.videos = out;
+                MultiView.seedPastCache(store, out);
                 fillPast(st);
             });
         });
+    }
+
+    /** Settings → Home screen → Past streams → How far back. */
+    private List<Video> withinAge(List<Video> list) {
+        int days = store.pastDays();
+        if (days <= 0) return list;
+        long since = System.currentTimeMillis() - days * 86_400_000L;
+        List<Video> out = new ArrayList<>();
+        for (Video v : list) if (v.startedAt <= 0 || v.startedAt >= since) out.add(v);
+        return out;
+    }
+
+    /**
+     * What the row shows, newest first. All: N in total, at most M from one service (Settings → Home screen →
+     * Past streams). One service's pill: up to N of that service's own.
+     */
+    private List<Video> pastToShow(List<Video> newestFirst, Service only) {
+        int count = store.pastCount(), perSvc = only == null ? store.pastPerService() : 0;
+        Map<Service, Integer> n = new EnumMap<>(Service.class);
+        List<Video> out = new ArrayList<>();
+        for (Video v : newestFirst) {
+            if (out.size() >= count) break;
+            if (only != null && v.service != only) continue;
+            int had = n.containsKey(v.service) ? n.get(v.service) : 0;
+            if (perSvc > 0 && had >= perSvc) continue;
+            n.put(v.service, had + 1);
+            out.add(v);
+        }
+        return out;
     }
 
     @Override

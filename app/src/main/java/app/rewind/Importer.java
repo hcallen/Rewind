@@ -103,7 +103,7 @@ final class Importer {
             }
             if (svc == null) {
                 if (TWITCH_URL.matcher(text).find() && twitchSetupNeeded() != null) return twitchSetupNeeded();
-                return "Couldn't tell which service those names are from. Pick Kick, Twitch, Rumble or YouTube in the list, or paste full links or an export file.";
+                return "Couldn't tell which service those names are from. Pick Kick, Rumble, Twitch or YouTube in the list, or paste full links or an export file.";
             }
             for (String token : text.split("[\\r\\n,;]+")) {
                 String name = token.trim().replaceFirst("^@", "");

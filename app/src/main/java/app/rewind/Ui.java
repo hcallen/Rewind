@@ -44,7 +44,7 @@ final class Ui {
 
     static TextView text(Context c, String s, float sp, int color, boolean bold) {
         TextView t = new TextView(c);
-        t.setText(s);
+        t.setText(I18n.t(s));
         t.setTextSize(sp);
         t.setTextColor(color);
         if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
@@ -299,8 +299,23 @@ final class Ui {
 
     static String when(Context c, long epochMs) {
         if (epochMs <= 0) return "";
-        return DateUtils.getRelativeTimeSpanString(epochMs, System.currentTimeMillis(), DateUtils.DAY_IN_MILLIS,
-                DateUtils.FORMAT_ABBREV_MONTH).toString();
+        // Calendar days between then and today, in Rewind's menu language (not the TV's).
+        java.util.Calendar a = java.util.Calendar.getInstance(), b = java.util.Calendar.getInstance();
+        a.setTimeInMillis(epochMs);
+        int days = 0;
+        if (a.before(b)) {
+            while (days < 8 && (a.get(java.util.Calendar.YEAR) != b.get(java.util.Calendar.YEAR)
+                    || a.get(java.util.Calendar.DAY_OF_YEAR) != b.get(java.util.Calendar.DAY_OF_YEAR))) {
+                a.add(java.util.Calendar.DAY_OF_YEAR, 1);
+                days++;
+            }
+        }
+        if (days == 0) return I18n.t("Today");
+        if (days == 1) return I18n.t("Yesterday");
+        if (days < 7) return I18n.f("%d days ago", days);
+        java.util.Locale loc = I18n.locale();
+        String pattern = android.text.format.DateFormat.getBestDateTimePattern(loc, "MMMd");
+        return new java.text.SimpleDateFormat(pattern, loc).format(new java.util.Date(epochMs));
     }
 
     static String join(String... parts) {
@@ -308,7 +323,7 @@ final class Ui {
         for (String p : parts) {
             if (p == null || p.isEmpty()) continue;
             if (b.length() > 0) b.append(" · ");
-            b.append(p);
+            b.append(I18n.t(p));
         }
         return b.toString();
     }
@@ -316,10 +331,10 @@ final class Ui {
     /** Subtitle under a past-stream card, including where you left off. */
     static String videoSubtitle(Context c, Video v, Store.Progress p) {
         if (v.live) {
-            return p != null && p.resumable() ? join("Live now", "you're at " + clock(p.positionMs)) : join("Live now · joins where it is now", v.category);
+            return p != null && p.resumable() ? join("Live now", I18n.f("you\'re at %s", clock(p.positionMs))) : join("Live now · joins where it is now", v.category);
         }
         if (p != null && p.finished()) return join("Watched", when(c, v.startedAt), v.category);
-        if (p != null && p.resumable()) return join(clock(p.durationMs - p.positionMs) + " left", when(c, v.startedAt));
+        if (p != null && p.resumable()) return join(I18n.f("%s left", clock(p.durationMs - p.positionMs)), when(c, v.startedAt));
         // Not opened yet and from the last day.
         boolean fresh = p == null && v.startedAt > 0 && System.currentTimeMillis() - v.startedAt < 86_400_000L;
         return join(fresh ? "🆕 NEW" : "", when(c, v.startedAt), v.category);
@@ -358,7 +373,7 @@ final class Ui {
         Store.Progress p = store.get(v);
         if (v.live && v.startedAt > 0 && !v.liveChecked) {
             // Saved as live: check it still is (it may have ended since), then open it.
-            android.widget.Toast.makeText(a, "Checking the stream…", android.widget.Toast.LENGTH_SHORT).show();
+            android.widget.Toast.makeText(a, I18n.t("Checking the stream…"), android.widget.Toast.LENGTH_SHORT).show();
             new Thread(() -> {
                 boolean live = true;
                 long dur = v.durationMs;
@@ -404,14 +419,25 @@ final class Ui {
 
     /** From the beginning, or where you left off (asks which). Also for "From the start" on a live stream. */
     static void openFromStart(Activity a, Video v, Store store) {
+        openFromStart(a, v, store, null);
+    }
+
+    static void openFromStart(Activity a, Video v, Store store, Runnable opened) {
         Store.Progress p = store.get(v);
         if (p != null && p.resumable()) {
             Sheet.show(a, v.title.isEmpty() ? "Video" : v.title, rows -> {
-                rows.add(new Sheet.Row("▶  Resume", "From " + clock(p.positionMs), () -> startVideo(a, v, p.positionMs), false));
-                rows.add(new Sheet.Row("⏮  Start from the beginning", null, () -> startVideo(a, v, 0), false));
+                rows.add(new Sheet.Row("▶  Resume", I18n.f("From %s", clock(p.positionMs)), () -> {
+                    startVideo(a, v, p.positionMs);
+                    if (opened != null) opened.run();
+                }, false));
+                rows.add(new Sheet.Row("⏮  Start from the beginning", null, () -> {
+                    startVideo(a, v, 0);
+                    if (opened != null) opened.run();
+                }, false));
             });
         } else {
             startVideo(a, v, 0);
+            if (opened != null) opened.run();
         }
     }
 
@@ -438,15 +464,14 @@ final class Ui {
         a.startActivity(new Intent(a, cls).putExtra(WebPlayer.EXTRA_CHANNEL, c));
     }
 
-    /** Back to a live player already open underneath (after "From the start"), or a new one. */
-    static void openLiveReusing(Activity a, Channel c) {
-        Class<?> cls = c.service == Service.KICK || c.service == Service.RUMBLE ? NativePlayer.class : WebPlayer.class;
-        a.startActivity(new Intent(a, cls).putExtra(WebPlayer.EXTRA_CHANNEL, c)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
-    }
-
     /** Fetches the recording of a live stream and opens it from the start (or where you left off). */
     static void watchFromStart(Activity a, Channel c, Store store, java.util.concurrent.ExecutorService io, android.os.Handler main) {
+        watchFromStart(a, c, store, io, main, null);
+    }
+
+    /** {@code opened} runs once the recording's player has been started (a live player closes itself then). */
+    static void watchFromStart(Activity a, Channel c, Store store, java.util.concurrent.ExecutorService io, android.os.Handler main,
+                               Runnable opened) {
         io.execute(() -> {
             Video rec = null;
             try {
@@ -457,10 +482,10 @@ final class Ui {
             main.post(() -> {
                 if (a.isFinishing()) return;
                 if (v == null) {
-                    android.widget.Toast.makeText(a, "This stream's recording isn't available.", android.widget.Toast.LENGTH_LONG).show();
+                    android.widget.Toast.makeText(a, I18n.t("This stream's recording isn't available."), android.widget.Toast.LENGTH_LONG).show();
                     return;
                 }
-                openFromStart(a, v, store);
+                openFromStart(a, v, store, opened);
             });
         });
     }
@@ -577,7 +602,7 @@ final class Ui {
             }
             for (Store.Group g : all) {
                 boolean in = store.inGroup(g.name, c);
-                rows.add(new Sheet.Row((in ? "☑  " : "☐  ") + g.name, g.keys.size() + (g.keys.size() == 1 ? " channel" : " channels"), () -> {
+                rows.add(new Sheet.Row((in ? "☑  " : "☐  ") + g.name, I18n.channels(g.keys.size()), () -> {
                     store.toggleGroup(g.name, c);
                     if (onChange != null) onChange.run();
                 }, true));
@@ -597,7 +622,7 @@ final class Ui {
     private static void deleteGroupSheet(Activity a, Store store, Runnable onChange) {
         Sheet.show(a, "Delete group", rows -> {
             for (Store.Group g : store.groups()) {
-                rows.add(new Sheet.Row("🗑  " + g.name, g.keys.size() + (g.keys.size() == 1 ? " channel" : " channels"), () -> {
+                rows.add(new Sheet.Row("🗑  " + g.name, I18n.channels(g.keys.size()), () -> {
                     store.deleteGroup(g.name);
                     if (onChange != null) onChange.run();
                 }, true));

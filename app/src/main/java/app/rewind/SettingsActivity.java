@@ -33,7 +33,7 @@ public class SettingsActivity extends Activity {
     static final String EXTRA_SECTION = "section";
 
     static final String SERVICES = "services", HOME = "home", WATCHING = "watching", LIVE = "live", CHAT = "chat",
-            CHANNELS = "channels", TWITCH = "twitch", KEYS = "keys", STATS = "stats", ABOUT = "about";
+            CHANNELS = "channels", TWITCH = "twitch", KEYS = "keys", HISTORY = "history", STATS = "stats", ABOUT = "about";
     private static final String[][] SECTIONS = {
             {SERVICES, "📺", "Services"},
             {HOME, "🏠", "Home screen"},
@@ -43,6 +43,7 @@ public class SettingsActivity extends Activity {
             {CHANNELS, "➕", "Add channels"},
             {TWITCH, "🟣", "Twitch"},
             {KEYS, "🔑", "Keys & phone"},
+            {HISTORY, "🧹", "History"},
             {STATS, "📊", "Stats"},
             {ABOUT, "ℹ️", "About & updates"},
     };
@@ -62,6 +63,7 @@ public class SettingsActivity extends Activity {
     private String section = SERVICES;
     /** Where focus goes after the next rebuild of the settings (-1: the first one). */
     private int focusAfter = -1;
+    private static boolean languageJustChanged;
     private int lastPaneIdx;
     private boolean started;
     /** True only while the user is actually navigating the left section list (never when a Sheet closes or pane rebuilds). */
@@ -127,7 +129,14 @@ public class SettingsActivity extends Activity {
         if (f != null && f.getTag() instanceof Integer) focusAfter = (Integer) f.getTag();
         boolean inPane = started && f != null && isIn(f, pane);
         build();
-        if (!started) {
+        if (!started && languageJustChanged) {
+            // Reopened in the new language: stay on the Language row (the first row of Services).
+            languageJustChanged = false;
+            started = true;
+            inNav = false;
+            focusAfter = 0;
+            focusPane();
+        } else if (!started) {
             started = true;
             inNav = true;
             View n = nav.findViewWithTag(section);
@@ -137,6 +146,7 @@ public class SettingsActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        main.removeCallbacksAndMessages(null);
         io.shutdownNow();
         super.onDestroy();
     }
@@ -234,6 +244,7 @@ public class SettingsActivity extends Activity {
                 case CHANNELS: channels(); break;
                 case TWITCH: twitch(); break;
                 case KEYS: keys(); break;
+                case HISTORY: history(); break;
                 case STATS: stats(); break;
                 case ABOUT: about(); break;
             }
@@ -273,7 +284,7 @@ public class SettingsActivity extends Activity {
     }
 
     private void group(String t) {
-        TextView g = Ui.text(this, t.toUpperCase(Locale.ROOT), 13, Ui.MUTED, true);
+        TextView g = Ui.text(this, I18n.t(t).toUpperCase(I18n.locale()), 13, Ui.MUTED, true);
         g.setLetterSpacing(0.1f);
         g.setPadding(Ui.dp(this, 4), Ui.dp(this, 18), 0, Ui.dp(this, 6));
         pane.addView(g);
@@ -335,6 +346,16 @@ public class SettingsActivity extends Activity {
     }
 
     /** A setting with a few choices: OK moves to the next one. */
+    /** The choice after {@code v} in {@code steps}, wrapping round. */
+    private static int nextOf(int[] steps, int v) {
+        for (int i = 0; i < steps.length; i++) if (steps[i] == v) return steps[(i + 1) % steps.length];
+        return steps[0];
+    }
+
+    private static String pastDaysLabel(int d) {
+        return d == 0 ? I18n.t("Any age") : d == 1 ? I18n.t("Last day") : I18n.f("Last %d days", d);
+    }
+
     private void cycle(String label, String note, String value, Runnable next) {
         final int my = idx;
         row(label, note, value + " ›", () -> {
@@ -351,15 +372,25 @@ public class SettingsActivity extends Activity {
 
     private void services() {
         title("Services", "Choose whose streams appear in Continue watching, Following, Live now, Search and multi-view.");
+        cycle("🌐 Language", "The language of Rewind's menus", I18n.name(store.language()), () -> {
+            String cur = store.language();
+            int i = 0;
+            for (int k = 0; k < I18n.CODES.length; k++) if (I18n.CODES[k].equals(cur)) i = k;
+            String next = I18n.CODES[(i + 1) % I18n.CODES.length];
+            store.setLanguage(next);
+            I18n.set(this, next);
+            languageJustChanged = true;
+            recreate();
+        });
         for (Service s : Service.values()) {
             boolean shown = Provider.shown(s);
-            String note = shown ? (Provider.of(s).ready() ? "Shown" : "Shown · " + Provider.of(s).notReadyReason()) : "Hidden";
+            String note = shown ? (Provider.of(s).ready() ? "Shown" : I18n.t("Shown") + " · " + I18n.t(Provider.of(s).notReadyReason())) : "Hidden";
             toggle(s.label, note, shown, on -> {
                 if (!on) {
                     int count = 0;
                     for (Service x : Service.values()) if (Provider.shown(x)) count++;
                     if (count <= 1) {
-                        Toast.makeText(this, "Keep at least one service", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, I18n.t("Keep at least one service"), Toast.LENGTH_SHORT).show();
                         return;
                     }
                 }
@@ -377,6 +408,16 @@ public class SettingsActivity extends Activity {
             store.setStartScreen(opts.get((i + 1) % opts.size()));
         });
         toggle("Watch together card in Live now", "Show a one-click multi-view card when 2+ followed channels are live", store.watchTogetherCard(), store::setWatchTogetherCard);
+        group("Past streams row");
+        cycle("How many", "Past streams shown on the home screen", I18n.streams(store.pastCount()), () -> {
+            store.setPastCount(nextOf(Store.PAST_COUNTS, store.pastCount()));
+        });
+        cycle("How far back", "Leave out older streams", pastDaysLabel(store.pastDays()), () -> {
+            store.setPastDays(nextOf(Store.PAST_DAYS, store.pastDays()));
+        });
+        cycle("Most from one service", "So one service doesn't crowd out the others", store.pastPerService() == 0 ? I18n.t("No limit") : I18n.streams(store.pastPerService()), () -> {
+            store.setPastPerService(nextOf(Store.PAST_PER_SERVICE, store.pastPerService()));
+        });
         group("Rows");
         List<String> order = store.homeRows();
         for (int i = 0; i < order.size(); i++) {
@@ -395,7 +436,7 @@ public class SettingsActivity extends Activity {
             }));
         }
         final int my = idx;
-        link("Reset to the usual order", "All rows shown, in the original order", () -> {
+        link("Reset to default order", "All rows shown, in the original order", () -> {
             store.setHomeRows(new ArrayList<>(Arrays.asList(Store.HOME_ROWS)));
             for (String id : Store.HOME_ROWS) store.setHomeRowShown(id, true);
             rebuild(my);
@@ -405,7 +446,8 @@ public class SettingsActivity extends Activity {
     private void watching() {
         title("Watching", "Playing past streams and how video looks.");
         toggle("Play the next past stream", "When one ends", store.autoNext(), store::setAutoNext);
-        cycle("Default playback speed", "Starting speed for past streams (Kick, YouTube and Rumble)",
+        toggle("Closed captions", "Subtitles on YouTube videos and streams, in your TV's language when there are some", store.captions(), store::setCaptions);
+        cycle("Default playback speed", "Starting speed for past streams (Kick, Rumble and YouTube)",
                 store.defaultSpeed() == 1f ? "Normal (1×)" : WebPlayer.speedLabel(store.defaultSpeed()),
                 () -> store.setDefaultSpeed(WebPlayer.nextSpeed(store.defaultSpeed())));
         cycle("Seek step", "How far each tap of ◀ or ▶ jumps in a past stream", store.seekStepSec() + " s", () -> {
@@ -422,7 +464,7 @@ public class SettingsActivity extends Activity {
                     store.setMaxQuality(steps[(i + 1) % steps.length]);
                 });
         List<Store.Followed> hidden = store.hiddenChannels();
-        link("Hidden channels (" + hidden.size() + ")", hidden.isEmpty() ? "Hide a channel from its page to stop it being suggested" : "Choose one to show it again", () -> {
+        link(I18n.f("Hidden channels (%d)", hidden.size()), hidden.isEmpty() ? "Hide a channel from its page to stop it being suggested" : "Choose one to show it again", () -> {
             if (store.hiddenChannels().isEmpty()) return;
             final int my = idx - 1;
             Sheet.show(this, "Hidden channels", rows -> {
@@ -458,7 +500,7 @@ public class SettingsActivity extends Activity {
     }
 
     private void chat() {
-        title("Chat", "Live chat beside live streams, and chat replay beside past streams (Kick, and YouTube streams). Hold OK while watching to change these for the stream you're on.");
+        title("Chat", "Live chat beside live streams, and chat replay beside past streams (Kick and YouTube). Hold OK while watching to change these for the stream you're on.");
         group("Live");
         toggle("Live chat beside live streams", null, store.liveChat(), store::setLiveChat);
         group("Layout");
@@ -481,7 +523,7 @@ public class SettingsActivity extends Activity {
         title("Add channels", "Type names separated by commas (for example channelname, anotherchannel), then Add. Easier to type on the phone & computer page.");
         for (Service s : Service.values()) namesRow(s);
         group("More ways");
-        link("Import from a computer or phone", "Lists, links, Google Takeout for YouTube, saved Kick, Twitch and Rumble pages", () -> PhoneActivity.open(this));
+        link("Import from a computer or phone", "Lists, links, Google Takeout for YouTube, saved Kick, Rumble and Twitch pages", () -> PhoneActivity.open(this));
         if (((TwitchProvider) Provider.of(Service.TWITCH)).signedIn()) link("Import my Twitch follows", "Follow the channels your Twitch account follows", this::importTwitch);
     }
 
@@ -494,8 +536,8 @@ public class SettingsActivity extends Activity {
         r.addView(chip, new LinearLayout.LayoutParams(Ui.dp(this, 90), ViewGroup.LayoutParams.WRAP_CONTENT));
         EditText field = new EditText(this);
         String setup = s == Service.TWITCH ? Importer.twitchSetupNeeded() : null;
-        field.setHint(setup != null ? (Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty() ? "Add your Twitch client ID first" : "Sign in to Twitch first")
-                : s == Service.YOUTUBE ? "@handle, @handle" : s == Service.RUMBLE ? "ChannelName, ChannelName" : "username, username");
+        field.setHint(I18n.t(setup != null ? (Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty() ? "Add your Twitch client ID first" : "Sign in to Twitch first")
+                : s == Service.YOUTUBE ? "@handle, @handle" : s == Service.RUMBLE ? "ChannelName, ChannelName" : "username, username"));
         field.setHintTextColor(Ui.MUTED);
         field.setTextColor(Ui.TEXT);
         field.setTextSize(16);
@@ -532,11 +574,12 @@ public class SettingsActivity extends Activity {
                     field.requestFocus();
                     return;
                 }
-                Toast.makeText(this, "Adding…", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, I18n.t("Adding…"), Toast.LENGTH_SHORT).show();
                 io.execute(() -> {
                     String msg = Importer.run(names, s.name().toLowerCase(Locale.ROOT));
                     main.post(() -> {
-                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+                        if (isFinishing() || isDestroyed()) return;
+                        Toast.makeText(this, I18n.t(msg), Toast.LENGTH_LONG).show();
                         if (msg.startsWith("Imported") || msg.startsWith("All")) field.setText("");
                     });
                 });
@@ -552,10 +595,12 @@ public class SettingsActivity extends Activity {
     }
 
     private void importTwitch() {
-        Toast.makeText(this, "Getting the channels you follow on Twitch…", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, I18n.t("Getting the channels you follow on Twitch…"), Toast.LENGTH_SHORT).show();
         io.execute(() -> {
             String msg = Importer.importTwitchAccount();
-            main.post(() -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+            main.post(() -> {
+                if (!isFinishing() && !isDestroyed()) Toast.makeText(this, I18n.t(msg), Toast.LENGTH_LONG).show();
+            });
         });
     }
 
@@ -584,9 +629,10 @@ public class SettingsActivity extends Activity {
             link("Import my follows", "Follow the channels your Twitch account follows", this::importTwitch);
             final int my = idx;
             link("Sign out of Twitch", null, () -> {
+                WebTwitch.cancel();
                 p.signOut();
                 TwitchPlayerLogin.signOut();
-                Toast.makeText(this, "Signed out of Twitch", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, I18n.t("Signed out of Twitch"), Toast.LENGTH_SHORT).show();
                 rebuild(my);
             });
         }
@@ -627,6 +673,40 @@ public class SettingsActivity extends Activity {
         }
     }
 
+    private void history() {
+        title("History", "What Rewind remembers about your watching, kept only on this TV. Clear any of it here.");
+        int cont = store.continueWatching().size(), later = store.watchLater().size(),
+                recent = store.recentChannels().size(), searches = store.recentSearches().size();
+        clearRow("Clear Continue watching", I18n.streams(cont) + " · " + I18n.t("past streams start from the beginning again"),
+                cont > 0, store::clearContinueWatching);
+        clearRow("Clear Recently watched", I18n.channels(recent), recent > 0, store::clearRecentChannels);
+        clearRow("Clear Watch later", I18n.streams(later), later > 0, store::clearWatchLater);
+        clearRow("Clear recent searches", I18n.searches(searches), searches > 0, store::clearSearches);
+        group("Everything");
+        clearRow("Clear all watch history", "Continue watching, resume points, \"watched\" marks and Recently watched", true, () -> {
+            store.clearWatchHistory();
+            store.clearRecentChannels();
+        });
+        clearRow("Reset stats", "Watch time, streaks, top channels and categories", true, Stats::reset);
+    }
+
+    /** A row that asks first, then clears and shows the section again. */
+    private void clearRow(String label, String note, boolean any, Runnable clear) {
+        final int my = idx;
+        link(label, any ? note : I18n.t("Nothing to clear"), () -> {
+            if (!any) return;
+            Sheet.show(this, I18n.t(label) + "?", rows -> {
+                rows.add(new Sheet.Row("🗑  Yes, clear it", null, () -> {
+                    clear.run();
+                    Toast.makeText(this, I18n.t("Cleared"), Toast.LENGTH_SHORT).show();
+                    rebuild(my);
+                }, false));
+                rows.add(new Sheet.Row("✕  Keep it", null, () -> {
+                }, false));
+            });
+        });
+    }
+
     private void stats() {
         title("Stats", "Watch time, streaks, top channels and more. Kept on this TV.");
         link("Your stats", "Today, this week, all time, streaks, channels and categories", () -> startActivity(new Intent(this, StatsActivity.class)));
@@ -636,20 +716,22 @@ public class SettingsActivity extends Activity {
     }
 
     private void about() {
-        title("About & updates", "Rewind " + BuildConfig.VERSION_NAME + " · a lightweight TV app for Kick, Twitch, YouTube and Rumble.");
+        title("About & updates", I18n.f("Rewind %s · a lightweight TV app for Kick, Rumble, Twitch and YouTube.", BuildConfig.VERSION_NAME));
         final int my = idx;
         link("Check for updates", "Looks for a newer Rewind on GitHub; your follows, settings and keys stay when it updates", () -> {
-            Toast.makeText(this, "Checking for updates…", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, I18n.t("Checking for updates…"), Toast.LENGTH_SHORT).show();
             io.execute(() -> {
                 try {
                     Updater.Release r = Updater.check();
                     main.post(() -> {
                         if (isFinishing()) return;
-                        if (r == null) Toast.makeText(this, "Rewind " + BuildConfig.VERSION_NAME + " is the latest version.", Toast.LENGTH_LONG).show();
+                        if (r == null) Toast.makeText(this, I18n.f("Rewind %s is the latest version.", BuildConfig.VERSION_NAME), Toast.LENGTH_LONG).show();
                         else Updater.offer(this, r, io);
                     });
                 } catch (Exception e) {
-                    main.post(() -> Toast.makeText(this, "Couldn't check for updates: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                    main.post(() -> {
+                        if (!isFinishing() && !isDestroyed()) Toast.makeText(this, I18n.f("Couldn't check for updates: %s", e.getMessage()), Toast.LENGTH_LONG).show();
+                    });
                 }
             });
         });
@@ -658,7 +740,7 @@ public class SettingsActivity extends Activity {
         TextView priv = Ui.text(this,
                 "Nothing is tracked or sent anywhere. Rewind has no ads, no analytics and no Rewind servers. "
                         + "Your follows, groups, watch history, resume positions, stats, settings and API keys stay on this TV. "
-                        + "The phone & computer page runs only on your home Wi-Fi, and Rewind only connects directly to Kick, Twitch, YouTube and Rumble (and GitHub when checking for updates).",
+                        + "The phone & computer page runs only on your home Wi-Fi, and Rewind only connects directly to Kick, Rumble, Twitch and YouTube (and GitHub when checking for updates).",
                 15, Ui.MUTED, false);
         priv.setBackground(Ui.rounded(Ui.CARD, Ui.dp(this, 12)));
         priv.setPadding(Ui.dp(this, 18), Ui.dp(this, 14), Ui.dp(this, 18), Ui.dp(this, 14));

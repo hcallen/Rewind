@@ -59,6 +59,8 @@ public class NativePlayer extends Activity {
     private ProgressBar spinner;
     private TextView message;
     private LiveBar liveBar;
+    /** Highest picture height for this stream; 0 = best available. */
+    private int quality;
     private LiveScrub scrub;
     private ChatQr chatQr;
     /** Watch time for Settings → Stats. */
@@ -84,9 +86,22 @@ public class NativePlayer extends Activity {
     private int retries;
 
     private boolean startApplied;
+    private boolean started;
     private long pendingSeekMs = -1;
     private long lastSave;
     private boolean centerLongPressed;
+    private Video liveRec;
+    private long livePlayStartMs;
+    private final Runnable retryLoad = () -> {
+        if (!started || isFinishing() || isDestroyed()) return;
+        if (video == null) loadLive();
+        else {
+            long at = startApplied ? streamPos() : startMs;
+            startMs = at;
+            startApplied = false;
+            playVideo();
+        }
+    };
 
     private final Runnable hideOverlay = () -> {
         if (liveBar != null) liveBar.setVisibility(View.GONE);
@@ -105,12 +120,15 @@ public class NativePlayer extends Activity {
             main.postDelayed(this, 1000);
             if (player == null) return;
             if (showStats && statsView != null) updateStats();
-            if (video == null) return;
+            if (video == null) {
+                if (liveRec != null && livePlayStartMs > 0 && SystemClock.uptimeMillis() - lastSave > SAVE_EVERY_MS) saveLive();
+                return;
+            }
             if (startApplied && SystemClock.uptimeMillis() - lastSave > SAVE_EVERY_MS) save();
             if (catchUp && video.live && atLiveEdge()) {
                 catchUp = false;
                 setSpeed(1f);
-                Toast.makeText(NativePlayer.this, "Caught up with live", Toast.LENGTH_SHORT).show();
+                Toast.makeText(NativePlayer.this, I18n.t("Caught up with live"), Toast.LENGTH_SHORT).show();
             }
             if (seekBar.getVisibility() == View.VISIBLE) updateSeekBar();
         }
@@ -124,6 +142,8 @@ public class NativePlayer extends Activity {
         if (c != null && video == null) {
             // Back from "From the start": rejoin live.
             channel = c;
+            liveRec = null;
+            livePlayStartMs = 0;
             retries = 0;
             player.stop();
             loadLive();
@@ -192,12 +212,8 @@ public class NativePlayer extends Activity {
         setContentView(outer);
 
         player = new ExoPlayer.Builder(this).build();
-        int maxQ = store.maxQuality();
-        if (maxQ > 0) {
-            // Settings → Highest quality, for slower connections.
-            player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
-                    .setMaxVideoSize(maxQ * 16 / 9 + 8, maxQ).setMaxVideoBitrate(MultiView.bitrateFor(maxQ)).build());
-        }
+        quality = store.maxQuality(); // Settings → Highest quality; the options pop-up changes it for this stream
+        if (quality > 0) applyQuality();
         player.setVideoSurfaceView(surface);
         player.setPlayWhenReady(true);
         player.addListener(new Player.Listener() {
@@ -207,6 +223,9 @@ public class NativePlayer extends Activity {
                 if (state == Player.STATE_READY) {
                     retries = 0;
                     message.setVisibility(View.GONE);
+                    if (video == null && livePlayStartMs == 0) {
+                        livePlayStartMs = SystemClock.uptimeMillis();
+                    }
                     if (video != null && !startApplied) {
                         startApplied = true;
                         if (video.live) seekStream(startMs);
@@ -241,15 +260,8 @@ public class NativePlayer extends Activity {
             public void onPlayerError(PlaybackException error) {
                 // Live playlists sometimes fall behind; reload a few times before giving up.
                 if (retries++ < 3) {
-                    main.postDelayed(() -> {
-                        if (video == null) loadLive();
-                        else {
-                            long at = startApplied ? streamPos() : startMs;
-                            startMs = at;
-                            startApplied = false;
-                            playVideo();
-                        }
-                    }, 1500);
+                    main.removeCallbacks(retryLoad);
+                    main.postDelayed(retryLoad, 1500);
                 } else {
                     showMessage("Playback stopped: " + error.getErrorCodeName() + "\nPress OK to try again.");
                 }
@@ -307,9 +319,24 @@ public class NativePlayer extends Activity {
                 }
                 player.setMediaItem(mediaItem(ch.playUrl));
                 player.prepare();
-                player.play();
+                if (started) player.play();
                 if (retries == 0) showOverlay();
+                fetchLiveRec(ch);
             });
+        });
+    }
+
+    /** Fetches the stream's recording metadata so quitting saves your spot to Continue watching. */
+    private void fetchLiveRec(Channel ch) {
+        if (ch == null) return;
+        io.execute(() -> {
+            try {
+                Video rec = Provider.of(ch.service).liveRecording(ch);
+                if (rec != null) main.post(() -> {
+                    if (!isFinishing()) liveRec = rec;
+                });
+            } catch (Exception ignored) {
+            }
         });
     }
 
@@ -351,6 +378,7 @@ public class NativePlayer extends Activity {
                     liveChat.relayout();
                 }, true));
             }
+            rows.add(qualityRow());
             rows.add(new Sheet.Row("🌑  Dim screen (audio only)", "Keep listening with a black screen", () -> dimOverlay.setVisibility(View.VISIBLE), false));
             rows.add(new Sheet.Row("📊  Stream info", showStats ? "Shown" : "Hidden", () -> {
                 showStats = !showStats;
@@ -398,7 +426,12 @@ public class NativePlayer extends Activity {
 
     private void watchFromStart() {
         player.pause();
-        Ui.watchFromStart(this, channel, store, io, main);
+        // The recording takes over: stop saving this live position (it would overwrite where you are in
+        // the recording, which is the same stream) and close, so Back returns to where you came from.
+        Ui.watchFromStart(this, channel, store, io, main, () -> {
+            handedOff = true;
+            finish();
+        });
     }
 
     // ---------------- video ----------------
@@ -453,7 +486,7 @@ public class NativePlayer extends Activity {
         }
         long off = windowOffset();
         if (ms < off) {
-            Toast.makeText(this, "Rumble keeps the last " + Ui.clock(liveEdgeMs() - off) + " of a live stream; starting at the earliest point.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, I18n.t("Rumble keeps the last " + Ui.clock(liveEdgeMs() - off) + " of a live stream; starting at the earliest point."), Toast.LENGTH_LONG).show();
         }
         player.seekTo(Math.max(0, ms - off));
     }
@@ -464,13 +497,45 @@ public class NativePlayer extends Activity {
     }
 
     private void save() {
-        if (video == null || !startApplied) return;
+        if (video == null) {
+            saveLive();
+            return;
+        }
+        if (!startApplied) return;
         long dur = streamDur();
         if (dur <= 0) return;
         lastSave = SystemClock.uptimeMillis();
         video.durationMs = dur;
         boolean done = player.getPlaybackState() == Player.STATE_ENDED && !video.live;
         store.save(video, done ? dur : streamPos(), dur);
+    }
+
+    /** Saves where you left off in a live stream so Continue watching resumes from that spot. */
+    /** True once "Watch from the start" has opened the recording in its own player. */
+    private boolean handedOff;
+
+    private void saveLive() {
+        if (handedOff) return;
+        if (video != null || liveRec == null || livePlayStartMs == 0) return;
+        if (SystemClock.uptimeMillis() - livePlayStartMs < 5_000) return;
+        long dur, pos;
+        if (liveRec.startedAt > 0) {
+            dur = Math.max(0, System.currentTimeMillis() - liveRec.startedAt);
+            pos = Math.max(0, dur - 15_000L);
+        } else {
+            long p = player == null ? 0 : Math.max(0, player.getCurrentPosition());
+            long d = player == null ? 0 : Math.max(0, player.getDuration());
+            dur = Math.max(p, d);
+            pos = p;
+        }
+        if (dur <= 0 || pos < Store.MIN_RESUME_MS) return;
+        lastSave = SystemClock.uptimeMillis();
+        liveRec.durationMs = dur;
+        if (channel != null) {
+            if (!channel.liveTitle.isEmpty()) liveRec.title = channel.liveTitle;
+            if (!channel.liveThumb.isEmpty() && liveRec.thumb.isEmpty()) liveRec.thumb = channel.liveThumb;
+        }
+        store.save(liveRec, pos, dur);
     }
 
     private void updateSeekBar() {
@@ -480,7 +545,7 @@ public class NativePlayer extends Activity {
         String state = pendingSeekMs >= 0 ? (pendingSeekMs > pos ? "▶▶ " : "◀◀ ") + Ui.clock(Math.abs(pendingSeekMs - pos))
                 : atLiveEdge() ? "LIVE" : video.live && playing ? "LIVE · " + Ui.clock(liveEdgeMs() - pos) + " behind"
                 : player.getPlaybackState() == Player.STATE_ENDED ? "FINISHED" : !playing && startApplied ? "PAUSED" : "";
-        seekBar.update(pos, pendingSeekMs, dur, state, video.live ? Ui.clock(liveEdgeMs()) + " so far" : Ui.clock(dur));
+        seekBar.update(pos, pendingSeekMs, dur, state, video.live ? I18n.f("%s so far", Ui.clock(liveEdgeMs())) : Ui.clock(dur));
     }
 
     private void nudge(long delta) {
@@ -541,13 +606,14 @@ public class NativePlayer extends Activity {
             rows.add(new Sheet.Row("🔖  Bookmark this spot", "Save " + Ui.clock(at), () -> {
                 store.addBookmark(video, at);
                 seekBar.setBookmarks(store.bookmarks(video));
-                Toast.makeText(this, "Bookmarked at " + Ui.clock(at), Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, I18n.t("Bookmarked at " + Ui.clock(at)), Toast.LENGTH_SHORT).show();
             }, false));
             List<Long> bms = store.bookmarks(video);
             if (!bms.isEmpty()) rows.add(new Sheet.Row("📑  Bookmarks (" + bms.size() + ")", "Jump to a saved spot", () -> Ui.bookmarksSheet(this, video, store, ms -> {
                 seekStream(ms);
                 updateSeekBar();
             }, () -> seekBar.setBookmarks(store.bookmarks(video))), false));
+            rows.add(qualityRow());
             rows.add(new Sheet.Row("🌑  Dim screen (audio only)", "Keep listening with a black screen", () -> dimOverlay.setVisibility(View.VISIBLE), false));
             rows.add(new Sheet.Row("📊  Stream info", showStats ? "Shown" : "Hidden", () -> {
                 showStats = !showStats;
@@ -561,6 +627,20 @@ public class NativePlayer extends Activity {
             }, false));
             rows.add(new Sheet.Row("👤  " + video.channelName, "Open the channel", () -> ChannelActivity.open(this, Ui.channelOf(video)), false));
         }).onClose(this::scheduleHide);
+    }
+
+    private void applyQuality() {
+        androidx.media3.common.TrackSelectionParameters.Builder b = player.getTrackSelectionParameters().buildUpon();
+        if (quality > 0) b.setMaxVideoSize(quality * 16 / 9 + 8, quality).setMaxVideoBitrate(MultiView.bitrateFor(quality));
+        else b.clearVideoSizeConstraints().setMaxVideoBitrate(Integer.MAX_VALUE);
+        player.setTrackSelectionParameters(b.build());
+    }
+
+    private Sheet.Row qualityRow() {
+        return new Sheet.Row("🎚  Quality", MultiView.qualityName(quality), () -> {
+            quality = MultiView.nextQuality(quality);
+            applyQuality();
+        }, true);
     }
 
     // ---------------- overlay ----------------
@@ -614,7 +694,7 @@ public class NativePlayer extends Activity {
         }
         if (Sheet.key(this, e)) return true;
         // ◀ on a live stream rewinds through it (while the channel bar is up, ◀ moves between its buttons).
-        if (video == null && scrub != null && (scrub.active() || liveBar.getVisibility() != View.VISIBLE) && scrub.key(e, channel)) return true;
+        if (video == null && scrub != null && (scrub.active() || liveBar.getVisibility() != View.VISIBLE || !liveBar.hasButtons()) && scrub.key(e, channel)) return true;
         if (video != null) return videoKey(e) || super.dispatchKeyEvent(e);
         int k = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
@@ -626,10 +706,14 @@ public class NativePlayer extends Activity {
                     liveOptions();
                     return true;
                 }
-                if (!visible) return true;
+                if (!visible || !liveBar.hasButtons()) return true;
             } else {
                 if (centerLongPressed) {
                     centerLongPressed = false;
+                    return true;
+                }
+                if (visible && !liveBar.hasButtons()) {
+                    liveOptions();
                     return true;
                 }
                 if (!visible) {
@@ -748,7 +832,7 @@ public class NativePlayer extends Activity {
         Sheet.show(this, "Jump to", rows -> {
             for (int min : new int[]{5, 15, 30}) {
                 long target = Math.min(max, cur + min * 60_000L);
-                if (target > cur + 10_000) rows.add(new Sheet.Row("⏩  +" + min + " min", "To " + Ui.clock(target), () -> jumpNow(target), false));
+                if (target > cur + 10_000) rows.add(new Sheet.Row("⏩  " + I18n.f("+%d min", min), I18n.f("To %s", Ui.clock(target)), () -> jumpNow(target), false));
             }
             if (!video.live && dur > 10 * 60_000) {
                 rows.add(new Sheet.Row("◐  Halfway", Ui.clock(dur / 2), () -> jumpNow(dur / 2), false));
@@ -776,8 +860,10 @@ public class NativePlayer extends Activity {
     @Override
     protected void onStart() {
         super.onStart();
+        started = true;
         stats.start();
         reportNow();
+        if (liveChat != null) liveChat.pause(false);
         if (player != null && video == null && channel != null && channel.live) {
             player.seekToDefaultPosition();
             player.play();
@@ -787,8 +873,11 @@ public class NativePlayer extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
+        started = false;
+        main.removeCallbacks(retryLoad);
         stats.stop();
         PhoneLink.clearNow(this);
+        if (liveChat != null) liveChat.pause(true);
         if (player == null) return;
         if (pendingSeekMs >= 0) {
             main.removeCallbacks(applySeek);

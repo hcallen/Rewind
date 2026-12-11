@@ -95,7 +95,7 @@ public class TwitchPlayerLogin extends Activity {
                     done = true;
                     cm.flush();
                     prefs().edit().putBoolean("signed", true).apply();
-                    Toast.makeText(TwitchPlayerLogin.this, "Twitch player signed in — Turbo & subs now apply", Toast.LENGTH_LONG).show();
+                    Toast.makeText(TwitchPlayerLogin.this, I18n.t("Twitch player signed in — Turbo & subs now apply"), Toast.LENGTH_LONG).show();
                     finish();
                     return;
                 }
@@ -126,6 +126,7 @@ public class TwitchPlayerLogin extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
+                main.removeCallbacks(check);
                 main.post(check);
             }
         });
@@ -195,6 +196,8 @@ public class TwitchPlayerLogin extends Activity {
     protected void onDestroy() {
         main.removeCallbacksAndMessages(null);
         if (web != null) {
+            if (web.getParent() instanceof ViewGroup) ((ViewGroup) web.getParent()).removeView(web);
+            web.loadUrl("about:blank");
             web.destroy();
             web = null;
         }
