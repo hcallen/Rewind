@@ -767,11 +767,15 @@ public class MultiView extends Activity implements StreamView.Host {
             }, true));
             int chosen = store.multiQuality();
             rows.add(new Sheet.Row("🎚  Quality, all streams", chosen < 0 ? I18n.t("Auto") : qualityName(chosen), () -> {
-                int i = chosen < 0 ? -1 : indexOf(SHARED_QUALITIES, chosen);
-                store.setMultiQuality(i + 1 >= SHARED_QUALITIES.length ? -1 : SHARED_QUALITIES[i + 1]);
-                for (Pane p : panes) p.s.applyQuality();
-                styleBadges();
-            }, true));
+                String[] names = new String[SHARED_QUALITIES.length + 1];
+                names[0] = "Auto";
+                for (int k = 0; k < SHARED_QUALITIES.length; k++) names[k + 1] = qualityName(SHARED_QUALITIES[k]);
+                Ui.choiceSheet(this, "Quality, all streams", names, chosen < 0 ? 0 : indexOf(SHARED_QUALITIES, chosen) + 1, i -> {
+                    store.setMultiQuality(i == 0 ? -1 : SHARED_QUALITIES[i - 1]);
+                    for (Pane p : panes) p.s.applyQuality();
+                    styleBadges();
+                }, () -> s.reopenMenu("🎚  Quality, all"));
+            }, false));
             rows.add(new Sheet.Row(allMuted ? "🔊  Unmute sound" : "🔇  Mute all streams", null, () -> {
                 allMuted = !allMuted;
                 applySound();

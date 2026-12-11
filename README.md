@@ -33,7 +33,7 @@ A lightweight Android TV / Google TV / Fire TV app for watching **Kick, Rumble, 
 - **Pick up where you left off**: Every past stream — and every live stream you watch — remembers your spot in **Continue watching**, even after a live stream ends (its **LIVE** badge goes once it's over).
 - **Watch later**: Hold **OK** on any past stream (or send a link from your phone) to save it to your home screen queue.
 - **Fast navigation**: Seek with ◀ ▶ (`10`, `15`, or `30 s` steps, accelerating as you hold) and save **Bookmarks** shown as gold ticks on the progress bar. The **Bookmarks** menu adds a bookmark, jumps to one, deletes one (hold **OK** on it), or deletes them all.
-- **Playback speed, quality & chat replay**: Watch at `1×`–`2×` (Kick, Rumble, YouTube, and Twitch past streams with chat replay; every stream starts at normal speed), pick the **Quality**, and view synchronized chat replay beside or over past streams (Kick, Twitch, and YouTube) with emotes, the emote-only filter, and adjustable position, size, background, and text size. Kick and Rumble past streams play in the app's own smooth player.
+- **Playback speed, quality & chat replay**: Watch at `1×`–`2×` (Kick, Rumble, YouTube, and Twitch past streams with chat replay; every stream starts at normal speed), pick the **Quality**, and view synchronized chat replay beside or over past streams (Kick, Twitch, and YouTube) with emotes, the emote-only filter, and adjustable position, width, background, and text size. Kick and Rumble past streams play in the app's own smooth player.
 - **Up next & sleep timer**: Automatically plays the channel's next past stream (or next Watch later item) when one finishes, or stops cleanly with the **Sleep timer** (`15 min` to `3 h`, or *End of video*).
 
 ### Multi-view
@@ -58,6 +58,7 @@ Open **Phone & computer** in the side menu and scan the QR code, or visit `http:
 
 ### Settings, languages, stats & updates
 - **13 languages & service toggles**: Choose from 13 interface languages (or follow your TV's language) and toggle individual services on or off everywhere in the app.
+- **Pick from a list**: Settings and player options with several choices (quality, speed, sleep timer, chat position, width and text size, and more) open a short list with the current choice ticked; pick one and you're back where you were.
 - **History & privacy controls**: In **Settings → History**, individually clear Continue watching, Recently watched, Watch later, recent searches, all watch history, or reset stats.
 - **Watch stats**: Track watch time (today, this week, this month, all time), daily streaks, a two-week chart, and your top services, channels, categories, and hours.
 - **In-app updates**: Checks GitHub once a day and updates in place while keeping your follows, settings, and keys.
@@ -121,10 +122,10 @@ Rewind appears in the TV's app row (on Fire TV, under **Your Apps & Games**). Ne
 | Past stream | ◀ ▶ | Seek by your chosen step (10/15/30 s; hold for bigger steps up to 2 min) |
 | Past stream | Rewind / Fast-forward | Seek 1 min |
 | Past stream | ▲ ▼ | Show progress (with gold bookmark ticks) |
-| Past stream | Hold OK / Menu | Options: add stream, change stream, jump to live (while the stream is still live), start from the beginning, speed, catch up to live, quality, sleep timer (15 min to 3 h, or end of video), bookmarks (add, jump to, delete), dim screen, stream info (Kick & Rumble), closed captions (YouTube), chat replay (position, size, background, emote-only messages, text size), mark watched, open the channel, open on your phone |
+| Past stream | Hold OK / Menu | Options: add stream, change stream, jump to live (while the stream is still live), start from the beginning, speed, catch up to live, quality, sleep timer (15 min to 3 h, or end of video), bookmarks (add, jump to, delete), dim screen, stream info (Kick & Rumble), closed captions (YouTube), chat replay (position, width, background, emote-only messages, text size), mark watched, open the channel, open on your phone |
 | Live stream | ◀ | Rewind through the stream (hold for bigger steps, OK plays from there, Back returns to live) |
 | Live stream | ▲ ▼ ▶ | Info bar (channel, title, viewers; press OK while visible to open options) |
-| Live stream | OK (with bar) / Hold OK / Menu | Options: add stream (instantly over the video), change stream, watch from the start, past streams, quality, live chat, dim screen, stream info (Kick & Rumble), sleep timer, chat on your phone (QR), follow, open on your phone |
+| Live stream | OK (with bar) / Hold OK / Menu | Options: add stream (instantly over the video), change stream, watch from the start, past streams, quality, live chat (position, width, background, emote-only messages, text size), dim screen, stream info (Kick & Rumble), sleep timer, chat on your phone (QR), follow, open on your phone |
 | Live stream | CH+ / CH- | Zap to the next / previous live stream |
 | Multi-view | ◀ ▲ ▼ ▶ | Pick a stream (it gets the sound and the chat); while its progress bar shows, ◀ ▶ seek it |
 | Multi-view | OK | The picked stream's own OK: pause / play, or its info bar |
@@ -185,11 +186,13 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 
 ## Privacy
 
-Rewind does not track you and never sends your information anywhere. There are no ads, no analytics, no telemetry, and no Rewind servers.
+Rewind does not track you and never sends your information anywhere. There are no ads, no analytics, no telemetry, and no Rewind servers. Rewind itself collects nothing about you.
 
 - **Everything stays on your TV**: your followed channels, follow groups, watch history, resume positions, Watch later queue, bookmarks, stats, settings, and API keys are stored locally on your device.
 - **Local-only companion page**: the phone & computer page (`http://<tv-ip>:13390/rewind`) runs directly on your TV over your home Wi-Fi network and is never sent through an external server.
-- **Direct connections only**: Rewind only connects directly to Kick, Rumble, Twitch and YouTube to load streams and channel data, and to GitHub when checking for app updates.
+- **Direct connections only**: Rewind only connects directly to Kick, Rumble, Twitch and YouTube to load streams and channel data, to 7TV, BetterTTV and FrankerFaceZ for chat emotes, and to GitHub when checking for app updates.
+- **Ads come from the services**: Rewind adds no ads of its own. Any ads you see, such as ad breaks in Twitch or YouTube streams, are put there by the streaming service itself.
+- **The services keep their own records**: like any website or app you watch them in, those services see the requests sent to them (such as your IP address and what you watch) and may keep their own records under their own privacy policies. Rewind sends them only what's needed to load what you ask for.
 
 ## License
 

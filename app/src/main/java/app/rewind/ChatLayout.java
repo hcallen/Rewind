@@ -33,6 +33,24 @@ final class ChatLayout {
         return s <= 0 ? "Small" : s == 1 ? "Medium" : s == 2 ? "Large" : "Extra large";
     }
 
+    /** Every position's label, in {@link #POSITIONS} order. */
+    static String[] labels() {
+        String[] out = new String[POSITIONS.length];
+        for (int i = 0; i < out.length; i++) out[i] = label(POSITIONS[i]);
+        return out;
+    }
+
+    static int indexOf(String pos) {
+        return Math.max(0, java.util.Arrays.asList(POSITIONS).indexOf(pos));
+    }
+
+    /** Every chat size's label, in {@link #WIDTH} order. */
+    static String[] sizeLabels() {
+        String[] out = new String[WIDTH.length];
+        for (int i = 0; i < out.length; i++) out[i] = sizeLabel(i);
+        return out;
+    }
+
     static String next(String pos) {
         int i = java.util.Arrays.asList(POSITIONS).indexOf(pos);
         return POSITIONS[(i + 1) % POSITIONS.length];

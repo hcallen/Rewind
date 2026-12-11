@@ -30,6 +30,15 @@ final class Http {
     }
 
     private static HttpURLConnection open(String url, Map<String, String> headers, String method, byte[] body, String contentType) throws IOException {
+        return open(url, headers, method, body, contentType, false);
+    }
+
+    /**
+     * Pictures may come from the disk cache ({@link #installCache}) when their server allows it; everything else
+     * (live status, chat, lists) is always fetched fresh.
+     */
+    private static HttpURLConnection open(String url, Map<String, String> headers, String method, byte[] body, String contentType,
+                                          boolean cached) throws IOException {
         String u = url;
         URL origUrl = new URL(url);
         for (int i = 0; i < 6; i++) {
@@ -42,6 +51,7 @@ final class Http {
                 c.setConnectTimeout(15000);
                 c.setReadTimeout(30000);
                 c.setInstanceFollowRedirects(false);
+                c.setUseCaches(cached);
                 c.setRequestProperty("User-Agent", UA);
                 c.setRequestProperty("Accept", "application/json, text/html;q=0.9, */*;q=0.5");
                 if (headers != null) {
@@ -93,8 +103,28 @@ final class Http {
         }
     }
 
+    /**
+     * The response body. A connection read to the end and closed goes back to the pool, so the next request to
+     * that host skips the TLS handshake (chat polls twice a second; emote pictures come in hundreds): it's only
+     * torn down when reading fails.
+     */
+    private static byte[] body(HttpURLConnection c, int maxBytes) throws IOException {
+        boolean ok = false;
+        try (InputStream in = c.getInputStream()) {
+            byte[] b = readAll(in, maxBytes, c.getContentLength());
+            ok = true;
+            return b;
+        } finally {
+            if (!ok) c.disconnect();
+        }
+    }
+
     private static byte[] readAll(InputStream in, int maxBytes) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        return readAll(in, maxBytes, -1);
+    }
+
+    private static byte[] readAll(InputStream in, int maxBytes, int sizeHint) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(sizeHint > 0 && sizeHint <= maxBytes ? sizeHint : 8192);
         byte[] buf = new byte[16384];
         int n, total = 0;
         while ((n = in.read(buf)) > 0) {
@@ -110,17 +140,27 @@ final class Http {
     }
 
     static byte[] getBytes(String url, int maxBytes, Map<String, String> headers) throws IOException {
-        HttpURLConnection c = open(url, headers, "GET", null, null);
-        try (InputStream in = c.getInputStream()) {
-            return readAll(in, maxBytes);
-        } finally {
-            c.disconnect();
+        return body(open(url, headers, "GET", null, null), maxBytes);
+    }
+
+    /** A thumbnail or avatar: from the disk cache when its server says it's still good. */
+    static byte[] getImage(String url, int maxBytes) throws IOException {
+        return body(open(url, null, "GET", null, null, true), maxBytes);
+    }
+
+    /** Keeps pictures between launches (thumbnails and avatars aren't downloaded again each time). */
+    static void installCache(java.io.File dir) {
+        try {
+            if (android.net.http.HttpResponseCache.getInstalled() == null)
+                android.net.http.HttpResponseCache.install(dir, 24L << 20);
+        } catch (IOException ignored) {
         }
     }
 
     /** A small file (an emote picture) with short timeouts, so one slow host can't hold chat up. */
     static byte[] getSmall(String url, int maxBytes, int timeoutMs) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setUseCaches(false); // emotes keep their own pictures on disk
         try {
             c.setConnectTimeout(timeoutMs);
             c.setReadTimeout(timeoutMs);
@@ -128,12 +168,11 @@ final class Http {
             int code = c.getResponseCode();
             if (code >= 400) throw new HttpError(code, "");
             if (c.getContentLengthLong() > maxBytes) throw new TooLarge();
-            try (InputStream in = c.getInputStream()) {
-                return readAll(in, maxBytes);
-            }
-        } finally {
+        } catch (IOException e) {
             c.disconnect();
+            throw e;
         }
+        return body(c, maxBytes);
     }
 
     /** Where url redirects to, or null when it answers directly. */
@@ -143,6 +182,7 @@ final class Http {
             c.setConnectTimeout(15000);
             c.setReadTimeout(30000);
             c.setInstanceFollowRedirects(false);
+            c.setUseCaches(false);
             c.setRequestProperty("User-Agent", UA);
             if (headers != null) for (Map.Entry<String, String> h : headers.entrySet()) c.setRequestProperty(h.getKey(), h.getValue());
             int code = c.getResponseCode();
@@ -188,11 +228,7 @@ final class Http {
             b.append(enc(e.getKey())).append('=').append(enc(e.getValue()));
         }
         HttpURLConnection c = open(url, null, "POST", b.toString().getBytes(StandardCharsets.UTF_8), "application/x-www-form-urlencoded");
-        try (InputStream in = c.getInputStream()) {
-            return parse(new String(readAll(in, 1024 * 1024), StandardCharsets.UTF_8));
-        } finally {
-            c.disconnect();
-        }
+        return parse(new String(body(c, 1024 * 1024), StandardCharsets.UTF_8));
     }
 
     static org.json.JSONObject postFormObject(String url, Map<String, String> form) throws IOException {

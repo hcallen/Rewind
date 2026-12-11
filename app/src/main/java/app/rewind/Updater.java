@@ -175,6 +175,7 @@ final class Updater {
                 id = pi.createSession(params);
                 try (PackageInstaller.Session session = pi.openSession(id)) {
                     c = (HttpURLConnection) new URL(r.apkUrl).openConnection();
+                    c.setUseCaches(false);
                     c.setRequestProperty("User-Agent", Http.UA);
                     c.setConnectTimeout(15_000);
                     c.setReadTimeout(30_000);

@@ -39,7 +39,8 @@ import java.util.concurrent.Executors;
  */
 final class WebStream extends StreamView {
     private static final long POLL_MS = 1000;
-    private static final long SAVE_EVERY_MS = 5000;
+    /** While playing (pausing, seeking and leaving save at once): each save rewrites the positions file. */
+    private static final long SAVE_EVERY_MS = 15_000;
     private static final long OVERLAY_MS = 4000;
     private static final long LIVE_OVERLAY_MS = 6000;
     private static final long SEEK_APPLY_MS = 700;
@@ -948,6 +949,7 @@ final class WebStream extends StreamView {
 
     /** Live: options panel (Menu or hold OK). */
     private void liveOptions() {
+        menuLive = true;
         if (channel == null) return;
         centerLongPressed = false;
         main.removeCallbacks(hideOverlay);
@@ -961,24 +963,26 @@ final class WebStream extends StreamView {
                 relayout();
             }, true));
             if (channel.live && store.liveChat()) {
-                rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(store.chatPosition()), () -> {
-                    store.setChatPosition(ChatLayout.next(store.chatPosition()));
+                rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(store.chatPosition()), () -> Ui.choiceSheet(a, "Chat position",
+                    ChatLayout.labels(), ChatLayout.indexOf(store.chatPosition()), i -> {
+                    store.setChatPosition(ChatLayout.POSITIONS[i]);
                     liveChat.relayout();
                     syncLiveBarMargin();
-                }, true));
-                rows.add(new Sheet.Row("↔  Chat size", ChatLayout.sizeLabel(store.chatArea()), () -> {
-                    store.setChatArea((store.chatArea() + 1) % 4);
+                }, backTo(true, "📍")), false));
+                rows.add(new Sheet.Row("↔  Chat width", ChatLayout.sizeLabel(store.chatArea()), () -> Ui.choiceSheet(a, "Chat width",
+                    ChatLayout.sizeLabels(), store.chatArea(), i -> {
+                    store.setChatArea(i);
                     liveChat.relayout();
                     syncLiveBarMargin();
-                }, true));
-                if (liveChat != null && liveChat.isNative()) chatLookRows(rows, () -> {
+                }, backTo(true, "↔")), false));
+                if (liveChat != null && liveChat.isNative()) chatLookRows(rows, true, () -> {
                     liveChat.relayout();
                     syncLiveBarMargin();
                 });
             }
             rows.add(new Sheet.Row("🌑  Dim screen (audio only)", "Keep listening with a black screen", () -> dimOverlay.setVisibility(View.VISIBLE), false));
             if (channel.service == Service.YOUTUBE) rows.add(captionsRow());
-            rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), SleepTimer::next, true));
+            rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(true, "🌙")), false));
             rows.add(new Sheet.Row("💬  Chat on your phone", store.chatQr() ? "QR code shown · scan it to open the channel and chat" : "Show a QR code in the corner to open the channel and chat", () -> {
                 store.setChatQr(!store.chatQr());
                 chatQr.update(channel, store);
@@ -995,7 +999,7 @@ final class WebStream extends StreamView {
     }
 
     /** Chat background, emote-only messages and text size. */
-    private void chatLookRows(List<Sheet.Row> rows, Runnable apply) {
+    private void chatLookRows(List<Sheet.Row> rows, boolean live, Runnable apply) {
         if (ChatLayout.isSide(store.chatPosition())) {
             rows.add(new Sheet.Row("🪟  Chat background", store.chatClear() ? "Clear, over the video" : "Solid, beside the video", () -> {
                 store.setChatClear(!store.chatClear());
@@ -1008,13 +1012,26 @@ final class WebStream extends StreamView {
             if (liveChat != null) liveChat.applyEmoteOnly();
         }, true));
         rows.add(new Sheet.Row("🔠  Chat text size", SettingsActivity.chatSizeLabel(store.chatSize()), () -> {
+
             int[] steps = {11, 13, 16, 19};
-            int i = 1;
-            for (int k = 0; k < steps.length; k++) if (steps[k] == store.chatSize()) i = k;
-            store.setChatSize(steps[(i + 1) % steps.length]);
+
+            int now = 1;
+
+            for (int k = 0; k < steps.length; k++) if (steps[k] == store.chatSize()) now = k;
+
+            String[] names = new String[steps.length];
+
+            for (int k = 0; k < steps.length; k++) names[k] = SettingsActivity.chatSizeLabel(steps[k]);
+
+            Ui.choiceSheet(a, "Chat text size", names, now, i -> {
+
+                store.setChatSize(steps[i]);
             if (chat != null) chat.applyTextSize();
             apply.run();
-        }, true));
+
+            }, backTo(live, "🔠"));
+
+        }, false));
     }
 
     private void watchFromStart() {
@@ -1094,12 +1111,29 @@ final class WebStream extends StreamView {
 
     /** From a sub-menu: the options menu again, on the Bookmarks row. */
     private void backToOptions() {
-        showOptions();
-        Sheet s = Sheet.current(a);
-        if (s != null) s.focusRow("📑");
+        backTo(false, "📑").run();
+    }
+
+    /** The options menu last opened was the live one. */
+    private boolean menuLive;
+
+    @Override
+    void reopenMenu(String rowStart) {
+        backTo(menuLive, rowStart).run();
+    }
+
+    /** From a sub-menu: the live or past options menu again, on the row it came from. */
+    private Runnable backTo(boolean live, String rowStart) {
+        return () -> {
+            if (live) liveOptions();
+            else showOptions();
+            Sheet s = Sheet.current(a);
+            if (s != null) s.focusRow(rowStart);
+        };
     }
 
     private void showOptions() {
+        menuLive = false;
         centerLongPressed = false; // the release of this press goes to the panel
         main.removeCallbacks(hideOverlay);
         Sheet.show(a, video.title.isEmpty() ? "Past stream" : video.title, rows -> {
@@ -1111,17 +1145,17 @@ final class WebStream extends StreamView {
                 positionTrusted = true;
                 save();
             }, false));
-            if (speedable()) rows.add(new Sheet.Row("⏩  Speed", speed == 1f ? "Normal" : speedLabel(speed), () -> {
+            if (speedable()) rows.add(new Sheet.Row("⏩  Speed", speed == 1f ? "Normal" : speedLabel(speed), () -> Ui.choiceSheet(a, "Speed", speedNames(), speedIndex(speed), i -> {
                 catchUp = false;
-                setSpeed(nextSpeed(speed));
-            }, true));
+                setSpeed(SPEEDS[i]);
+            }, backTo(false, "⏩")), false));
             rows.add(qualityRow());
             if (video.live && speedable() && !caughtUp()) rows.add(new Sheet.Row("🏃  Catch up to live", catchUp ? "On · " + speedLabel(store.catchUpSpeed()) + " until you reach live" : "Plays at " + speedLabel(store.catchUpSpeed()) + " until you reach live", () -> {
                 catchUp = !catchUp;
                 setSpeed(catchUp ? store.catchUpSpeed() : 1f);
             }, true));
             if (video.service == Service.YOUTUBE) rows.add(captionsRow());
-            rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), SleepTimer::next, true));
+            rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(false, "🌙")), false));
             List<Long> bms = store.bookmarks(video);
             rows.add(new Sheet.Row(bms.isEmpty() ? "📑  Bookmarks" : "📑  Bookmarks (" + bms.size() + ")", "Manage bookmarks", () -> Ui.bookmarksSheet(a, video, store, () -> posMs, ms -> {
                 seekTo(ms);
@@ -1149,17 +1183,19 @@ final class WebStream extends StreamView {
                     applyChatLayout();
                 }, true));
                 if (store.chatVisible()) {
-                    rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(store.chatPosition()), () -> {
-                        store.setChatPosition(ChatLayout.next(store.chatPosition()));
+                    rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(store.chatPosition()), () -> Ui.choiceSheet(a, "Chat position",
+                        ChatLayout.labels(), ChatLayout.indexOf(store.chatPosition()), i -> {
+                        store.setChatPosition(ChatLayout.POSITIONS[i]);
                         applyChatLayout();
-                    }, true));
-                    rows.add(new Sheet.Row("↔  Chat size", ChatLayout.sizeLabel(store.chatArea()), () -> {
-                        store.setChatArea((store.chatArea() + 1) % 4);
+                    }, backTo(false, "📍")), false));
+                    rows.add(new Sheet.Row("↔  Chat width", ChatLayout.sizeLabel(store.chatArea()), () -> Ui.choiceSheet(a, "Chat width",
+                        ChatLayout.sizeLabels(), store.chatArea(), i -> {
+                        store.setChatArea(i);
                         applyChatLayout();
-                    }, true));
+                    }, backTo(false, "↔")), false));
                 }
             }
-            if ((chat != null || twitchVodPage) && store.chatVisible()) chatLookRows(rows, this::applyChatLayout);
+            if ((chat != null || twitchVodPage) && store.chatVisible()) chatLookRows(rows, false, this::applyChatLayout);
             rows.add(new Sheet.Row("✓  Mark as watched and close", null, () -> {
                 store.markWatched(video);
                 positionTrusted = false; // keep the watched mark
