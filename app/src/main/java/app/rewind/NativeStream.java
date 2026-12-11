@@ -81,12 +81,11 @@ final class NativeStream extends StreamView {
     private boolean showStats;
     private FrameLayout dimOverlay;
     /** Kick past streams: chat activity along the stream (null until worked out). */
-    private Hype.Map hype, hypeLoaded;
+    private Hype.Map hypeLoaded;
     private ChatSource chatSrc;
-    private static final String SEEK_HINT = "OK pause · ◀ ▶ seek · hold OK for options",
-            HYPE_HINT = "OK pause · ◀ ▶ seek · ▲ ▼ busiest chat · hold OK for options";
+    private static final String SEEK_HINT = "OK pause · ◀ ▶ seek · hold OK for options";
 
-    /** How busy chat was along the stream: a graph over the bar, ▲ ▼ jump between the busiest moments. */
+    /** How busy chat was along the stream: a graph over the bar. Only a picture: the keys work the same with or without it. */
     private void loadHype() {
         if (chatSrc == null || !store.hypeMap()) return;
         if (hypeLoaded != null) {
@@ -101,8 +100,7 @@ final class NativeStream extends StreamView {
     }
 
     private void applyHype() {
-        hype = store.hypeMap() ? hypeLoaded : null;
-        if (seekBar != null) seekBar.setHype(hype, hype != null && !hype.moments.isEmpty() ? HYPE_HINT : SEEK_HINT);
+        if (seekBar != null) seekBar.setHype(store.hypeMap() ? hypeLoaded : null);
     }
     private VideoSize lastSize;
     private float speed = 1f;
@@ -368,8 +366,7 @@ final class NativeStream extends StreamView {
         if (video == null) return (liveBar != null && liveBar.getVisibility() == View.VISIBLE && liveBar.hasButtons())
                 || (scrub != null && scrub.active() && sideways(keyCode));
         boolean barUp = pendingSeekMs >= 0 || seekBar.getVisibility() == View.VISIBLE;
-        boolean vertical = keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN;
-        return barUp && (sideways(keyCode) || (vertical && hype != null && !hype.moments.isEmpty()));
+        return barUp && sideways(keyCode);
     }
 
     @Override
@@ -471,7 +468,7 @@ final class NativeStream extends StreamView {
         });
     }
 
-    /** Chat background, emote-only messages and text size (the app's own chat panels). */
+    /** Emote-only messages, bots and text size (the app's own chat panels). */
     // ---------------- chat sub-menu ----------------
 
     /** Every chat setting in one sub-menu; Back returns to the options menu, on its Chat row. */
@@ -496,9 +493,9 @@ final class NativeStream extends StreamView {
             relayout();
         }, true));
         if (channel.live && store.liveChat()) {
-            rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(store.chatPosition()), () -> Ui.choiceSheet(a, "Chat position",
-                ChatLayout.labels(), ChatLayout.indexOf(store.chatPosition()), i -> {
-                store.setChatPosition(ChatLayout.POSITIONS[i]);
+            rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(ChatLayout.place(store)), () -> Ui.choiceSheet(a, "Chat position",
+                ChatLayout.labels(), ChatLayout.indexOf(ChatLayout.place(store)), i -> {
+                ChatLayout.setPlace(store, ChatLayout.PLACES[i]);
                 liveChat.relayout();
             }, backToChat(true, "📍")), false));
             rows.add(new Sheet.Row("↔  Chat width", ChatLayout.sizeLabel(store.chatArea()), () -> Ui.choiceSheet(a, "Chat width",
@@ -521,9 +518,9 @@ final class NativeStream extends StreamView {
                 relayout();
             }, true));
             if (store.chatVisible()) {
-                rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(store.chatPosition()), () -> Ui.choiceSheet(a, "Chat position",
-                    ChatLayout.labels(), ChatLayout.indexOf(store.chatPosition()), i -> {
-                    store.setChatPosition(ChatLayout.POSITIONS[i]);
+                rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(ChatLayout.place(store)), () -> Ui.choiceSheet(a, "Chat position",
+                    ChatLayout.labels(), ChatLayout.indexOf(ChatLayout.place(store)), i -> {
+                    ChatLayout.setPlace(store, ChatLayout.PLACES[i]);
                     relayout();
                 }, backToChat(false, "📍")), false));
                 rows.add(new Sheet.Row("↔  Chat width", ChatLayout.sizeLabel(store.chatArea()), () -> Ui.choiceSheet(a, "Chat width",
@@ -542,12 +539,6 @@ final class NativeStream extends StreamView {
     }
 
     private void chatLookRows(List<Sheet.Row> rows, boolean live, Runnable apply) {
-        if (ChatLayout.isSide(store.chatPosition())) {
-            rows.add(new Sheet.Row("🪟  Chat background", store.chatClear() ? "Clear, over the video" : "Solid, beside the video", () -> {
-                store.setChatClear(!store.chatClear());
-                apply.run();
-            }, true));
-        }
         rows.add(new Sheet.Row("😀  Emote-only messages", store.hideEmoteOnly() ? "Hidden" : "Shown",
                 () -> {
                     store.setHideEmoteOnly(!store.hideEmoteOnly());
@@ -835,25 +826,6 @@ final class NativeStream extends StreamView {
         updateSeekBar();
         main.removeCallbacks(applySeek);
         main.postDelayed(applySeek, SEEK_APPLY_MS);
-    }
-
-    /** ▼ the next busiest moment of chat, ▲ the one before (a little before where you are, so it can be replayed). */
-    private void jumpToHype(int dir) {
-        if (!startApplied) return;
-        long base = pendingSeekMs >= 0 ? pendingSeekMs : streamPos();
-        Long to = null;
-        for (long m : hype.moments) {
-            if (dir > 0 && m > base + 5_000) {
-                to = m;
-                break;
-            }
-            if (dir < 0 && m < base - 15_000) to = m;
-        }
-        if (to == null) {
-            showOverlay();
-            return;
-        }
-        nudge(to - base);
     }
 
     private void togglePlay() {
@@ -1147,12 +1119,7 @@ final class NativeStream extends StreamView {
                 return true;
             case KeyEvent.KEYCODE_DPAD_UP:
             case KeyEvent.KEYCODE_DPAD_DOWN:
-                if (down) {
-                    boolean barUp = pendingSeekMs >= 0 || seekBar.getVisibility() == View.VISIBLE;
-                    if (barUp && e.getRepeatCount() == 0 && hype != null && !hype.moments.isEmpty())
-                        jumpToHype(k == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : -1);
-                    else showOverlay();
-                }
+                if (down) showOverlay();
                 return true;
             case KeyEvent.KEYCODE_MENU:
                 if (down && e.getRepeatCount() == 0) showOptions();

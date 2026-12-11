@@ -699,7 +699,8 @@ final class WebStream extends StreamView {
         if (cv == null) return;
         boolean on = chatOn();
         cv.setVisibility(on ? View.VISIBLE : View.GONE);
-        boolean clear = chat != null && (!ChatLayout.isSide(store.chatPosition()) || store.chatClear());
+        boolean side = ChatLayout.isSide(store.chatPosition());
+        boolean clear = side ? store.chatClear() : chat != null; // YouTube's own chat page is see-through in a corner
         if (chat != null) chat.setClear(clear);
         ChatLayout.place(cv, web, on, clear, store);
         if (overlay != null) {
@@ -1055,9 +1056,9 @@ final class WebStream extends StreamView {
             relayout();
         }, true));
         if (channel.live && store.liveChat()) {
-            rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(store.chatPosition()), () -> Ui.choiceSheet(a, "Chat position",
-                ChatLayout.labels(), ChatLayout.indexOf(store.chatPosition()), i -> {
-                store.setChatPosition(ChatLayout.POSITIONS[i]);
+            rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(ChatLayout.place(store)), () -> Ui.choiceSheet(a, "Chat position",
+                ChatLayout.labels(), ChatLayout.indexOf(ChatLayout.place(store)), i -> {
+                ChatLayout.setPlace(store, ChatLayout.PLACES[i]);
                 liveChat.relayout();
                 syncLiveBarMargin();
             }, backToChat(true, "📍")), false));
@@ -1098,9 +1099,9 @@ final class WebStream extends StreamView {
                 applyChatLayout();
             }, true));
             if (store.chatVisible()) {
-                rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(store.chatPosition()), () -> Ui.choiceSheet(a, "Chat position",
-                    ChatLayout.labels(), ChatLayout.indexOf(store.chatPosition()), i -> {
-                    store.setChatPosition(ChatLayout.POSITIONS[i]);
+                rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(ChatLayout.place(store)), () -> Ui.choiceSheet(a, "Chat position",
+                    ChatLayout.labels(), ChatLayout.indexOf(ChatLayout.place(store)), i -> {
+                    ChatLayout.setPlace(store, ChatLayout.PLACES[i]);
                     applyChatLayout();
                 }, backToChat(false, "📍")), false));
                 rows.add(new Sheet.Row("↔  Chat width", ChatLayout.sizeLabel(store.chatArea()), () -> Ui.choiceSheet(a, "Chat width",
@@ -1114,12 +1115,6 @@ final class WebStream extends StreamView {
     }
 
     private void chatLookRows(List<Sheet.Row> rows, boolean live, Runnable apply) {
-        if (ChatLayout.isSide(store.chatPosition())) {
-            rows.add(new Sheet.Row("🪟  Chat background", store.chatClear() ? "Clear, over the video" : "Solid, beside the video", () -> {
-                store.setChatClear(!store.chatClear());
-                apply.run();
-            }, true));
-        }
         rows.add(new Sheet.Row("😀  Emote-only messages", store.hideEmoteOnly() ? "Hidden" : "Shown", () -> {
             store.setHideEmoteOnly(!store.hideEmoteOnly());
             sendTwitchEmotes();

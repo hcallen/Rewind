@@ -200,7 +200,7 @@ final class LiveChat {
             if (nativePanel != null) nativePanel.setVisibility(View.GONE);
             if (web != null) {
                 web.setVisibility(on ? View.VISIBLE : View.GONE);
-                ChatLayout.place(web, video, on, false, store);
+                ChatLayout.place(web, video, on, ChatLayout.isSide(store.chatPosition()) && store.chatClear(), store);
             }
         }
         if (onVisibilityChanged != null) onVisibilityChanged.run();

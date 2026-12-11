@@ -15,7 +15,7 @@ import java.util.List;
 
 /** The bottom overlay of a video: state, title, progress bar with seek marker, bookmark ticks, times. */
 final class SeekBar extends LinearLayout {
-    private final TextView state, title, sub, left, right, hint;
+    private final TextView state, title, sub, left, right;
     private final HypeGraph graph;
     private final FrameLayout bar;
     private final View fill, seek;
@@ -66,7 +66,7 @@ final class SeekBar extends LinearLayout {
         times.setPadding(0, Ui.dp(c, 8), 0, 0);
         left = Ui.text(c, "", 15, Ui.TEXT, true);
         times.addView(left, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        hint = Ui.text(c, hintText, 13, Ui.MUTED, false);
+        TextView hint = Ui.text(c, hintText, 13, Ui.MUTED, false);
         times.addView(hint);
         right = Ui.text(c, "", 15, Ui.TEXT, true);
         right.setGravity(Gravity.END);
@@ -75,11 +75,10 @@ final class SeekBar extends LinearLayout {
     }
 
     /** How busy chat was along the stream, drawn just above the bar (hype moments in orange). */
-    void setHype(Hype.Map m, String hintText) {
+    void setHype(Hype.Map m) {
         graph.map = m;
         graph.setVisibility(m == null ? GONE : VISIBLE);
         graph.invalidate();
-        if (hintText != null) hint.setText(I18n.t(hintText));
     }
 
     void setTitle(String t) {

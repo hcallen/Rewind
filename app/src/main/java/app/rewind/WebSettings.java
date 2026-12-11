@@ -140,8 +140,8 @@ final class WebSettings {
                 .bool("chatQr", "Chat QR code on live streams", "A code in the corner: scan it to open the channel and chat on your phone", s::chatQr, s::setChatQr));
 
         String[] posLabels = ChatLayout.labels();
-        String[][] posOpts = new String[ChatLayout.POSITIONS.length][];
-        for (int i = 0; i < posOpts.length; i++) posOpts[i] = new String[]{ChatLayout.POSITIONS[i], posLabels[i]};
+        String[][] posOpts = new String[ChatLayout.PLACES.length][];
+        for (int i = 0; i < posOpts.length; i++) posOpts[i] = new String[]{ChatLayout.PLACES[i], posLabels[i]};
         String[] sizeLabels = ChatLayout.sizeLabels();
         String[][] sizeOpts = new String[sizeLabels.length][];
         for (int i = 0; i < sizeOpts.length; i++) sizeOpts[i] = new String[]{String.valueOf(i), sizeLabels[i]};
@@ -149,9 +149,8 @@ final class WebSettings {
                 .bool("liveChat", "Live chat", "Show chat on live streams", s::liveChat, s::setLiveChat)
                 .bool("chatReplay", "Chat replay on past streams", "Synchronized chat replay on past streams (Kick, Twitch and YouTube)", s::chatVisible, s::setChatVisible)
                 .bool("hypeMap", "Hype map", "Kick past streams: how busy chat was, drawn over the seek bar", s::hypeMap, s::setHypeMap)
-                .choice("chatPosition", "Chat position", "At a side, beside or over the video; or floating in a corner", posOpts, s::chatPosition, s::setChatPosition)
+                .choice("chatPosition", "Chat position", "At a side, beside or over the video; or floating in a corner", posOpts, () -> ChatLayout.place(s), v -> ChatLayout.setPlace(s, v))
                 .choice("chatWidth", "Chat width", "How wide the chat panel is", sizeOpts, () -> String.valueOf(s.chatArea()), v -> s.setChatArea(Integer.parseInt(v)))
-                .bool("chatClear", "Clear background, over the video", "With chat at a side: over the video instead of shrinking it", s::chatClear, s::setChatClear)
                 .ints("chatSize", "Chat text size", "Chat drawn by Rewind", new int[]{11, 13, 16, 19}, SettingsActivity::chatSizeLabel, s::chatSize, s::setChatSize)
                 .bool("hideEmoteOnly", "Hide emote-only messages", "Messages with only emotes or emoji", s::hideEmoteOnly, s::setHideEmoteOnly)
                 .bool("hideBots", "Hide bots & !commands", "Nightbot, StreamElements and others, and messages starting with !", s::hideBots, s::setHideBots)
