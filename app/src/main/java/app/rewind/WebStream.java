@@ -983,7 +983,6 @@ final class WebStream extends StreamView {
                 store.setChatQr(!store.chatQr());
                 chatQr.update(channel, store);
             }, true));
-            rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this channel", () -> QrActivity.open(a, channel.name, QrActivity.link(channel)), false));
             boolean fol = store.isFollowed(channel);
             rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
                 if (store.isFollowed(channel)) store.unfollow(channel);
@@ -991,6 +990,7 @@ final class WebStream extends StreamView {
                 liveBar.show(channel);
             }, true));
             bottomRows(rows);
+            rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this channel", () -> QrActivity.open(a, channel.name, QrActivity.link(channel)), false));
         });
     }
 
@@ -1092,6 +1092,13 @@ final class WebStream extends StreamView {
         main.postDelayed(applySeek, SEEK_APPLY_MS);
     }
 
+    /** From a sub-menu: the options menu again, on the Bookmarks row. */
+    private void backToOptions() {
+        showOptions();
+        Sheet s = Sheet.current(a);
+        if (s != null) s.focusRow("📑");
+    }
+
     private void showOptions() {
         centerLongPressed = false; // the release of this press goes to the panel
         main.removeCallbacks(hideOverlay);
@@ -1115,20 +1122,13 @@ final class WebStream extends StreamView {
             }, true));
             if (video.service == Service.YOUTUBE) rows.add(captionsRow());
             rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), SleepTimer::next, true));
-            rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this stream at this moment", () -> QrActivity.open(a, video.title, QrActivity.link(video, posMs)), false));
-            long at = posMs;
-            rows.add(new Sheet.Row("🔖  Bookmark this spot", "Save " + Ui.clock(at), () -> {
-                store.addBookmark(video, at);
-                overlay.setBookmarks(store.bookmarks(video));
-                Toast.makeText(a, I18n.t("Bookmarked at " + Ui.clock(at)), Toast.LENGTH_SHORT).show();
-            }, false));
             List<Long> bms = store.bookmarks(video);
-            if (!bms.isEmpty()) rows.add(new Sheet.Row("📑  Bookmarks (" + bms.size() + ")", "Jump to a saved spot", () -> Ui.bookmarksSheet(a, video, store, ms -> {
+            rows.add(new Sheet.Row(bms.isEmpty() ? "📑  Bookmarks" : "📑  Bookmarks (" + bms.size() + ")", "Manage bookmarks", () -> Ui.bookmarksSheet(a, video, store, () -> posMs, ms -> {
                 seekTo(ms);
                 posMs = ms;
                 positionTrusted = true;
                 updateOverlay();
-            }, () -> overlay.setBookmarks(store.bookmarks(video))), false));
+            }, () -> overlay.setBookmarks(store.bookmarks(video)), this::backToOptions), false));
             rows.add(new Sheet.Row("🌑  Dim screen (audio only)", "Keep listening with a black screen", () -> dimOverlay.setVisibility(View.VISIBLE), false));
             if (chat != null || (ytChat != null && ytChatOk) || video.service == Service.TWITCH) {
                 rows.add(new Sheet.Row("💬  Chat replay", store.chatVisible() ? "Shown" : "Hidden", () -> {
@@ -1168,6 +1168,7 @@ final class WebStream extends StreamView {
             rows.add(new Sheet.Row("👤  " + video.channelName, "Open the channel", () -> ChannelActivity.open(a, Ui.channelOf(video)), false));
             rows.add(new Sheet.Row("🖱  Show " + siteName(), "With a pointer, for anything the page asks", () -> setPageMode(true, false), false));
             bottomRows(rows);
+            rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this stream at this moment", () -> QrActivity.open(a, video.title, QrActivity.link(video, posMs)), false));
         }).onClose(this::scheduleHide);
     }
 

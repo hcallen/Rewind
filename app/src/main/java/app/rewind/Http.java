@@ -86,13 +86,20 @@ final class Http {
         throw new IOException("Too many redirects");
     }
 
+    /** A response over the size asked for. */
+    static final class TooLarge extends IOException {
+        TooLarge() {
+            super("Response too large");
+        }
+    }
+
     private static byte[] readAll(InputStream in, int maxBytes) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[16384];
         int n, total = 0;
         while ((n = in.read(buf)) > 0) {
             total += n;
-            if (total > maxBytes) throw new IOException("Response too large");
+            if (total > maxBytes) throw new TooLarge();
             out.write(buf, 0, n);
         }
         return out.toByteArray();
@@ -120,6 +127,7 @@ final class Http {
             c.setRequestProperty("User-Agent", UA);
             int code = c.getResponseCode();
             if (code >= 400) throw new HttpError(code, "");
+            if (c.getContentLengthLong() > maxBytes) throw new TooLarge();
             try (InputStream in = c.getInputStream()) {
                 return readAll(in, maxBytes);
             }

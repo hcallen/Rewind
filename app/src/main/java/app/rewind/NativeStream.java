@@ -448,7 +448,6 @@ final class NativeStream extends StreamView {
                 store.setChatQr(!store.chatQr());
                 chatQr.update(channel, store);
             }, true));
-            rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this channel", () -> QrActivity.open(a, channel.name, QrActivity.link(channel)), false));
             boolean fol = store.isFollowed(channel);
             rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
                 if (store.isFollowed(channel)) store.unfollow(channel);
@@ -456,6 +455,7 @@ final class NativeStream extends StreamView {
                 liveBar.show(channel);
             }, true));
             bottomRows(rows);
+            rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this channel", () -> QrActivity.open(a, channel.name, QrActivity.link(channel)), false));
         });
     }
 
@@ -502,7 +502,7 @@ final class NativeStream extends StreamView {
         long bufSec = Math.max(0, (player.getBufferedPosition() - player.getCurrentPosition()) / 1000);
         if (b.length() > 0) b.append('\n');
         b.append("Buffer: ").append(bufSec).append(" s");
-        long offset = player.getCurrentLiveOffset();
+        long offset = video == null ? player.getCurrentLiveOffset() : C.TIME_UNSET; // past streams: no live to be behind
         if (offset != C.TIME_UNSET && offset >= 0) b.append(" · Live delay: ").append(offset / 1000).append(" s");
         statsView.setText(b.toString());
     }
@@ -733,6 +733,13 @@ final class NativeStream extends StreamView {
         } else player.play();
     }
 
+    /** From a sub-menu: the options menu again, on the Bookmarks row. */
+    private void backToOptions() {
+        showOptions();
+        Sheet s = Sheet.current(a);
+        if (s != null) s.focusRow("📑");
+    }
+
     private void showOptions() {
         centerLongPressed = false; // the release of this press goes to the panel
         main.removeCallbacks(hideOverlay);
@@ -770,18 +777,11 @@ final class NativeStream extends StreamView {
                 }
             }
             rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), SleepTimer::next, true));
-            rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this stream at this moment", () -> QrActivity.open(a, video.title, QrActivity.link(video, streamPos())), false));
-            long at = streamPos();
-            rows.add(new Sheet.Row("🔖  Bookmark this spot", "Save " + Ui.clock(at), () -> {
-                store.addBookmark(video, at);
-                seekBar.setBookmarks(store.bookmarks(video));
-                Toast.makeText(a, I18n.t("Bookmarked at " + Ui.clock(at)), Toast.LENGTH_SHORT).show();
-            }, false));
             List<Long> bms = store.bookmarks(video);
-            if (!bms.isEmpty()) rows.add(new Sheet.Row("📑  Bookmarks (" + bms.size() + ")", "Jump to a saved spot", () -> Ui.bookmarksSheet(a, video, store, ms -> {
+            rows.add(new Sheet.Row(bms.isEmpty() ? "📑  Bookmarks" : "📑  Bookmarks (" + bms.size() + ")", "Manage bookmarks", () -> Ui.bookmarksSheet(a, video, store, this::streamPos, ms -> {
                 seekStream(ms);
                 updateSeekBar();
-            }, () -> seekBar.setBookmarks(store.bookmarks(video))), false));
+            }, () -> seekBar.setBookmarks(store.bookmarks(video)), this::backToOptions), false));
             rows.add(new Sheet.Row("🌑  Dim screen (audio only)", "Keep listening with a black screen", () -> dimOverlay.setVisibility(View.VISIBLE), false));
             rows.add(new Sheet.Row("📊  Stream info", showStats ? "Shown" : "Hidden", () -> {
                 showStats = !showStats;
@@ -795,6 +795,7 @@ final class NativeStream extends StreamView {
             }, false));
             rows.add(new Sheet.Row("👤  " + video.channelName, "Open the channel", () -> ChannelActivity.open(a, Ui.channelOf(video)), false));
             bottomRows(rows);
+            rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this stream at this moment", () -> QrActivity.open(a, video.title, QrActivity.link(video, streamPos())), false));
         }).onClose(this::scheduleHide);
     }
 

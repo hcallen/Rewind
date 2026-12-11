@@ -3,6 +3,10 @@ package app.rewind;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.ImageDecoder;
+import android.graphics.drawable.AnimatedImageDrawable;
+import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.text.SpannableStringBuilder;
@@ -35,6 +39,8 @@ import java.util.regex.Pattern;
  *   message, which covers subscriber emotes from other channels).
  * - Kick: the emotes Kick writes into each message as {@code [emote:id:name]}.
  * - 7TV: the channel's and the global 7TV emotes, on both.
+ * - BetterTTV and FrankerFaceZ: the channel's and the global ones, on Twitch.
+ * Animated emotes move (Android 9 and up; a still first frame before that).
  * Lists are cached per channel for half an hour; pictures in a small shared cache. Network calls block:
  * call {@link #words} and {@link #render} off the main thread, then {@link #spannable} on it.
  */
@@ -57,13 +63,34 @@ final class Emotes {
         }
     }
 
+    /** A loaded picture: a still one, or a moving one (shared by every line that shows it). */
+    static final class Pic {
+        final Bitmap still;
+        final Drawable moving;
+        final int w, h;
+
+        Pic(Bitmap still) {
+            this.still = still;
+            this.moving = null;
+            w = still.getWidth();
+            h = still.getHeight();
+        }
+
+        Pic(Drawable moving) {
+            this.still = null;
+            this.moving = moving;
+            w = Math.max(1, moving.getIntrinsicWidth());
+            h = Math.max(1, moving.getIntrinsicHeight());
+        }
+    }
+
     /** A message ready to show: its pieces, with the pictures loaded. */
     static final class Rendered {
         final List<Part> parts;
-        final Map<String, Bitmap> pictures;
+        final Map<String, Pic> pictures;
         final boolean emoteOnly;
 
-        Rendered(List<Part> parts, Map<String, Bitmap> pictures, boolean emoteOnly) {
+        Rendered(List<Part> parts, Map<String, Pic> pictures, boolean emoteOnly) {
             this.parts = parts;
             this.pictures = pictures;
             this.emoteOnly = emoteOnly;
@@ -81,7 +108,13 @@ final class Emotes {
     /** Pictures are drawn at chat-line height, so they're kept no taller than this. */
     private static final int MAX_PICTURE_PX = 72;
     /** Pictures on disk (an emote's picture never changes): oldest go past this. */
-    private static final long DISK_MAX = 24L << 20, DISK_KEEP = 16L << 20;
+    private static final long DISK_MAX = 48L << 20, DISK_KEEP = 32L << 20;
+    /** Some animated emotes are big files (Kick's run to a few MB). */
+    private static final int MAX_DOWNLOAD = 4 << 20;
+    /** Loading ahead skips the biggest, so starting a stream stays light. */
+    private static final int AHEAD_MAX = 1 << 20;
+    /** Moving pictures kept ready (each holds its own decoder; the rest reopen from disk). */
+    private static final LruCache<String, Drawable> moving = new LruCache<>(80);
     private static final LruCache<String, Bitmap> pictures = new LruCache<String, Bitmap>(
             (int) Math.min(8L << 20, Runtime.getRuntime().maxMemory() / 16)) { // the rest reload quickly from disk
         @Override
@@ -100,11 +133,15 @@ final class Emotes {
     static Map<String, String> words(Service service, String id) {
         if (id == null || id.isEmpty() || (service != Service.TWITCH && service != Service.KICK)) return Collections.emptyMap();
         Map<String, String> out = new HashMap<>();
-        out.putAll(cachedDaily("7tv:global", Emotes::sevenTvGlobal));
+        out.putAll(cachedDaily("7tv:global:moving", Emotes::sevenTvGlobal));
         if (service == Service.TWITCH) {
-            out.putAll(cachedDaily("twitch:global", () -> twitchList("chat/emotes/global")));
-            out.putAll(cached("twitch:" + id, () -> twitchList("chat/emotes?broadcaster_id=" + Http.enc(id))));
+            out.putAll(cachedDaily("bttv:global", Emotes::bttvGlobal));
+            out.putAll(cachedDaily("ffz:global", Emotes::ffzGlobal));
+            out.putAll(cachedDaily("twitch:global:moving", () -> twitchList("chat/emotes/global")));
+            out.putAll(cached("ffz:" + id, () -> ffzRoom(id)));
+            out.putAll(cached("bttv:" + id, () -> bttvUser(id)));
             out.putAll(cached("7tv:twitch:" + id, () -> sevenTvUser("twitch", id)));
+            out.putAll(cached("twitch:" + id, () -> twitchList("chat/emotes?broadcaster_id=" + Http.enc(id))));
         } else {
             out.putAll(cached("7tv:kick:" + id, () -> {
                 String user = kickUserId(id);
@@ -222,10 +259,10 @@ final class Emotes {
                 if (service == Service.KICK) urls.addAll(cached("kicklist:" + id, () -> kickList(id)).values());
                 urls.addAll(words(service, id).values());
                 for (String u : urls) {
-                    if (pictures.get(u) != null || !fetching.add(u)) continue;
+                    if (pictures.get(u) != null || moving.get(u) != null || !fetching.add(u)) continue;
                     preloadPool.execute(() -> {
                         try {
-                            picture(u);
+                            save(u);
                         } finally {
                             fetching.remove(u);
                         }
@@ -269,9 +306,9 @@ final class Emotes {
             byte[] h = java.security.MessageDigest.getInstance("SHA-1").digest(url.getBytes(StandardCharsets.UTF_8));
             StringBuilder sb = new StringBuilder();
             for (byte x : h) sb.append(String.format(Locale.ROOT, "%02x", x));
-            return sb.append(".png").toString();
+            return sb.toString();
         } catch (Exception e) {
-            return Integer.toHexString(url.hashCode()) + ".png";
+            return Integer.toHexString(url.hashCode());
         }
     }
 
@@ -285,9 +322,20 @@ final class Emotes {
         }
     }
 
+    /** Where pictures are saved ("pictures" held still first frames only: removed). */
+    private static final String PICS = "pics";
+
     /** Keeps the saved pictures to a few MB: the oldest go first. */
     private static void pruneDisk() {
-        File probe = diskFile("pictures", "x");
+        File old = diskFile("pictures", "x");
+        File[] stale = old == null ? null : old.getParentFile().listFiles();
+        if (stale != null) {
+            for (File f : stale) //noinspection ResultOfMethodCallIgnored
+                f.delete();
+            //noinspection ResultOfMethodCallIgnored
+            old.getParentFile().delete();
+        }
+        File probe = diskFile(PICS, "x");
         File[] files = probe == null ? null : probe.getParentFile().listFiles();
         if (files == null) return;
         long total = 0;
@@ -320,7 +368,7 @@ final class Emotes {
     }
 
     static String twitchPicture(String emoteId) {
-        return "https://static-cdn.jtvnw.net/emoticons/v2/" + emoteId + "/static/dark/1.0";
+        return "https://static-cdn.jtvnw.net/emoticons/v2/" + emoteId + "/default/dark/1.0"; // moving when it's animated
     }
 
     static String kickPicture(String emoteId) {
@@ -352,21 +400,74 @@ final class Emotes {
             JSONObject host = data == null ? null : data.optJSONObject("host");
             String base = host == null ? "" : J.str(host, "url");
             if (name.isEmpty() || base.isEmpty()) continue;
-            // A still picture: animated emotes show their first frame (the app stays light).
-            String file = "1x.webp";
-            JSONArray files = host.optJSONArray("files");
-            if (files != null) {
-                for (int k = 0; k < files.length(); k++) {
-                    JSONObject f = files.optJSONObject(k);
-                    if (f != null && "1x.webp".equals(J.str(f, "name"))) {
-                        String st = J.str(f, "static_name");
-                        if (!st.isEmpty()) file = st;
-                    }
-                }
-            }
+            String file = Build.VERSION.SDK_INT >= 28 ? "1x.webp" : "1x_static.webp"; // older Android: a still picture
             out.put(name, (base.startsWith("//") ? "https:" + base : base) + "/" + file);
         }
         return out;
+    }
+
+    private static Map<String, String> bttvGlobal() throws Exception {
+        return bttvEmotes(new JSONArray(new String(Http.getSmall("https://api.betterttv.net/3/cached/emotes/global", 1 << 20, 10_000),
+                StandardCharsets.UTF_8)), new HashMap<>());
+    }
+
+    private static Map<String, String> bttvUser(String twitchId) throws Exception {
+        try {
+            JSONObject o = Http.getJsonObject("https://api.betterttv.net/3/cached/users/twitch/" + Http.enc(twitchId));
+            Map<String, String> out = bttvEmotes(o.optJSONArray("sharedEmotes"), new HashMap<>());
+            return bttvEmotes(o.optJSONArray("channelEmotes"), out);
+        } catch (Http.HttpError e) {
+            if (e.code == 404) return new HashMap<>(); // the channel doesn't use BetterTTV
+            throw e;
+        }
+    }
+
+    private static Map<String, String> bttvEmotes(JSONArray a, Map<String, String> out) {
+        if (a == null) return out;
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject e = a.optJSONObject(i);
+            if (e == null) continue;
+            String code = J.str(e, "code"), id = J.str(e, "id");
+            if (!code.isEmpty() && !id.isEmpty()) out.put(code, "https://cdn.betterttv.net/emote/" + id + "/1x");
+        }
+        return out;
+    }
+
+    private static Map<String, String> ffzGlobal() throws Exception {
+        JSONObject o = Http.getJsonObject("https://api.frankerfacez.com/v1/set/global");
+        JSONArray use = o.optJSONArray("default_sets");
+        JSONObject sets = o.optJSONObject("sets");
+        Map<String, String> out = new HashMap<>();
+        if (use == null || sets == null) return out;
+        for (int i = 0; i < use.length(); i++) ffzSet(sets.optJSONObject(use.optString(i)), out);
+        return out;
+    }
+
+    private static Map<String, String> ffzRoom(String twitchId) throws Exception {
+        try {
+            JSONObject sets = Http.getJsonObject("https://api.frankerfacez.com/v1/room/id/" + Http.enc(twitchId)).optJSONObject("sets");
+            Map<String, String> out = new HashMap<>();
+            if (sets != null) for (java.util.Iterator<String> it = sets.keys(); it.hasNext(); ) ffzSet(sets.optJSONObject(it.next()), out);
+            return out;
+        } catch (Http.HttpError e) {
+            if (e.code == 404) return new HashMap<>(); // the channel doesn't use FrankerFaceZ
+            throw e;
+        }
+    }
+
+    private static void ffzSet(JSONObject set, Map<String, String> out) {
+        JSONArray a = set == null ? null : set.optJSONArray("emoticons");
+        if (a == null) return;
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject e = a.optJSONObject(i);
+            if (e == null) continue;
+            String name = J.str(e, "name");
+            JSONObject anim = Build.VERSION.SDK_INT >= 28 ? e.optJSONObject("animated") : null;
+            JSONObject urls = anim != null ? anim : e.optJSONObject("urls");
+            String url = urls == null ? "" : J.str(urls, "1");
+            if (name.isEmpty() || url.isEmpty()) continue;
+            out.put(name, url.startsWith("//") ? "https:" + url : url);
+        }
     }
 
     /** 7TV knows Kick channels by Kick's user number, which Kick's channel page gives. */
@@ -499,48 +600,165 @@ final class Emotes {
 
     /** {@code fetch} false: only pictures already loaded (when chat is running behind). */
     static Rendered render(List<Part> parts, boolean fetch) {
-        Map<String, Bitmap> got = new HashMap<>();
+        Map<String, Pic> got = new HashMap<>();
         for (Part p : parts) {
             if (!p.emote() || got.containsKey(p.url)) continue;
-            Bitmap b = fetch ? picture(p.url) : pictures.get(p.url);
+            Pic b = fetch ? picture(p.url) : inMemory(p.url);
             if (b != null) got.put(p.url, b);
         }
         return new Rendered(parts, got, emoteOnly(parts));
     }
 
-    /** From memory, else from disk, else downloaded (shrunk to chat size and saved). */
-    private static Bitmap picture(String url) {
+    private static Pic inMemory(String url) {
         Bitmap b = pictures.get(url);
-        if (b != null) return b;
-        File f = diskFile("pictures", pictureName(url));
-        if (f != null && f.isFile()) {
-            b = BitmapFactory.decodeFile(f.getPath());
+        if (b != null) return new Pic(b);
+        Drawable d = moving.get(url);
+        return d == null ? null : new Pic(d);
+    }
+
+    /** From memory, else from disk, else downloaded (shrunk to chat size and saved). */
+    private static Pic picture(String url) {
+        Pic have = inMemory(url);
+        if (have != null) return have;
+        String name = pictureName(url);
+        File still = diskFile(PICS, name + ".png"), anim = diskFile(PICS, name + ".anim");
+        if (still != null && still.isFile()) {
+            Bitmap b = BitmapFactory.decodeFile(still.getPath());
             if (b != null) {
                 pictures.put(url, b);
-                return b;
+                return new Pic(b);
             }
+        }
+        if (anim != null && anim.isFile()) {
+            Drawable d = Build.VERSION.SDK_INT >= 28 ? animate(ImageDecoder.createSource(anim)) : null;
+            if (d != null) {
+                moving.put(url, d);
+                return new Pic(d);
+            }
+            //noinspection ResultOfMethodCallIgnored
+            anim.delete(); // not readable after all: fetched again below
         }
         Long bad = badPictures.get(url);
         if (bad != null && System.currentTimeMillis() - bad < FAIL_TTL_MS) return null;
+        byte[] bytes;
         try {
-            b = shrink(Http.getSmall(url, 512 * 1024, 4000));
+            bytes = Http.getSmall(url, MAX_DOWNLOAD, 8000);
         } catch (Exception e) {
-            b = null;
+            bytes = null;
         }
+        if (bytes != null && Build.VERSION.SDK_INT >= 28 && moves(bytes)) {
+            Drawable d;
+            if (anim != null && writeFile(anim, bytes)) d = animate(ImageDecoder.createSource(anim)); // read from disk as it plays
+            else d = animate(ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes)));
+            if (d != null) {
+                moving.put(url, d);
+                return new Pic(d);
+            }
+            if (anim != null) //noinspection ResultOfMethodCallIgnored
+                anim.delete();
+        }
+        Bitmap b = bytes == null ? null : shrink(bytes);
         if (b == null) {
             badPictures.put(url, System.currentTimeMillis());
             return null;
         }
         pictures.put(url, b);
-        if (f != null) {
-            try (FileOutputStream out = new FileOutputStream(f)) {
-                b.compress(Bitmap.CompressFormat.PNG, 100, out);
-            } catch (Exception ignored) {
-                //noinspection ResultOfMethodCallIgnored
-                f.delete();
+        saveStill(still, b);
+        return new Pic(b);
+    }
+
+    /** For loading ahead: makes sure the picture is on disk, without opening moving ones. */
+    private static void save(String url) {
+        String name = pictureName(url);
+        File still = diskFile(PICS, name + ".png"), anim = diskFile(PICS, name + ".anim");
+        if (still == null || still.isFile() || anim.isFile()) return;
+        Long bad = badPictures.get(url);
+        if (bad != null && System.currentTimeMillis() - bad < FAIL_TTL_MS) return;
+        try {
+            byte[] bytes = Http.getSmall(url, AHEAD_MAX, 8000);
+            if (Build.VERSION.SDK_INT >= 28 && moves(bytes)) {
+                writeFile(anim, bytes);
+                return;
+            }
+            Bitmap b = shrink(bytes);
+            if (b != null) {
+                pictures.put(url, b);
+                saveStill(still, b);
+                return;
+            }
+        } catch (Http.TooLarge big) {
+            return; // loaded when someone first uses it
+        } catch (Exception ignored) {
+        }
+        badPictures.put(url, System.currentTimeMillis());
+    }
+
+    private static void saveStill(File f, Bitmap b) {
+        if (f == null) return;
+        try (FileOutputStream out = new FileOutputStream(f)) {
+            b.compress(Bitmap.CompressFormat.PNG, 100, out);
+        } catch (Exception ignored) {
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
+        }
+    }
+
+    private static boolean writeFile(File f, byte[] bytes) {
+        File tmp = new File(f.getPath() + ".part");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            out.write(bytes);
+        } catch (Exception e) {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            return false;
+        }
+        return tmp.renameTo(f);
+    }
+
+    /** A moving picture at chat size, playing; null when it doesn't move or won't open. */
+    @android.annotation.TargetApi(28)
+    private static Drawable animate(ImageDecoder.Source source) {
+        try {
+            Drawable d = ImageDecoder.decodeDrawable(source, (decoder, info, src) -> {
+                int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+                if (h > MAX_PICTURE_PX) decoder.setTargetSize(Math.max(1, Math.round(w * MAX_PICTURE_PX / (float) h)), MAX_PICTURE_PX);
+            });
+            if (!(d instanceof AnimatedImageDrawable)) return null;
+            ((AnimatedImageDrawable) d).start(); // drawn by the screen's own thread: no work for the app per frame
+            return d;
+        } catch (Exception | OutOfMemoryError e) {
+            return null;
+        }
+    }
+
+    /** An animated GIF or WebP (more than one frame), from its first bytes. */
+    static boolean moves(byte[] b) {
+        if (b == null || b.length < 32) return false;
+        if (b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F' && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P')
+            return b[12] == 'V' && b[13] == 'P' && b[14] == '8' && b[15] == 'X' && (b[20] & 0x02) != 0;
+        if (b[0] != 'G' || b[1] != 'I' || b[2] != 'F') return false;
+        int i = 13;
+        if ((b[10] & 0x80) != 0) i += 3 * (1 << ((b[10] & 7) + 1));
+        int frames = 0;
+        while (i < b.length) {
+            int t = b[i] & 0xff;
+            if (t == 0x21) { // extension: label, then blocks
+                i += 2;
+            } else if (t == 0x2C) { // a frame
+                if (++frames > 1) return true;
+                if (i + 9 >= b.length) return false;
+                int packed = b[i + 9] & 0xff;
+                i += 10;
+                if ((packed & 0x80) != 0) i += 3 * (1 << ((packed & 7) + 1));
+                i++; // LZW code size
+            } else return false; // the end, or something unexpected
+            while (i < b.length) { // data blocks up to an empty one
+                int n = b[i] & 0xff;
+                i += 1 + n;
+                if (n == 0) break;
             }
         }
-        return b;
+        return false;
     }
 
     /** Decodes no taller than chat needs (Kick's are 128 px; a line is about 50). */
@@ -570,15 +788,15 @@ final class Emotes {
         b.append("  ");
         int h = Math.round(textSp * c.getResources().getDisplayMetrics().scaledDensity * 1.6f);
         for (Part p : m.parts) {
-            Bitmap bmp = p.emote() ? m.pictures.get(p.url) : null;
-            if (bmp == null) {
+            Pic pic = p.emote() ? m.pictures.get(p.url) : null;
+            if (pic == null) {
                 b.append(p.text);
                 continue;
             }
             int start = b.length();
             b.append(p.text.isEmpty() ? "￼" : p.text);
-            BitmapDrawable d = new BitmapDrawable(c.getResources(), bmp);
-            int w = Math.max(1, Math.round(h * (bmp.getWidth() / (float) Math.max(1, bmp.getHeight()))));
+            Drawable d = pic.moving != null ? pic.moving : new BitmapDrawable(c.getResources(), pic.still);
+            int w = Math.max(1, Math.round(h * (pic.w / (float) pic.h)));
             d.setBounds(0, 0, w, h);
             b.setSpan(new ImageSpan(d, ImageSpan.ALIGN_BOTTOM), start, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }

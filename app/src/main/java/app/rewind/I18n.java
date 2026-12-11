@@ -112,6 +112,11 @@ final class I18n {
         return n == 1 ? t("1 stream") : f("%d streams", n);
     }
 
+    /** "1 bookmark" / "4 bookmarks". */
+    static String bookmarks(int n) {
+        return n == 1 ? t("1 bookmark") : f("%d bookmarks", n);
+    }
+
     /** "1 search" / "5 searches". */
     static String searches(int n) {
         return n == 1 ? t("1 search") : f("%d searches", n);
