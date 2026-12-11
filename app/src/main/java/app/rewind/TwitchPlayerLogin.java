@@ -52,9 +52,11 @@ public class TwitchPlayerLogin extends Activity {
                     return true;
                 }
             }
+            if (prefs().getBoolean("signed", false)) prefs().edit().putBoolean("signed", false).apply();
+            return false;
         } catch (Exception ignored) {
+            return prefs().getBoolean("signed", false);
         }
-        return prefs().getBoolean("signed", false);
     }
 
     private static boolean hasAuth(String cookies) {

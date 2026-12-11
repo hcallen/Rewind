@@ -33,10 +33,10 @@ final class KickProvider extends Provider {
      */
     private List<Channel> live(int want, String query) throws IOException {
         String base = SITE + "/stream/livestreams/en?limit=" + (Provider.language().isEmpty() ? want : 32) + "&sort=desc" + query + "&page=";
-        if (Provider.language().isEmpty()) return parseLive((JSONObject) Http.getJson(base + 1));
+        if (Provider.language().isEmpty()) return parseLive(Http.getJsonObject(base + 1));
         List<Channel> out = new ArrayList<>();
         for (int page = 1; page <= 3 && out.size() < want; page++) {
-            List<Channel> got = parseLive((JSONObject) Http.getJson(base + page));
+            List<Channel> got = parseLive(Http.getJsonObject(base + page));
             for (Channel c : got) if (Provider.speaks(c) && out.size() < want) out.add(c);
             if (got.size() < 32) break;
         }
@@ -87,7 +87,7 @@ final class KickProvider extends Provider {
             }
         } catch (IOException ignored) {
         }
-        JSONObject o = (JSONObject) Http.getJson(SITE + "/api/v1/subcategories?limit=60&page=1");
+        JSONObject o = Http.getJsonObject(SITE + "/api/v1/subcategories?limit=60&page=1");
         JSONArray data = o.optJSONArray("data");
         if (data == null) return;
         topCats.clear();
@@ -145,7 +145,7 @@ final class KickProvider extends Provider {
 
     @Override
     Channel channel(String slug) throws IOException {
-        JSONObject o = (JSONObject) Http.getJson(SITE + "/api/v2/channels/" + Http.enc(slug));
+        JSONObject o = Http.getJsonObject(SITE + "/api/v2/channels/" + Http.enc(slug));
         Channel c = basics(o);
         c.followers = J.parseLong(o.opt("followers_count"));
         c.hasPastStreams = o.optBoolean("vod_enabled", true);
@@ -168,7 +168,7 @@ final class KickProvider extends Provider {
     List<Video> videos(Channel ch) throws IOException {
         long numeric = ch.numericId;
         if (numeric == 0) numeric = channel(ch.id).numericId;
-        JSONObject o = (JSONObject) Http.getJson("https://web.kick.com/api/v1/channels/" + numeric + "/videos");
+        JSONObject o = Http.getJsonObject("https://web.kick.com/api/v1/channels/" + numeric + "/videos");
         List<Video> out = new ArrayList<>();
         JSONArray a = o.optJSONArray("data");
         if (a == null) return out;
@@ -206,7 +206,7 @@ final class KickProvider extends Provider {
 
     @Override
     Video liveRecording(Channel ch) throws IOException {
-        JSONObject o = (JSONObject) Http.getJson("https://web.kick.com/api/v1/channels/" + Http.enc(ch.id) + "/livestream");
+        JSONObject o = Http.getJsonObject("https://web.kick.com/api/v1/channels/" + Http.enc(ch.id) + "/livestream");
         JSONObject data = o.optJSONObject("data");
         JSONObject ls = data == null ? null : data.optJSONObject("livestream");
         if (ls == null || J.str(ls, "id").isEmpty()) return null;
@@ -229,7 +229,7 @@ final class KickProvider extends Provider {
 
     @Override
     List<Channel> search(String q) throws IOException {
-        JSONObject o = (JSONObject) Http.getJson(SITE + "/api/search?searched_word=" + Http.enc(q));
+        JSONObject o = Http.getJsonObject(SITE + "/api/search?searched_word=" + Http.enc(q));
         List<Channel> out = new ArrayList<>();
         JSONArray a = o.optJSONArray("channels");
         if (a == null) return out;
@@ -260,7 +260,7 @@ final class KickProvider extends Provider {
         return fromMs -> {
             SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
             f.setTimeZone(TimeZone.getTimeZone("UTC"));
-            JSONObject o = (JSONObject) Http.getJson("https://web.kick.com/api/v1/chat/" + chatId + "/history?start_time="
+            JSONObject o = Http.getJsonObject("https://web.kick.com/api/v1/chat/" + chatId + "/history?start_time="
                     + Http.enc(f.format(new Date(fromMs))));
             List<ChatSource.Message> out = new ArrayList<>();
             JSONObject data = o.optJSONObject("data");

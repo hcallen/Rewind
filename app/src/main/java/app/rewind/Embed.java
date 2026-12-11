@@ -79,7 +79,7 @@ final class Embed {
                 + "function snd(){try{if(M){P.mute();P.setVolume(0);}else{P.unMute();P.setVolume(100);}}catch(e){}}"
                 // Captions follow the setting: YouTube would otherwise turn them on from the video's or the TV's own settings.
                 + "function nocc(){try{if(CC){P.loadModule('captions');}else{P.unloadModule('captions');P.unloadModule('cc');}}catch(e){}}"
-                + "function setQ(h){if(ready&&P.setPlaybackQuality)P.setPlaybackQuality(h>=1080?'hd1080':h>=720?'hd720':h>=540?'large':h>=360?'medium':h?'small':'default');}"
+                + "function setQ(h){if(ready&&P.setPlaybackQuality)P.setPlaybackQuality(h>=1080?'hd1080':h>=720?'hd720':h>=480?'large':h>=360?'medium':h?'small':'default');}"
                 + "function onYouTubeIframeAPIReady(){P=new YT.Player('p',{width:'100%',height:'100%',videoId:" + JSONObject.quote(videoId)
                 + ",playerVars:" + vars + ",events:{onReady:function(){ready=true;snd();nocc();if(Q)setQ(Q);P.playVideo();},"
                 + "onStateChange:function(e){if(e.data===1||e.data===3)snd();if(e.data===1)nocc();}}});"

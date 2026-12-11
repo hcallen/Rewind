@@ -252,18 +252,22 @@ final class PhoneLink {
             send(out, "413 Payload Too Large", "text/plain", "Too large");
             return;
         }
-        byte[] body = new byte[len];
-        int got = 0;
-        while (got < len) {
-            int n = in.read(body, got, len - got);
+        java.io.ByteArrayOutputStream bodyOut = new java.io.ByteArrayOutputStream(Math.min(len, 16384));
+        byte[] chunk = new byte[16384];
+        int rem = len;
+        while (rem > 0) {
+            int n = in.read(chunk, 0, Math.min(chunk.length, rem));
             if (n < 0) break;
-            got += n;
+            bodyOut.write(chunk, 0, n);
+            rem -= n;
         }
-        String text = new String(body, 0, got, StandardCharsets.UTF_8);
-        boolean syncCall = path.endsWith("/sync") || path.endsWith("/sync-offer");
+        String text = new String(bodyOut.toByteArray(), StandardCharsets.UTF_8);
+        boolean serializeEdit = method.equals("POST")
+                && (path.endsWith("/follows/edit") || path.endsWith("/keys") || path.endsWith("/restore")
+                || path.endsWith("/twitch/signout") || path.endsWith("/twitch/player-signout"));
         try {
-            if (method.equals("POST") && !syncCall) {
-                synchronized (EDITS) { // changes one at a time; pages, checks and interactive sync prompts never wait for them
+            if (serializeEdit) {
+                synchronized (EDITS) { // serialize direct config/follow mutations without blocking remote keys or slow imports
                     respond(method, path, query, text, out);
                 }
             } else respond(method, path, query, text, out);
@@ -300,7 +304,7 @@ final class PhoneLink {
                 send(out, "200 OK", "application/json; charset=utf-8", TvSync.hello().toString());
                 return;
             case "/peers":
-                send(out, "200 OK", "application/json; charset=utf-8", TvSync.discoverJson().toString());
+                send(out, "200 OK", "application/json; charset=utf-8", TvSync.discoverJson(query.contains("force=1")).toString());
                 return;
             case "/now": {
                 JSONObject o = new JSONObject();

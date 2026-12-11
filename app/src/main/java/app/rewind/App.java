@@ -10,7 +10,7 @@ import java.lang.ref.WeakReference;
 
 /** Knows when Rewind is on screen: the phone page and go-live alerts run only then. */
 final class App implements Application.ActivityLifecycleCallbacks {
-    private static WeakReference<Activity> current = new WeakReference<>(null);
+    private static volatile WeakReference<Activity> current = new WeakReference<>(null);
     /** Rewind screens that are started (on screen or about to be); a set can't drift like a count. */
     private static final java.util.Set<Activity> shown = java.util.Collections.synchronizedSet(
             java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
@@ -88,7 +88,9 @@ final class App implements Application.ActivityLifecycleCallbacks {
         if (drawnIn == null) language.put(a, I18n.generation()); // the first screen opens before this tracker starts
         else if (drawnIn != I18n.generation()) {
             language.put(a, I18n.generation());
-            main.post(a::recreate);
+            main.post(() -> {
+                if (!a.isFinishing() && !a.isDestroyed()) a.recreate();
+            });
         }
     }
 

@@ -50,6 +50,7 @@ public class MainActivity extends Activity {
     }
     private TextView liveStatus;
     private boolean followLoading;
+    private int followGen;
     private boolean firstFocusDone;
     private long lastFollowLoad;
     private String lastFollowKeys = "";
@@ -447,7 +448,7 @@ public class MainActivity extends Activity {
         list.removeIf(pr -> !Provider.shown(pr.video.service));
         Map<Service, Integer> counts = new EnumMap<>(Service.class);
         for (Store.Progress p : list) counts.put(p.video.service, (counts.get(p.video.service) == null ? 0 : counts.get(p.video.service)) + 1);
-        continueFilter = fillFilterBar(continueFilterBar, counts, continueFilter, s -> {
+        Service effContinue = fillFilterBar(continueFilterBar, counts, continueFilter, s -> {
             continueFilter = s;
             store.setHomeFilter("continue", s);
             ((android.widget.HorizontalScrollView) continueRow.getParent()).scrollTo(0, 0);
@@ -455,7 +456,7 @@ public class MainActivity extends Activity {
         });
         Ui.setRowVisible(continueRow, !list.isEmpty());
         for (Store.Progress p : list) {
-            if (continueFilter != null && p.video.service != continueFilter) continue;
+            if (effContinue != null && p.video.service != effContinue) continue;
             Video v = p.video;
             // Round-the-clock streams have run for days: an hour count like 892:34:55 means nothing there.
             String sub = p.live ? Ui.join(v.channelName, p.positionMs < 24 * 3_600_000L ? I18n.f("left off at %s", Ui.clock(p.positionMs)) : I18n.f("watched %s", since(p.updatedAt)))
@@ -472,11 +473,20 @@ public class MainActivity extends Activity {
             });
             continueRow.addView(card, Ui.cardParams(this, Ui.WIDE_W));
         }
-        if (hadFocus || (!firstFocusDone && !list.isEmpty())) {
-            if (continueRow.getChildCount() > 0) {
-                continueRow.getChildAt(0).requestFocus();
-                firstFocusDone = true;
-            }
+        if (hadFocus) restoreFocus(continueRow, continueFilterBar);
+        else if (!firstFocusDone && continueRow.getChildCount() > 0) {
+            continueRow.getChildAt(0).requestFocus();
+            firstFocusDone = true;
+        }
+    }
+
+    /** When a focused row is rebuilt and may have become empty, move focus to its filter bar or the first visible card. */
+    private void restoreFocus(LinearLayout row, LinearLayout filterBar) {
+        if (row.getChildCount() > 0) row.getChildAt(0).requestFocus();
+        else if (filterBar != null && filterBar.getChildCount() > 0) filterBar.getChildAt(0).requestFocus();
+        else {
+            View first = firstIn(col);
+            if (first != null) first.requestFocus();
         }
     }
 
@@ -490,7 +500,7 @@ public class MainActivity extends Activity {
         list.removeIf(v -> !Provider.shown(v.service));
         Map<Service, Integer> wlCounts = new EnumMap<>(Service.class);
         for (Video v : list) wlCounts.merge(v.service, 1, Integer::sum);
-        watchLaterFilter = fillFilterBar(watchLaterFilterBar, wlCounts, watchLaterFilter, s -> {
+        Service effWatchLater = fillFilterBar(watchLaterFilterBar, wlCounts, watchLaterFilter, s -> {
             watchLaterFilter = s;
             store.setHomeFilter("watchlater", s);
             ((android.widget.HorizontalScrollView) watchLaterRow.getParent()).scrollTo(0, 0);
@@ -498,7 +508,7 @@ public class MainActivity extends Activity {
         });
         Ui.setRowVisible(watchLaterRow, !list.isEmpty());
         for (Video v : list) {
-            if (watchLaterFilter != null && v.service != watchLaterFilter) continue;
+            if (effWatchLater != null && v.service != effWatchLater) continue;
             Store.Progress p = store.getFor(v);
             float frac = p == null ? 0 : p.fraction();
             String sub = Ui.join(v.channelName, Ui.videoSubtitle(this, v, p));
@@ -514,7 +524,7 @@ public class MainActivity extends Activity {
             });
             watchLaterRow.addView(card, Ui.cardParams(this, Ui.WIDE_W));
         }
-        if (hadFocus && watchLaterRow.getChildCount() > 0) watchLaterRow.getChildAt(0).requestFocus();
+        if (hadFocus) restoreFocus(watchLaterRow, watchLaterFilterBar);
     }
 
     // ---------------- Live now & Following ----------------
@@ -530,8 +540,8 @@ public class MainActivity extends Activity {
         Ui.setRowVisible(followRow, true);
         if (list.isEmpty()) {
             Ui.setRowVisible(liveRow, false);
-            liveFilter = fillFilterBar(liveFilterBar, Collections.emptyMap(), liveFilter, s -> {});
-            followFilter = fillFilterBar(followFilterBar, Collections.emptyMap(), followFilter, s -> {});
+            fillFilterBar(liveFilterBar, Collections.emptyMap(), liveFilter, s -> {});
+            fillFilterBar(followFilterBar, Collections.emptyMap(), followFilter, s -> {});
             liveStatus.setVisibility(View.GONE);
             LinearLayout hint = Ui.wideCard(this, images, null, null, 0, 0, "Follow channels to see them here",
                     "Search for a channel and choose Follow");
@@ -562,14 +572,14 @@ public class MainActivity extends Activity {
             // Live now: only followed channels that are live right now, in the order chosen in Settings.
             sortLive(live);
             // Pills for every service you follow, so you can see at a glance which have someone live.
-            liveFilter = fillFilterBar(liveFilterBar, liveCounts, live.isEmpty() ? Collections.emptySet() : followCounts.keySet(), liveFilter, s -> {
+            Service effLive = fillFilterBar(liveFilterBar, liveCounts, live.isEmpty() ? Collections.emptySet() : followCounts.keySet(), liveFilter, s -> {
                 liveFilter = s;
                 store.setHomeFilter("live", s);
                 ((android.widget.HorizontalScrollView) liveRow.getParent()).scrollTo(0, 0);
                 fillFollowing();
             });
             List<Channel> filteredLive = new ArrayList<>();
-            for (Channel c : live) if (liveFilter == null || c.service == liveFilter) filteredLive.add(c);
+            for (Channel c : live) if (effLive == null || c.service == effLive) filteredLive.add(c);
             if (!filteredLive.isEmpty()) {
                 Ui.setRowVisible(liveRow, true);
                 liveStatus.setVisibility(View.GONE);
@@ -579,27 +589,27 @@ public class MainActivity extends Activity {
                 Ui.setRowVisible(liveRow, false);
                 if (liveRow.getTag() instanceof View) ((View) liveRow.getTag()).setVisibility(View.VISIBLE); // keep the title and pills
                 liveStatus.setVisibility(View.VISIBLE);
-                liveStatus.setText(I18n.f("None of the %s channels you follow are live right now.", liveFilter.label));
+                liveStatus.setText(I18n.f("None of the %s channels you follow are live right now.", effLive.label));
             } else {
                 Ui.setRowVisible(liveRow, false);
                 if (liveRow.getTag() instanceof View) ((View) liveRow.getTag()).setVisibility(View.VISIBLE);
                 liveStatus.setVisibility(View.VISIBLE);
-                liveStatus.setText(followLoading && fresh == null ? "Checking who's live…" : "None of your followed channels are live right now.");
+                liveStatus.setText(I18n.t(followLoading && fresh == null ? "Checking who's live…" : "None of your followed channels are live right now."));
             }
             // Following: all followed channels (live ones first with live ring), filterable by service.
-            followFilter = fillFilterBar(followFilterBar, followCounts, followFilter, s -> {
+            Service effFollow = fillFilterBar(followFilterBar, followCounts, followFilter, s -> {
                 followFilter = s;
                 store.setHomeFilter("following", s);
                 ((android.widget.HorizontalScrollView) followRow.getParent()).scrollTo(0, 0);
                 fillFollowing();
             });
-            for (Channel c : live) if (followFilter == null || c.service == followFilter) addChannelCard(followRow, c);
-            for (Channel c : off) if (followFilter == null || c.service == followFilter) addChannelCard(followRow, c);
+            for (Channel c : live) if (effFollow == null || c.service == effFollow) addChannelCard(followRow, c);
+            for (Channel c : off) if (effFollow == null || c.service == effFollow) addChannelCard(followRow, c);
         }
         fillGroups(list);
         fillRecent();
-        if (hadLiveFocus && liveRow.getChildCount() > 0) liveRow.getChildAt(0).requestFocus();
-        else if (hadFollowFocus && followRow.getChildCount() > 0) followRow.getChildAt(0).requestFocus();
+        if (hadLiveFocus) restoreFocus(liveRow, liveFilterBar);
+        else if (hadFollowFocus) restoreFocus(followRow, followFilterBar);
         else if (!firstFocusDone) {
             if (liveRow.getChildCount() > 0) {
                 liveRow.getChildAt(0).requestFocus();
@@ -700,7 +710,11 @@ public class MainActivity extends Activity {
             for (Channel c : live) addFollowedCard(row, c);
             for (Channel c : off) addFollowedCard(row, c);
         }
-        if (hadFocus && groupsCol.getChildCount() > 1) groupsCol.requestFocus();
+        if (hadFocus) {
+            View f = firstIn(groupsCol);
+            if (f == null) f = firstIn(col);
+            if (f != null) f.requestFocus();
+        }
     }
 
 
@@ -712,7 +726,7 @@ public class MainActivity extends Activity {
         list.removeIf(c -> !Provider.shown(c.service));
         Map<Service, Integer> recCounts = new EnumMap<>(Service.class);
         for (Channel rc : list) recCounts.merge(rc.service, 1, Integer::sum);
-        recentFilter = fillFilterBar(recentFilterBar, recCounts, recentFilter, s -> {
+        Service effRecent = fillFilterBar(recentFilterBar, recCounts, recentFilter, s -> {
             recentFilter = s;
             store.setHomeFilter("recent", s);
             ((android.widget.HorizontalScrollView) recentRow.getParent()).scrollTo(0, 0);
@@ -720,7 +734,7 @@ public class MainActivity extends Activity {
         });
         Ui.setRowVisible(recentRow, !list.isEmpty());
         for (Channel rc : list) {
-            if (recentFilter != null && rc.service != recentFilter) continue;
+            if (effRecent != null && rc.service != effRecent) continue;
             Channel liveMatch = fresh == null ? null : fresh.get(rc.key().toLowerCase(java.util.Locale.ROOT));
             Channel c = liveMatch != null ? liveMatch : rc;
             String st = c.live ? Ui.join("LIVE", c.viewers > 0 ? Ui.count(c.viewers) : null) : "";
@@ -749,7 +763,7 @@ public class MainActivity extends Activity {
             });
             recentRow.addView(card, Ui.cardParams(this, Ui.CHANNEL_W));
         }
-        if (hadFocus && recentRow.getChildCount() > 0) recentRow.getChildAt(0).requestFocus();
+        if (hadFocus) restoreFocus(recentRow, recentFilterBar);
     }
 
     private void fillLineups() {
@@ -779,10 +793,11 @@ public class MainActivity extends Activity {
             });
             lineupsRow.addView(card, Ui.cardParams(this, Ui.WIDE_W));
         }
-        if (hadFocus && lineupsRow.getChildCount() > 0) lineupsRow.getChildAt(0).requestFocus();
+        if (hadFocus) restoreFocus(lineupsRow, null);
     }
 
     private void loadFollowing() {
+        final int gen = ++followGen;
         lastFollowLoad = System.currentTimeMillis();
         lastFollowKeys = followKeys();
         List<Store.Followed> list = store.allFollowed();
@@ -822,8 +837,8 @@ public class MainActivity extends Activity {
                 pool.shutdownNow();
             }
             main.post(() -> {
+                if (gen != followGen || gone()) return;
                 followLoading = false;
-                if (gone()) return;
                 for (Channel c : out.values()) store.refreshFollowed(c);
                 fresh = out;
                 fillFollowing();
@@ -851,14 +866,14 @@ public class MainActivity extends Activity {
             if (c > 0) counts.put(s, c);
         }
         int allCount = pastToShow(shown, null).size();
-        pastFilter = fillFilterBar(pastFilterBar, counts, Collections.emptySet(), pastFilter, allCount, s -> {
+        Service effPast = fillFilterBar(pastFilterBar, counts, Collections.emptySet(), pastFilter, allCount, s -> {
             pastFilter = s;
             store.setHomeFilter("past", s);
             ((android.widget.HorizontalScrollView) row.getParent()).scrollTo(0, 0);
             fillPast(st);
         });
         Ui.setRowVisible(row, !shown.isEmpty());
-        for (Video v : pastToShow(shown, pastFilter)) {
+        for (Video v : pastToShow(shown, effPast)) {
             Store.Progress p = store.getFor(v);
             float frac = p == null ? 0 : p.fraction();
             String sub = Ui.join(v.channelName, Ui.videoSubtitle(this, v, p));
@@ -874,7 +889,7 @@ public class MainActivity extends Activity {
             });
             row.addView(card, Ui.cardParams(this, Ui.WIDE_W));
         }
-        if (hadFocus && row.getChildCount() > 0) row.getChildAt(0).requestFocus();
+        if (hadFocus) restoreFocus(row, pastFilterBar);
     }
 
     private void loadPast(boolean force) {

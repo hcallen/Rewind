@@ -76,11 +76,20 @@ final class TvSync {
     /** Scans the TV's local /24 subnet for other TVs running Rewind on port 13390 (~1.5 s). */
     private static List<Peer> lastScan;
     private static long lastScanAt;
+    private static String lastScanSelf = "";
 
-    /** One network scan at a time, reused for 10 s: each scan opens up to 64 connections at once. */
-    static synchronized List<Peer> discover() {
-        if (lastScan != null && System.currentTimeMillis() - lastScanAt < 10_000) return new ArrayList<>(lastScan);
+    static List<Peer> discover() {
+        return discover(false);
+    }
+
+    /** One network scan at a time, reused for 10 s unless forced: each scan opens up to 64 connections at once. */
+    static synchronized List<Peer> discover(boolean force) {
+        String self = J.first(PhoneLink.localIp(), "");
+        if (!force && lastScan != null && self.equals(lastScanSelf) && System.currentTimeMillis() - lastScanAt < 10_000) {
+            return new ArrayList<>(lastScan);
+        }
         lastScan = scan();
+        lastScanSelf = self;
         lastScanAt = System.currentTimeMillis();
         return new ArrayList<>(lastScan);
     }
@@ -128,8 +137,12 @@ final class TvSync {
     }
 
     static JSONArray discoverJson() throws Exception {
+        return discoverJson(false);
+    }
+
+    static JSONArray discoverJson(boolean force) throws Exception {
         JSONArray a = new JSONArray();
-        for (Peer p : discover()) a.put(p.toJson());
+        for (Peer p : discover(force)) a.put(p.toJson());
         return a;
     }
 
@@ -175,10 +188,17 @@ final class TvSync {
             if (v < 0 || v > 255) return false;
             oct[i] = v;
         }
-        // RFC1918 private LAN ranges: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 (no DNS lookup).
-        return oct[0] == 10
+        // RFC1918 private LAN ranges, RFC6598 CGNAT/mesh (100.64.0.0/10), or same /24 as this TV (no DNS lookup).
+        if (oct[0] == 10
                 || (oct[0] == 172 && oct[1] >= 16 && oct[1] <= 31)
-                || (oct[0] == 192 && oct[1] == 168);
+                || (oct[0] == 192 && oct[1] == 168)
+                || (oct[0] == 100 && oct[1] >= 64 && oct[1] <= 127)) return true;
+        String self = PhoneLink.localIp();
+        if (self != null && self.matches("\\d+\\.\\d+\\.\\d+\\.\\d+")) {
+            String prefix = self.substring(0, self.lastIndexOf('.') + 1);
+            if (ip.startsWith(prefix)) return true;
+        }
+        return false;
     }
 
     /** Copies everything from another Rewind TV on the home network onto this TV (after local confirmation). */
@@ -259,7 +279,9 @@ final class TvSync {
 
         Handler main = new Handler(Looper.getMainLooper());
         CountDownLatch latch = new CountDownLatch(1);
+        CountDownLatch restoreLatch = new CountDownLatch(1);
         final java.util.concurrent.atomic.AtomicBoolean decided = new java.util.concurrent.atomic.AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicBoolean restoring = new java.util.concurrent.atomic.AtomicBoolean(false);
         final java.util.concurrent.atomic.AtomicReference<String> result = new java.util.concurrent.atomic.AtomicReference<>(
                 "No response on " + PhoneLink.deviceName() + " (timed out).");
         final Sheet[] offerSheet = {null};
@@ -281,6 +303,7 @@ final class TvSync {
             offerSheet[0] = Sheet.show(a, "Transfer from " + from + "?", rows -> {
                 rows.add(new Sheet.Row("✓  Accept and replace this TV's setup", summary, () -> {
                     if (!decided.compareAndSet(false, true)) return;
+                    restoring.set(true);
                     new Thread(() -> {
                         try {
                             int n = Backup.restore(data);
@@ -292,6 +315,7 @@ final class TvSync {
                         } catch (Exception e) {
                             result.set("Transfer failed: " + e.getMessage());
                         }
+                        restoreLatch.countDown();
                         latch.countDown();
                     }, "tv-sync-restore").start();
                 }, false));
@@ -312,10 +336,14 @@ final class TvSync {
 
         try {
             if (!latch.await(45, TimeUnit.SECONDS)) {
-                decided.compareAndSet(false, true);
-                main.post(() -> {
-                    if (offerSheet[0] != null) offerSheet[0].dismiss();
-                });
+                if (decided.compareAndSet(false, true)) {
+                    main.post(() -> {
+                        if (offerSheet[0] != null) offerSheet[0].dismiss();
+                    });
+                } else if (restoring.get()) {
+                    // Accepted just before the 45 s mark: wait for Backup.restore() to finish.
+                    restoreLatch.await(15, TimeUnit.SECONDS);
+                }
             }
         } catch (InterruptedException ignored) {
             decided.compareAndSet(false, true);
@@ -343,11 +371,11 @@ final class TvSync {
         final List<Peer>[] found = new List[]{new ArrayList<>()};
         final Sheet[] ref = {null};
 
-        Runnable scan = () -> {
+        java.util.function.Consumer<Boolean> scan = force -> {
             scanning[0] = true;
             if (ref[0] != null) ref[0].refresh();
             io.execute(() -> {
-                List<Peer> peers = discover();
+                List<Peer> peers = discover(force);
                 main.post(() -> {
                     scanning[0] = false;
                     found[0] = peers;
@@ -370,9 +398,9 @@ final class TvSync {
                     rows.add(new Sheet.Row("📺  " + p.device, sub, () -> peerActions(a, p, io, main), false));
                 }
             }
-            rows.add(new Sheet.Row("🔄  Scan again", null, scan, true));
+            rows.add(new Sheet.Row("🔄  Scan again", null, () -> scan.accept(true), true));
         });
-        scan.run();
+        scan.accept(false);
     }
 
     private static void peerActions(Activity a, Peer p, ExecutorService io, Handler main) {

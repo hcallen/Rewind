@@ -164,11 +164,15 @@ final class RumbleProvider extends Provider {
     @Override
     List<Video> videos(Channel ch) throws IOException {
         Map<String, Video> byId = new LinkedHashMap<>();
+        IOException lastErr = null;
+        boolean anyOk = false;
         for (String tab : new String[]{"/livestreams", "/videos"}) {
             JSONArray a;
             try {
                 a = items(ch.id + tab);
+                anyOk = true;
             } catch (IOException e) {
+                lastErr = e;
                 continue;
             }
             for (int i = 0; i < a.length(); i++) {
@@ -179,6 +183,7 @@ final class RumbleProvider extends Provider {
                 byId.put(v.id, v);
             }
         }
+        if (!anyOk && lastErr != null) throw lastErr;
         List<Video> out = new ArrayList<>(byId.values());
         Collections.sort(out, (x, y) -> x.live != y.live ? (x.live ? -1 : 1) : Long.compare(y.startedAt, x.startedAt));
         return out;

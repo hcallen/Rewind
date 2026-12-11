@@ -132,7 +132,8 @@ public class ChannelActivity extends Activity {
             main.post(() -> {
                 if (isFinishing()) return;
                 if (ch == null) {
-                    status.setText("Couldn't load this channel (" + error.getMessage() + ").");
+                    String msg = error == null || error.getMessage() == null ? "" : error.getMessage();
+                    status.setText(I18n.f("Couldn't load this channel (%s).", msg));
                     return;
                 }
                 boolean headerFocused = getCurrentFocus() == null || isInside(getCurrentFocus(), header);
@@ -142,7 +143,8 @@ public class ChannelActivity extends Activity {
                 fillHeader();
                 if (headerFocused) header.findViewWithTag("primary").requestFocus();
                 if (vs == null) {
-                    status.setText("Couldn't load past streams (" + error.getMessage() + ").");
+                    String msg = error == null || error.getMessage() == null ? "" : error.getMessage();
+                    status.setText(I18n.f("Couldn't load past streams (%s).", msg));
                     return;
                 }
                 fillGrid();
@@ -162,7 +164,7 @@ public class ChannelActivity extends Activity {
         info.setPadding(Ui.dp(this, 20), 0, Ui.dp(this, 20), 0);
         LinearLayout nameRow = new LinearLayout(this);
         nameRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView nm = Ui.text(this, c.name, 26, Ui.TEXT, true);
+        TextView nm = Ui.rawText(this, c.name, 26, Ui.TEXT, true);
         nm.setSingleLine(true);
         nm.setEllipsize(TextUtils.TruncateAt.END);
         nameRow.addView(nm);

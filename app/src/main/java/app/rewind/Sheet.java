@@ -95,7 +95,11 @@ final class Sheet extends FrameLayout {
         Sheet s = new Sheet(a, title, rows);
         ViewGroup content = a.findViewById(android.R.id.content);
         content.addView(s, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        s.refill(0);
+        s.refill(0, false, true);
+        // Defer empty auto-dismiss so chained .search() / .chips() attach first.
+        s.post(() -> {
+            if (s.getParent() != null && s.rows.isEmpty() && s.search == null && s.chipViews.isEmpty()) s.dismiss();
+        });
         return s;
     }
 
@@ -227,7 +231,7 @@ final class Sheet extends FrameLayout {
         if (getParent() == null) return;
         boolean inSearch = search != null && search.hasFocus();
         boolean inChips = hasChipFocus();
-        refill(focus);
+        refill(focus, false, !(inSearch || inChips));
         if (inSearch) search.requestFocus();
         else if (inChips && chipFocus < chipViews.size()) focusChip(chipFocus);
     }
@@ -257,17 +261,23 @@ final class Sheet extends FrameLayout {
     }
 
     private void refill(int focusIndex) {
+        refill(focusIndex, true, true);
+    }
+
+    private void refill(int focusIndex, boolean allowDismiss, boolean moveFocus) {
         rows.clear();
         source.fill(rows);
         list.removeAllViews();
         for (Row r : rows) list.addView(rowView(r), rowParams());
         if (rows.isEmpty()) {
-            if (search == null && chipViews.isEmpty()) dismiss();
-            else if (!chipViews.isEmpty()) focusChip(chipSelected);
-            else search.requestFocus();
+            if (allowDismiss && search == null && chipViews.isEmpty()) dismiss();
+            else if (moveFocus && !chipViews.isEmpty()) focusChip(chipSelected);
+            else if (moveFocus && search != null) search.requestFocus();
             return;
         }
-        setFocus(Math.max(0, Math.min(focusIndex, rows.size() - 1)));
+        int idx = Math.max(0, Math.min(focusIndex, rows.size() - 1));
+        if (moveFocus) setFocus(idx);
+        else focus = idx;
     }
 
     private LinearLayout.LayoutParams rowParams() {

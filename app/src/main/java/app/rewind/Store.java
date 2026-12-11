@@ -96,7 +96,7 @@ final class Store {
     // ---------------- hidden channels: never suggested in Categories, live lists or zapping ----------------
 
     private static volatile java.util.Set<String> hiddenCache;
-    private static final Object WRITE_LOCK = new Object();
+    static final Object WRITE_LOCK = new Object();
 
     /** Clears in-memory caches after a backup restore or sync. */
     static void invalidateCaches() {
@@ -113,11 +113,13 @@ final class Store {
     }
 
     void setHidden(Channel c, boolean hide) {
-        List<Followed> list = hiddenChannels();
-        for (int i = list.size() - 1; i >= 0; i--) if (list.get(i).key().equalsIgnoreCase(c.key())) list.remove(i);
-        if (hide) list.add(Followed.of(c));
-        settings.edit().putString("hidden", toJson(list)).apply();
-        hiddenCache = null;
+        synchronized (WRITE_LOCK) {
+            List<Followed> list = hiddenChannels();
+            for (int i = list.size() - 1; i >= 0; i--) if (list.get(i).key().equalsIgnoreCase(c.key())) list.remove(i);
+            if (hide) list.add(Followed.of(c));
+            settings.edit().putString("hidden", toJson(list)).apply();
+            hiddenCache = null;
+        }
     }
 
     /** The list without hidden channels (safe from any thread). */
@@ -351,11 +353,13 @@ final class Store {
             o.put("started", v.startedAt);
             o.put("category", v.category);
             o.put("play", v.playUrl);
-            progress.edit().putString(v.key(), o.toString()).apply();
-            if (!v.live && durationMs - positionMs < FINISHED_REMAINING_MS) removeWatchLater(v);
-            if (++savesSincePrune >= 50) {
-                savesSincePrune = 0;
-                pruneProgress();
+            synchronized (WRITE_LOCK) {
+                progress.edit().putString(v.key(), o.toString()).apply();
+                if (!v.live && durationMs - positionMs < FINISHED_REMAINING_MS) removeWatchLater(v);
+                if (++savesSincePrune >= 50) {
+                    savesSincePrune = 0;
+                    pruneProgress();
+                }
             }
         } catch (JSONException ignored) {
         }
@@ -707,20 +711,24 @@ final class Store {
     void addGroup(String name) {
         String n = name == null ? "" : name.trim();
         if (n.isEmpty()) return;
-        List<Group> all = groups();
-        for (Group g : all) if (g.name.equalsIgnoreCase(n)) return;
-        Group g = new Group();
-        g.name = n;
-        all.add(g);
-        writeGroups(all);
+        synchronized (WRITE_LOCK) {
+            List<Group> all = groups();
+            for (Group g : all) if (g.name.equalsIgnoreCase(n)) return;
+            Group g = new Group();
+            g.name = n;
+            all.add(g);
+            writeGroups(all);
+        }
     }
 
     void deleteGroup(String name) {
-        List<Group> all = groups();
-        for (int i = all.size() - 1; i >= 0; i--) {
-            if (all.get(i).name.equalsIgnoreCase(name)) all.remove(i);
+        synchronized (WRITE_LOCK) {
+            List<Group> all = groups();
+            for (int i = all.size() - 1; i >= 0; i--) {
+                if (all.get(i).name.equalsIgnoreCase(name)) all.remove(i);
+            }
+            writeGroups(all);
         }
-        writeGroups(all);
     }
 
     boolean inGroup(String groupName, Channel c) {
@@ -730,39 +738,43 @@ final class Store {
     }
 
     boolean toggleGroup(String groupName, Channel c) {
-        String k = c.key().toLowerCase(java.util.Locale.ROOT);
-        List<Group> all = groups();
-        boolean added = false;
-        for (Group g : all) {
-            if (!g.name.equalsIgnoreCase(groupName)) continue;
-            if (g.keys.contains(k)) g.keys.remove(k);
-            else {
-                g.keys.add(k);
-                added = true;
+        synchronized (WRITE_LOCK) {
+            String k = c.key().toLowerCase(java.util.Locale.ROOT);
+            List<Group> all = groups();
+            boolean added = false;
+            for (Group g : all) {
+                if (!g.name.equalsIgnoreCase(groupName)) continue;
+                if (g.keys.contains(k)) g.keys.remove(k);
+                else {
+                    g.keys.add(k);
+                    added = true;
+                }
+                break;
             }
-            break;
+            writeGroups(all);
+            if (added && !isFollowed(c)) follow(c);
+            return added;
         }
-        writeGroups(all);
-        if (added && !isFollowed(c)) follow(c);
-        return added;
     }
 
     void setInGroup(String groupName, Channel c, boolean in) {
-        String k = c.key().toLowerCase(java.util.Locale.ROOT);
-        List<Group> all = groups();
-        boolean changed = false;
-        for (Group g : all) {
-            if (!g.name.equalsIgnoreCase(groupName)) continue;
-            if (in && !g.keys.contains(k)) {
-                g.keys.add(k);
-                changed = true;
-            } else if (!in && g.keys.remove(k)) {
-                changed = true;
+        synchronized (WRITE_LOCK) {
+            String k = c.key().toLowerCase(java.util.Locale.ROOT);
+            List<Group> all = groups();
+            boolean changed = false;
+            for (Group g : all) {
+                if (!g.name.equalsIgnoreCase(groupName)) continue;
+                if (in && !g.keys.contains(k)) {
+                    g.keys.add(k);
+                    changed = true;
+                } else if (!in && g.keys.remove(k)) {
+                    changed = true;
+                }
+                break;
             }
-            break;
+            if (changed) writeGroups(all);
+            if (in && !isFollowed(c)) follow(c);
         }
-        if (changed) writeGroups(all);
-        if (in && !isFollowed(c)) follow(c);
     }
 
     List<String> groupsOf(Channel c) {
@@ -928,21 +940,27 @@ final class Store {
     void addSearch(String query) {
         String q = query == null ? "" : query.trim();
         if (q.length() < 2) return;
-        List<String> all = recentSearches();
-        for (int i = all.size() - 1; i >= 0; i--) if (all.get(i).equalsIgnoreCase(q)) all.remove(i);
-        all.add(0, q);
-        while (all.size() > 12) all.remove(all.size() - 1);
-        writeSearches(all);
+        synchronized (WRITE_LOCK) {
+            List<String> all = recentSearches();
+            for (int i = all.size() - 1; i >= 0; i--) if (all.get(i).equalsIgnoreCase(q)) all.remove(i);
+            all.add(0, q);
+            while (all.size() > 12) all.remove(all.size() - 1);
+            writeSearches(all);
+        }
     }
 
     void removeSearch(String query) {
-        List<String> all = recentSearches();
-        for (int i = all.size() - 1; i >= 0; i--) if (all.get(i).equalsIgnoreCase(query)) all.remove(i);
-        writeSearches(all);
+        synchronized (WRITE_LOCK) {
+            List<String> all = recentSearches();
+            for (int i = all.size() - 1; i >= 0; i--) if (all.get(i).equalsIgnoreCase(query)) all.remove(i);
+            writeSearches(all);
+        }
     }
 
     void clearSearches() {
-        settings.edit().remove("recentSearches").apply();
+        synchronized (WRITE_LOCK) {
+            settings.edit().remove("recentSearches").apply();
+        }
     }
 
     private void writeSearches(List<String> list) {
@@ -974,38 +992,44 @@ final class Store {
 
     void recordWatched(Channel c) {
         if (c == null || c.id.isEmpty()) return;
-        List<Channel> all = recentChannels();
-        String existingAvatar = "";
-        String existingName = "";
-        for (int i = all.size() - 1; i >= 0; i--) {
-            if (all.get(i).key().equalsIgnoreCase(c.key())) {
-                existingAvatar = all.get(i).avatar;
-                existingName = all.get(i).name;
-                all.remove(i);
+        synchronized (WRITE_LOCK) {
+            List<Channel> all = recentChannels();
+            String existingAvatar = "";
+            String existingName = "";
+            for (int i = all.size() - 1; i >= 0; i--) {
+                if (all.get(i).key().equalsIgnoreCase(c.key())) {
+                    existingAvatar = all.get(i).avatar;
+                    existingName = all.get(i).name;
+                    all.remove(i);
+                }
             }
+            Channel copy = new Channel();
+            copy.service = c.service;
+            copy.id = c.id;
+            copy.login = c.login.isEmpty() ? c.id : c.login;
+            copy.name = c.name.isEmpty() ? (existingName.isEmpty() ? c.id : existingName) : c.name;
+            copy.avatar = c.avatar.isEmpty() ? existingAvatar : c.avatar;
+            all.add(0, copy);
+            while (all.size() > 16) all.remove(all.size() - 1);
+            writeRecentChannels(all);
         }
-        Channel copy = new Channel();
-        copy.service = c.service;
-        copy.id = c.id;
-        copy.login = c.login.isEmpty() ? c.id : c.login;
-        copy.name = c.name.isEmpty() ? (existingName.isEmpty() ? c.id : existingName) : c.name;
-        copy.avatar = c.avatar.isEmpty() ? existingAvatar : c.avatar;
-        all.add(0, copy);
-        while (all.size() > 16) all.remove(all.size() - 1);
-        writeRecentChannels(all);
     }
 
     void removeRecentChannel(Channel c) {
         if (c == null) return;
-        List<Channel> all = recentChannels();
-        for (int i = all.size() - 1; i >= 0; i--) {
-            if (all.get(i).key().equalsIgnoreCase(c.key())) all.remove(i);
+        synchronized (WRITE_LOCK) {
+            List<Channel> all = recentChannels();
+            for (int i = all.size() - 1; i >= 0; i--) {
+                if (all.get(i).key().equalsIgnoreCase(c.key())) all.remove(i);
+            }
+            writeRecentChannels(all);
         }
-        writeRecentChannels(all);
     }
 
     void clearRecentChannels() {
-        settings.edit().remove("recentChannels").apply();
+        synchronized (WRITE_LOCK) {
+            settings.edit().remove("recentChannels").apply();
+        }
     }
 
     private void writeRecentChannels(List<Channel> list) {
@@ -1061,24 +1085,28 @@ final class Store {
 
     void addWatchLater(Video v) {
         if (v == null || v.id.isEmpty()) return;
-        List<Video> all = watchLater();
-        for (int i = all.size() - 1; i >= 0; i--) if (all.get(i).key().equalsIgnoreCase(v.key())) all.remove(i);
-        all.add(0, v);
-        while (all.size() > 40) all.remove(all.size() - 1);
-        writeWatchLater(all);
+        synchronized (WRITE_LOCK) {
+            List<Video> all = watchLater();
+            for (int i = all.size() - 1; i >= 0; i--) if (all.get(i).key().equalsIgnoreCase(v.key())) all.remove(i);
+            all.add(0, v);
+            while (all.size() > 40) all.remove(all.size() - 1);
+            writeWatchLater(all);
+        }
     }
 
     void removeWatchLater(Video v) {
         if (v == null || v.id.isEmpty()) return;
-        List<Video> all = watchLater();
-        boolean changed = false;
-        for (int i = all.size() - 1; i >= 0; i--) {
-            if (all.get(i).key().equalsIgnoreCase(v.key())) {
-                all.remove(i);
-                changed = true;
+        synchronized (WRITE_LOCK) {
+            List<Video> all = watchLater();
+            boolean changed = false;
+            for (int i = all.size() - 1; i >= 0; i--) {
+                if (all.get(i).key().equalsIgnoreCase(v.key())) {
+                    all.remove(i);
+                    changed = true;
+                }
             }
+            if (changed) writeWatchLater(all);
         }
-        if (changed) writeWatchLater(all);
     }
 
     private void writeWatchLater(List<Video> list) {

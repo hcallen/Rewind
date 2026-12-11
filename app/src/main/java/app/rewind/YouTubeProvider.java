@@ -79,7 +79,7 @@ final class YouTubeProvider extends Provider {
 
     @Override
     Channel channel(String id) throws IOException {
-        return page(id).channel;
+        return page(id).channel.copy();
     }
 
     @Override
@@ -142,7 +142,7 @@ final class YouTubeProvider extends Provider {
                 Future<YouTubeWeb.Page> fu = pages.get(f.id);
                 if (fu != null) {
                     try {
-                        c = fu.get().channel;
+                        c = fu.get().channel.copy();
                     } catch (Exception ignored) {
                     }
                 }
@@ -176,6 +176,10 @@ final class YouTubeProvider extends Provider {
         long now = System.currentTimeMillis();
         if (hit != null && now - hit[1] < 10 * 60_000) return hit[0];
         long newest = YouTubeWeb.newestInFeed(id);
+        if (feedCache.size() > 200) {
+            feedCache.entrySet().removeIf(e -> now - e.getValue()[1] >= 10 * 60_000);
+            if (feedCache.size() > 200) feedCache.clear();
+        }
         feedCache.put(id, new long[]{newest, now});
         return newest;
     }

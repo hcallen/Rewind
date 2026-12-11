@@ -66,24 +66,25 @@ final class Alerts {
             try {
                 for (Channel c : Provider.of(e.getKey()).refresh(e.getValue())) {
                     if (c.live) {
-                        live.add(c.key());
+                        live.add(c.key().toLowerCase(java.util.Locale.ROOT));
                         fresh.add(c);
                     }
                 }
             } catch (Exception ignored) {
                 // Keep previously known live keys for this service so a transient error doesn't cause false pop-ups later.
                 if (before != null) {
-                    String pfx = e.getKey().name() + ":";
+                    String pfx = (e.getKey().name() + ":").toLowerCase(java.util.Locale.ROOT);
                     for (String k : before) if (k.startsWith(pfx)) live.add(k);
                 }
             }
         }
         wasLive = live;
         if (before == null) return;
-        for (Channel c : fresh) if (!before.contains(c.key())) main.post(() -> show(c));
+        for (Channel c : fresh) if (!before.contains(c.key().toLowerCase(java.util.Locale.ROOT))) main.post(() -> show(c));
     }
 
     private static void show(Channel c) {
+        if (!App.visible()) return;
         Context ctx = Provider.app;
         LinearLayout box = new LinearLayout(ctx);
         box.setOrientation(LinearLayout.VERTICAL);

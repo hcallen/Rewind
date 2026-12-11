@@ -54,6 +54,7 @@ public class QrActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        Provider.init(this);
         Ui.fullScreenBg(this);
         String url = getIntent().getStringExtra(EXTRA_URL);
         if (url == null || url.isEmpty()) {

@@ -40,14 +40,14 @@ final class LiveBar extends LinearLayout {
         info.setPadding(Ui.dp(a, 16), 0, 0, 0);
         LinearLayout name = new LinearLayout(a);
         name.setGravity(Gravity.CENTER_VERTICAL);
-        TextView nm = Ui.text(a, c.name, 22, Ui.TEXT, true);
+        TextView nm = Ui.rawText(a, c.name, 22, Ui.TEXT, true);
         nm.setSingleLine(true);
         nm.setEllipsize(TextUtils.TruncateAt.END);
         name.addView(nm);
         name.addView(Ui.serviceChip(a, c.service, 11), Ui.gap(a));
         info.addView(name);
         if (!c.liveTitle.isEmpty()) {
-            TextView t = Ui.text(a, c.liveTitle, 15, Ui.TEXT, false);
+            TextView t = Ui.rawText(a, c.liveTitle, 15, Ui.TEXT, false);
             t.setMaxLines(1);
             t.setEllipsize(TextUtils.TruncateAt.END);
             info.addView(t);
@@ -74,11 +74,6 @@ final class LiveBar extends LinearLayout {
         add.setOnClickListener(v -> multi.run());
         buttons.addView(add);
         first = add;
-        if (c.live) {
-            TextView start = Ui.button(a, "From the start");
-            start.setOnClickListener(v -> fromStart.run());
-            buttons.addView(start, Ui.gap(a));
-        }
         TextView past = Ui.button(a, "Past streams");
         past.setOnClickListener(v -> ChannelActivity.open(a, c));
         buttons.addView(past, Ui.gap(a));

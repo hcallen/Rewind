@@ -108,7 +108,7 @@ public class StatsActivity extends Activity {
                 String key = e.getKey();
                 int colon = key.indexOf(':');
                 if (colon < 0) continue;
-                Service s = Service.of(key.substring(0, colon));
+                Service s = Service.tryOf(key.substring(0, colon));
                 Runnable open = s == null ? null : () -> {
                     Channel c = new Channel();
                     c.service = s;

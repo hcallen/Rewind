@@ -19,10 +19,15 @@ enum Service {
     }
 
     static Service of(String name) {
+        Service s = tryOf(name);
+        return s != null ? s : KICK;
+    }
+
+    static Service tryOf(String name) {
         try {
             return valueOf(name);
         } catch (Exception e) {
-            return KICK;
+            return null;
         }
     }
 }
