@@ -87,6 +87,11 @@ final class TwitchProvider extends Provider {
         }
     }
 
+    /** Twitch's API, for other parts of the app (chat emotes). */
+    JSONObject api(String path) throws IOException {
+        return helix(path);
+    }
+
     private JSONObject helix(String path) throws IOException {
         for (int attempt = 0; ; attempt++) {
             Map<String, String> h = new HashMap<>();

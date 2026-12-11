@@ -12,8 +12,8 @@ import android.widget.FrameLayout;
  */
 final class ChatLayout {
     static final String[] POSITIONS = {"right", "left", "top-right", "bottom-right", "top-left", "bottom-left"};
-    private static final float[] WIDTH = {0.20f, 0.25f, 0.32f, 0.40f};
-    private static final float[] HEIGHT = {0.45f, 0.58f, 0.72f, 0.88f};
+    static final float[] WIDTH = {0.20f, 0.25f, 0.32f, 0.40f};
+    static final float CORNER_HEIGHT = 0.50f;
 
     private ChatLayout() {
     }
@@ -38,16 +38,29 @@ final class ChatLayout {
         return POSITIONS[(i + 1) % POSITIONS.length];
     }
 
-    private static boolean side(String pos) {
+    static boolean isSide(String pos) {
         return pos.equals("left") || pos.equals("right");
+    }
+
+    private static boolean side(String pos) {
+        return isSide(pos);
     }
 
     private static int width(Context c, int size) {
         return Math.round(c.getResources().getDisplayMetrics().widthPixels * WIDTH[Math.max(0, Math.min(3, size))]);
     }
 
+    /** The chat's width inside `within` (a pane beside other streams keeps chat to part of the pane). */
+    static int widthIn(View within, Store store) {
+        Context c = within.getContext();
+        int w = width(c, store.chatArea());
+        int pw = within.getWidth();
+        if (pw > 0 && pw < c.getResources().getDisplayMetrics().widthPixels * 0.9f) w = Math.min(w, Math.round(pw * 0.4f));
+        return w;
+    }
+
     private static int height(Context c, int size) {
-        return Math.round(c.getResources().getDisplayMetrics().heightPixels * HEIGHT[Math.max(0, Math.min(3, size))]);
+        return Math.round(c.getResources().getDisplayMetrics().heightPixels * CORNER_HEIGHT);
     }
 
     /**
@@ -57,7 +70,8 @@ final class ChatLayout {
     static void place(View chat, View video, boolean on, boolean overVideo, Store store) {
         Context c = chat.getContext();
         String pos = store.chatPosition();
-        int w = width(c, store.chatArea()), m = Ui.dp(c, 18);
+        View parent = chat.getParent() instanceof View ? (View) chat.getParent() : null;
+        int w = parent != null ? widthIn(parent, store) : width(c, store.chatArea()), m = Ui.dp(c, 18);
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) chat.getLayoutParams();
         if (lp == null) lp = new FrameLayout.LayoutParams(w, ViewGroup.LayoutParams.MATCH_PARENT);
         lp.width = w;
@@ -82,10 +96,11 @@ final class ChatLayout {
     }
 
     /** {left, right} margins for bars along the bottom, so they stay clear of the chat. */
-    static int[] barMargins(Context c, Store store, boolean on) {
+    static int[] barMargins(View within, Store store, boolean on) {
         if (!on) return new int[]{0, 0};
+        Context c = within.getContext();
         String pos = store.chatPosition();
-        int w = width(c, store.chatArea()) + (side(pos) ? 0 : Ui.dp(c, 18));
+        int w = widthIn(within, store) + (side(pos) ? 0 : Ui.dp(c, 18));
         boolean bottomOrSide = side(pos) || pos.startsWith("bottom");
         if (!bottomOrSide) return new int[]{0, 0};
         return pos.endsWith("left") ? new int[]{w, 0} : new int[]{0, w};

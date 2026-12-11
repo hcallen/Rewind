@@ -865,8 +865,7 @@ public class MainActivity extends Activity {
             int c = pastToShow(shown, s).size();
             if (c > 0) counts.put(s, c);
         }
-        int allCount = pastToShow(shown, null).size();
-        Service effPast = fillFilterBar(pastFilterBar, counts, Collections.emptySet(), pastFilter, allCount, s -> {
+        Service effPast = fillFilterBar(pastFilterBar, counts, pastFilter, s -> {
             pastFilter = s;
             store.setHomeFilter("past", s);
             ((android.widget.HorizontalScrollView) row.getParent()).scrollTo(0, 0);
@@ -1002,18 +1001,19 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * What the row shows, newest first. All: N in total, at most M from one service (Settings → Home screen →
-     * Past streams). One service's pill: up to N of that service's own.
+     * What the row shows, newest first: up to cap streams per service, so the All pill always
+     * equals the exact sum of the service pills and every service's streams appear in All.
      */
     private List<Video> pastToShow(List<Video> newestFirst, Service only) {
-        int count = store.pastCount(), perSvc = only == null ? store.pastPerService() : 0;
+        int limit = store.pastCount();
+        int perSvc = store.pastPerService();
+        int cap = perSvc > 0 ? Math.min(limit, perSvc) : limit;
         Map<Service, Integer> n = new EnumMap<>(Service.class);
         List<Video> out = new ArrayList<>();
         for (Video v : newestFirst) {
-            if (out.size() >= count) break;
             if (only != null && v.service != only) continue;
             int had = n.containsKey(v.service) ? n.get(v.service) : 0;
-            if (perSvc > 0 && had >= perSvc) continue;
+            if (had >= cap) continue;
             n.put(v.service, had + 1);
             out.add(v);
         }

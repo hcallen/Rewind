@@ -7,7 +7,7 @@ import android.widget.Toast;
 
 /** Stops playback after a while; it carries on across streams until it goes off. */
 final class SleepTimer {
-    private static final int[] STEPS = {0, 15, 30, 60, 90};
+    private static final int[] STEPS = {0, 15, 30, 60, 90, 120, 150, 180};
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static volatile long endsAt;
     private static volatile boolean atEnd;
@@ -15,7 +15,7 @@ final class SleepTimer {
         endsAt = 0;
         atEnd = false;
         Activity a = App.current();
-        if (a instanceof WebPlayer || a instanceof NativePlayer || a instanceof MultiView) {
+        if (a instanceof MultiView) {
             a.finish();
             Toast.makeText(Provider.app, I18n.t("Sleep timer: playback stopped"), Toast.LENGTH_LONG).show();
         }
@@ -28,7 +28,8 @@ final class SleepTimer {
         if (atEnd) return "End of video";
         if (endsAt == 0) return "Off";
         long min = Math.max(1, (endsAt - System.currentTimeMillis() + 59_999) / 60_000);
-        return min + " min left";
+        if (min < 60) return min + " min left";
+        return min % 60 == 0 ? (min / 60) + " h left" : (min / 60) + " h " + (min % 60) + " min left";
     }
 
     /** Called when a past stream finishes. Returns true if playback was stopped by the timer. */
@@ -42,7 +43,7 @@ final class SleepTimer {
         return true;
     }
 
-    /** Off → 15 → 30 → 60 → 90 minutes → End of video → Off. */
+    /** Off → 15 → 30 min, then every 30 min up to 3 h → End of video → Off. */
     static void next() {
         main.removeCallbacks(fire);
         if (atEnd) {

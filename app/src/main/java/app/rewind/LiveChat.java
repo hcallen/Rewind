@@ -2,7 +2,13 @@ package app.rewind;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.os.Handler;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -10,33 +16,70 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.Random;
 import java.util.concurrent.ExecutorService;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import javax.net.ssl.SSLSocketFactory;
+
 /**
- * Chat beside a live stream: each site's own pop-out chat page, so it looks and behaves like the
- * site's chat and needs nothing extra.
+ * Chat beside a live stream.
+ * - Twitch: Twitch's official TLS IRC chat gateway (irc.chat.twitch.tv:6697), anonymous and read-only.
+ * - Kick: the channel's recent chat messages from Kick's site, checked every couple of seconds.
+ * Both show in a lightweight native panel (same look and controls as past-stream ChatPanel: solid/clear
+ * background, text size, emote pictures from Twitch / Kick / 7TV, emote-only filter).
+ * - YouTube, Rumble: each site's own pop-out chat page in a WebView.
  */
 final class LiveChat {
     static final int WIDTH_DP = 320;
+    private static final int MAX_LINES = 45;
+    private static final int[] DEFAULT_COLORS = {
+            0xFFFF6B6B, 0xFF5EE37A, 0xFF5EA8E3, 0xFFFFC34A,
+            0xFFC792EA, 0xFF4DD0E1, 0xFFFF9E64, 0xFFF78C6C
+    };
+
     private final Activity a;
     private final ExecutorService io;
     private final Handler main;
+    private final Store store;
     private WebView web;
+    private LinearLayout nativePanel;
+    private TextView nativeEmpty;
     private View video;
     private String loaded;
     private int gen;
+    private boolean nativeMode;
+    private boolean wantOn;
+    private Channel currentChannel;
+    private String ircLogin;
+    private volatile boolean ircActive;
+    private volatile Socket ircSocket;
+    private Thread ircThread;
+    /** Emote pictures load here so reading the chat never waits on them. */
+    private final ExecutorService render = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private volatile java.util.Map<String, String> words;
+    private volatile String wordsFor = "";
     Runnable onVisibilityChanged;
 
     LiveChat(Activity a, ExecutorService io, Handler main) {
         this.a = a;
         this.io = io;
         this.main = main;
+        this.store = new Store(a);
     }
 
-    /** Puts the chat at the right of `outer`; `video` gets narrower while the chat shows. */
+    /** Attaches chat views to `outer`; `video` gets narrower while side chat shows. */
     @SuppressLint("SetJavaScriptEnabled")
     void attach(FrameLayout outer, View video) {
         this.video = video;
@@ -49,16 +92,66 @@ final class LiveChat {
         web.setFocusable(false);
         web.setVisibility(View.GONE);
         outer.addView(web, new FrameLayout.LayoutParams(Ui.dp(a, WIDTH_DP), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END));
+
+        nativePanel = new LinearLayout(a);
+        nativePanel.setOrientation(LinearLayout.VERTICAL);
+        nativePanel.setGravity(Gravity.BOTTOM);
+        nativePanel.setPadding(Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12));
+        nativePanel.setFocusable(false);
+        nativePanel.setVisibility(View.GONE);
+        nativeEmpty = Ui.text(a, "Live chat", 13, Ui.MUTED, true);
+        nativePanel.addView(nativeEmpty);
+        outer.addView(nativePanel, new FrameLayout.LayoutParams(Ui.dp(a, WIDTH_DP), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END));
+    }
+
+    boolean isNative() {
+        return nativeMode;
     }
 
     /** Shows (or hides) chat for the channel's current stream. */
     void show(Channel c, boolean on) {
-        if (web == null) return;
+        if (web == null || nativePanel == null) return;
+        currentChannel = c;
+        wantOn = on;
+        // Already showing this channel's chat: keep it running (a new generation would stop its reader).
+        if (on && c != null && c.live && nativeMode && ircActive && ircThread != null && ircThread.isAlive()
+                && nativeKey(c).equals(ircLogin)) {
+            applyNativeStyle();
+            setVisible(true);
+            return;
+        }
         final int g = ++gen;
         if (!on || c == null || !c.live) {
+            stopIrc();
             setVisible(false);
             return;
         }
+        if (c.service == Service.TWITCH) {
+            String login = J.first(c.login, c.name).trim().toLowerCase(Locale.ROOT);
+            if (login.isEmpty() || login.matches("\\d+")) {
+                setVisible(false);
+                return;
+            }
+            nativeMode = true;
+            web.setVisibility(View.GONE);
+            applyNativeStyle();
+            setVisible(true);
+            if (c.id.matches("\\d+")) Emotes.preload(Service.TWITCH, c.id);
+            startIrc(login, g);
+            return;
+        }
+        if (c.service == Service.KICK) {
+            nativeMode = true;
+            web.setVisibility(View.GONE);
+            applyNativeStyle();
+            setVisible(true);
+            Emotes.preload(Service.KICK, c.id);
+            startKick(c, g);
+            return;
+        }
+        nativeMode = false;
+        stopIrc();
+        nativePanel.setVisibility(View.GONE);
         io.execute(() -> {
             String url = url(c);
             main.post(() -> {
@@ -77,24 +170,366 @@ final class LiveChat {
     }
 
     boolean visible() {
+        if (nativeMode) return nativePanel != null && nativePanel.getVisibility() == View.VISIBLE;
         return web != null && web.getVisibility() == View.VISIBLE;
     }
 
     private void setVisible(boolean on) {
-        web.setVisibility(on ? View.VISIBLE : View.GONE);
-        ChatLayout.place(web, video, on, false, new Store(a));
+        if (nativeMode) {
+            if (web != null) web.setVisibility(View.GONE);
+            if (nativePanel != null) {
+                nativePanel.setVisibility(on ? View.VISIBLE : View.GONE);
+                ChatLayout.place(nativePanel, video, on, !ChatLayout.isSide(store.chatPosition()) || store.chatClear(), store);
+            }
+        } else {
+            if (nativePanel != null) nativePanel.setVisibility(View.GONE);
+            if (web != null) {
+                web.setVisibility(on ? View.VISIBLE : View.GONE);
+                ChatLayout.place(web, video, on, false, store);
+            }
+        }
         if (onVisibilityChanged != null) onVisibilityChanged.run();
     }
 
     void pause(boolean p) {
+        if (nativeMode) {
+            if (p) stopIrc();
+            else if (wantOn && currentChannel != null && currentChannel.live) show(currentChannel, true);
+            return;
+        }
         if (web == null) return;
         if (p) web.onPause();
         else web.onResume();
     }
 
-    /** After the position or size changes in the options. */
+    /** After the position, size, background or text size changes in options. */
     void relayout() {
-        if (web != null) setVisible(visible());
+        if (nativeMode) applyNativeStyle();
+        setVisible(visible());
+    }
+
+    // ---------------- native Twitch live chat (official TLS IRC) ----------------
+
+    /** A chat line's tag when it's only emotes. */
+    static final Object EMOTE_ONLY = "emote-only";
+
+    /** Shows or hides the emote-only lines already on screen (after the setting changes). */
+    static void applyEmoteOnly(android.view.ViewGroup panel, boolean hide) {
+        if (panel == null) return;
+        for (int i = 0; i < panel.getChildCount(); i++) {
+            View v = panel.getChildAt(i);
+            if (v.getTag() == EMOTE_ONLY) v.setVisibility(hide ? View.GONE : View.VISIBLE);
+        }
+    }
+
+    void applyEmoteOnly() {
+        applyEmoteOnly(nativePanel, store.hideEmoteOnly());
+    }
+
+    private void applyNativeStyle() {
+        if (nativePanel == null) return;
+        applyEmoteOnly();
+        boolean side = ChatLayout.isSide(store.chatPosition());
+        boolean clear = !side || store.chatClear();
+        if (!side) {
+            nativePanel.setBackground(Ui.rounded(0x940E0E10, Ui.dp(a, 12)));
+        } else if (clear) {
+            android.graphics.drawable.GradientDrawable.Orientation dir = store.chatPosition().equals("left")
+                    ? android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT
+                    : android.graphics.drawable.GradientDrawable.Orientation.RIGHT_LEFT;
+            nativePanel.setBackground(new android.graphics.drawable.GradientDrawable(dir, new int[]{0x66000000, 0x00000000}));
+        } else {
+            nativePanel.setBackgroundColor(0xF0101315);
+        }
+        int sz = store.chatSize();
+        for (int i = 0; i < nativePanel.getChildCount(); i++) {
+            View v = nativePanel.getChildAt(i);
+            if (v instanceof TextView) {
+                TextView tv = (TextView) v;
+                if (tv != nativeEmpty) tv.setTextSize(sz);
+                applyShadow(tv, clear);
+            }
+        }
+    }
+
+    private void applyShadow(TextView t, boolean clear) {
+        if (clear) t.setShadowLayer(Ui.dp(a, 3), 0, Ui.dp(a, 1), 0xFF000000);
+        else t.setShadowLayer(0, 0, 0, 0);
+    }
+
+    private void startIrc(String login, int myGen) {
+        startNative("twitch:" + login, () -> runIrc(login, myGen));
+    }
+
+    private void startKick(Channel c, int myGen) {
+        startNative("kick:" + c.id, () -> runKick(c, myGen));
+    }
+
+    /** The key a channel's own chat reader runs under (see startIrc / startKick). */
+    private static String nativeKey(Channel c) {
+        if (c.service == Service.TWITCH) return "twitch:" + J.first(c.login, c.name).trim().toLowerCase(Locale.ROOT);
+        if (c.service == Service.KICK) return "kick:" + c.id;
+        return "";
+    }
+
+    private void startNative(String key, Runnable loop) {
+        if (ircActive && key.equals(ircLogin) && ircThread != null && ircThread.isAlive()) return;
+        stopIrc();
+        if (!key.equals(ircLogin)) {
+            nativePanel.removeAllViews();
+            nativePanel.addView(nativeEmpty);
+        }
+        ircLogin = key;
+        ircActive = true;
+        ircThread = new Thread(loop, "live-chat");
+        ircThread.setDaemon(true);
+        ircThread.start();
+    }
+
+    /** Kick: the newest messages from Kick's site every second; each shown once, oldest first. */
+    private static final long KICK_POLL_MS = 1000;
+    /** When the last Kick line is due on screen. */
+    private volatile long kickDue;
+
+    private void runKick(Channel c0, int myGen) {
+        int failures = 0;
+        long numeric = c0.numericId;
+        java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
+        boolean first = true;
+        while (ircActive && myGen == gen && !a.isFinishing() && !a.isDestroyed()) {
+            try {
+                if (numeric == 0) numeric = Provider.of(Service.KICK).channel(c0.id).numericId;
+                org.json.JSONObject o = Http.getJsonObject(KickProvider.SITE + "/api/v2/channels/" + numeric + "/messages");
+                org.json.JSONObject data = o.optJSONObject("data");
+                org.json.JSONArray arr = data == null ? null : data.optJSONArray("messages");
+                java.util.List<org.json.JSONObject> list = new java.util.ArrayList<>();
+                if (arr != null) for (int i = 0; i < arr.length(); i++) if (arr.optJSONObject(i) != null) list.add(arr.optJSONObject(i));
+                java.util.Collections.sort(list, (x, y) -> J.str(x, "created_at").compareTo(J.str(y, "created_at")));
+                int skip = first ? Math.max(0, list.size() - 15) : 0; // on joining, just the last few
+                // New lines are spread over the time until the next check, so chat flows instead of jumping in bursts.
+                int fresh = 0;
+                for (int i = skip; i < list.size(); i++) if (!seen.contains(J.str(list.get(i), "id"))) fresh++;
+                long now = android.os.SystemClock.uptimeMillis();
+                long base = Math.max(now, kickDue);
+                if (base - now > KICK_POLL_MS * 2) base = now + KICK_POLL_MS; // fell behind: catch up
+                long spacing = first || fresh == 0 ? 0 : Math.min(600, KICK_POLL_MS / fresh);
+                int n = 0;
+                for (int i = 0; i < list.size(); i++) {
+                    org.json.JSONObject m = list.get(i);
+                    String id = J.str(m, "id");
+                    if (id.isEmpty() || !seen.add(id)) continue;
+                    if (i < skip) continue;
+                    String type = J.str(m, "type");
+                    if (!type.isEmpty() && !"message".equals(type) && !"reply".equals(type)) continue;
+                    org.json.JSONObject s = m.optJSONObject("sender");
+                    String user = s == null ? "" : J.str(s, "username");
+                    org.json.JSONObject idn = s == null ? null : s.optJSONObject("identity");
+                    String color = idn == null ? "" : J.str(idn, "color");
+                    if (user.isEmpty()) continue;
+                    long due = base + spacing * n++;
+                    kickDue = due;
+                    post(user, parseColor(color, user), Emotes.kickParts(J.str(m, "content")), Service.KICK, c0.id, myGen, due);
+                }
+                while (seen.size() > 500) {
+                    java.util.Iterator<String> it = seen.iterator();
+                    it.next();
+                    it.remove();
+                }
+                first = false;
+                failures = 0;
+            } catch (Exception ignored) {
+                failures++;
+            }
+            try {
+                Thread.sleep(failures == 0 ? KICK_POLL_MS : Math.min(15_000, KICK_POLL_MS * (1L << Math.min(3, failures))));
+            } catch (InterruptedException e) {
+                break;
+            }
+        }
+    }
+
+    /** Turns the channel's emote words into pictures (off the chat thread), then shows the line. */
+    private void post(String user, int color, java.util.List<Emotes.Part> parts, Service service, String channelId, int myGen) {
+        post(user, color, parts, service, channelId, myGen, 0);
+    }
+
+    /** {@code dueAt}: when to show it (uptime ms); 0 = right away. */
+    private void post(String user, int color, java.util.List<Emotes.Part> parts, Service service, String channelId, int myGen, long dueAt) {
+        if (pending.get() > 200) return; // hopelessly behind: skip rather than grow forever
+        pending.incrementAndGet();
+        try {
+            render.execute(() -> {
+                boolean behind = pending.getAndDecrement() > 15;
+                if (myGen != gen) return;
+                String key = service.name() + ":" + channelId;
+                java.util.Map<String, String> w = words;
+                if (w == null || !key.equals(wordsFor)) {
+                    w = Emotes.words(service, channelId);
+                    words = w;
+                    wordsFor = key;
+                }
+                Emotes.Rendered r = Emotes.render(Emotes.withWords(parts, w), !behind); // behind: no waiting on new pictures
+                Runnable show = () -> {
+                    if (myGen != gen || nativePanel == null || a.isFinishing() || a.isDestroyed()) return;
+                    appendNative(user, color, r);
+                };
+                if (dueAt > android.os.SystemClock.uptimeMillis()) main.postAtTime(show, dueAt);
+                else main.post(show);
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            pending.decrementAndGet();
+        }
+    }
+
+    /** Lines waiting to be drawn. */
+    private final java.util.concurrent.atomic.AtomicInteger pending = new java.util.concurrent.atomic.AtomicInteger();
+
+    private void stopIrc() {
+        ircActive = false;
+        Socket s = ircSocket;
+        ircSocket = null;
+        if (s != null) {
+            try {
+                s.close();
+            } catch (Exception ignored) {
+            }
+        }
+        Thread t = ircThread;
+        ircThread = null;
+        if (t != null) t.interrupt();
+    }
+
+    private void runIrc(String login, int myGen) {
+        Random rnd = new Random();
+        int backoffMs = 2000;
+        while (ircActive && myGen == gen && !a.isFinishing() && !a.isDestroyed()) {
+            Socket sock = null;
+            try {
+                sock = SSLSocketFactory.getDefault().createSocket("irc.chat.twitch.tv", 6697);
+                // A raw TLS socket doesn't check whose certificate it got: make sure it's Twitch's.
+                javax.net.ssl.SSLSession session = ((javax.net.ssl.SSLSocket) sock).getSession();
+                if (!javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier().verify("irc.chat.twitch.tv", session)) {
+                    throw new java.io.IOException("Twitch chat: unexpected certificate");
+                }
+                sock.setSoTimeout(90_000);
+                ircSocket = sock;
+                BufferedWriter out = new BufferedWriter(new OutputStreamWriter(sock.getOutputStream(), StandardCharsets.UTF_8));
+                BufferedReader in = new BufferedReader(new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8));
+                out.write("CAP REQ :twitch.tv/tags\r\n");
+                out.write("PASS SCHMOOPIIE\r\n");
+                out.write("NICK justinfan" + (10000 + rnd.nextInt(89999)) + "\r\n");
+                out.write("JOIN #" + login + "\r\n");
+                out.flush();
+                backoffMs = 2000;
+                String line;
+                while (ircActive && myGen == gen && (line = in.readLine()) != null) {
+                    if (line.startsWith("PING")) {
+                        out.write("PONG" + line.substring(4) + "\r\n");
+                        out.flush();
+                        continue;
+                    }
+                    if (!line.contains(" PRIVMSG #")) continue;
+                    parseAndPost(line, myGen);
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (sock != null) {
+                    try {
+                        sock.close();
+                    } catch (Exception ignored) {
+                    }
+                }
+                if (ircSocket == sock) ircSocket = null;
+            }
+            if (!ircActive || myGen != gen) break;
+            try {
+                Thread.sleep(backoffMs);
+            } catch (InterruptedException e) {
+                break;
+            }
+            backoffMs = Math.min(15_000, backoffMs * 2);
+        }
+    }
+
+    private void parseAndPost(String line, int myGen) {
+        String tags = "";
+        int pos = 0;
+        if (line.startsWith("@")) {
+            int sp = line.indexOf(' ');
+            if (sp < 0) return;
+            tags = line.substring(1, sp);
+            pos = sp + 1;
+        }
+        int priv = line.indexOf(" PRIVMSG #", pos);
+        if (priv < 0) return;
+        int colon = line.indexOf(" :", priv + 10);
+        if (colon < 0) return;
+        String text = line.substring(colon + 2).trim();
+        if (text.isEmpty()) return;
+        if (text.startsWith("\u0001ACTION ") && text.endsWith("\u0001")) {
+            text = text.substring(8, text.length() - 1).trim();
+        }
+        String user = "";
+        String colorHex = "";
+        String emotes = "";
+        for (String kv : tags.split(";")) {
+            int eq = kv.indexOf('=');
+            if (eq <= 0) continue;
+            String k = kv.substring(0, eq), v = kv.substring(eq + 1);
+            if (k.equals("display-name")) user = v;
+            else if (k.equals("color")) colorHex = v;
+            else if (k.equals("emotes")) emotes = v;
+        }
+        if (user.isEmpty()) {
+            int bang = line.indexOf('!', pos);
+            if (bang > pos + 1 && line.charAt(pos) == ':') user = line.substring(pos + 1, bang);
+        }
+        if (user.isEmpty()) return;
+        int color = parseColor(colorHex, user);
+        Channel c = currentChannel;
+        String channelId = c != null && c.service == Service.TWITCH && c.id.matches("\\d+") ? c.id : "";
+        post(user, color, Emotes.twitchParts(text, emotes), Service.TWITCH, channelId, myGen);
+    }
+
+    private void appendNative(String user, int color, Emotes.Rendered r) {
+        if (nativeEmpty.getParent() != null) nativePanel.removeView(nativeEmpty);
+        SpannableStringBuilder b = Emotes.spannable(a, user, readable(color), r, store.chatSize());
+        TextView t = new TextView(a);
+        t.setText(b);
+        t.setTextColor(Ui.TEXT);
+        t.setTextSize(store.chatSize());
+        t.setPadding(0, Ui.dp(a, 3), 0, Ui.dp(a, 3));
+        applyShadow(t, !ChatLayout.isSide(store.chatPosition()) || store.chatClear());
+        // Emote-only lines stay in the list, hidden, so switching the setting applies at once both ways.
+        t.setTag(r.emoteOnly ? EMOTE_ONLY : null);
+        if (r.emoteOnly && store.hideEmoteOnly()) t.setVisibility(View.GONE);
+        nativePanel.addView(t);
+        while (nativePanel.getChildCount() > MAX_LINES) nativePanel.removeViewAt(0);
+        if (t.getVisibility() == View.GONE) return;
+        // Slide the lines up by the new line's height instead of jumping.
+        int w = nativePanel.getWidth() - nativePanel.getPaddingLeft() - nativePanel.getPaddingRight();
+        if (w > 0 && nativePanel.getVisibility() == View.VISIBLE) {
+            t.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            float from = Math.min(nativePanel.getTranslationY() + t.getMeasuredHeight(), Ui.dp(a, 120));
+            nativePanel.animate().cancel();
+            nativePanel.setTranslationY(from);
+            nativePanel.animate().translationY(0).setDuration(220).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+        }
+    }
+
+    private static int parseColor(String hex, String user) {
+        if (hex != null && hex.startsWith("#") && hex.length() == 7) {
+            try {
+                return Color.parseColor(hex);
+            } catch (Exception ignored) {
+            }
+        }
+        return DEFAULT_COLORS[Math.abs(user.toLowerCase(Locale.ROOT).hashCode()) % DEFAULT_COLORS.length];
+    }
+
+    private static int readable(int c) {
+        int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, bl = c & 0xFF;
+        return (r * 299 + g * 587 + bl * 114) / 1000 < 90 ? 0xFFB0B8BD : (c | 0xFF000000);
     }
 
     private static String url(Channel c) {
@@ -102,8 +537,6 @@ final class LiveChat {
             switch (c.service) {
                 case KICK:
                     return "https://kick.com/popout/" + J.first(c.login, c.id) + "/chat";
-                case TWITCH:
-                    return "https://www.twitch.tv/popout/" + c.login + "/chat?darkpopout";
                 case YOUTUBE:
                     return c.liveVideoId.isEmpty() ? null : "https://www.youtube.com/live_chat?v=" + c.liveVideoId + "&dark_theme=1";
                 case RUMBLE: {
@@ -122,11 +555,14 @@ final class LiveChat {
 
     void release() {
         gen++;
+        stopIrc();
+        render.shutdownNow();
         if (web != null) {
-            if (web.getParent() instanceof ViewGroup) ((ViewGroup) web.getParent()).removeView(web);
+            if (web.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) web.getParent()).removeView(web);
             web.loadUrl("about:blank");
             web.destroy();
             web = null;
         }
+        nativePanel = null;
     }
 }

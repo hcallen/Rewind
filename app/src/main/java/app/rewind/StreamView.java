@@ -1,0 +1,243 @@
+package app.rewind;
+
+import android.app.Activity;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.KeyEvent;
+import android.widget.FrameLayout;
+
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * One stream on the player screen, live or past, with everything that goes with it: its player,
+ * bars, chat, options and saving. The player screen ({@link MultiView}) holds one to four of these;
+ * a single stream is simply one of them filling the screen, so a stream works the same however many
+ * are showing.
+ */
+abstract class StreamView {
+    /** The player screen around the streams. */
+    interface Host {
+        /** How many streams are showing. */
+        int count();
+
+        /** The highlighted stream: the one with the sound, the keys and the chat. */
+        boolean isActive(StreamView s);
+
+        /** Closes this stream (the last one closes the player). */
+        void closeStream(StreamView s);
+
+        /** Back with nothing left to hide: with several streams, keeps this one; else leaves. */
+        void back(StreamView s);
+
+        /** Rows for the whole screen that go at the top of a stream's options. */
+        void topRows(StreamView s, List<Sheet.Row> rows);
+
+        /** Rows for the whole screen that go at the end of a stream's options. */
+        void bottomRows(StreamView s, List<Sheet.Row> rows);
+
+        /** Picks a stream to add beside this one. */
+        void addStream(StreamView s);
+
+        /** The picture height for this stream when nobody chose one for it. */
+        int autoQuality(StreamView s);
+
+        /** Something the badges show changed (title, quality). */
+        void changed(StreamView s);
+    }
+
+    /** Opens the right kind of stream view: the app's own player for Kick and Rumble, the site's player for Twitch and YouTube. */
+    static StreamView create(Activity a, Host host, FrameLayout box, Store store, Channel c, Video v, long startMs, boolean atLive) {
+        Service s = v != null ? v.service : c.service;
+        return s == Service.KICK || s == Service.RUMBLE
+                ? new NativeStream(a, host, box, store, c, v, startMs)
+                : new WebStream(a, host, box, store, c, v, startMs, atLive);
+    }
+
+    final Activity a;
+    final Host host;
+    /** The pane the stream draws into. */
+    final FrameLayout box;
+    final Store store;
+    final Handler main = new Handler(Looper.getMainLooper());
+    final ExecutorService io = Executors.newSingleThreadExecutor();
+    boolean released;
+    boolean muted;
+    /** True once the stream's recording has taken over from this live stream (its live spot isn't saved then). */
+    boolean handedOff;
+    /** -1: automatic (Settings → Highest quality alone; shared with the others when several show); else a height, 0 = best. */
+    int qualityOverride = -1;
+
+    StreamView(Activity a, Host host, FrameLayout box, Store store) {
+        this.a = a;
+        this.host = host;
+        this.box = box;
+        this.store = store;
+    }
+
+    // ---------------- what each kind of stream provides ----------------
+
+    /** The live channel, or null for a past stream. */
+    abstract Channel channel();
+
+    /** The past stream (or recording), or null when live. */
+    abstract Video video();
+
+    /** Starts loading and playing. */
+    abstract void begin();
+
+    /** The screen came back: carry on. */
+    abstract void resume();
+
+    /** The screen went away: save and pause. */
+    abstract void pause();
+
+    /** Saves, stops and frees everything. */
+    abstract void release();
+
+    /** Keys for this stream; false lets the screen handle it. */
+    abstract boolean key(KeyEvent e);
+
+    abstract void setMuted(boolean m);
+
+    /** Applies {@link #quality()} to the player. */
+    abstract void applyQuality();
+
+    /** Shows its bar (title, position) for a moment. */
+    abstract void showOverlay();
+
+    /** Hides its bars (it is no longer highlighted). */
+    abstract void hideOverlays();
+
+    /** True while its own bar takes this arrow key (seeking, buttons, page pointer); otherwise arrows move between streams. */
+    abstract boolean usesArrow(int keyCode);
+
+    static boolean sideways(int keyCode) {
+        return keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT;
+    }
+
+    /** Chat, layout or highlight changed: places chat again (only the highlighted stream shows chat when several show). */
+    abstract void relayout();
+
+    /** Tells the phone page what's on. */
+    abstract void reportNow();
+
+    /** True when it should be playing right now (not paused by you, not ended, not waiting on you). */
+    abstract boolean expectPlaying();
+
+    /** Reloads it where it was (it stopped moving). */
+    abstract void recover();
+
+    // ---------------- stall watchdog ----------------
+
+    /** When the position last moved (uptime ms). */
+    long progressAt = android.os.SystemClock.uptimeMillis();
+    private long lastPos = Long.MIN_VALUE;
+    /** When it was last reloaded for stalling, and how many times in a row without it moving since. */
+    long recoveredAt;
+    int recoveries;
+
+    /** Called with the current position as it plays; a change counts as progress. */
+    void noteProgress(long posMs) {
+        if (posMs != lastPos) {
+            lastPos = posMs;
+            progressAt = android.os.SystemClock.uptimeMillis();
+            recoveries = 0;
+        }
+    }
+
+    /** Waiting is expected (loading, paused): the clock restarts. */
+    void resetProgress() {
+        progressAt = android.os.SystemClock.uptimeMillis();
+    }
+
+    /** Saving a live stream's spot and Up next belong to the highlighted stream. */
+    boolean leads() {
+        return host.count() <= 1 || host.isActive(this);
+    }
+
+    // ---------------- shared ----------------
+
+    boolean isFinishing() {
+        return released || a.isFinishing();
+    }
+
+    boolean isDestroyed() {
+        return released || a.isDestroyed();
+    }
+
+    /** Closes this stream. */
+    void finish() {
+        host.closeStream(this);
+    }
+
+    /** Chat shows for a single stream, or for the highlighted one of several. */
+    boolean chatHere() {
+        return host.count() <= 1 || host.isActive(this);
+    }
+
+    Service service() {
+        Video v = video();
+        return v != null ? v.service : channel().service;
+    }
+
+    String name() {
+        Video v = video();
+        if (v != null) return J.first(v.channelName, v.channelLogin);
+        Channel c = channel();
+        return c == null ? "" : c.name;
+    }
+
+    /** The channel, also for a past stream (for line-ups and badges). */
+    Channel channelForLineup() {
+        Video v = video();
+        return v != null ? Ui.channelOf(v) : channel();
+    }
+
+    /** What the stream is, for telling streams apart in pickers. */
+    String key() {
+        Video v = video();
+        return (v != null ? v.key() : channel().key()).toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /** The picture height to play at; 0 = best available. */
+    int quality() {
+        if (qualityOverride >= 0) return qualityOverride;
+        if (host.count() <= 1) return Math.max(0, store.maxQuality());
+        int chosen = store.multiQuality();
+        return chosen >= 0 ? chosen : host.autoQuality(this);
+    }
+
+    private static final int[] QUALITIES = {-1, 0, 1080, 720, 480, 360};
+
+    Sheet.Row qualityRow() {
+        String value = qualityOverride < 0 ? I18n.t("Auto") + " · " + MultiView.qualityName(quality()) : MultiView.qualityName(qualityOverride);
+        return new Sheet.Row("🎚  Quality", value, () -> {
+            int i = 0;
+            for (int k = 0; k < QUALITIES.length; k++) if (QUALITIES[k] == qualityOverride) i = k;
+            qualityOverride = QUALITIES[(i + 1) % QUALITIES.length];
+            applyQuality();
+            host.changed(this);
+        }, true);
+    }
+
+    /** The rows for the whole screen at the top of the options. */
+    void topRows(List<Sheet.Row> rows) {
+        host.topRows(this, rows);
+    }
+
+    void bottomRows(List<Sheet.Row> rows) {
+        host.bottomRows(this, rows);
+    }
+
+    static float nextSpeed(float s) {
+        float[] steps = {1f, 1.25f, 1.5f, 1.75f, 2f};
+        for (int i = 0; i < steps.length; i++) if (Math.abs(steps[i] - s) < 0.01f) return steps[(i + 1) % steps.length];
+        return 1f;
+    }
+
+    static String speedLabel(float s) {
+        return (s == (int) s ? String.valueOf((int) s) : String.valueOf(s)) + "×";
+    }
+}

@@ -97,6 +97,7 @@ public class SearchActivity extends Activity {
     private Service filter; // null = all services
     private boolean followingOnly;
     private final List<String> categories = new ArrayList<>();
+    private final Map<String, Service> catServices = new java.util.HashMap<>();
     private String selectedCat;
     private int searchGen, liveGen;
     private final Runnable runSearch = this::refreshAll;
@@ -115,11 +116,14 @@ public class SearchActivity extends Activity {
         images = new ImageLoader();
         filter = store.categoryService();
         followingOnly = store.categoryFollowingOnly();
-        categories.addAll(startingCategories(filter));
         String cat = getIntent().getStringExtra(EXTRA_CATEGORY);
-        if (cat != null && !cat.trim().isEmpty()) addCategory(cat.trim(), true);
         // null = no category: what's popular live right now.
         selectedCat = cat != null && !cat.trim().isEmpty() ? cat.trim() : null;
+        Service catSvc = activeCategoryService();
+        if (catSvc != null) {
+            for (String c : startingCategories(catSvc)) addCategory(c, false, catSvc);
+        }
+        if (selectedCat != null) addCategory(selectedCat, true, catSvc);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -315,16 +319,22 @@ public class SearchActivity extends Activity {
             filter = svc;
             store.setCategoryService(svc);
             fillFilters(true);
-            // Categories differ by service: start the chips again from that service's own.
+            // Categories only show once an explicit service is filtered on.
             categories.clear();
-            categories.addAll(startingCategories(svc));
+            catServices.clear();
             pendingCat = null;
-            if (selectedCat != null && svc != Service.KICK && svc != Service.TWITCH) {
-                boolean has = false;
-                for (String c : categories) has |= c.equalsIgnoreCase(selectedCat);
-                if (!has) selectedCat = null; // e.g. Just Chatting when switching to Rumble
-            } else if (selectedCat != null) {
-                pendingCat = selectedCat; // kept if that service's categories have it
+            Service catSvc = activeCategoryService();
+            if (catSvc == null) {
+                selectedCat = null;
+            } else {
+                for (String c : startingCategories(catSvc)) addCategory(c, false, catSvc);
+                if (selectedCat != null && catSvc != Service.KICK && catSvc != Service.TWITCH) {
+                    boolean has = false;
+                    for (String c : categories) has |= c.equalsIgnoreCase(selectedCat);
+                    if (!has) selectedCat = null; // e.g. Just Chatting when switching to Rumble
+                } else if (selectedCat != null) {
+                    pendingCat = selectedCat; // kept if that service's categories have it
+                }
             }
             fillCategories(false);
             loadTopCategories();
@@ -336,12 +346,17 @@ public class SearchActivity extends Activity {
     }
 
     private TextView chip(String label, boolean active, int accent, int focusText) {
+        return chip(label, active, accent, focusText, false);
+    }
+
+    private TextView chip(String label, boolean active, int accent, int focusText, boolean tintIdle) {
         TextView b = Ui.text(this, label, 14, active ? accent : Ui.TEXT, true);
         b.setGravity(Gravity.CENTER);
         b.setPadding(Ui.dp(this, 16), Ui.dp(this, 7), Ui.dp(this, 16), Ui.dp(this, 7));
         GradientDrawable focused = Ui.rounded(accent, Ui.dp(this, 22));
         GradientDrawable idle = Ui.rounded(active ? 0xFF22282E : 0xFF1B1F22, Ui.dp(this, 22));
         if (active) idle.setStroke(Ui.dp(this, 2), accent);
+        else if (tintIdle) idle.setStroke(Ui.dp(this, 1), (accent & 0x00FFFFFF) | 0x77000000);
         StateListDrawable s = new StateListDrawable();
         s.addState(new int[]{android.R.attr.state_focused}, focused);
         s.addState(new int[]{}, idle);
@@ -350,6 +365,17 @@ public class SearchActivity extends Activity {
         b.setClickable(true);
         b.setOnFocusChangeListener((v, has) -> ((TextView) v).setTextColor(has ? focusText : active ? accent : Ui.TEXT));
         return b;
+    }
+
+    /** The service whose categories should show, or null when browsing "All services" with multiple services enabled. */
+    private Service activeCategoryService() {
+        if (filter != null) return filter;
+        List<Provider> ready = Provider.readyOnes();
+        return ready.size() == 1 ? ready.get(0).service() : null;
+    }
+
+    private boolean showCategories() {
+        return query().isEmpty() && (activeCategoryService() != null || selectedCat != null);
     }
 
     private LinearLayout.LayoutParams chipLp() {
@@ -403,7 +429,9 @@ public class SearchActivity extends Activity {
         hideKeyboard();
     }
 
-    private void addCategory(String name, boolean front) {
+    private void addCategory(String name, boolean front, Service svc) {
+        String key = name.toLowerCase(Locale.ROOT);
+        if (svc != null && !catServices.containsKey(key)) catServices.put(key, svc);
         for (String existing : categories) if (existing.equalsIgnoreCase(name)) return;
         if (front) categories.add(0, name);
         else categories.add(name);
@@ -412,9 +440,14 @@ public class SearchActivity extends Activity {
     private void fillCategories(boolean focusSelected) {
         catRow.removeAllViews();
         View sel = null;
+        Service fallbackSvc = activeCategoryService();
         for (String cat : categories) {
             boolean active = cat.equalsIgnoreCase(selectedCat);
-            TextView b = chip(cat, active, Ui.ACCENT, 0xFF0B0D0E);
+            Service svc = catServices.get(cat.toLowerCase(Locale.ROOT));
+            if (svc == null) svc = fallbackSvc;
+            int accent = svc != null ? svc.color : Ui.ACCENT;
+            int focusText = svc != null ? svc.textColor : 0xFF0B0D0E;
+            TextView b = chip(cat, active, accent, focusText, svc != null);
             b.setTag(cat.toLowerCase(Locale.ROOT));
             b.setOnClickListener(v -> {
                 pendingCat = null;
@@ -438,22 +471,23 @@ public class SearchActivity extends Activity {
 
     private void loadTopCategories() {
         final int gen = ++catGen;
+        if (activeCategoryService() == null) return;
         List<Provider> providers = providers();
         if (io.isShutdown()) return;
         io.execute(() -> {
-            List<String> extra = new ArrayList<>();
+            Map<String, Service> extra = new LinkedHashMap<>();
             for (Provider p : providers) {
                 try {
-                    extra.addAll(p.topCategories());
+                    for (String c : p.topCategories()) extra.putIfAbsent(c, p.service());
                 } catch (Exception ignored) {
                 }
             }
             main.post(() -> {
                 if (gen != catGen || isFinishing() || isDestroyed()) return;
                 int before = categories.size();
-                for (String c : extra) {
+                for (Map.Entry<String, Service> e : extra.entrySet()) {
                     if (categories.size() >= 28) break;
-                    addCategory(c, false);
+                    addCategory(e.getKey(), false, e.getValue());
                 }
                 if (pendingCat != null) {
                     String keep = null;
@@ -476,10 +510,10 @@ public class SearchActivity extends Activity {
     // ---------------- results ----------------
 
     private void refreshAll() {
-        boolean browsing = query().isEmpty();
+        boolean showCats = showCategories();
         fillRecent();
-        catTitle.setVisibility(browsing ? View.VISIBLE : View.GONE);
-        ((View) catRow.getParent()).setVisibility(browsing ? View.VISIBLE : View.GONE);
+        catTitle.setVisibility(showCats ? View.VISIBLE : View.GONE);
+        ((View) catRow.getParent()).setVisibility(showCats ? View.VISIBLE : View.GONE);
         searchChannels();
         loadLive();
     }
@@ -593,7 +627,7 @@ public class SearchActivity extends Activity {
                 pool.shutdownNow();
             }
             List<Channel> res;
-            List<String> theirCats = new ArrayList<>();
+            Map<String, Service> theirCats = new LinkedHashMap<>();
             if (mine) {
                 Map<String, Channel> out = new LinkedHashMap<>();
                 String tl = topic == null ? "" : topic.toLowerCase(Locale.ROOT);
@@ -601,7 +635,7 @@ public class SearchActivity extends Activity {
                     if (topic == null || matches(c.liveCategory, topic) || (!q.isEmpty() && (c.liveTitle.toLowerCase(Locale.ROOT).contains(tl) || c.name.toLowerCase(Locale.ROOT).contains(tl)))) {
                         out.put(c.key().toLowerCase(Locale.ROOT), c);
                     }
-                    if (!c.liveCategory.isEmpty() && !theirCats.contains(c.liveCategory)) theirCats.add(c.liveCategory);
+                    if (!c.liveCategory.isEmpty()) theirCats.putIfAbsent(c.liveCategory, c.service);
                 }
                 for (List<Channel> l : lists) for (Channel c : l) if (store.isFollowed(c)) out.putIfAbsent(c.key().toLowerCase(Locale.ROOT), c);
                 res = new ArrayList<>(out.values());
@@ -611,21 +645,26 @@ public class SearchActivity extends Activity {
             }
             main.post(() -> {
                 if (gen != liveGen || isFinishing()) return;
-                if (mine && q.isEmpty()) frontCategories(theirCats);
+                if (mine && showCategories()) frontCategories(theirCats);
                 fillLive(topic, res, mine);
             });
         });
     }
 
     /** Following only: what followed channels are streaming now goes to the front of the chips. */
-    private void frontCategories(List<String> theirs) {
+    private void frontCategories(Map<String, Service> theirs) {
+        List<Map.Entry<String, Service>> list = new ArrayList<>(theirs.entrySet());
         boolean changed = false;
-        for (int i = theirs.size() - 1; i >= 0; i--) {
+        for (int i = list.size() - 1; i >= 0; i--) {
+            String cat = list.get(i).getKey();
+            Service svc = list.get(i).getValue();
             boolean have = false;
-            for (String existing : categories) have |= existing.equalsIgnoreCase(theirs.get(i));
+            for (String existing : categories) have |= existing.equalsIgnoreCase(cat);
             if (!have) {
-                categories.add(0, theirs.get(i));
+                addCategory(cat, true, svc);
                 changed = true;
+            } else if (svc != null) {
+                catServices.putIfAbsent(cat.toLowerCase(Locale.ROOT), svc);
             }
         }
         if (changed) {

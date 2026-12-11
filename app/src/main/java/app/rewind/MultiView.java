@@ -1,36 +1,21 @@
 package app.rewind;
 
-import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
-import android.graphics.Bitmap;
 import android.graphics.drawable.GradientDrawable;
-import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
-import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.webkit.WebChromeClient;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
-import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
-
-import androidx.media3.common.MediaItem;
-import androidx.media3.common.MimeTypes;
-import androidx.media3.common.PlaybackException;
-import androidx.media3.common.Player;
-import androidx.media3.common.VideoSize;
-import androidx.media3.exoplayer.ExoPlayer;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -44,42 +29,35 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 /**
- * Up to four live streams at once, from any mix of services. The highlighted stream has the sound.
- * Arrows pick a stream, OK changes it, hold OK for options, Back keeps the highlighted one full screen.
+ * The player screen: one to four streams, live or past, from any mix of services. Each stream is a
+ * full {@link StreamView} with its own bars, chat and options, so a stream works the same whether it
+ * fills the screen or shares it. With several, the highlighted one has the sound, the keys and the
+ * chat; arrows move between them, Back keeps the highlighted one full screen.
  */
-public class MultiView extends Activity {
+public class MultiView extends Activity implements StreamView.Host {
     static final String EXTRA_CHANNEL = "channel";
     static final String EXTRA_CHANNELS = "channels";
-    static final String EXTRA_VIDEO2 = "video2";
+    static final String EXTRA_VIDEO = "video";
+    static final String EXTRA_START_MS = "start";
+    static final String EXTRA_AT_LIVE = "atLive";
     static final String EXTRA_FOCUS = "focus";
+    /** Opens the "Add a stream" picker straight away. */
+    static final String EXTRA_PICK = "pick";
     private static final int MAX = 4;
     private static final long HUD_MS = 5000;
+    /** Line-ups: web players start one after another so the TV isn't loading four pages at once. */
+    private static final long WEB_STAGGER_MS = 1200;
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService io = Executors.newFixedThreadPool(3);
     private Store store;
     private FrameLayout root;
     private final List<Pane> panes = new ArrayList<>();
-    /** Watch time for Settings → Stats: the stream with the sound. */
-    private final Stats.Ticker stats = new Stats.Ticker(new Stats.Source() {
-        @Override
-        public Stats.Item item() {
-            Pane p = panes.isEmpty() || active >= panes.size() ? null : panes.get(active);
-            return p == null || p.ch == null ? null : Stats.Item.of(p.ch, "multi");
-        }
-
-        @Override
-        public boolean playing() {
-            return !panes.isEmpty();
-        }
-    });
     private int active;
     private int mainPane;
     private boolean focusLayout;
     private boolean allMuted;
+    private boolean started;
     private TextView hint;
-    private boolean longPressed;
-    private boolean exiting;
 
     /** Followed live streams for multi-view add/change and channel switcher. */
     private static List<Channel> followedLiveCache;
@@ -122,39 +100,8 @@ public class MultiView extends Activity {
         return b.toString();
     }
 
-    static void open(Activity a, Channel c) {
-        a.startActivity(new Intent(a, MultiView.class).putExtra(EXTRA_CHANNEL, c));
-    }
-
-    static void openPair(Activity a, Channel first, Channel second) {
-        ArrayList<Channel> pair = new ArrayList<>();
-        pair.add(first);
-        pair.add(second);
-        a.startActivity(new Intent(a, MultiView.class).putExtra(EXTRA_CHANNELS, pair));
-    }
-
-    static void openPairWithVideo(Activity a, Channel first, Video second) {
-        a.startActivity(new Intent(a, MultiView.class)
-                .putExtra(EXTRA_CHANNEL, first)
-                .putExtra(EXTRA_VIDEO2, second));
-    }
-
     /** Dedicated background pool for live-stream picker fetches so single-thread player executors never block. */
     private static final ExecutorService pickerPool = Executors.newCachedThreadPool();
-
-    /** WorldTV-style: opens the right-side stream picker IMMEDIATELY over a full-screen stream without interrupting it. */
-    static void pickToAdd(Activity a, Channel current, Store store, ExecutorService unusedIo, Handler main) {
-        if (current == null) return;
-        Set<String> exclude = new HashSet<>();
-        exclude.add(current.key().toLowerCase(java.util.Locale.ROOT));
-        openStreamPicker(a, "Add a stream", store, exclude, main, c -> {
-            openPair(a, current, c);
-            a.finish();
-        }, v -> {
-            openPairWithVideo(a, current, v);
-            a.finish();
-        });
-    }
 
     /**
      * Unified stream picker (used for Add stream, Change stream, and Switch channel).
@@ -485,12 +432,30 @@ public class MultiView extends Activity {
         return out;
     }
 
+    // ---------------- opening ----------------
+
+    /** Opens the player screen with one stream: a live channel, or a past stream (or recording) from a spot. */
+    static void play(Activity a, Channel c, Video v, long startMs, boolean atLive) {
+        Intent i = new Intent(a, MultiView.class);
+        if (v != null) {
+            i.putExtra(EXTRA_VIDEO, v);
+            i.putExtra(EXTRA_START_MS, startMs);
+            i.putExtra(EXTRA_AT_LIVE, atLive);
+        } else i.putExtra(EXTRA_CHANNEL, c);
+        a.startActivity(i);
+    }
+
+    /** A live channel with the "Add a stream" picker open, to watch it with others. */
+    static void open(Activity a, Channel c) {
+        a.startActivity(new Intent(a, MultiView.class).putExtra(EXTRA_CHANNEL, c).putExtra(EXTRA_PICK, true));
+    }
+
     static void openLineup(Activity a, Store.Lineup l) {
         if (l == null || l.channels.isEmpty()) return;
         openChannels(a, l.channels, l.focus);
     }
 
-    static void openChannels(android.content.Context c, List<Channel> channels, boolean focus) {
+    static void openChannels(Context c, List<Channel> channels, boolean focus) {
         if (channels == null || channels.isEmpty()) return;
         Intent i = new Intent(c, MultiView.class);
         i.putExtra(EXTRA_CHANNELS, new ArrayList<>(channels.subList(0, Math.min(MAX, channels.size()))));
@@ -498,6 +463,58 @@ public class MultiView extends Activity {
         if (!(c instanceof Activity)) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         c.startActivity(i);
     }
+
+    /** Zaps the highlighted stream to the next (+1) or previous (-1) followed live channel (or opens the picker). */
+    static void zap(Activity a, Channel current, int dir, Store store, Handler main) {
+        if (current == null) return;
+        List<Channel> live = new ArrayList<>();
+        if (followedLiveCache != null && followedCacheKey(store).equals(followedLiveKey)
+                && System.currentTimeMillis() - followedLiveCachedAt < 180_000) {
+            for (Channel c : followedLiveCache) {
+                if (c.live && Provider.shown(c.service) && !store.isHidden(c)) live.add(c);
+            }
+        }
+        if (live.size() < 2) {
+            if (a instanceof MultiView) ((MultiView) a).pick(false);
+            return;
+        }
+        int idx = -1;
+        for (int i = 0; i < live.size(); i++) if (live.get(i).key().equalsIgnoreCase(current.key())) { idx = i; break; }
+        int next = idx < 0 ? 0 : (idx + dir + live.size()) % live.size();
+        Channel target = live.get(next);
+        Toast.makeText(a, I18n.t(target.name + " · " + target.service.label), Toast.LENGTH_SHORT).show();
+        Ui.openLive(a, target);
+    }
+
+    /** A stream that should be playing but hasn't moved for this long gets reloaded where it was. */
+    private static final long STALL_MS = 20_000;
+    private static final long WATCH_EVERY_MS = 5_000;
+
+    /** Checks every stream keeps moving (a stalled player or page is reloaded in place). */
+    private final Runnable watchdog = new Runnable() {
+        @Override
+        public void run() {
+            main.postDelayed(this, WATCH_EVERY_MS);
+            if (!started) return;
+            long now = android.os.SystemClock.uptimeMillis();
+            for (Pane p : new ArrayList<>(panes)) {
+                StreamView s = p.s;
+                if (s.released) continue;
+                if (!s.expectPlaying()) {
+                    s.resetProgress();
+                    continue;
+                }
+                // Three tries in a row: it's likely really gone (it starts again once it moves).
+                if (s.recoveries < 3 && now - s.progressAt > STALL_MS && now - s.recoveredAt > STALL_MS + WATCH_EVERY_MS * 2) {
+                    s.recoveredAt = now;
+                    s.recoveries++;
+                    s.resetProgress();
+                    s.recover();
+                    break; // one at a time: a TV that's struggling isn't helped by reloading everything at once
+                }
+            }
+        }
+    };
 
     private final Runnable hideHud = () -> {
         hint.setVisibility(View.GONE);
@@ -512,77 +529,34 @@ public class MultiView extends Activity {
         store = new Store(this);
         root = new FrameLayout(this);
         root.setBackgroundColor(0xFF000000);
-        hint = Ui.text(this, "◀ ▲ ▼ ▶  pick stream      OK  change stream      Hold OK  options      BACK  exit multi-view", 13, 0xFFD0D7DE, false);
+        hint = Ui.text(this, "◀ ▲ ▼ ▶  pick stream      OK  pause / info      Hold OK  options      BACK  keep this one", 13, 0xFFD0D7DE, false);
         hint.setGravity(Gravity.CENTER);
         hint.setPadding(Ui.dp(this, 24), Ui.dp(this, 16), Ui.dp(this, 24), Ui.dp(this, 16));
         hint.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xE6000000, 0x00000000}));
+        hint.setVisibility(View.GONE);
         root.addView(hint, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         setContentView(root);
         root.addOnLayoutChangeListener((v, l, t, r, bt, ol, ot, or, ob) -> {
             if (r - l != or - ol || bt - t != ob - ot) layout();
         });
+        focusLayout = getIntent().getBooleanExtra(EXTRA_FOCUS, store.multiFocus());
 
         @SuppressWarnings("unchecked")
         List<Channel> lineup = (List<Channel>) getIntent().getSerializableExtra(EXTRA_CHANNELS);
         if (lineup != null && !lineup.isEmpty()) {
-            focusLayout = getIntent().getBooleanExtra(EXTRA_FOCUS, store.multiFocus());
-            // Create all panes first so mute state, stream count and layout dimensions are settled before starting WebViews.
-            for (int i = 0; i < lineup.size() && panes.size() < MAX; i++) {
-                Pane p = new Pane();
-                p.ch = lineup.get(i);
-                panes.add(p);
-            }
-            active = 0;
-            mainPane = 0;
-            applySound();
-            showHud();
-            root.post(() -> {
-                if (isFinishing()) return;
-                layout();
-                List<Pane> webQueue = new ArrayList<>();
-                for (int i = 0; i < panes.size(); i++) {
-                    Pane p = panes.get(i);
-                    Channel c = p.ch;
-                    if (c == null) continue;
-                    boolean isWeb = c.service == Service.TWITCH || c.service == Service.YOUTUBE;
-                    if (isWeb) webQueue.add(p);
-                    else p.play(c);
-                }
-                startWebQueue(webQueue, 0);
-            });
-        } else {
-            focusLayout = store.multiFocus();
-            Channel first = (Channel) getIntent().getSerializableExtra(EXTRA_CHANNEL);
-            Video secondVid = (Video) getIntent().getSerializableExtra(EXTRA_VIDEO2);
-            if (first != null) {
-                Pane p = new Pane();
-                p.ch = first;
-                panes.add(p);
-                Pane p2 = null;
-                if (secondVid != null) {
-                    p2 = new Pane();
-                    p2.vid = secondVid;
-                    p2.ch = Ui.channelOf(secondVid);
-                    panes.add(p2);
-                }
-                active = secondVid != null ? 1 : 0;
-                mainPane = 0;
-                applySound();
-                final Pane secondPane = p2;
-                root.post(() -> {
-                    if (isFinishing()) return;
-                    layout();
-                    p.play(first);
-                    if (secondPane != null) secondPane.playVideo(secondVid);
-                });
-            }
-            if (secondVid == null) {
-                // Straight to choosing the second stream.
-                main.postDelayed(() -> pick(true), 300);
-            } else {
-                showHud();
-            }
+            openAll(lineup);
+            return;
         }
+        Channel c = (Channel) getIntent().getSerializableExtra(EXTRA_CHANNEL);
+        Video v = (Video) getIntent().getSerializableExtra(EXTRA_VIDEO);
+        if (c == null && v == null) {
+            finish();
+            return;
+        }
+        Pane p = newPane(c, v, getIntent().getLongExtra(EXTRA_START_MS, 0), getIntent().getBooleanExtra(EXTRA_AT_LIVE, false));
+        settle();
+        p.s.begin();
+        if (getIntent().getBooleanExtra(EXTRA_PICK, false)) main.postDelayed(() -> pick(true), 300);
     }
 
     // ---------------- panes ----------------
@@ -590,592 +564,252 @@ public class MultiView extends Activity {
     private final class Pane {
         final FrameLayout box = new FrameLayout(MultiView.this);
         final TextView badge = Ui.text(MultiView.this, "", 14, 0xFFFFFFFF, true);
-        final ProgressBar spinner = new ProgressBar(MultiView.this);
-        final TextView status = Ui.text(MultiView.this, "", 13, Ui.TEXT, false);
-        SurfaceView surface;
-        ExoPlayer player;
-        WebView web;
-        Channel ch;
-        Video vid; // non-null when this pane is playing a past stream
-        Video liveRec;
-        long startedAtMs;
-        long lastPosMs, lastDurMs;
-        boolean paused;
-        boolean muted = true;
-        boolean retried;
-        int videoW, videoH;
-        float par = 1f;
-        int gen;
+        StreamView s;
 
         Pane() {
             box.setBackgroundColor(0xFF000000);
-            box.addView(spinner, new FrameLayout.LayoutParams(Ui.dp(MultiView.this, 36), Ui.dp(MultiView.this, 36), Gravity.CENTER));
-            status.setGravity(Gravity.CENTER);
-            status.setPadding(Ui.dp(MultiView.this, 12), Ui.dp(MultiView.this, 6), Ui.dp(MultiView.this, 12), Ui.dp(MultiView.this, 6));
-            status.setBackground(Ui.rounded(0xCC000000, Ui.dp(MultiView.this, 6)));
-            status.setVisibility(View.GONE);
-            box.addView(status, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
             badge.setSingleLine(true);
             badge.setEllipsize(TextUtils.TruncateAt.END);
             badge.setMaxWidth(Ui.dp(MultiView.this, 340));
             badge.setPadding(Ui.dp(MultiView.this, 12), Ui.dp(MultiView.this, 6), Ui.dp(MultiView.this, 12), Ui.dp(MultiView.this, 6));
+            badge.setVisibility(View.GONE);
             FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
             blp.setMargins(Ui.dp(MultiView.this, 10), Ui.dp(MultiView.this, 10), Ui.dp(MultiView.this, 10), Ui.dp(MultiView.this, 10));
             box.addView(badge, blp);
-            root.addView(box, 0, new FrameLayout.LayoutParams(1, 1, Gravity.TOP | Gravity.START));
-        }
-
-        void play(Channel c) {
-            if (c != ch) retried = false;
-            stop();
-            vid = null;
-            ch = c;
-            store.recordWatched(c);
-            int g = ++gen;
-            spinner.setVisibility(View.VISIBLE);
-            status.setVisibility(View.GONE);
-            boolean nativePlay = c.service == Service.KICK || c.service == Service.RUMBLE;
-            boolean needInfo = nativePlay ? c.playUrl.isEmpty()
-                    : (c.service == Service.YOUTUBE && c.liveVideoId.isEmpty())
-                    || (c.service == Service.TWITCH && (c.login.isEmpty() || c.login.matches("\\d+")));
-            if (!needInfo) {
-                start(c);
-                return;
-            }
-            io.execute(() -> {
-                Channel full = null;
-                try {
-                    full = Provider.of(c.service).channel(c.id);
-                } catch (Exception ignored) {
-                }
-                final Channel f = full;
-                main.post(() -> {
-                    if (g != gen || isFinishing()) return;
-                    if (f == null || !f.live) {
-                        fail(c.name + (f == null ? ": couldn't load" : " is offline"));
-                        return;
-                    }
-                    ch = f;
-                    store.recordWatched(f);
-                    start(f);
-                });
-            });
-        }
-
-        @SuppressLint("SetJavaScriptEnabled")
-        private void start(Channel c) {
-            startedAtMs = android.os.SystemClock.uptimeMillis();
-            liveRec = null;
-            final int recGen = gen;
-            pickerPool.execute(() -> {
-                try {
-                    Video rec = Provider.of(c.service).liveRecording(c);
-                    if (rec != null) main.post(() -> {
-                        if (recGen == gen && !isFinishing()) liveRec = rec;
-                    });
-                } catch (Exception ignored) {
-                }
-            });
-            if (c.service == Service.KICK || c.service == Service.RUMBLE) {
-                surface = new SurfaceView(MultiView.this);
-                box.addView(surface, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
-                // Small buffers: several players share a TV with little memory.
-                player = new ExoPlayer.Builder(MultiView.this)
-                        .setLoadControl(new androidx.media3.exoplayer.DefaultLoadControl.Builder()
-                                .setBufferDurationsMs(4000, 12000, 1500, 2500).build())
-                        .build();
-                player.setVideoSurfaceView(surface);
-                capQuality();
-                player.setVolume(muted ? 0f : 1f);
-                player.addListener(new Player.Listener() {
-                    @Override
-                    public void onPlaybackStateChanged(int state) {
-                        spinner.setVisibility(state == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
-                        if (state == Player.STATE_READY && player != null) player.setVolume(muted ? 0f : 1f);
-                        if (state == Player.STATE_ENDED) fail(ch.name + ": the stream has ended");
-                    }
-
-                    @Override
-                    public void onPlayerError(PlaybackException error) {
-                        if (!retried) {
-                            retried = true;
-                            Channel again = ch;
-                            again.playUrl = ""; // fetch a fresh link
-                            play(again);
-                            return;
-                        }
-                        fail(ch.name + ": " + (error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
-                                ? "this stream can't be played here" : "playback stopped"));
-                    }
-
-                    @Override
-                    public void onVideoSizeChanged(VideoSize size) {
-                        videoW = size.width;
-                        videoH = size.height;
-                        par = size.pixelWidthHeightRatio > 0 ? size.pixelWidthHeightRatio : 1f;
-                        fit();
-                    }
-                });
-                player.setMediaItem(new MediaItem.Builder().setUri(Uri.parse(c.playUrl)).setMimeType(MimeTypes.APPLICATION_M3U8).build());
-                player.prepare();
-                player.play();
-            } else {
-                web = new WebView(MultiView.this);
-                web.setBackgroundColor(0xFF000000);
-                web.setFocusable(false);
-                WebSettings s = web.getSettings();
-                s.setJavaScriptEnabled(true);
-                s.setDomStorageEnabled(true);
-                s.setMediaPlaybackRequiresUserGesture(false);
-                s.setLoadWithOverviewMode(true);
-                s.setUseWideViewPort(true);
-                android.webkit.CookieManager.getInstance().setAcceptCookie(true);
-                android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
-                final int webGen = gen;
-                web.setWebViewClient(new WebViewClient() {
-                    @Override
-                    public void onPageFinished(WebView view, String url) {
-                        watchWeb(webGen, 0);
-                    }
-                });
-                web.setWebChromeClient(new WebChromeClient() {
-                    @Override
-                    public Bitmap getDefaultVideoPoster() {
-                        return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
-                    }
-                });
-                box.addView(web, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                int q = Math.max(0, quality());
-                String html = c.service == Service.TWITCH ? Embed.twitch(J.first(c.login, c.name), null, 0, muted, q)
-                        : Embed.youtube(c.liveVideoId, 0, true, muted, q);
-                web.loadDataWithBaseURL(Embed.BASE, html, "text/html", "utf-8", null);
-            }
-            styleBadges();
-        }
-
-        private Runnable onWebStarted;
-
-        /** Sends a real touch tap to the center of the WebView (clears Twitch's embed play-button autoplay gate). */
-        private void tapCenter() {
-            if (web == null || web.getWidth() < 4 || web.getHeight() < 4) return;
-            float cx = web.getWidth() / 2f, cy = web.getHeight() / 2f;
-            long t = android.os.SystemClock.uptimeMillis();
-            android.view.MotionEvent down = android.view.MotionEvent.obtain(t, t, android.view.MotionEvent.ACTION_DOWN, cx, cy, 0);
-            down.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
-            web.dispatchTouchEvent(down);
-            down.recycle();
-            android.view.MotionEvent up = android.view.MotionEvent.obtain(t, t + 50, android.view.MotionEvent.ACTION_UP, cx, cy, 0);
-            up.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
-            web.dispatchTouchEvent(up);
-            up.recycle();
-        }
-
-        private void watchWeb(int webGen, int step) {
-            if (webGen != gen || web == null || isFinishing()) return;
-            web.evaluateJavascript("(function(){var r=window.__rw;if(!r)return '';var s=r.state();return s.f?(s.p?'paused':'ok'):'wait';})()", val -> {
-                if (webGen != gen || web == null || isFinishing()) return;
-                String v = val == null ? "" : val.replace("\"", "");
-                if ("ok".equals(v)) {
-                    spinner.setVisibility(View.GONE);
-                    setMuted(muted);
-                    capQuality();
-                    if (onWebStarted != null) {
-                        Runnable r = onWebStarted;
-                        onWebStarted = null;
-                        r.run();
-                    }
-                    return;
-                }
-                // A tap on a YouTube player pops up its title, pause button and "More videos", so YouTube
-                // gets a few play() calls first and a tap only as a last resort; Twitch needs the tap sooner.
-                boolean yt = (vid != null ? vid.service : ch == null ? null : ch.service) == Service.YOUTUBE;
-                if ("paused".equals(v)) {
-                    web.evaluateJavascript("window.__rw&&window.__rw.mute(" + muted + ");window.__rw&&window.__rw.play()", null);
-                    if (yt ? (step == 8 || step == 15) : (step == 1 || step == 3 || step == 6 || step == 10 || step == 15)) tapCenter();
-                } else if (!yt && "wait".equals(v) && (step == 4 || step == 8 || step == 13)) {
-                    tapCenter();
-                }
-                if (step >= 35) {
-                    spinner.setVisibility(View.GONE);
-                    capQuality();
-                    return;
-                }
-                main.postDelayed(() -> watchWeb(webGen, step + 1), 1000);
-            });
-        }
-
-        void playVideo(Video v) {
-            playVideo(v, false);
-        }
-
-        @SuppressLint("SetJavaScriptEnabled")
-        void playVideo(Video v, boolean fromStart) {
-            retried = false;
-            stop();
-            vid = v;
-            ch = Ui.channelOf(v);
-            store.recordWatched(ch);
-            final int g = ++gen;
-            spinner.setVisibility(View.VISIBLE);
-            status.setVisibility(View.GONE);
-            Store.Progress pr = fromStart ? null : store.get(v);
-            long startMs = pr != null && pr.resumable() ? pr.positionMs : 0;
-            if (v.service == Service.RUMBLE) {
-                if (v.playUrl == null || v.playUrl.isEmpty()) {
-                    fail(ch.name + ": past stream can't be played here");
-                    return;
-                }
-                surface = new SurfaceView(MultiView.this);
-                box.addView(surface, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
-                player = new ExoPlayer.Builder(MultiView.this)
-                        .setLoadControl(new androidx.media3.exoplayer.DefaultLoadControl.Builder()
-                                .setBufferDurationsMs(4000, 12000, 1500, 2500).build())
-                        .build();
-                player.setVideoSurfaceView(surface);
-                capQuality();
-                player.setVolume(muted ? 0f : 1f);
-                player.addListener(new Player.Listener() {
-                    @Override
-                    public void onPlaybackStateChanged(int state) {
-                        spinner.setVisibility(state == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
-                        if (state == Player.STATE_READY && player != null) player.setVolume(muted ? 0f : 1f);
-                        if (state == Player.STATE_ENDED) fail(ch.name + ": past stream ended");
-                    }
-
-                    @Override
-                    public void onPlayerError(PlaybackException error) {
-                        fail(ch.name + ": playback stopped");
-                    }
-
-                    @Override
-                    public void onVideoSizeChanged(VideoSize size) {
-                        videoW = size.width;
-                        videoH = size.height;
-                        par = size.pixelWidthHeightRatio > 0 ? size.pixelWidthHeightRatio : 1f;
-                        fit();
-                    }
-                });
-                MediaItem.Builder mb = new MediaItem.Builder().setUri(Uri.parse(v.playUrl));
-                if (v.playUrl.contains(".m3u8")) mb.setMimeType(MimeTypes.APPLICATION_M3U8);
-                player.setMediaItem(mb.build(), startMs);
-                player.prepare();
-                player.play();
-            } else {
-                web = new WebView(MultiView.this);
-                web.setBackgroundColor(0xFF000000);
-                web.setFocusable(false);
-                WebSettings s = web.getSettings();
-                s.setJavaScriptEnabled(true);
-                s.setDomStorageEnabled(true);
-                s.setMediaPlaybackRequiresUserGesture(false);
-                s.setLoadWithOverviewMode(true);
-                s.setUseWideViewPort(true);
-                android.webkit.CookieManager.getInstance().setAcceptCookie(true);
-                android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
-                final boolean kickVod = v.service == Service.KICK;
-                web.setWebViewClient(new WebViewClient() {
-                    @Override
-                    public void onPageFinished(WebView view, String url) {
-                        if (kickVod) watchKickVod(g, 0);
-                        else watchWeb(g, 0);
-                    }
-                });
-                web.setWebChromeClient(new WebChromeClient() {
-                    @Override
-                    public Bitmap getDefaultVideoPoster() {
-                        return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
-                    }
-                });
-                box.addView(web, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-                int q = Math.max(0, quality());
-                if (kickVod) {
-                    web.loadUrl(KickProvider.videoPageUrl(v, startMs));
-                } else {
-                    String html = v.service == Service.TWITCH ? Embed.twitch(v.channelLogin, v.id, startMs, muted, q)
-                            : Embed.youtube(v.id, startMs, false, muted, q);
-                    web.loadDataWithBaseURL(Embed.BASE, html, "text/html", "utf-8", null);
-                }
-            }
-            styleBadges();
-        }
-
-        private void watchKickVod(int webGen, int step) {
-            if (webGen != gen || web == null || paused || isFinishing()) return;
-            web.evaluateJavascript(String.format(WebPlayer.POLL_JS, "true"), val -> {
-                if (webGen != gen || web == null || paused || isFinishing()) return;
-                boolean found = false;
-                try {
-                    org.json.JSONObject o = new org.json.JSONObject(String.valueOf(new org.json.JSONTokener(val).nextValue()));
-                    found = o.optBoolean("f", false);
-                    long pos = Math.round(o.optDouble("t", 0) * 1000), dur = Math.round(o.optDouble("d", 0) * 1000);
-                    if (dur > 0) {
-                        lastPosMs = pos;
-                        lastDurMs = dur;
-                    }
-                } catch (Exception ignored) {
-                }
-                web.evaluateJavascript("(function(){var m=window.__ktv&&window.__ktv.main;if(m){m.muted=" + muted + ";m.volume=" + (muted ? 0 : 1) + ";if(m.paused)m.play();}})()", null);
-                if (found) spinner.setVisibility(View.GONE);
-                if (step < 40) main.postDelayed(() -> watchKickVod(webGen, step + 1), found ? 2000 : 1000);
-            });
-        }
-
-        void fail(String msg) {
-            spinner.setVisibility(View.GONE);
-            status.setText(msg + "\nOK to choose another");
-            status.setVisibility(View.VISIBLE);
-        }
-
-        void setMuted(boolean m) {
-            muted = m;
-            if (player != null) player.setVolume(m ? 0f : 1f);
-            if (web != null) {
-                if (vid != null && vid.service == Service.KICK) {
-                    web.evaluateJavascript("(function(){var m=window.__ktv&&window.__ktv.main;if(m){m.muted=" + m + ";m.volume=" + (m ? 0 : 1) + ";}})()", null);
-                } else {
-                    web.evaluateJavascript("window.__rw&&window.__rw.mute(" + m + ")", null);
-                }
-            }
-        }
-
-        /** -1: same as the other streams; else a height (0 = best available). */
-        int qualityOverride = -1;
-
-        int quality() {
-            if (qualityOverride >= 0) return qualityOverride;
-            int chosen = store.multiQuality();
-            if (chosen >= 0) return chosen;
-            // Embedded WebView players (Twitch/YouTube) decode in JS/MSE inside one shared renderer:
-            // keep 3–4 streams at 360p (480p on the large Focus main pane) so TVs stay smooth.
-            if (ch != null && (ch.service == Service.TWITCH || ch.service == Service.YOUTUBE)) {
-                int n = panes.size();
-                if (n <= 1) return 0;
-                if (n == 2) return 480;
-                boolean isMain = focusLayout && panes.indexOf(this) == mainPane;
-                return isMain ? 480 : 360;
-            }
-            return autoQuality(panes.size());
-        }
-
-        void capQuality() {
-            int h = quality();
-            if (player != null) {
-                androidx.media3.common.TrackSelectionParameters.Builder t = player.getTrackSelectionParameters().buildUpon();
-                if (h <= 0) t.clearVideoSizeConstraints().setMaxVideoBitrate(Integer.MAX_VALUE);
-                else t.setMaxVideoSize(h * 16 / 9 + 8, h).setMaxVideoBitrate(bitrateFor(h));
-                player.setTrackSelectionParameters(t.build());
-            }
-            if (web != null) web.evaluateJavascript("window.__rw&&window.__rw.quality&&window.__rw.quality(" + Math.max(0, h) + ")", null);
-        }
-
-        void fit() {
-            if (surface == null) return;
-            int pad = box.getPaddingLeft() * 2;
-            int cw = box.getWidth() - pad, chh = box.getHeight() - pad;
-            int w = ViewGroup.LayoutParams.MATCH_PARENT, h = ViewGroup.LayoutParams.MATCH_PARENT;
-            if (videoW > 0 && videoH > 0 && cw > 0 && chh > 0) {
-                float aspect = videoW * par / videoH;
-                if ((float) cw / chh > aspect) {
-                    h = chh;
-                    w = Math.round(chh * aspect);
-                } else {
-                    w = cw;
-                    h = Math.round(cw / aspect);
-                }
-            }
-            surface.setLayoutParams(new FrameLayout.LayoutParams(w, h, Gravity.CENTER));
-        }
-
-        void stop() {
-            saveSync(store);
-            gen++;
-            paused = false;
-            liveRec = null;
-            startedAtMs = 0;
-            lastPosMs = lastDurMs = 0;
-            if (player != null) {
-                player.release();
-                player = null;
-            }
-            if (surface != null) {
-                box.removeView(surface);
-                surface = null;
-            }
-            if (web != null) {
-                box.removeView(web);
-                web.loadUrl("about:blank");
-                web.destroy();
-                web = null;
-            }
-            videoW = videoH = 0;
-        }
-
-        /** Synchronously saves a past stream's latest known progress (safe before pause/teardown). */
-        void saveSync(Store s) {
-            if (s == null || vid == null || vid.live) return;
-            if (player != null) {
-                long pos = Math.max(0, player.getCurrentPosition()), dur = Math.max(0, player.getDuration());
-                if (dur > 0) {
-                    lastPosMs = pos;
-                    lastDurMs = dur;
-                }
-            }
-            if (lastDurMs > 0 && lastPosMs >= Store.MIN_RESUME_MS) s.save(vid, lastPosMs, lastDurMs);
-        }
-
-        /** A past stream: remembers where it's got to (Continue watching, and full screen carries on from there). */
-        void savePosition(Store store, Runnable then) {
-            final Video v = vid;
-            if (v == null || v.live) {
-                if (then != null) then.run();
-                return;
-            }
-            if (player != null) {
-                long pos = Math.max(0, player.getCurrentPosition()), dur = Math.max(0, player.getDuration());
-                if (dur > 0) {
-                    lastPosMs = pos;
-                    lastDurMs = dur;
-                    if (pos >= Store.MIN_RESUME_MS) store.save(v, pos, dur);
-                }
-                if (then != null) then.run();
-            } else if (web != null) {
-                String js = v.service == Service.KICK
-                        ? "(function(){var m=window.__ktv&&window.__ktv.main;return JSON.stringify(m?{f:true,t:m.currentTime||0,d:isFinite(m.duration)?m.duration:0}:{f:false});})()"
-                        : "(function(){return JSON.stringify(window.__rw?window.__rw.state():{f:false});})()";
-                web.evaluateJavascript(js, r -> {
-                    try {
-                        org.json.JSONObject o = new org.json.JSONObject(String.valueOf(new org.json.JSONTokener(r).nextValue()));
-                        long pos = Math.round(o.optDouble("t", 0) * 1000), dur = Math.round(o.optDouble("d", 0) * 1000);
-                        if (dur > 0) {
-                            if (v == vid) {
-                                lastPosMs = pos;
-                                lastDurMs = dur;
-                            }
-                            if (pos >= Store.MIN_RESUME_MS) store.save(v, pos, dur);
-                        }
-                    } catch (Exception ignored) {
-                    }
-                    if (then != null) then.run();
-                });
-            } else {
-                saveSync(store);
-                if (then != null) then.run();
-            }
-        }
-
-        void pause(boolean p) {
-            paused = p;
-            if (player != null) {
-                if (p) player.pause();
-                else {
-                    if (vid == null) player.seekToDefaultPosition(); // live: back to the live edge; a past stream carries on
-                    player.play();
-                }
-            }
-            if (web != null) {
-                boolean kickVod = vid != null && vid.service == Service.KICK;
-                if (p) {
-                    web.evaluateJavascript(kickVod
-                            ? "(function(){var m=window.__ktv&&window.__ktv.main;if(m)m.pause();})()"
-                            : "window.__rw&&window.__rw.pause()", null);
-                    web.onPause();
-                } else {
-                    web.onResume();
-                    web.evaluateJavascript(kickVod
-                            ? "(function(){var m=window.__ktv&&window.__ktv.main;if(m){m.muted=" + muted + ";m.volume=" + (muted ? 0 : 1) + ";m.play();}})()"
-                            : "window.__rw&&window.__rw.play()", null);
-                }
-            }
+            root.addView(box, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP | Gravity.START));
         }
     }
 
-    /** Starts WebView panes one at a time (or after 3 s max) so the TV renderer doesn't choke loading 4 Twitch embeds at once. */
-    private void startWebQueue(List<Pane> queue, int index) {
-        if (isFinishing() || index >= queue.size()) return;
-        Pane p = queue.get(index);
-        if (!panes.contains(p) || p.ch == null) {
-            startWebQueue(queue, index + 1);
+    /** A new pane with its stream (not started yet). */
+    private Pane newPane(Channel c, Video v, long startMs, boolean atLive) {
+        Pane p = new Pane();
+        panes.add(p);
+        p.s = StreamView.create(this, this, p.box, store, c, v, startMs, atLive);
+        return p;
+    }
+
+    private Pane activePane() {
+        return panes.isEmpty() ? null : panes.get(Math.max(0, Math.min(active, panes.size() - 1)));
+    }
+
+    private Pane paneOf(StreamView s) {
+        for (Pane p : panes) if (p.s == s) return p;
+        return null;
+    }
+
+    /** After streams come or go: sizes, sound, quality, chat and badges. */
+    private void settle() {
+        if (active >= panes.size()) active = Math.max(0, panes.size() - 1);
+        if (mainPane >= panes.size()) mainPane = 0;
+        layout();
+        applySound();
+        for (Pane p : panes) {
+            p.s.applyQuality();
+            p.s.relayout();
+        }
+        // Once the panes have their new sizes, chat is placed again to fit.
+        root.post(() -> {
+            for (Pane p : panes) if (!p.s.released) p.s.relayout();
+        });
+        Pane a = activePane();
+        if (a != null && started) a.s.reportNow();
+        if (panes.size() > 1) showHud();
+        else hideHud.run();
+    }
+
+    /** Opens a line-up (replacing what's on); web players start one after another. */
+    private void openAll(List<Channel> channels) {
+        for (Pane p : panes) {
+            p.s.release();
+            root.removeView(p.box);
+        }
+        panes.clear();
+        active = 0;
+        mainPane = 0;
+        for (int i = 0; i < channels.size() && panes.size() < MAX; i++) newPane(channels.get(i), null, 0, false);
+        settle();
+        long delay = 0;
+        for (Pane p : panes) {
+            boolean web = p.s instanceof WebStream;
+            if (!web) {
+                p.s.begin();
+                continue;
+            }
+            final StreamView s = p.s;
+            main.postDelayed(() -> {
+                if (s.released || isFinishing()) return;
+                s.begin();
+                if (!started) s.pause();
+            }, delay);
+            delay += WEB_STAGGER_MS;
+        }
+    }
+
+    /** Adds a stream beside the others; it gets the highlight. */
+    private void addPane(Channel c, Video v, long startMs) {
+        if (panes.size() >= MAX) return;
+        Pane old = activePane();
+        if (old != null) old.s.hideOverlays();
+        Pane p = newPane(c, v, startMs, false);
+        active = panes.size() - 1;
+        settle();
+        p.s.begin();
+        if (!started) p.s.pause();
+    }
+
+    /** Puts another stream in a pane's place. */
+    private void replace(Pane p, Channel c, Video v, long startMs, boolean atLive) {
+        StreamView old = p.s;
+        Channel oc = old.channel();
+        // The live stream's own recording takes over: its live spot isn't saved over where you are in it.
+        if (oc != null && v != null && v.service == oc.service
+                && (v.channelId.equalsIgnoreCase(oc.id) || v.channelLogin.equalsIgnoreCase(oc.login))) old.handedOff = true;
+        old.release();
+        p.s = StreamView.create(this, this, p.box, store, c, v, startMs, atLive);
+        settle();
+        p.s.begin();
+        if (!started) p.s.pause();
+    }
+
+    /** Ui's openers land here while this screen is open: the highlighted stream changes in place. */
+    void playHere(Channel c, Video v, long startMs, boolean atLive) {
+        Pane p = activePane();
+        if (p == null) {
+            Pane n = newPane(c, v, startMs, atLive);
+            settle();
+            n.s.begin();
             return;
         }
-        final boolean[] nextFired = {false};
-        Runnable next = () -> {
-            if (nextFired[0] || isFinishing()) return;
-            nextFired[0] = true;
-            startWebQueue(queue, index + 1);
-        };
-        p.onWebStarted = next;
-        p.play(p.ch);
-        main.postDelayed(next, 1200);
+        replace(p, c, v, startMs, atLive);
     }
 
-    private void addPane(Channel c) {
-        Pane p = new Pane();
-        panes.add(p);
-        active = panes.size() - 1;
-        for (Pane x : panes) x.capQuality();
-        layout();
-        applySound();
-        p.play(c);
-        showHud();
+    /** Keeps one stream, full screen. */
+    private void keepOnly(Pane keep) {
+        for (Pane p : new ArrayList<>(panes)) {
+            if (p == keep) continue;
+            p.s.release();
+            root.removeView(p.box);
+            panes.remove(p);
+        }
+        active = 0;
+        mainPane = 0;
+        settle();
+        keep.s.showOverlay();
     }
 
-    private void addVideoPane(Video v) {
-        Pane p = new Pane();
-        panes.add(p);
-        active = panes.size() - 1;
-        for (Pane x : panes) x.capQuality();
-        layout();
-        applySound();
-        p.playVideo(v);
-        showHud();
+    // ---------------- StreamView.Host ----------------
+
+    @Override
+    public int count() {
+        return panes.size();
     }
 
-    private void removeActive() {
+    @Override
+    public boolean isActive(StreamView s) {
+        Pane p = activePane();
+        return p != null && p.s == s;
+    }
+
+    @Override
+    public void closeStream(StreamView s) {
+        Pane p = paneOf(s);
+        if (p == null) return; // already replaced
         if (panes.size() <= 1) {
             finish();
             return;
         }
-        if (panes.size() == 2) {
-            // Two streams: removing one keeps the other full screen.
-            active = 1 - active;
-            exitKeeping();
-            return;
-        }
-        Pane p = panes.remove(active);
-        p.stop();
+        int i = panes.indexOf(p);
+        p.s.release();
         root.removeView(p.box);
-        if (active == mainPane) mainPane = 0;
-        else if (active < mainPane) mainPane--;
-        if (active >= panes.size()) active = panes.size() - 1;
-        if (mainPane >= panes.size()) mainPane = 0;
-        for (Pane x : panes) x.capQuality();
-        layout();
-        applySound();
-        showHud();
+        panes.remove(i);
+        if (i == mainPane) mainPane = 0;
+        else if (i < mainPane) mainPane--;
+        if (i < active || active >= panes.size()) active = Math.max(0, active - 1);
+        settle();
     }
 
-    /** Leaves multi-view, carrying on with the highlighted stream full screen. */
-    private void exitKeeping() {
-        if (exiting) return;
-        exiting = true;
-        Pane p = panes.isEmpty() ? null : panes.get(active);
-        if (p != null && p.vid != null) {
-            final Video v = p.vid;
-            p.savePosition(store, () -> {
-                if (isFinishing()) return;
-                Store.Progress pr = store.get(v);
-                Ui.startVideo(this, v, pr != null && pr.resumable() ? pr.positionMs : 0);
-                finish();
-            });
-            return;
-        } else if (p != null && p.ch != null) {
-            Ui.openLive(this, p.ch);
-        }
-        finish();
+    @Override
+    public void back(StreamView s) {
+        Pane p = paneOf(s);
+        if (p != null && panes.size() > 1) keepOnly(p);
+        else finish();
     }
+
+    @Override
+    public void topRows(StreamView s, List<Sheet.Row> rows) {
+        int n = panes.size();
+        if (n < MAX) rows.add(new Sheet.Row("➕  Add stream", n <= 1 ? "Watch up to 4 streams at once" : I18n.f("%d of %d streams", n, MAX), () -> pick(true), false));
+        rows.add(new Sheet.Row("📺  Change stream", "Followed live & past streams, or search any streamer", () -> pick(false), false));
+        if (n > 1) {
+            Pane p = paneOf(s);
+            rows.add(new Sheet.Row("⛶  Watch this one full screen", s.name(), () -> {
+                if (p != null && panes.contains(p)) keepOnly(p);
+            }, false));
+            rows.add(new Sheet.Row("➖  Remove this stream", null, () -> closeStream(s), false));
+            if (focusLayout && p != null && panes.indexOf(p) != mainPane) {
+                rows.add(new Sheet.Row("⭐  Put in main view", s.name(), () -> {
+                    mainPane = panes.indexOf(p);
+                    settle();
+                }, false));
+            }
+        }
+    }
+
+    @Override
+    public void bottomRows(StreamView s, List<Sheet.Row> rows) {
+        int n = panes.size();
+        if (n > 1) {
+            rows.add(new Sheet.Row("📐  Layout", focusLayout ? "Focus · one large, rest on side" : "Grid · equal tiles", () -> {
+                focusLayout = !focusLayout;
+                store.setMultiFocus(focusLayout);
+                mainPane = active;
+                settle();
+            }, true));
+            int chosen = store.multiQuality();
+            rows.add(new Sheet.Row("🎚  Quality, all streams", chosen < 0 ? I18n.t("Auto") : qualityName(chosen), () -> {
+                int i = chosen < 0 ? -1 : indexOf(SHARED_QUALITIES, chosen);
+                store.setMultiQuality(i + 1 >= SHARED_QUALITIES.length ? -1 : SHARED_QUALITIES[i + 1]);
+                for (Pane p : panes) p.s.applyQuality();
+                styleBadges();
+            }, true));
+            rows.add(new Sheet.Row(allMuted ? "🔊  Unmute sound" : "🔇  Mute all streams", null, () -> {
+                allMuted = !allMuted;
+                applySound();
+                showHud();
+            }, true));
+            rows.add(new Sheet.Row("💾  Save this line-up", "Reopen these streams together", this::saveLineupSheet, false));
+        }
+        List<Store.Lineup> saved = store.lineups();
+        if (!saved.isEmpty()) rows.add(new Sheet.Row("📋  Saved line-ups", saved.size() + " saved", this::lineupsSheet, false));
+    }
+
+    @Override
+    public void addStream(StreamView s) {
+        pick(true);
+    }
+
+    @Override
+    public int autoQuality(StreamView s) {
+        int n = panes.size();
+        // Embedded web players (Twitch/YouTube) decode inside one shared renderer: keep 3–4 of them at 360p
+        // (480p on the large Focus main pane) so TVs stay smooth.
+        if (s instanceof WebStream) {
+            if (n == 2) return 480;
+            Pane p = paneOf(s);
+            return focusLayout && p != null && panes.indexOf(p) == mainPane ? 480 : 360;
+        }
+        return n == 2 ? 720 : 480;
+    }
+
+    @Override
+    public void changed(StreamView s) {
+        styleBadges();
+    }
+
+    // ---------------- layout, sound, badges ----------------
 
     private void applySound() {
-        for (int i = 0; i < panes.size(); i++) panes.get(i).setMuted(allMuted || i != active);
+        for (int i = 0; i < panes.size(); i++) panes.get(i).s.setMuted(allMuted || i != active);
         styleBadges();
     }
 
@@ -1223,38 +857,22 @@ public class MultiView extends Activity {
         for (int i = 0; i < n; i++) {
             Pane p = panes.get(i);
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) p.box.getLayoutParams();
-            lp.leftMargin = r[i][0];
-            lp.topMargin = r[i][1];
-            lp.width = r[i][2];
-            lp.height = r[i][3];
             lp.gravity = Gravity.TOP | Gravity.START;
+            if (n == 1) {
+                lp.leftMargin = lp.topMargin = 0;
+                lp.width = lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+            } else {
+                lp.leftMargin = r[i][0];
+                lp.topMargin = r[i][1];
+                lp.width = r[i][2];
+                lp.height = r[i][3];
+            }
             p.box.setLayoutParams(lp);
             GradientDrawable bg = Ui.rounded(0xFF000000, Ui.dp(this, 4));
             bg.setStroke(i == active ? pad : Ui.dp(this, 1), i == active ? Ui.ACCENT : 0xFF243042);
             p.box.setBackground(n > 1 ? bg : null);
             p.box.setPadding(n > 1 ? pad : 0, n > 1 ? pad : 0, n > 1 ? pad : 0, n > 1 ? pad : 0);
-            p.box.post(p::fit);
         }
-    }
-
-    // ---------------- quality ----------------
-
-    private static final int[] QUALITIES = {0, 1080, 720, 480, 360};
-
-    /** The next choice after h: Best, 1080p, 720p, 480p, 360p, then Best again. */
-    static int nextQuality(int h) {
-        int i = indexOf(QUALITIES, h);
-        return QUALITIES[(i + 1) % QUALITIES.length];
-    }
-
-    /** Picture height each stream gets with n streams on screen, unless the viewer chose one. */
-    private static int autoQuality(int n) {
-        return n <= 1 ? 0 : n == 2 ? 720 : 480;
-    }
-
-    private int sharedQuality() {
-        int chosen = store.multiQuality();
-        return chosen >= 0 ? chosen : autoQuality(panes.size());
     }
 
     static int bitrateFor(int h) {
@@ -1265,38 +883,44 @@ public class MultiView extends Activity {
         return h <= 0 ? "Best" : h + "p";
     }
 
-    private void applyQuality() {
-        for (Pane p : panes) p.capQuality();
-        styleBadges();
+    private static final int[] SHARED_QUALITIES = {0, 1080, 720, 480, 360};
+
+    private static int indexOf(int[] a, int v) {
+        for (int i = 0; i < a.length; i++) if (a[i] == v) return i;
+        return -1;
     }
 
     private void styleBadges() {
         for (int i = 0; i < panes.size(); i++) {
             Pane p = panes.get(i);
             boolean on = i == active;
-            p.badge.setText((on && !allMuted ? "🔊  " : "🔇  ") + (p.ch == null ? "" : p.ch.name + "  ·  " + p.ch.service.label
-                    + (p.vid != null ? "  ·  Past" : "")
-                    + "  ·  " + qualityName(p.quality()) + (p.qualityOverride >= 0 ? " ✱" : "")));
+            StreamView s = p.s;
+            p.badge.setText((on && !allMuted ? "🔊  " : "🔇  ") + s.name() + "  ·  " + s.service().label
+                    + (s.video() != null ? "  ·  " + I18n.t("Past") : "")
+                    + "  ·  " + qualityName(s.quality()) + (s.qualityOverride >= 0 ? " ✱" : ""));
             p.badge.setTextColor(on ? 0xFFFFFFFF : Ui.MUTED);
             GradientDrawable bg = Ui.rounded(on ? 0xD91E3A28 : 0xCC0D1117, Ui.dp(this, 8));
             bg.setStroke(Ui.dp(this, 1), on ? Ui.ACCENT : 0x33FFFFFF);
             p.badge.setBackground(bg);
+            p.badge.bringToFront();
         }
     }
 
     private void showHud() {
+        if (panes.size() <= 1) return;
         styleBadges();
         hint.setVisibility(View.VISIBLE);
-        for (Pane p : panes) p.badge.setVisibility(p.ch == null ? View.GONE : View.VISIBLE);
+        hint.bringToFront();
+        for (Pane p : panes) p.badge.setVisibility(View.VISIBLE);
         main.removeCallbacks(hideHud);
         main.postDelayed(hideHud, HUD_MS);
     }
 
     private void setActive(int i) {
+        Pane old = activePane();
+        if (old != null) old.s.hideOverlays();
         active = i;
-        layout();
-        applySound();
-        showHud();
+        settle();
     }
 
     /** Moves to the nearest stream in a direction. dir: 0 up, 1 right, 2 down, 3 left. */
@@ -1324,83 +948,21 @@ public class MultiView extends Activity {
 
     // ---------------- choosing streams ----------------
 
-    /** Picks a live stream or followed past stream: for a new pane (add) or to replace the highlighted one. */
-    private void pick(boolean add) {
+    /** Picks a live stream or followed past stream: for a new pane (add) or in place of the highlighted one. */
+    void pick(boolean add) {
         if (add && panes.size() >= MAX) return;
         Set<String> showing = new HashSet<>();
-        for (Pane p : panes) {
-            if (p.vid != null) showing.add(p.vid.key().toLowerCase(java.util.Locale.ROOT));
-            else if (p.ch != null) showing.add(p.ch.key().toLowerCase(java.util.Locale.ROOT));
-        }
+        for (Pane p : panes) showing.add(p.s.key());
+        Pane cur = activePane();
+        if (cur != null) cur.s.hideOverlays();
         openStreamPicker(this, add ? "Add a stream" : "Change stream", store, showing, main, c -> {
-            if (add) addPane(c);
-            else panes.get(active).play(c);
-            showHud();
+            if (add) addPane(c, null, 0);
+            else playHere(c, null, 0, false);
         }, v -> {
-            if (add) addVideoPane(v);
-            else panes.get(active).playVideo(v);
-            showHud();
-        });
-    }
-
-    private void showOptions() {
-        Pane p = panes.isEmpty() ? null : panes.get(active);
-        Sheet.show(this, "Multi-view", rows -> {
-            if (focusLayout && panes.size() > 1 && active != mainPane) {
-                rows.add(new Sheet.Row("⭐  Put in main view", p != null && p.ch != null ? p.ch.name : null, () -> {
-                    mainPane = active;
-                    layout();
-                    applyQuality();
-                    showHud();
-                }, false));
-            }
-            rows.add(new Sheet.Row("📺  Change stream", "Followed live & past streams, or search any streamer", () -> pick(false), false));
-            if (panes.size() < MAX) rows.add(new Sheet.Row("➕  Add stream", I18n.f("%d of %d streams", panes.size(), MAX), () -> pick(true), false));
-            if (panes.size() > 1) rows.add(new Sheet.Row("➖  Remove this stream", null, this::removeActive, false));
-            if (panes.size() > 1) rows.add(new Sheet.Row("📐  Layout", focusLayout ? "Focus · one large, rest on side" : "Grid · equal tiles", () -> {
-                focusLayout = !focusLayout;
-                store.setMultiFocus(focusLayout);
-                mainPane = active;
-                layout();
-                applyQuality();
-                showHud();
-            }, true));
-            if (panes.size() >= 2) rows.add(new Sheet.Row("💾  Save this line-up", "Reopen these streams together", this::saveLineupSheet, false));
-            List<Store.Lineup> saved = store.lineups();
-            if (!saved.isEmpty()) rows.add(new Sheet.Row("📋  Saved line-ups", saved.size() + " saved", this::lineupsSheet, false));
-            int chosen = store.multiQuality();
-            rows.add(new Sheet.Row("🎚  Quality, all streams", chosen < 0 ? "Auto · " + qualityName(autoQuality(panes.size())) + " with " + panes.size() + " streams" : qualityName(chosen), () -> {
-                int i = chosen < 0 ? -1 : indexOf(QUALITIES, chosen);
-                store.setMultiQuality(i + 1 >= QUALITIES.length ? -1 : QUALITIES[i + 1]);
-                applyQuality();
-            }, true));
-            if (p != null) rows.add(new Sheet.Row("🎚  Quality, this stream", p.qualityOverride < 0 ? "Same as the others" : qualityName(p.qualityOverride), () -> {
-                int i = p.qualityOverride < 0 ? -1 : indexOf(QUALITIES, p.qualityOverride);
-                p.qualityOverride = i + 1 >= QUALITIES.length ? -1 : QUALITIES[i + 1];
-                p.capQuality();
-                styleBadges();
-            }, true));
-            rows.add(new Sheet.Row(allMuted ? "🔊  Unmute sound" : "🔇  Mute all streams", null, () -> {
-                allMuted = !allMuted;
-                applySound();
-                showHud();
-            }, true));
-            rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), SleepTimer::next, true));
-            if (p != null && p.ch != null) {
-                Channel c = p.ch;
-                rows.add(new Sheet.Row("⛶  Watch this one full screen", c.name, this::exitKeeping, false));
-                if (p.vid == null) rows.add(new Sheet.Row("⏮  Watch from the start", c.name, () -> Ui.watchFromStart(this, c, store, io, main), false));
-                else {
-                    final Video pv = p.vid;
-                    rows.add(new Sheet.Row("⏮  Restart from 0:00", c.name, () -> p.playVideo(pv, true), false));
-                }
-                boolean fol = store.isFollowed(c);
-                rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", c.name, () -> {
-                    if (fol) store.unfollow(c);
-                    else store.follow(c);
-                }, true));
-            }
-            rows.add(new Sheet.Row("✕  Exit multi-view", null, this::exitKeeping, false));
+            Store.Progress pr = store.get(v);
+            long at = pr != null && pr.resumable() ? pr.positionMs : 0;
+            if (add) addPane(null, v, at);
+            else playHere(null, v, at, false);
         });
     }
 
@@ -1410,9 +972,8 @@ public class MultiView extends Activity {
     private String defaultLineupName() {
         StringBuilder b = new StringBuilder();
         for (Pane p : panes) {
-            if (p.ch == null) continue;
             if (b.length() > 0) b.append(" + ");
-            b.append(p.ch.name);
+            b.append(p.s.name());
         }
         return b.length() == 0 ? "Line-up" : b.toString();
     }
@@ -1426,7 +987,10 @@ public class MultiView extends Activity {
                 Store.Lineup l = new Store.Lineup();
                 l.name = name;
                 l.focus = focusLayout;
-                for (Pane x : panes) if (x.ch != null) l.channels.add(x.ch);
+                for (Pane x : panes) {
+                    Channel c = x.s.channelForLineup();
+                    if (c != null) l.channels.add(c);
+                }
                 store.saveLineup(l);
                 Toast.makeText(this, I18n.t("Saved line-up \"" + name + "\""), Toast.LENGTH_SHORT).show();
             }, false));
@@ -1470,74 +1034,10 @@ public class MultiView extends Activity {
         loadLineup(l);
     }
 
-    /** Opens a quick channel switcher over a live stream (followed live channels first, then followed past streams, plus search & service filter). */
-    static void pickToSwitch(Activity a, Channel current, Store store, Handler main) {
-        if (current == null) return;
-        Set<String> exclude = new HashSet<>();
-        exclude.add(current.key().toLowerCase(java.util.Locale.ROOT));
-        openStreamPicker(a, "Switch channel", store, exclude, main, c -> {
-            Ui.openLive(a, c);
-            a.finish();
-        }, v -> {
-            Store.Progress pr = store.get(v);
-            Ui.startVideo(a, v, pr != null && pr.resumable() ? pr.positionMs : 0);
-            a.finish();
-        });
-    }
-
-    /** Zaps directly to the next (+1) or previous (-1) live followed stream (or opens the switcher if none cached yet). */
-    static void zap(Activity a, Channel current, int dir, Store store, Handler main) {
-        if (current == null) return;
-        List<Channel> live = new ArrayList<>();
-        if (followedLiveCache != null && followedCacheKey(store).equals(followedLiveKey)
-                && System.currentTimeMillis() - followedLiveCachedAt < 180_000) {
-            for (Channel c : followedLiveCache) {
-                if (c.live && Provider.shown(c.service) && !store.isHidden(c)) live.add(c);
-            }
-        }
-        if (live.size() < 2) {
-            pickToSwitch(a, current, store, main);
-            return;
-        }
-        int idx = -1;
-        for (int i = 0; i < live.size(); i++) if (live.get(i).key().equalsIgnoreCase(current.key())) { idx = i; break; }
-        int next = idx < 0 ? 0 : (idx + dir + live.size()) % live.size();
-        Channel target = live.get(next);
-        Toast.makeText(a, I18n.t(target.name + " · " + target.service.label), Toast.LENGTH_SHORT).show();
-        Ui.openLive(a, target);
-        a.finish();
-    }
-
     private void loadLineup(Store.Lineup l) {
-        for (Pane p : panes) {
-            p.stop();
-            root.removeView(p.box);
-        }
-        panes.clear();
         focusLayout = l.focus;
         store.setMultiFocus(focusLayout);
-        for (int i = 0; i < l.channels.size() && panes.size() < MAX; i++) {
-            Pane p = new Pane();
-            p.ch = l.channels.get(i);
-            panes.add(p);
-        }
-        active = 0;
-        mainPane = 0;
-        applySound();
-        layout();
-        showHud();
-        List<Pane> webQueue = new ArrayList<>();
-        for (Pane p : panes) {
-            if (p.ch == null) continue;
-            if (p.ch.service == Service.TWITCH || p.ch.service == Service.YOUTUBE) webQueue.add(p);
-            else p.play(p.ch);
-        }
-        startWebQueue(webQueue, 0);
-    }
-
-    private static int indexOf(int[] a, int v) {
-        for (int i = 0; i < a.length; i++) if (a[i] == v) return i;
-        return -1;
+        openAll(l.channels);
     }
 
     // ---------------- keys & lifecycle ----------------
@@ -1545,110 +1045,70 @@ public class MultiView extends Activity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         if (Sheet.key(this, e)) return true;
+        Pane p = activePane();
+        StreamView s = p == null ? null : p.s;
         int k = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
-        switch (k) {
-            case KeyEvent.KEYCODE_DPAD_UP:
-            case KeyEvent.KEYCODE_DPAD_RIGHT:
-            case KeyEvent.KEYCODE_DPAD_DOWN:
-            case KeyEvent.KEYCODE_DPAD_LEFT:
+        if (panes.size() > 1) {
+            boolean arrow = k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN
+                    || k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT;
+            // Arrows move between streams, unless the stream's own bar is using them (seeking, buttons).
+            if (arrow && (s == null || !s.usesArrow(k))) {
                 if (down) move(k == KeyEvent.KEYCODE_DPAD_UP ? 0 : k == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : k == KeyEvent.KEYCODE_DPAD_DOWN ? 2 : 3);
                 return true;
-            case KeyEvent.KEYCODE_DPAD_CENTER:
-            case KeyEvent.KEYCODE_ENTER:
-                if (down) {
-                    if (e.getRepeatCount() > 0 && !longPressed) {
-                        longPressed = true;
-                        showOptions();
-                        longPressed = false; // the release goes to the panel
-                    }
-                } else if (!e.isCanceled()) {
-                    pick(false);
-                }
-                return true;
-            case KeyEvent.KEYCODE_MENU:
-                if (down && e.getRepeatCount() == 0) showOptions();
-                return true;
-            case KeyEvent.KEYCODE_VOLUME_MUTE:
+            }
+            if (k == KeyEvent.KEYCODE_VOLUME_MUTE) {
                 if (down && e.getRepeatCount() == 0) {
                     allMuted = !allMuted;
                     applySound();
                     showHud();
                 }
                 return true;
-            case KeyEvent.KEYCODE_CHANNEL_UP:
-            case KeyEvent.KEYCODE_CHANNEL_DOWN:
+            }
+            if ((k == KeyEvent.KEYCODE_CHANNEL_UP || k == KeyEvent.KEYCODE_CHANNEL_DOWN) && !store.lineups().isEmpty()) {
                 if (down && e.getRepeatCount() == 0) cycleLineup(k == KeyEvent.KEYCODE_CHANNEL_UP ? 1 : -1);
                 return true;
-            case KeyEvent.KEYCODE_BACK:
-                if (down && e.getRepeatCount() == 0) exitKeeping();
-                return true;
+            }
+        }
+        if (s != null && s.key(e)) return true;
+        if (k == KeyEvent.KEYCODE_BACK) {
+            if (down && e.getRepeatCount() == 0) {
+                if (s != null) back(s);
+                else finish();
+            }
+            return true;
         }
         return super.dispatchKeyEvent(e);
     }
 
-    private void reportNow() {
-        StringBuilder names = new StringBuilder();
+    @Override
+    protected void onStart() {
+        super.onStart();
+        started = true;
         for (Pane p : panes) {
-            if (p.ch == null) continue;
-            if (names.length() > 0) names.append(" · ");
-            names.append(p.ch.name);
+            p.s.resume();
+            p.s.resetProgress();
         }
-        Pane cur = panes.isEmpty() || active >= panes.size() ? null : panes.get(active);
-        String url = cur != null && cur.ch != null ? QrActivity.link(cur.ch) : "";
-        PhoneLink.setNow(this, "Multi-view (" + panes.size() + " streams)", names.toString(), "Multi-view", true, url);
+        main.removeCallbacks(watchdog);
+        main.postDelayed(watchdog, WATCH_EVERY_MS);
+        Pane a = activePane();
+        if (a != null) a.s.reportNow();
     }
 
     @Override
     protected void onStop() {
         super.onStop();
-        stats.stop();
-        main.removeCallbacks(savePast);
+        started = false;
+        main.removeCallbacks(watchdog);
         PhoneLink.clearNow(this);
-        Pane cur = panes.isEmpty() || active >= panes.size() ? null : panes.get(active);
-        if (cur != null && cur.liveRec != null && cur.startedAtMs > 0
-                && android.os.SystemClock.uptimeMillis() - cur.startedAtMs >= 5_000
-                && cur.liveRec.startedAt > 0) {
-            long dur = Math.max(0, System.currentTimeMillis() - cur.liveRec.startedAt);
-            if (!(cur.liveRec.service == Service.YOUTUBE && dur > 12 * 3600_000L)) {
-                long pos = Math.max(0, dur - 15_000L);
-                if (pos >= Store.MIN_RESUME_MS) {
-                    cur.liveRec.durationMs = dur;
-                    store.save(cur.liveRec, pos, dur);
-                }
-            }
-        }
-        for (Pane p : panes) {
-            p.saveSync(store);
-            p.savePosition(store, null);
-            p.pause(true);
-        }
-    }
-
-    /** Every 15 s: past streams in the panes remember where they've got to. */
-    private final Runnable savePast = new Runnable() {
-        @Override
-        public void run() {
-            for (Pane p : panes) p.savePosition(store, null);
-            main.postDelayed(this, 15_000);
-        }
-    };
-
-    @Override
-    protected void onStart() {
-        super.onStart();
-        stats.start();
-        reportNow();
-        for (Pane p : panes) p.pause(false);
-        main.removeCallbacks(savePast);
-        main.postDelayed(savePast, 15_000);
+        for (Pane p : panes) p.s.pause();
     }
 
     @Override
     protected void onDestroy() {
         main.removeCallbacksAndMessages(null);
-        io.shutdownNow();
-        for (Pane p : panes) p.stop();
+        for (Pane p : panes) p.s.release();
+        panes.clear();
         super.onDestroy();
     }
 }
