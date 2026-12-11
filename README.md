@@ -1,6 +1,6 @@
 # Rewind
 
-A lightweight Android TV / Google TV / Fire TV app for watching **Kick, Rumble, Twitch and YouTube** with a remote, all mixed together. It remembers where you stopped in every past stream, lets you watch a stream that's still live from its beginning, and plays up to four streams at once, live or past. Everything stays on your TV with zero tracking, and the whole app is under 1 MB.
+A lightweight Android TV / Google TV / Fire TV app for watching **Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube** with a remote, all mixed together. It remembers where you stopped in every past stream, lets you watch a stream that's still live from its beginning, and plays up to four streams at once, live or past. Everything stays on your TV with zero tracking, and the whole app is under 1 MB.
 
 ![Multi-view: all four services live at once — Rumble, Twitch, YouTube and Kick side by side](docs/screenshots/multiview-services.jpg)
 
@@ -16,17 +16,17 @@ A lightweight Android TV / Google TV / Fire TV app for watching **Kick, Rumble, 
 
 ## Features
 
-### One home screen for all four services
+### One home screen for all six services
 - **Everything in one place**: **Continue watching**, **Watch later**, **Live now**, **Past streams**, **Following**, your **Follow groups**, **Recently watched**, and **Multi-view line-ups** — each row filtered by service with one press, each card badged by service, live cards showing how long the stream has been live, past Twitch streams showing a picture from inside the stream, and the details line scrolling into view when it's too long to fit.
-- **Per-row service filters**: Filter any row with `All`, `Kick`, `Rumble`, `Twitch`, and `YouTube` pills (with counts). Every row remembers your filter.
-- **Custom layout & row controls**: Reorder or hide any home row, set how many **Continue watching** streams to show (`5–50` or no limit), sort **Live now** by viewers, start time, or name, and tune **Past streams** by count (`12–48` per service), age (`1–30 days` or any), and max per service (`3`, `6`, `12`, or no limit). Streams from the last 24 hours are badged **NEW**.
+- **Per-row service filters**: Filter any row with `All`, `Kick`, `Odysee`, `Rumble`, `Twitch`, `Vaughn`, and `YouTube` pills (with counts). Every row remembers your filter.
+- **Custom layout & row controls**: Reorder or hide any home row, set how many **Continue watching** streams to show (`5–50` or no limit), sort **Live now** by viewers, start time, or name, and tune **Past streams** by count (`12–48` per service), age (`1–30 days` or any), and max per service (`3`, `6`, `12`, or no limit). Streams from the last 24 hours are badged **NEW**, and streams you've started are badged **In progress**.
 - **Quick side menu**: Press ◀ at the left edge (or **Back**) for Home, Search & browse, Stats, Phone & computer, Settings, Refresh, and **Jump to** any row. **Back** again closes the menu, and once more leaves Rewind.
 
 ### Live streams
-- **Watch live — or from the start**: Jump straight to live, or pick **Watch from the start** to play everything streamed so far.
+- **Watch live — or from the start**: Jump straight to live, or pick **Watch from the start** to play everything streamed so far. Pick a live stream you've already started and choose **Watch live**, **Resume** where you left off, or **Watch from the start**. Kick, Rumble and Vaughn Live streams play in the app's own player.
 - **Rewind & catch up**: Press ◀ on live streams to rewind; use **Catch up to live** (`1.25×`–`2×`, customizable) to automatically return to normal speed when you hit live.
 - **Channel zapping & switcher**: Press **CH+ / CH-** to zap through live follows, or open **Change stream** for followed live & past streams plus instant search.
-- **Live chat with emotes & phone QR**: Show live chat beside or over the video in any corner and size. Kick and Twitch chat is drawn by the app itself, flowing in smoothly, with each channel's emotes as pictures (Kick's own, Twitch's global and channel emotes, 7TV's global and channel emotes, and BetterTTV's and FrankerFaceZ's on Twitch; animated ones play, and all are loaded as the stream starts and kept on the TV so they show right away), a solid or clear background, text size, and options to hide emote-only messages and chat bots & `!commands` (Nightbot, StreamElements, Fossabot, BotRix and many more). Every chat setting lives in one **Chat** menu. Or scan a corner QR code to open the channel and chat on your phone.
+- **Live chat with emotes & phone QR**: Show live chat beside or over the video in any corner and size. Kick and Twitch chat is drawn by the app itself, flowing in smoothly, with each channel's emotes as pictures (Kick's own, Twitch's global and channel emotes, 7TV's global and channel emotes, and BetterTTV's and FrankerFaceZ's on Twitch; animated ones play, and all are loaded as the stream starts and kept on the TV so they show right away), a solid or clear background, text size, and options to hide emote-only messages, chat bots & `!commands` (Nightbot, StreamElements, Fossabot, BotRix and many more), and everything from usernames you list under **Hidden chatters**. Odysee and Vaughn Live chat is drawn by the app too, with Vaughn's emotes and GIF stickers as pictures. Every chat setting lives in one **Chat** menu. Or scan a corner QR code to open the channel and chat on your phone.
 - **Quick controls**: Switch stream **Quality** (`Auto`, `Best`, `1080p`, `720p`, `480p`, `360p`) on every stream, live or past, toggle YouTube **Closed captions**, view **Stream info** (Kick & Rumble), or switch to **Audio only**: a black screen with the picture at its lowest quality, to save data.
 
 ### Past streams & resume
@@ -34,7 +34,7 @@ A lightweight Android TV / Google TV / Fire TV app for watching **Kick, Rumble, 
 - **Watch later**: Hold **OK** on any past stream (or send a link from your phone) to save it to your home screen queue.
 - **Hype map**: On Kick past streams, a small graph over the seek bar shows how busy chat was all the way through, with the busiest moments in orange; press ▲ ▼ to jump between them. Turn it on or off in the player's **Chat** menu or **Settings → Chat**.
 - **Fast navigation**: Seek with ◀ ▶ (`10`, `15`, or `30 s` steps, accelerating as you hold) and save **Bookmarks** shown as gold ticks on the progress bar. The **Bookmarks** menu adds a bookmark, jumps to one, deletes one (hold **OK** on it), or deletes them all.
-- **Playback speed, quality & chat replay**: Watch at `1×`–`2×` (Kick, Rumble, YouTube, and Twitch past streams with chat replay; every stream starts at normal speed), pick the **Quality**, and view synchronized chat replay beside or over past streams (Kick, Twitch, and YouTube) with emotes, the emote-only filter, and adjustable position, width, background, and text size. Kick and Rumble past streams play in the app's own smooth player.
+- **Playback speed, quality & chat replay**: Watch at `1×`–`2×` (Kick, Rumble, YouTube, and Twitch past streams with chat replay; every stream starts at normal speed), pick the **Quality**, and view synchronized chat replay beside or over past streams (Kick, Twitch, and YouTube) with emotes, the emote-only filter, and adjustable position, width, background, and text size. Kick and Rumble past streams, and Odysee videos, play in the app's own smooth player.
 - **Up next & sleep timer**: Automatically plays the channel's next past stream (or next Watch later item) when one finishes, or stops cleanly with the **Sleep timer** (`15 min` to `3 h`, or *End of video*).
 
 ### Multi-view
@@ -46,7 +46,7 @@ A lightweight Android TV / Google TV / Fire TV app for watching **Kick, Rumble, 
 
 ### Following, groups & discovery
 - **Follow groups**: Organize followed channels into custom groups that each appear as their own row on the home screen, showing the group's newest streams — who's live first, then the latest past streams (how many in all and per streamer is up to you in **Settings → Home screen**), with service pills like every other row.
-- **Easy follow imports**: Follow by name, search, or import existing follows from YouTube (Google Takeout, NewPipe, LibreTube, FreeTube), Kick, Rumble, or your signed-in Twitch account.
+- **Easy follow imports**: Follow by name (or `@handle` on Odysee), search, or import existing follows from YouTube (Google Takeout, NewPipe, LibreTube, FreeTube), Kick, Rumble, or your signed-in Twitch account.
 - **Search & browse**: Search channels across all services at once, browse popular live streams or each service's own live categories, filter by service, language, or *Following only*, and revisit recent searches.
 - **Go-live alerts & hidden channels**: A card pops up when a followed channel goes live; while you're watching, press **OK** to switch to it, hold **OK** to add it beside what you're watching, or **Back** to dismiss it. Hide channels you never want suggested.
 
@@ -55,10 +55,11 @@ Open **Phone & computer** in the side menu and scan the QR code, or visit `http:
 - **Remote & send to TV**: See what's playing, send stream links, save to **Watch later**, type into TV inputs, control playback with a D-pad (or keyboard arrow keys), and set the sleep timer.
 - **Bulk follow & group manager**: Search, filter by service or group, regroup, hide, or unfollow multiple channels at once — with instant undo.
 - **TV-to-TV sync & backups**: Discover other TVs running Rewind on your Wi-Fi or Ethernet and transfer follows, groups, settings, line-ups, and stats directly after confirming on both TVs — or download/restore a JSON backup.
+- **Settings from your phone**: Change Rewind's settings from the page's **Settings** tab: languages, services, home screen rows, playback, live streams, chat (including your **Hidden chatters** list), the watch-time reminder and automatic updates. Changes apply on the TV right away.
 - **Twitch & API keys**: Sign in to Twitch, enter or clear API keys (hidden until you click the eye icon), and auto-reconnect whenever the TV wakes up.
 
 ### Settings, languages, stats & updates
-- **13 languages & service toggles**: Choose from 13 interface languages (or follow your TV's language) and toggle individual services on or off everywhere in the app.
+- **13 languages & service toggles**: In **Settings → Language**, choose from 13 interface languages (or follow your TV's language) and the language of live lists; in **Settings → Services**, turn individual services on or off everywhere in the app.
 - **Pick from a list**: Settings and player options with several choices (quality, speed, sleep timer, chat position, width and text size, and more) open a short list with the current choice ticked; pick one and you're back where you were.
 - **History & privacy controls**: In **Settings → History**, individually clear Continue watching, Recently watched, Watch later, recent searches, all watch history, or reset stats.
 - **Watch stats**: Track watch time (today, this week, this month, all time), daily streaks, a two-week chart, and your top services, channels, categories, and hours.
@@ -115,11 +116,12 @@ Rewind appears in the TV's app row (on Fire TV, under **Your Apps & Games**). Ne
 |---|---|---|
 | Lists | OK | Open |
 | Home screen | Back | Open the side menu; Back again closes it, and once more leaves Rewind |
+| Any card | Menu | Same as holding OK |
 | Live card | Hold OK | Open the channel page |
 | Followed channel card | Hold OK | Options: watch live, multi-view, open channel, groups, unfollow |
 | Recently watched card | Hold OK | Options: watch live, open channel, follow, remove, clear history |
 | Recent search chip | Hold OK | Options: search again, remove, clear recent searches |
-| Past stream card | Hold OK | Options: play from the beginning, add/remove Watch later, mark as watched, forget position, open channel |
+| Past stream card | Hold OK | Options: watch live (while the stream is still live), play from the beginning, resume, add/remove Watch later, mark as watched, forget position, open channel |
 | Past stream | OK / Play-Pause | Pause or play |
 | Past stream | ◀ ▶ | Seek by your chosen step (10/15/30 s; hold for bigger steps up to 2 min) |
 | Past stream | Rewind / Fast-forward | Seek 1 min |
@@ -139,15 +141,15 @@ Rewind appears in the TV's app row (on Fire TV, under **Your Apps & Games**). Ne
 
 ## Following channels & API keys
 
-Kick, Rumble and YouTube work right away, with no account and no setup; Twitch takes a one-time setup (below). Bring in the channels you follow by name or from a list, with no accounts involved.
+Kick, Odysee, Rumble, Vaughn Live and YouTube work right away, with no account and no setup; Twitch takes a one-time setup (below). Bring in the channels you follow by name or from a list, with no accounts involved.
 
-- **Add channels by name**: in **Settings → Add channels**, type names separated by commas in the box for each service (for example `channelname, anotherchannel`, or `@channelhandle` for YouTube) and choose **Add**. The same boxes are on the phone & computer page, which is easier to type on. Twitch names can be added once Twitch is set up (your client ID, then sign in); until then the Twitch box says what's needed.
+- **Add channels by name**: in **Settings → Add channels**, type names separated by commas in the box for each service (for example `channelname, anotherchannel`, or `@channelhandle` for YouTube and Odysee) and choose **Add**. The same boxes are on the phone & computer page, which is easier to type on. Twitch names can be added once Twitch is set up (your client ID, then sign in); until then the Twitch box says what's needed.
 - **Import from a computer or phone**: open `http://<tv-ip>:13390/rewind` in a browser on the same network while Rewind is open on the TV (the address is under **Phone & computer** in the side menu) and open **Add channels**:
   - **Kick**: open <a href="https://kick.com/api/v2/channels/followed-page" target="_blank" rel="noopener noreferrer">kick.com/api/v2/channels/followed-page</a> in a tab where you're signed in to Kick, copy all (`Ctrl+A`, `Ctrl+C`), and paste it into the import box.
   - **Rumble**: open <a href="https://rumble.com/account/subscriptions" target="_blank" rel="noopener noreferrer">rumble.com/account/subscriptions</a> while signed in to Rumble, save the page (`Ctrl+S`), and choose that `.html` file.
   - **Twitch**: once you've signed in to Twitch, choose **Import my Twitch follows** on the page's **Twitch** section (also in **Settings → Twitch → Import my follows**) to follow the same channels in Rewind. Or open <a href="https://www.twitch.tv/directory/following/channels" target="_blank" rel="noopener noreferrer">twitch.tv/directory/following/channels</a> while signed in, scroll to the bottom until every channel has loaded, save the page (`Ctrl+S`), and choose that `.html` file — or choose *Twitch usernames* and paste names one per line or separated by commas.
   - **YouTube**: at <a href="https://takeout.google.com/takeout/custom/youtube" target="_blank" rel="noopener noreferrer">takeout.google.com</a>, choose *All YouTube data included*, keep only **subscriptions**, export, and choose `subscriptions.csv` from the download. A NewPipe, LibreTube or FreeTube subscriptions export works too.
-  - Or paste any list of Kick, Rumble, Twitch or YouTube channel links.
+  - Or paste any list of Kick, Odysee, Rumble, Twitch, Vaughn Live or YouTube channel links.
 - **API keys**: enter them from a computer or phone, no rebuilding needed:
   1. On the TV, open **Phone & computer** in the side menu (or **Settings → Keys & phone → Phone & computer page**). Note the address shown under the QR code, e.g. `192.168.1.50:13390/rewind`.
   2. On a computer or phone on the same network, open `http://192.168.1.50:13390/rewind` (keep Rewind open on the TV).
@@ -192,10 +194,10 @@ Rewind does not track you and never sends your information anywhere. There are n
 
 - **Everything stays on your TV**: your followed channels, follow groups, watch history, resume positions, Watch later queue, bookmarks, stats, settings, and API keys are stored locally on your device.
 - **Local-only companion page**: the phone & computer page (`http://<tv-ip>:13390/rewind`) runs directly on your TV over your home Wi-Fi network and is never sent through an external server.
-- **Direct connections only**: Rewind only connects directly to Kick, Rumble, Twitch and YouTube to load streams and channel data, to 7TV, BetterTTV and FrankerFaceZ for chat emotes, and to GitHub when checking for app updates.
+- **Direct connections only**: Rewind only connects directly to Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube to load streams and channel data, to 7TV, BetterTTV and FrankerFaceZ for chat emotes, and to GitHub when checking for app updates.
 - **Ads come from the services**: Rewind adds no ads of its own. Any ads you see, such as ad breaks in Twitch or YouTube streams, are put there by the streaming service itself.
 - **The services keep their own records**: like any website or app you watch them in, those services see the requests sent to them (such as your IP address and what you watch) and may keep their own records under their own privacy policies. Rewind sends them only what's needed to load what you ask for.
 
 ## License
 
-Rewind is released under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You're free to use, study, change and share it for any noncommercial purpose; selling it or using it commercially isn't permitted. Streams, channel names and pictures belong to their creators and to Kick, Rumble, Twitch and YouTube.
+Rewind is released under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You're free to use, study, change and share it for any noncommercial purpose; selling it or using it commercially isn't permitted. Streams, channel names and pictures belong to their creators and to Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube.

@@ -307,6 +307,36 @@ final class Store {
         settings.edit().putBoolean("hypeMap", on).apply();
     }
 
+    private String chattersText;
+    private java.util.Set<String> chatters = Collections.emptySet();
+
+    /** Chat users whose messages are never shown, as typed ("name, name"). */
+    String hiddenChattersText() {
+        return settings.getString("hiddenChatters", "");
+    }
+
+    void setHiddenChatters(String text) {
+        java.util.Set<String> set = new java.util.LinkedHashSet<>();
+        for (String n : text.split("[,\\s]+")) {
+            n = n.trim().replaceFirst("^@", "");
+            if (!n.isEmpty()) set.add(n);
+        }
+        settings.edit().putString("hiddenChatters", String.join(", ", set)).apply();
+    }
+
+    /** True when this chat user is on the hidden list. */
+    boolean chatterHidden(String user) {
+        if (user == null || user.isEmpty()) return false;
+        String text = hiddenChattersText();
+        if (!text.equals(chattersText)) {
+            java.util.Set<String> set = new java.util.HashSet<>();
+            for (String n : text.split("[,\\s]+")) if (!n.isEmpty()) set.add(n.toLowerCase(java.util.Locale.ROOT));
+            chatters = set;
+            chattersText = text;
+        }
+        return chatters.contains(user.trim().replaceFirst("^@", "").toLowerCase(java.util.Locale.ROOT));
+    }
+
     /** Hide chat bots (Nightbot, StreamElements…) and !commands. */
     boolean hideBots() {
         return settings.getBoolean("hideBots", false);
@@ -362,6 +392,45 @@ final class Store {
     }
 
     /** The channel list knows more than a saved entry: the stream may have ended or grown since. */
+    /**
+     * Your place in a channel's stream that is live now, if you've started watching it (saved while live,
+     * not finished); null if none. The newest when there are several.
+     */
+    Progress liveProgressFor(Channel c) {
+        if (c == null || !c.live) return null;
+        Progress best = null;
+        String prefix = c.service.name() + ":";
+        for (Map.Entry<String, ?> e : progress.getAll().entrySet()) {
+            if (!(e.getValue() instanceof String) || !e.getKey().startsWith(prefix)) continue;
+            String s = (String) e.getValue();
+            if (!s.contains("\"live\":true") && !s.contains("\"ended\":true")) continue; // never watched live
+            try {
+                JSONObject o = new JSONObject(s);
+                String cid = o.optString("cid", ""), login = o.optString("clogin", "");
+                boolean same = (!cid.isEmpty() && cid.equalsIgnoreCase(c.id)) || (!login.isEmpty() && login.equalsIgnoreCase(J.first(c.login, c.id)));
+                if (!same) continue;
+                long started = o.optLong("started");
+                boolean sameStream = started > 0 && c.liveStartedAt > 0 && Math.abs(started - c.liveStartedAt) <= 15 * 60_000L;
+                // Another, earlier stream of this channel isn't the one on now.
+                if (started > 0 && c.liveStartedAt > 0 && !sameStream) continue;
+                if (!o.optBoolean("live")) {
+                    if (!sameStream) continue;
+                    // Marked ended, but it's the stream that is on now: live again.
+                    o.put("live", true);
+                    o.remove("ended");
+                    progress.edit().putString(e.getKey(), o.toString()).apply();
+                }
+                Progress p = parse(o);
+                if (p.positionMs < MIN_RESUME_MS) continue;
+                p.video.service = c.service;
+                p.video.id = e.getKey().substring(prefix.length());
+                if (best == null || p.updatedAt > best.updatedAt) best = p;
+            } catch (JSONException ignored) {
+            }
+        }
+        return best;
+    }
+
     Progress getFor(Video v) {
         Progress p = get(v);
         if (p == null) return null;
@@ -459,13 +528,37 @@ final class Store {
         }
     }
 
+    /** A saved stream marked ended that is in fact still live: live again (so Watch live is offered). */
+    private boolean reviveLive(Video v) {
+        String s = progress.getString(v.key(), null);
+        if (s == null) return false;
+        try {
+            JSONObject o = new JSONObject(s);
+            if (o.optBoolean("live") || !o.optBoolean("ended")) return false;
+            o.put("live", true);
+            o.remove("ended");
+            if (v.durationMs > o.optLong("dur")) o.put("dur", v.durationMs);
+            progress.edit().putString(v.key(), o.toString()).apply();
+            return true;
+        } catch (JSONException e) {
+            return false;
+        }
+    }
+
     boolean updateFrom(List<Video> videos) {
         boolean changed = false;
         if (videos == null) return false;
+        long now = System.currentTimeMillis();
         for (Video v : videos) {
             if (refreshThumb(v)) changed = true;
-            if (v.live) continue;
+            if (v.live) {
+                if (reviveLive(v)) changed = true;
+                continue;
+            }
             Progress p = get(v);
+            // A list that doesn't know who's live shows a running stream as a past one: one that reached
+            // the last few minutes may still be going, so it isn't marked ended from here.
+            if (p != null && p.live && v.startedAt > 0 && v.startedAt + v.durationMs > now - 10 * 60_000L) continue;
             if (p != null && (p.live || v.durationMs > p.durationMs)) {
                 markEnded(v, v.durationMs);
                 changed = true;

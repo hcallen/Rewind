@@ -231,6 +231,7 @@ public class ChannelActivity extends Activity {
     @Override
     public boolean dispatchKeyEvent(android.view.KeyEvent e) {
         if (Sheet.key(this, e)) return true;
+        if (Ui.menuKey(this, e)) return true;
         // Down from the buttons at the top always goes to the first past stream.
         if (e.getAction() == android.view.KeyEvent.ACTION_DOWN && e.getKeyCode() == android.view.KeyEvent.KEYCODE_DPAD_DOWN) {
             View f = getCurrentFocus();
@@ -273,8 +274,8 @@ public class ChannelActivity extends Activity {
         for (Video v : videos) {
             Store.Progress p = store.getFor(v);
             float frac = p == null ? 0 : p.fraction();
-            LinearLayout card = Ui.wideCard(this, cardWdp, images, v.thumb, v.live ? "LIVE" : Ui.clock(v.durationMs), v.live ? Ui.LIVE : 0xCC000000, frac,
-                    v.title, Ui.videoSubtitle(this, v, p));
+            LinearLayout card = Ui.inProgress(Ui.wideCard(this, cardWdp, images, v.thumb, v.live ? "LIVE" : Ui.clock(v.durationMs), v.live ? Ui.LIVE : 0xCC000000, frac,
+                    v.title, Ui.videoSubtitle(this, v, p)), Ui.started(p));
             card.setTag("v:" + v.id);
             card.setOnClickListener(x -> Ui.openVideo(this, v, store));
             card.setOnLongClickListener(x -> {

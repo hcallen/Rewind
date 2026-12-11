@@ -78,7 +78,8 @@ public class SearchActivity extends Activity {
     private static List<String> startingCategories(Service s) {
         if (s == Service.RUMBLE) return RUMBLE_CATS;
         if (s == Service.YOUTUBE) return YOUTUBE_CATS;
-        if (s == Service.KICK || s == Service.TWITCH) return Collections.emptyList(); // their real categories load next
+        if (s == Service.KICK || s == Service.TWITCH || s == Service.ODYSEE) return Collections.emptyList(); // their real categories load next
+        if (s == Service.VAUGHN) return Collections.emptyList(); // Vaughn has no categories
         return DEFAULT_CATS;
     }
 
@@ -92,6 +93,24 @@ public class SearchActivity extends Activity {
     private TextView followBtn, langBtn;
     private LinearLayout filters, recentRow, catRow;
     private TextView recentTitle, catTitle, channelTitle, liveTitle;
+    /** Shown while live streams are being fetched. */
+    private View liveLoading;
+
+    private LinearLayout loadingRow(String label) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(this, 8), Ui.dp(this, 16), 0, Ui.dp(this, 16));
+        android.widget.ProgressBar spin = new android.widget.ProgressBar(this);
+        spin.setIndeterminate(true);
+        spin.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+        row.addView(spin, new LinearLayout.LayoutParams(Ui.dp(this, 28), Ui.dp(this, 28)));
+        TextView t = Ui.text(this, label, 15, Ui.MUTED, false);
+        t.setPadding(Ui.dp(this, 12), 0, 0, 0);
+        row.addView(t);
+        row.setVisibility(View.GONE);
+        return row;
+    }
     private GridLayout channelGrid, liveGrid;
 
     private Service filter; // null = all services
@@ -216,6 +235,8 @@ public class SearchActivity extends Activity {
         liveTitle = label(col, "");
         liveTitle.setTextSize(20);
         liveTitle.setTextColor(Ui.TEXT);
+        liveLoading = loadingRow("Loading live streams…");
+        col.addView(liveLoading);
         liveGrid = new GridLayout(this);
         liveGrid.setColumnCount(LIVE_COLUMNS);
         liveGrid.setClipChildren(false);
@@ -276,7 +297,7 @@ public class SearchActivity extends Activity {
     static void languageSheet(Activity a, Runnable after) {
         String now = Provider.language();
         Sheet.show(a, "Live streams in", rows -> {
-            rows.add(new Sheet.Row((now.isEmpty() ? "✓  " : "     ") + "Any language", "Kick and Twitch say what language a stream is in; YouTube and Rumble streams always show", () -> {
+            rows.add(new Sheet.Row((now.isEmpty() ? "✓  " : "     ") + "Any language", "Kick and Twitch say what language a stream is in; streams on the other services always show", () -> {
                 Provider.setLanguage("");
                 after.run();
             }, false));
@@ -328,7 +349,7 @@ public class SearchActivity extends Activity {
                 selectedCat = null;
             } else {
                 for (String c : startingCategories(catSvc)) addCategory(c, false, catSvc);
-                if (selectedCat != null && catSvc != Service.KICK && catSvc != Service.TWITCH) {
+                if (selectedCat != null && catSvc != Service.KICK && catSvc != Service.TWITCH && catSvc != Service.ODYSEE) {
                     boolean has = false;
                     for (String c : categories) has |= c.equalsIgnoreCase(selectedCat);
                     if (!has) selectedCat = null; // e.g. Just Chatting when switching to Rumble
@@ -463,6 +484,13 @@ public class SearchActivity extends Activity {
             if (active) sel = b;
         }
         if (focusSelected && sel != null) sel.requestFocus();
+        catsShown();
+    }
+
+    /** No heading over an empty list (a service without categories, like Vaughn). */
+    private void catsShown() {
+        if (catRow.getChildCount() == 0) catTitle.setVisibility(View.GONE);
+        else if (showCategories()) catTitle.setVisibility(View.VISIBLE);
     }
 
     private int catGen;
@@ -514,6 +542,7 @@ public class SearchActivity extends Activity {
         fillRecent();
         catTitle.setVisibility(showCats ? View.VISIBLE : View.GONE);
         ((View) catRow.getParent()).setVisibility(showCats ? View.VISIBLE : View.GONE);
+        catsShown();
         searchChannels();
         loadLive();
     }
@@ -605,6 +634,7 @@ public class SearchActivity extends Activity {
         final int gen = ++liveGen;
         final Service only = filter;
         liveGrid.removeAllViews();
+        liveLoading.setVisibility(View.VISIBLE);
         String where = only == null ? "" : " on " + only.label;
         liveTitle.setText((topic == null ? I18n.t("Popular live now") : q.isEmpty() ? I18n.t(topic) : "Live now: \"" + topic + "\"") + where + (mine ? " · channels you follow" : ""));
         List<Provider> providers = providers();
@@ -679,6 +709,7 @@ public class SearchActivity extends Activity {
 
     private void fillLive(String topic, List<Channel> list, boolean mine) {
         liveGrid.removeAllViews();
+        liveLoading.setVisibility(View.GONE);
         if (list.isEmpty()) {
             String where = filter == null ? "" : " on " + filter.label;
             liveTitle.setText(topic == null ? (mine ? "None of the channels you follow are live" + where + " right now."
@@ -692,9 +723,9 @@ public class SearchActivity extends Activity {
         int cardWdp = availDp / LIVE_COLUMNS - 16;
         for (Channel c : list) {
             String sub = Ui.join(c.name, c.viewers > 0 ? I18n.f("%s watching", Ui.count(c.viewers)) : null, Ui.liveFor(c));
-            LinearLayout card = Ui.tag(Ui.wideCard(this, cardWdp, images, c.thumbUrl(), "LIVE", Ui.LIVE, 0,
-                    c.liveTitle.isEmpty() ? c.name : c.liveTitle, sub), c.service);
-            card.setOnClickListener(v -> Ui.openLive(this, c));
+            LinearLayout card = Ui.inProgress(Ui.tag(Ui.wideCard(this, cardWdp, images, c.thumbUrl(), "LIVE", Ui.LIVE, 0,
+                    c.liveTitle.isEmpty() ? c.name : c.liveTitle, sub), c.service), store.liveProgressFor(c) != null);
+            card.setOnClickListener(v -> Ui.openLive(this, c, store));
             card.setOnLongClickListener(v -> {
                 ChannelActivity.open(this, c);
                 return true;
@@ -832,6 +863,7 @@ public class SearchActivity extends Activity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         if (Sheet.key(this, e)) return true;
+        if (Ui.menuKey(this, e)) return true;
         int k = e.getKeyCode();
         // Back closes the keyboard first; only the next Back leaves Search.
         if (k == KeyEvent.KEYCODE_BACK) {

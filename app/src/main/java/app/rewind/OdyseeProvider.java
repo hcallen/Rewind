@@ -1,0 +1,413 @@
+package app.rewind;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Odysee, read from its public APIs: the LBRY claim API for channels and videos, api.odysee.live for who is
+ * live, lighthouse for search. Past videos play in the app's own player (Odysee's HLS); live streams play in
+ * Odysee's own embedded player.
+ * Channel id = the channel's claim id; login = its link name ("@Name:ab"). Video id = "claimName:claimId",
+ * and a live channel's liveVideoId is its live claim the same way.
+ */
+final class OdyseeProvider extends Provider {
+    static final String SITE = "https://odysee.com";
+    private static final String RPC = "https://api.na-backend.odysee.com/api/v1/proxy";
+    private static final String LIVE_ALL = "https://api.odysee.live/livestream/all";
+    private static final String SEARCH = "https://lighthouse.odysee.tv/search";
+    private static final String COMMENTS = "https://comments.odysee.tv/api/v2";
+
+    /** Who is live (one list for everything), kept briefly so a home refresh makes one request. */
+    private static final long LIVE_TTL_MS = 30_000;
+    private static List<JSONObject> liveCache;
+    private static long liveAt;
+
+    @Override
+    Service service() {
+        return Service.ODYSEE;
+    }
+
+    // ---------------- requests ----------------
+
+    private static JSONObject rpc(String method, JSONObject params) throws IOException {
+        try {
+            JSONObject body = new JSONObject().put("jsonrpc", "2.0").put("method", method).put("params", params);
+            JSONObject r = Http.postJson(RPC + "?m=" + method, body);
+            JSONObject res = r.optJSONObject("result");
+            if (res == null) throw new IOException("Odysee didn't answer");
+            return res;
+        } catch (JSONException e) {
+            throw new IOException(e);
+        }
+    }
+
+    /** Claims by id (streams or channels), keyed by claim id. */
+    private static Map<String, JSONObject> claims(List<String> ids) throws IOException {
+        Map<String, JSONObject> out = new HashMap<>();
+        for (int i = 0; i < ids.size(); i += 50) {
+            List<String> part = ids.subList(i, Math.min(ids.size(), i + 50));
+            try {
+                JSONObject p = new JSONObject().put("claim_ids", new JSONArray(part)).put("page_size", part.size())
+                        .put("no_totals", true);
+                JSONArray items = rpc("claim_search", p).optJSONArray("items");
+                for (int k = 0; items != null && k < items.length(); k++) {
+                    JSONObject c = items.optJSONObject(k);
+                    if (c != null) out.put(J.str(c, "claim_id"), c);
+                }
+            } catch (JSONException e) {
+                throw new IOException(e);
+            }
+        }
+        return out;
+    }
+
+    /** Every live stream on Odysee right now (api.odysee.live's list). */
+    private static synchronized List<JSONObject> liveList() throws IOException {
+        long now = System.currentTimeMillis();
+        if (liveCache != null && now - liveAt < LIVE_TTL_MS) return liveCache;
+        JSONArray a = Http.getJsonObject(LIVE_ALL).optJSONArray("data");
+        List<JSONObject> out = new ArrayList<>();
+        for (int i = 0; a != null && i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            JSONObject act = o == null ? null : o.optJSONObject("ActiveClaim");
+            if (o == null || !o.optBoolean("Live") || act == null || act.optBoolean("Protected")) continue;
+            out.add(o);
+        }
+        Collections.sort(out, (x, y) -> Long.compare(y.optLong("ViewerCount"), x.optLong("ViewerCount")));
+        liveCache = out;
+        liveAt = now;
+        return out;
+    }
+
+    /** A smaller copy of a picture from Odysee's own picture service. */
+    static String pic(String url, int w, int h) {
+        if (url == null || url.isEmpty() || !url.startsWith("http")) return "";
+        return "https://thumbnails.odycdn.com/optimize/s:" + w + ":" + h + "/quality:85/plain/" + url;
+    }
+
+    private static String thumbOf(JSONObject claim) {
+        JSONObject v = claim == null ? null : claim.optJSONObject("value");
+        JSONObject t = v == null ? null : v.optJSONObject("thumbnail");
+        return t == null ? "" : J.str(t, "url");
+    }
+
+    private static List<String> tags(JSONObject claim) {
+        List<String> out = new ArrayList<>();
+        JSONObject v = claim == null ? null : claim.optJSONObject("value");
+        JSONArray t = v == null ? null : v.optJSONArray("tags");
+        for (int i = 0; t != null && i < t.length(); i++) out.add(t.optString(i, "").trim());
+        return out;
+    }
+
+    /** Adult, members-only or paid: left out of lists. */
+    private static boolean restricted(JSONObject claim) {
+        for (String t : tags(claim)) {
+            String l = t.toLowerCase(Locale.ROOT);
+            if (l.equals("mature") || l.equals("nsfw") || l.startsWith("c:members-only") || l.startsWith("c:rental")
+                    || l.startsWith("c:purchase")) return true;
+        }
+        JSONObject v = claim == null ? null : claim.optJSONObject("value");
+        return v != null && v.has("fee");
+    }
+
+    /** A tag worth showing as a category: not Odysee's own markers. */
+    private static String category(JSONObject claim) {
+        for (String t : tags(claim)) {
+            String l = t.toLowerCase(Locale.ROOT);
+            if (l.isEmpty() || l.startsWith("c:") || l.equals("livestream") || l.equals("live") || l.equals("mature")) continue;
+            return Character.toUpperCase(t.charAt(0)) + t.substring(1);
+        }
+        return "";
+    }
+
+    /** "lbry://@Name#ab" → "@Name:ab", the way odysee.com links write it. */
+    private static String linkName(String lbry) {
+        return lbry.replaceFirst("^lbry://", "").replace('#', ':');
+    }
+
+    /** "claimName:claimId" → claimId. */
+    static String claimId(String id) {
+        int i = id.lastIndexOf(':');
+        return i >= 0 ? id.substring(i + 1) : id;
+    }
+
+    /** Odysee's own player page for a claim ("claimName:claimId"). */
+    static String embedUrl(String id) {
+        int i = id.lastIndexOf(':');
+        String name = i > 0 ? id.substring(0, i) : "";
+        return SITE + "/$/embed/" + Http.enc(name) + "/" + claimId(id) + "?autoplay=true";
+    }
+
+    private static Channel channelOf(JSONObject ch) {
+        Channel c = new Channel();
+        c.service = Service.ODYSEE;
+        c.id = J.str(ch, "claim_id");
+        c.login = linkName(J.first(J.str(ch, "canonical_url"), J.str(ch, "short_url"), "@" + J.str(ch, "name")));
+        JSONObject v = ch.optJSONObject("value");
+        String name = J.str(ch, "name").replaceFirst("^@", "");
+        c.name = v == null ? name : J.first(J.str(v, "title").trim(), name);
+        c.avatar = pic(thumbOf(ch), 150, 150);
+        c.bio = v == null ? "" : J.str(v, "description");
+        JSONObject meta = ch.optJSONObject("meta");
+        c.hasPastStreams = meta == null || meta.optLong("claims_in_channel", 1) > 0;
+        return c;
+    }
+
+    /** Fills in the live fields from api.odysee.live's entry and the live claim. */
+    private static void setLive(Channel c, JSONObject live, JSONObject claim) {
+        c.live = true;
+        c.viewers = live.optLong("ViewerCount");
+        c.liveStartedAt = J.utc(J.str(live, "Start"));
+        JSONObject act = live.optJSONObject("ActiveClaim");
+        String claimId = act == null ? "" : J.str(act, "ClaimID");
+        c.liveVideoId = (claim == null ? "live" : J.str(claim, "name")) + ":" + claimId;
+        JSONObject v = claim == null ? null : claim.optJSONObject("value");
+        c.liveTitle = v == null ? "" : J.str(v, "title");
+        c.liveCategory = category(claim);
+        c.liveThumb = pic(J.first(J.str(live, "ThumbnailURL"), thumbOf(claim)), 480, 270);
+        JSONArray langs = v == null ? null : v.optJSONArray("languages");
+        if (langs != null && langs.length() > 0) c.language = langs.optString(0, "");
+    }
+
+    // ---------------- Provider ----------------
+
+    @Override
+    List<Channel> liveNow() throws IOException {
+        return liveChannels(null, 40);
+    }
+
+    /** Live channels, the most watched first; only those tagged with `tag` when it's given. */
+    private List<Channel> liveChannels(String tag, int max) throws IOException {
+        List<JSONObject> live = liveList();
+        List<JSONObject> some = live.subList(0, Math.min(live.size(), tag == null ? max + 10 : 150));
+        List<String> ids = new ArrayList<>();
+        for (JSONObject o : some) ids.add(J.str(o.optJSONObject("ActiveClaim"), "ClaimID"));
+        Map<String, JSONObject> byId = claims(ids);
+        List<Channel> out = new ArrayList<>();
+        for (JSONObject o : some) {
+            JSONObject claim = byId.get(J.str(o.optJSONObject("ActiveClaim"), "ClaimID"));
+            JSONObject ch = claim == null ? null : claim.optJSONObject("signing_channel");
+            if (ch == null || restricted(claim) || restricted(ch)) continue;
+            if (tag != null) {
+                boolean has = false;
+                for (String t : tags(claim)) has |= t.equalsIgnoreCase(tag);
+                if (!has) continue;
+            }
+            Channel c = channelOf(ch);
+            setLive(c, o, claim);
+            if (speaks(c)) out.add(c);
+            if (out.size() >= max) break;
+        }
+        return out;
+    }
+
+    @Override
+    List<Channel> liveInCategory(String category) throws IOException {
+        if (category == null || category.trim().isEmpty()) return new ArrayList<>();
+        return liveChannels(category.trim(), 30);
+    }
+
+    @Override
+    List<String> topCategories() throws IOException {
+        Map<String, Integer> n = new LinkedHashMap<>();
+        for (Channel c : liveChannels(null, 60)) {
+            if (!c.liveCategory.isEmpty()) n.merge(c.liveCategory, 1, Integer::sum);
+        }
+        List<String> out = new ArrayList<>(n.keySet());
+        Collections.sort(out, (a, b) -> n.get(b) - n.get(a));
+        // A tag only one stream uses (often a name) isn't much of a category, when there are enough others.
+        List<String> shared = new ArrayList<>();
+        for (String t : out) if (n.get(t) >= 2) shared.add(t);
+        if (shared.size() >= 4) out = shared;
+        return out.subList(0, Math.min(out.size(), 12));
+    }
+
+    @Override
+    Channel channel(String id) throws IOException {
+        if (id.startsWith("@")) return byName(id);
+        JSONObject ch = claims(Collections.singletonList(id)).get(id);
+        if (ch == null) throw new IOException("Channel not found on Odysee");
+        Channel c = channelOf(ch);
+        markLive(Collections.singletonList(c));
+        return c;
+    }
+
+    /** A channel by its name ("@Name" or "@Name:ab"). */
+    Channel byName(String name) throws IOException {
+        String n = name.trim().replaceFirst("(?i)^(https?://)?(www\\.)?odysee\\.com/", "").replaceFirst("/.*$", "");
+        if (!n.startsWith("@")) n = "@" + n;
+        try {
+            String url = "lbry://" + n.replace(':', '#');
+            JSONObject r = rpc("resolve", new JSONObject().put("urls", new JSONArray().put(url)));
+            JSONObject ch = r.optJSONObject(url);
+            if (ch == null || ch.has("error") || !"channel".equals(J.str(ch, "value_type"))) throw new IOException("Channel not found on Odysee");
+            Channel c = channelOf(ch);
+            markLive(Collections.singletonList(c));
+            return c;
+        } catch (JSONException e) {
+            throw new IOException(e);
+        }
+    }
+
+    /** Sets live status (with title and picture) on channels from Odysee's live list. */
+    private void markLive(List<Channel> list) throws IOException {
+        Map<String, JSONObject> live = new HashMap<>();
+        for (JSONObject o : liveList()) live.put(J.str(o, "ChannelClaimID"), o);
+        List<String> ids = new ArrayList<>();
+        for (Channel c : list) {
+            JSONObject o = live.get(c.id);
+            if (o != null) ids.add(J.str(o.optJSONObject("ActiveClaim"), "ClaimID"));
+        }
+        Map<String, JSONObject> claims = ids.isEmpty() ? new HashMap<>() : claims(ids);
+        for (Channel c : list) {
+            JSONObject o = live.get(c.id);
+            if (o == null) continue;
+            setLive(c, o, claims.get(J.str(o.optJSONObject("ActiveClaim"), "ClaimID")));
+        }
+    }
+
+    @Override
+    List<Channel> refresh(List<Store.Followed> list) throws IOException {
+        List<String> ids = new ArrayList<>();
+        for (Store.Followed f : list) ids.add(f.id);
+        Map<String, JSONObject> byId = claims(ids);
+        List<Channel> out = new ArrayList<>();
+        for (Store.Followed f : list) {
+            JSONObject ch = byId.get(f.id);
+            if (ch != null) out.add(channelOf(ch));
+        }
+        markLive(out);
+        return out;
+    }
+
+    @Override
+    List<Video> videos(Channel ch) throws IOException {
+        List<Video> out = new ArrayList<>();
+        try {
+            JSONObject p = new JSONObject().put("channel_ids", new JSONArray().put(ch.id))
+                    .put("claim_type", new JSONArray().put("stream")).put("stream_types", new JSONArray().put("video"))
+                    .put("has_source", true).put("order_by", new JSONArray().put("release_time"))
+                    .put("page_size", 40).put("no_totals", true);
+            JSONArray items = rpc("claim_search", p).optJSONArray("items");
+            for (int i = 0; items != null && i < items.length(); i++) {
+                JSONObject it = items.optJSONObject(i);
+                if (it == null || restricted(it)) continue;
+                Video v = video(it, ch);
+                if (v != null) out.add(v);
+            }
+        } catch (JSONException e) {
+            throw new IOException(e);
+        }
+        return out;
+    }
+
+    private static Video video(JSONObject it, Channel ch) {
+        JSONObject val = it.optJSONObject("value");
+        JSONObject src = val == null ? null : val.optJSONObject("source");
+        String sd = src == null ? "" : J.str(src, "sd_hash");
+        if (sd.length() < 6) return null;
+        Video v = new Video();
+        v.service = Service.ODYSEE;
+        String claimId = J.str(it, "claim_id");
+        v.id = J.str(it, "name") + ":" + claimId;
+        v.title = J.str(val, "title");
+        long rt = val.optLong("release_time");
+        if (rt <= 0) {
+            JSONObject meta = it.optJSONObject("meta");
+            rt = meta == null ? 0 : meta.optLong("creation_timestamp");
+        }
+        v.startedAt = rt * 1000;
+        JSONObject vid = val.optJSONObject("video");
+        v.durationMs = vid == null ? 0 : vid.optLong("duration") * 1000;
+        v.thumb = pic(thumbOf(it), 480, 270);
+        v.category = category(it);
+        v.playUrl = "https://player.odycdn.com/v6/streams/" + claimId + "/" + sd.substring(0, 6) + "/master.m3u8";
+        JSONObject sc = it.optJSONObject("signing_channel");
+        Channel c = sc != null ? channelOf(sc) : ch;
+        v.channelId = J.first(c.id, ch.id);
+        v.channelLogin = J.first(c.login, ch.login);
+        v.channelName = J.first(c.name, ch.name);
+        v.avatar = J.first(c.avatar, ch.avatar);
+        return v;
+    }
+
+    @Override
+    List<Channel> search(String q) throws IOException {
+        Object o = Http.getJson(SEARCH + "?s=" + Http.enc(q) + "&size=20&claimType=channel&nsfw=false");
+        List<String> ids = new ArrayList<>();
+        if (o instanceof JSONArray) {
+            JSONArray a = (JSONArray) o;
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject x = a.optJSONObject(i);
+                if (x != null && !J.str(x, "claimId").isEmpty()) ids.add(J.str(x, "claimId"));
+            }
+        }
+        if (ids.isEmpty()) return new ArrayList<>();
+        Map<String, JSONObject> byId = claims(ids);
+        List<Channel> out = new ArrayList<>();
+        for (String id : ids) {
+            JSONObject ch = byId.get(id);
+            if (ch != null && !restricted(ch)) out.add(channelOf(ch));
+        }
+        markLive(out);
+        return out;
+    }
+
+    /**
+     * What an odysee.com link points at ("@Chan:a/name:b", "name:b" or "@Chan:a"): a video, or else its
+     * channel (live or not). Null if Odysee doesn't know it.
+     */
+    Object open(String path) throws IOException {
+        String p = path.replaceFirst("[?#].*$", "").replaceFirst("/$", "");
+        try {
+            p = java.net.URLDecoder.decode(p, "UTF-8");
+        } catch (Exception ignored) {
+        }
+        String url = "lbry://" + p.replace(':', '#');
+        try {
+            JSONObject r = rpc("resolve", new JSONObject().put("urls", new JSONArray().put(url)));
+            JSONObject claim = r.optJSONObject(url);
+            if (claim == null || claim.has("error")) return null;
+            if ("channel".equals(J.str(claim, "value_type"))) {
+                Channel c = channelOf(claim);
+                markLive(Collections.singletonList(c));
+                return c;
+            }
+            JSONObject sc = claim.optJSONObject("signing_channel");
+            Channel ch = sc != null ? channelOf(sc) : new Channel();
+            Video v = video(claim, ch);
+            if (v != null) return v;
+            if (sc == null) return null;
+            markLive(Collections.singletonList(ch)); // a live stream's link: its channel
+            return ch;
+        } catch (JSONException e) {
+            throw new IOException(e);
+        }
+    }
+
+    // ---------------- live chat ----------------
+
+    /** The newest comments on a live claim (Odysee's live chat), newest first. */
+    static JSONArray chat(String liveVideoId, int count) throws IOException {
+        try {
+            JSONObject p = new JSONObject().put("claim_id", claimId(liveVideoId)).put("page", 1).put("page_size", count)
+                    .put("sort_by", 0);
+            JSONObject body = new JSONObject().put("jsonrpc", "2.0").put("id", 1).put("method", "comment.List").put("params", p);
+            JSONObject r = Http.postJson(COMMENTS + "?m=comment.List", body).optJSONObject("result");
+            JSONArray items = r == null ? null : r.optJSONArray("items");
+            return items == null ? new JSONArray() : items;
+        } catch (JSONException e) {
+            throw new IOException(e);
+        }
+    }
+}

@@ -252,7 +252,7 @@ final class PhoneLink {
         }
         String text = new String(bodyOut.toByteArray(), StandardCharsets.UTF_8);
         boolean serializeEdit = method.equals("POST")
-                && (path.endsWith("/follows/edit") || path.endsWith("/keys") || path.endsWith("/restore")
+                && (path.endsWith("/follows/edit") || path.endsWith("/keys") || path.endsWith("/restore") || path.endsWith("/settings")
                 || path.endsWith("/twitch/signout") || path.endsWith("/twitch/player-signout"));
         try {
             if (serializeEdit) {
@@ -266,6 +266,10 @@ final class PhoneLink {
     }
 
     private static final Object EDITS = new Object();
+
+    static void onMain(Runnable r) {
+        main.post(r);
+    }
     private static final ExecutorService POOL = Executors.newFixedThreadPool(12);
 
     private static void respond(String method, String path, String query, String text, OutputStream out) throws Exception {
@@ -335,6 +339,15 @@ final class PhoneLink {
                 }
                 send(out, "200 OK", "application/json", o.toString());
                 return;
+            case "/settings": {
+                String err = post ? WebSettings.apply(text) : null;
+                if (err != null) {
+                    send(out, "400 Bad Request", "text/plain; charset=utf-8", err);
+                    return;
+                }
+                send(out, "200 OK", "application/json; charset=utf-8", WebSettings.json().toString());
+                return;
+            }
             case "/icon.png": {
                 byte[] png = WebPage.icon();
                 out.write(("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: " + png.length

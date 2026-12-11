@@ -406,14 +406,20 @@ final class Ui {
                 boolean live = true;
                 long dur = v.durationMs;
                 try {
-                    for (Video x : Provider.of(v.service).videos(channelOf(v))) {
-                        if (x.id.equals(v.id)) {
-                            live = x.live;
-                            dur = Math.max(dur, x.durationMs);
-                            break;
+                    // The channel first: a list asked for without knowing who's live shows every stream as past.
+                    Provider pr = Provider.of(v.service);
+                    Channel ch = pr.channel(v.service == Service.KICK ? J.first(v.channelLogin, v.channelId) : v.channelId);
+                    if (ch != null && !ch.live) live = false;
+                    if (ch != null) {
+                        for (Video x : pr.videos(ch)) {
+                            if (x.id.equals(v.id)) {
+                                if (ch.live) live = x.live;
+                                dur = Math.max(dur, x.durationMs);
+                                break;
+                            }
                         }
                     }
-                } catch (Exception ignored) {
+                } catch (Exception ignored) { // unknown: treated as still live
                 }
                 final boolean stillLive = live;
                 final long d = dur;
@@ -431,15 +437,10 @@ final class Ui {
             return;
         }
         if (v.live && v.startedAt > 0) {
-            // Still live: join where the stream is now; the beginning (or your place) is one step away.
+            // Still live: join where the stream is now; once you've started it, your place and the start are offered too.
             v.liveChecked = false;
-            if (p != null && p.resumable()) {
-                Sheet.show(a, v.title.isEmpty() ? "Live stream" : v.title, rows -> {
-                    rows.add(new Sheet.Row("🔴  Where it is now", "The live point", () -> startVideoAtLive(a, v), false));
-                    rows.add(new Sheet.Row("▶  Resume", I18n.f("From %s", clock(p.positionMs)), () -> startVideo(a, v, p.positionMs), false));
-                    rows.add(new Sheet.Row("⏮  Start from the beginning", null, () -> startVideo(a, v, 0), false));
-                });
-            } else startVideoAtLive(a, v);
+            if (p != null && p.positionMs > 0) liveChoices(a, v.title, () -> startVideoAtLive(a, v), v, p);
+            else startVideoAtLive(a, v);
             return;
         }
         openFromStart(a, v, store);
@@ -500,6 +501,56 @@ final class Ui {
         play(a, c, null, 0, false);
     }
 
+    /** A live channel picked from a list: when you've started its stream, asks live, your place, or the start. */
+    static void openLive(Activity a, Channel c, Store store) {
+        Store.Progress p = store.liveProgressFor(c);
+        if (p == null) {
+            openLive(a, c);
+            return;
+        }
+        Video v = p.video;
+        v.live = true;
+        liveChoices(a, J.first(c.liveTitle, v.title, c.name), () -> openLive(a, c), v, p);
+    }
+
+    /** Watch live, Resume where you left off, or Watch from the start, for a live stream you've started. */
+    private static void liveChoices(Activity a, String title, Runnable live, Video v, Store.Progress p) {
+        Sheet.show(a, title.isEmpty() ? "Live stream" : title, rows -> {
+            rows.add(new Sheet.Row("🔴  Watch live", "Where the stream is now", live, false));
+            rows.add(new Sheet.Row("▶  Resume", I18n.f("From %s", clock(p.positionMs)), () -> startVideo(a, v, p.positionMs), false));
+            rows.add(new Sheet.Row("⏮  Watch from the start", null, () -> startVideo(a, v, 0), false));
+        });
+    }
+
+    /** Menu on a card does what holding OK does (its options). True when handled. */
+    static boolean menuKey(Activity a, android.view.KeyEvent e) {
+        if (e.getKeyCode() != android.view.KeyEvent.KEYCODE_MENU) return false;
+        View f = a.getCurrentFocus();
+        if (f == null || !f.isLongClickable()) return false;
+        if (e.getAction() == android.view.KeyEvent.ACTION_UP) f.performLongClick();
+        return true;
+    }
+
+    /** Puts an "In progress" badge in the top-right corner of a card's picture: a stream you've started. */
+    static <T extends View> T inProgress(T card, boolean on) {
+        if (!on || !(card instanceof ViewGroup) || ((ViewGroup) card).getChildCount() == 0) return card;
+        View first = ((ViewGroup) card).getChildAt(0);
+        if (!(first instanceof FrameLayout)) return card;
+        Context c = card.getContext();
+        TextView t = text(c, "In progress", 9, 0xFF0A0D0F, true);
+        t.setBackground(rounded(ACCENT, dp(c, 4)));
+        t.setPadding(dp(c, 6), dp(c, 1), dp(c, 6), dp(c, 1));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
+        lp.setMargins(0, dp(c, 4), dp(c, 4), 0);
+        ((FrameLayout) first).addView(t, lp);
+        return card;
+    }
+
+    /** Started and not finished. */
+    static boolean started(Store.Progress p) {
+        return p != null && p.resumable();
+    }
+
     /** From inside the player, the highlighted stream changes in place; elsewhere the player opens. */
     private static void play(Activity a, Channel c, Video v, long startMs, boolean atLive) {
         if (a instanceof MultiView && !a.isFinishing()) ((MultiView) a).playHere(c, v, startMs, atLive);
@@ -546,6 +597,7 @@ final class Ui {
     static void videoOptions(Activity a, Video v, Store store, Runnable changed) {
         Sheet.show(a, v.title.isEmpty() ? "Video" : v.title, rows -> {
             Store.Progress p = store.get(v);
+            if (v.live && v.startedAt > 0) rows.add(new Sheet.Row("🔴  Watch live", "Where the stream is now", () -> startVideoAtLive(a, v), false));
             rows.add(new Sheet.Row("⏮  Play from the beginning", null, () -> startVideo(a, v, 0), false));
             if (p != null && p.resumable()) rows.add(new Sheet.Row("▶  Resume", I18n.f("From %s", clock(p.positionMs)), () -> startVideo(a, v, p.positionMs), false));
             boolean queued = store.inWatchLater(v);

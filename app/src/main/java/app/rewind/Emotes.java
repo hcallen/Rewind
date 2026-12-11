@@ -130,6 +130,75 @@ final class Emotes {
      * Word → picture for a channel's chat: global emotes, then the channel's own (which win).
      * {@code id}: Twitch's numeric user id, or Kick's channel slug. Never null; empty when nothing loaded.
      */
+    // ---------------- Vaughn ----------------
+
+    private static final String VAUGHN_PICS = "https://cdn.vaughnsoft.net/img/emoticons/";
+    private static volatile Map<String, String> vaughn;
+    private static final Pattern STICKER = Pattern.compile("https://s3-[a-z0-9-]+\\.vaughnsoft\\.net/klipy/[\\w/.-]+\\.(?:webp|gif|png)(?:#\\S*)?");
+
+    /** Vaughn's emote codes ("(clap)", ":)", "KoRn" …) → picture file, from the list that comes with the app. */
+    private static Map<String, String> vaughnEmotes() {
+        Map<String, String> m = vaughn;
+        if (m != null) return m;
+        m = new HashMap<>();
+        try (java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(
+                Provider.app.getAssets().open("vaughn_emotes.tsv"), java.nio.charset.StandardCharsets.UTF_8))) {
+            for (String line; (line = r.readLine()) != null; ) {
+                int tab = line.indexOf('\t');
+                if (tab > 0) m.put(line.substring(0, tab), line.substring(tab + 1));
+            }
+        } catch (Exception ignored) {
+        }
+        vaughn = m;
+        return m;
+    }
+
+    /** A Vaughn chat line split into text and emotes: "(code)" anywhere, other codes as whole words. */
+    static List<Part> vaughnParts(String text) {
+        Map<String, String> m = vaughnEmotes();
+        List<Part> out = new ArrayList<>();
+        StringBuilder plain = new StringBuilder();
+        int n = text.length();
+        for (int i = 0; i < n; ) {
+            char ch = text.charAt(i);
+            String code = null;
+            if (ch == '(') {
+                int close = text.indexOf(')', i + 1);
+                if (close > i && close - i <= 40 && m.containsKey(text.substring(i, close + 1))) code = text.substring(i, close + 1);
+            }
+            if (code == null && !Character.isWhitespace(ch) && (i == 0 || Character.isWhitespace(text.charAt(i - 1)))) {
+                int end = i;
+                while (end < n && !Character.isWhitespace(text.charAt(end))) end++;
+                String word = text.substring(i, end);
+                if (m.containsKey(word)) code = word;
+                else if (STICKER.matcher(word).matches()) {
+                    // A GIF sticker is posted as its link: shown as the picture.
+                    if (plain.length() > 0) {
+                        out.add(new Part(plain.toString(), null));
+                        plain.setLength(0);
+                    }
+                    int hash = word.indexOf('#');
+                    out.add(new Part("GIF", hash > 0 ? word.substring(0, hash) : word));
+                    i = end;
+                    continue;
+                }
+            }
+            if (code == null) {
+                plain.append(ch);
+                i++;
+                continue;
+            }
+            if (plain.length() > 0) {
+                out.add(new Part(plain.toString(), null));
+                plain.setLength(0);
+            }
+            out.add(new Part(code, VAUGHN_PICS + m.get(code)));
+            i += code.length();
+        }
+        if (plain.length() > 0) out.add(new Part(plain.toString(), null));
+        return out;
+    }
+
     static Map<String, String> words(Service service, String id) {
         if (id == null || id.isEmpty() || (service != Service.TWITCH && service != Service.KICK)) return Collections.emptyMap();
         Map<String, String> out = new HashMap<>();

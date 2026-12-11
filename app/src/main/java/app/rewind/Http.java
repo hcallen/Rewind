@@ -231,6 +231,14 @@ final class Http {
         return parse(new String(body(c, 1024 * 1024), StandardCharsets.UTF_8));
     }
 
+    /** POSTs JSON and returns the JSON reply (an object). */
+    static org.json.JSONObject postJson(String url, org.json.JSONObject json) throws IOException {
+        HttpURLConnection c = open(url, null, "POST", json.toString().getBytes(StandardCharsets.UTF_8), "application/json");
+        Object o = parse(new String(body(c, 4 * 1024 * 1024), StandardCharsets.UTF_8));
+        if (o instanceof org.json.JSONObject) return (org.json.JSONObject) o;
+        throw new IOException("Unexpected response");
+    }
+
     static org.json.JSONObject postFormObject(String url, Map<String, String> form) throws IOException {
         Object o = postForm(url, form);
         if (o instanceof org.json.JSONObject) return (org.json.JSONObject) o;

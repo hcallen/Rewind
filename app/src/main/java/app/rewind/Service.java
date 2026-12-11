@@ -4,8 +4,10 @@ package app.rewind;
 enum Service {
     // Alphabetical: every list, chip row and filter shows the services in this order.
     KICK("Kick", 0xFF53FC18, 0xFF0B0D0E),
+    ODYSEE("Odysee", 0xFFEF1970, 0xFFFFFFFF),
     RUMBLE("Rumble", 0xFF85C742, 0xFF0B0D0E),
     TWITCH("Twitch", 0xFF9146FF, 0xFFFFFFFF),
+    VAUGHN("Vaughn", 0xFF1E9BE0, 0xFFFFFFFF),
     YOUTUBE("YouTube", 0xFFFF0033, 0xFFFFFFFF);
 
     final String label;

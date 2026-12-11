@@ -155,7 +155,7 @@ final class ChatPanel extends ChatLines {
         t.setPadding(0, Ui.dp(getContext(), 3), 0, Ui.dp(getContext(), 3));
         shadow(t);
         // Filtered lines stay in the list, hidden, so switching a setting applies at once both ways.
-        LiveChat.tag(t, m.emoteOnly, LiveChat.isBot(m.user, m.text), store);
+        LiveChat.tag(t, m.user, m.emoteOnly, LiveChat.isBot(m.user, m.text), store);
         addView(t);
         while (getChildCount() > MAX_LINES) removeViewAt(0);
     }

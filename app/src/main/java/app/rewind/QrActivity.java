@@ -30,6 +30,8 @@ public class QrActivity extends Activity {
                 return "https://youtu.be/" + v.id + (s > 0 ? "?t=" + s : "");
             case RUMBLE:
                 return v.id.startsWith("v") ? RumbleProvider.SITE + "/" + v.id + (s > 0 ? "?start=" + s : "") : RumbleProvider.SITE + "/" + v.channelLogin;
+            case ODYSEE:
+                return OdyseeProvider.SITE + "/" + (v.channelLogin.startsWith("@") ? v.channelLogin + "/" : "") + v.id + (s > 0 ? "?t=" + s : "");
             default:
                 return "";
         }
@@ -46,6 +48,10 @@ public class QrActivity extends Activity {
                 return c.liveVideoId.isEmpty() ? "https://www.youtube.com/channel/" + c.id + "/live" : "https://youtu.be/" + c.liveVideoId;
             case RUMBLE:
                 return RumbleProvider.SITE + "/" + J.first(c.login, c.id);
+            case ODYSEE:
+                return OdyseeProvider.SITE + "/" + J.first(c.login, c.id) + (c.liveVideoId.isEmpty() ? "" : "/" + c.liveVideoId);
+            case VAUGHN:
+                return VaughnProvider.SITE + "/" + c.id;
             default:
                 return "";
         }

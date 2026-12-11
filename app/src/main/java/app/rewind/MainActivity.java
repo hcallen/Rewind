@@ -459,7 +459,7 @@ public class MainActivity extends Activity {
         long now = System.currentTimeMillis();
         List<Store.Progress> ask = new ArrayList<>();
         for (Store.Progress p : list) {
-            if (!p.live) continue;
+            if (!p.live && !p.endedLive) continue; // an ended one is checked too: it may have been marked too early
             Video v = p.video;
             String who = channelKey(v);
             if (who == null || who.isEmpty()) continue;
@@ -472,11 +472,13 @@ public class MainActivity extends Activity {
         if (ask.isEmpty()) return;
         io.execute(() -> {
             Map<Store.Progress, Long> ended = new HashMap<>(); // → the finished recording's length, 0 when not found
+            List<Channel> stillLive = new ArrayList<>();
             for (Store.Progress p : ask) {
                 try {
                     Provider pr = Provider.of(p.video.service);
                     Channel c = pr.channel(channelKey(p.video));
-                    if (c == null || c.live) continue;
+                    if (c != null && c.live && !p.live) stillLive.add(c);
+                    if (c == null || c.live || !p.live) continue;
                     long length = 0;
                     try {
                         Channel ch = Ui.channelOf(p.video);
@@ -488,9 +490,10 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) { // unknown: keep the mark, ask again later
                 }
             }
-            if (ended.isEmpty()) return;
+            if (ended.isEmpty() && stillLive.isEmpty()) return;
             main.post(() -> {
                 if (gone()) return;
+                for (Channel c : stillLive) store.liveProgressFor(c); // the same stream, still on: live again
                 for (Map.Entry<Store.Progress, Long> e : ended.entrySet()) {
                     Store.Progress p = e.getValue() > e.getKey().positionMs ? e.getKey() : null;
                     if (p != null) store.markEnded(p.video, e.getValue()); // now a past stream, with its full length
@@ -525,7 +528,11 @@ public class MainActivity extends Activity {
             boolean liveNow = p.live && !endedLive.contains(v.key());
             LinearLayout card = Ui.tag(Ui.wideCard(this, images, v.thumb, liveNow ? "LIVE" : p.live ? null : Ui.clock(p.durationMs),
                     liveNow ? Ui.LIVE : 0xCC000000, p.fraction(), v.title, sub), v.service);
-            card.setOnClickListener(x -> Ui.startVideo(this, v, p.positionMs));
+            // Still live: Watch live, Resume or Watch from the start. Otherwise straight back to your place.
+            card.setOnClickListener(x -> {
+                if (liveNow) Ui.openVideo(this, v, store);
+                else Ui.startVideo(this, v, p.positionMs);
+            });
             card.setOnLongClickListener(x -> {
                 Ui.videoOptions(this, v, store, () -> {
                     fillContinue();
@@ -575,7 +582,8 @@ public class MainActivity extends Activity {
             Store.Progress p = store.getFor(v);
             float frac = p == null ? 0 : p.fraction();
             String sub = Ui.join(v.channelName, Ui.videoSubtitle(this, v, p));
-            LinearLayout card = Ui.tag(Ui.wideCard(this, images, v.thumb, Ui.clock(v.durationMs), 0xCC000000, frac, v.title, sub), v.service);
+            LinearLayout card = Ui.inProgress(Ui.tag(Ui.wideCard(this, images, v.thumb, Ui.clock(v.durationMs), 0xCC000000, frac, v.title, sub), v.service),
+                    Ui.started(p));
             card.setOnClickListener(x -> Ui.openVideo(this, v, store));
             card.setOnLongClickListener(x -> {
                 Ui.videoOptions(this, v, store, () -> {
@@ -702,8 +710,9 @@ public class MainActivity extends Activity {
     private void addFollowedLiveCard(LinearLayout row, Channel c) {
         String sub = Ui.join(c.liveCategory, c.viewers > 0 ? I18n.f("%s watching", Ui.count(c.viewers)) : null, Ui.liveFor(c));
         String title = c.name + ": " + c.liveTitle;
-        LinearLayout card = Ui.tag(Ui.wideCard(this, images, c.thumbUrl(), "LIVE", Ui.LIVE, 0, title, sub), c.service);
-        card.setOnClickListener(v -> Ui.openLive(this, c));
+        LinearLayout card = Ui.inProgress(Ui.tag(Ui.wideCard(this, images, c.thumbUrl(), "LIVE", Ui.LIVE, 0, title, sub), c.service),
+                store.liveProgressFor(c) != null);
+        card.setOnClickListener(v -> Ui.openLive(this, c, store));
         card.setOnLongClickListener(v -> {
             followedOptions(c);
             return true;
@@ -885,7 +894,8 @@ public class MainActivity extends Activity {
                 tkeys.add(k);
             }
         }
-        if (targets.isEmpty() || !store.homeRowShown("groups")) return;
+        // Wait for who's live: a live member's stream would otherwise look like a finished one.
+        if (targets.isEmpty() || !store.homeRowShown("groups") || fresh == null) return;
         groupsLoading = true;
         io.execute(() -> {
             ExecutorService pool = Executors.newFixedThreadPool(3);
@@ -1082,7 +1092,8 @@ public class MainActivity extends Activity {
         Store.Progress p = store.getFor(v);
         float frac = p == null ? 0 : p.fraction();
         String sub = Ui.join(v.channelName, Ui.videoSubtitle(this, v, p));
-        LinearLayout card = Ui.tag(Ui.wideCard(this, images, v.thumb, Ui.clock(v.durationMs), 0xCC000000, frac, v.title, sub), v.service);
+        LinearLayout card = Ui.inProgress(Ui.tag(Ui.wideCard(this, images, v.thumb, Ui.clock(v.durationMs), 0xCC000000, frac, v.title, sub), v.service),
+                Ui.started(p));
         card.setOnClickListener(x -> Ui.openVideo(this, v, store));
         card.setOnLongClickListener(x -> {
             Ui.videoOptions(this, v, store, () -> {
@@ -1220,6 +1231,7 @@ public class MainActivity extends Activity {
     @Override
     public boolean dispatchKeyEvent(android.view.KeyEvent e) {
         if (Sheet.key(this, e)) return true;
+        if (Ui.menuKey(this, e)) return true;
         if (side != null && sideKey(e)) return true;
         return super.dispatchKeyEvent(e);
     }
