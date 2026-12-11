@@ -77,7 +77,31 @@ final class Ui {
         v.setFocusable(true);
         v.setFocusableInTouchMode(false);
         v.setClickable(true);
-        v.setOnFocusChangeListener((view, has) -> view.animate().scaleX(has ? 1.06f : 1f).scaleY(has ? 1.06f : 1f).setDuration(120).start());
+        v.setOnFocusChangeListener((view, has) -> {
+            view.animate().scaleX(has ? 1.06f : 1f).scaleY(has ? 1.06f : 1f).setDuration(120).start();
+            scrollLines(view, has);
+        });
+    }
+
+    private static final Object SCROLLS = "scrolls";
+
+    /** A one-line text that, while its card is focused, scrolls sideways so all of it can be read. */
+    static void scrollWhenFocused(TextView t) {
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        t.setMarqueeRepeatLimit(-1);
+        t.setTag(SCROLLS);
+    }
+
+    private static void scrollLines(View v, boolean on) {
+        if (v.getTag() == SCROLLS && v instanceof TextView) {
+            TextView t = (TextView) v;
+            t.setEllipsize(on ? TextUtils.TruncateAt.MARQUEE : TextUtils.TruncateAt.END);
+            t.setSelected(on); // a marquee runs while selected
+        } else if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) scrollLines(g.getChildAt(i), on);
+        }
     }
 
     static TextView button(Context c, String label) {
@@ -213,8 +237,7 @@ final class Ui {
         card.addView(t, new LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT));
         if (subtitle != null && !subtitle.isEmpty()) {
             TextView s = text(c, subtitle, 11, MUTED, false);
-            s.setMaxLines(1);
-            s.setEllipsize(TextUtils.TruncateAt.END);
+            scrollWhenFocused(s);
             s.setPadding(dp(c, 4), dp(c, 2), dp(c, 4), 0);
             card.addView(s, new LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
@@ -556,26 +579,44 @@ final class Ui {
         return f;
     }
 
-    /** Saved timestamp bookmarks sheet for a past stream: jump to any spot or remove it. */
-    static void bookmarksSheet(Activity a, Video v, Store store, java.util.function.LongConsumer onJump, Runnable onChanged) {
+    /**
+     * A past stream's bookmarks: add one here, jump to one, hold OK on one to delete it, or delete them all.
+     * Back returns to {@code back} (the options menu).
+     */
+    static void bookmarksSheet(Activity a, Video v, Store store, java.util.function.LongSupplier now,
+                               java.util.function.LongConsumer onJump, Runnable onChanged, Runnable back) {
+        Runnable reopen = () -> bookmarksSheet(a, v, store, now, onJump, onChanged, back);
         Sheet.show(a, "Bookmarks", rows -> {
+            long at = now.getAsLong();
+            rows.add(new Sheet.Row("🔖  Bookmark this spot", "Save " + clock(at), () -> {
+                store.addBookmark(v, at);
+                if (onChanged != null) onChanged.run();
+                android.widget.Toast.makeText(a, I18n.f("Bookmarked at %s", clock(at)), android.widget.Toast.LENGTH_SHORT).show();
+            }, true));
             java.util.List<Long> bms = store.bookmarks(v);
             for (Long ms : bms) {
-                rows.add(new Sheet.Row("🔖  Jump to " + clock(ms), null, () -> onJump.accept(ms), false));
-            }
-            if (!bms.isEmpty()) {
-                rows.add(new Sheet.Row("🗑  Remove a bookmark", null, () -> {
-                    Sheet.show(a, "Remove bookmark", del -> {
-                        for (Long ms : store.bookmarks(v)) {
-                            del.add(new Sheet.Row("🗑  " + clock(ms), null, () -> {
+                rows.add(new Sheet.Row(I18n.f("📍  Jump to %s", clock(ms)), null, () -> onJump.accept(ms), false)
+                        .hold(() -> Sheet.show(a, I18n.f("Bookmark at %s", clock(ms)), del -> {
+                            del.add(new Sheet.Row("🗑  Delete", null, () -> {
                                 store.removeBookmark(v, ms);
                                 if (onChanged != null) onChanged.run();
-                            }, true));
-                        }
-                    });
-                }, false));
+                                reopen.run();
+                            }, false));
+                            del.add(new Sheet.Row("Cancel", null, reopen, false));
+                        }).onBack(reopen)));
             }
-        });
+            if (!bms.isEmpty()) {
+                rows.add(new Sheet.Row("🗑  Delete all bookmarks", I18n.bookmarks(bms.size()), () ->
+                        Sheet.show(a, "Delete all bookmarks?", del -> {
+                            del.add(new Sheet.Row("🗑  Delete all", I18n.bookmarks(store.bookmarks(v).size()), () -> {
+                                store.clearBookmarks(v);
+                                if (onChanged != null) onChanged.run();
+                                reopen.run();
+                            }, false));
+                            del.add(new Sheet.Row("Cancel", null, reopen, false));
+                        }).onBack(reopen), false));
+            }
+        }).hint("OK  choose  ·  Hold OK  delete  ·  BACK  options").onBack(back);
     }
 
     /** Follow / Following button. */

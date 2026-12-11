@@ -93,7 +93,7 @@ final class LiveChat {
         web.setVisibility(View.GONE);
         outer.addView(web, new FrameLayout.LayoutParams(Ui.dp(a, WIDTH_DP), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END));
 
-        nativePanel = new LinearLayout(a);
+        nativePanel = new ChatLines(a);
         nativePanel.setOrientation(LinearLayout.VERTICAL);
         nativePanel.setGravity(Gravity.BOTTOM);
         nativePanel.setPadding(Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12), Ui.dp(a, 12));
@@ -286,8 +286,8 @@ final class LiveChat {
         ircThread.start();
     }
 
-    /** Kick: the newest messages from Kick's site every second; each shown once, oldest first. */
-    private static final long KICK_POLL_MS = 1000;
+    /** Kick: the newest messages from Kick's site every half second; each shown once, oldest first. */
+    private static final long KICK_POLL_MS = 500;
     /** When the last Kick line is due on screen. */
     private volatile long kickDue;
 

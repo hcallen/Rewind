@@ -291,9 +291,11 @@ final class Store {
         long durationMs;
         long updatedAt;
         boolean live; // saved while the stream was still live, so more may have been added since
+        /** Watched while live and ended since: kept (until watched on, or marked watched) even when caught up. */
+        boolean endedLive;
 
         boolean finished() {
-            return !live && durationMs > 0 && durationMs - positionMs < FINISHED_REMAINING_MS;
+            return !live && !endedLive && durationMs > 0 && durationMs - positionMs < FINISHED_REMAINING_MS;
         }
 
         boolean resumable() {
@@ -384,11 +386,28 @@ final class Store {
         try {
             JSONObject o = new JSONObject(s);
             if (!o.optBoolean("live") && durationMs <= o.optLong("dur")) return;
+            // Watched while live: it stays in Continue watching after the stream ends, even if you'd caught up.
+            if (o.optBoolean("live")) o.put("ended", true);
             o.put("live", false);
             if (durationMs > o.optLong("dur")) o.put("dur", durationMs);
             progress.edit().putString(v.key(), o.toString()).apply();
         } catch (JSONException ignored) {
         }
+    }
+
+    /** A channel's past streams, freshly loaded: saved entries of them learn they've ended, or their full length. */
+    boolean updateFrom(List<Video> videos) {
+        boolean changed = false;
+        if (videos == null) return false;
+        for (Video v : videos) {
+            if (v.live) continue;
+            Progress p = get(v);
+            if (p != null && (p.live || v.durationMs > p.durationMs)) {
+                markEnded(v, v.durationMs);
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     void markWatched(Video v) {
@@ -437,6 +456,7 @@ final class Store {
         p.durationMs = o.optLong("dur");
         p.updatedAt = o.optLong("at");
         p.live = o.optBoolean("live");
+        p.endedLive = o.optBoolean("ended");
         Video v = new Video();
         v.live = p.live;
         v.title = o.optString("title", "");
@@ -1172,6 +1192,11 @@ final class Store {
         List<Long> list = bookmarks(v);
         list.remove(posMs);
         writeBookmarks(v, list);
+    }
+
+    void clearBookmarks(Video v) {
+        if (v == null || v.id.isEmpty()) return;
+        writeBookmarks(v, new ArrayList<>());
     }
 
     private void writeBookmarks(Video v, List<Long> list) {

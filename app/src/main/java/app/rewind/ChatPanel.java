@@ -24,7 +24,7 @@ import java.util.concurrent.Executors;
  * Chat replay beside a past stream: messages appear as the video reaches the moment they were sent.
  * Fetches a little ahead of the playback position, and starts over after a seek.
  */
-final class ChatPanel extends LinearLayout {
+final class ChatPanel extends ChatLines {
     private static final int MAX_LINES = 40;
     private static final long CONTEXT_MS = 30_000; // after a seek, show the half minute before it
     private static final long AHEAD_MS = 20_000;

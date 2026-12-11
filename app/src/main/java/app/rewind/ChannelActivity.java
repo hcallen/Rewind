@@ -139,6 +139,7 @@ public class ChannelActivity extends Activity {
                 boolean headerFocused = getCurrentFocus() == null || isInside(getCurrentFocus(), header);
                 channel = ch;
                 store.refreshFollowed(ch);
+                store.updateFrom(vs);
                 videos = vs;
                 fillHeader();
                 if (headerFocused) header.findViewWithTag("primary").requestFocus();

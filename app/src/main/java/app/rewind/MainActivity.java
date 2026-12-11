@@ -440,6 +440,67 @@ public class MainActivity extends Activity {
         return I18n.f("%d days ago", m / 1440);
     }
 
+    /** Saved-while-live entries whose stream has ended but whose recording's length isn't known. */
+    private static final java.util.Set<String> endedLive = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** When each channel was last asked whether it's still live (for Continue watching's LIVE marks). */
+    private static final Map<String, Long> liveCheckedAt = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Entries saved while their stream was live keep a LIVE mark until the stream ends. Channels the home screen
+     * doesn't follow never come up in Past streams, so ask each one directly (every few minutes at most).
+     */
+    /** What each service looks a channel up by: Kick its name in the address, the others the channel id. */
+    private static String channelKey(Video v) {
+        return v.service == Service.KICK ? J.first(v.channelLogin, v.channelId) : v.channelId;
+    }
+
+    private void checkStillLive(List<Store.Progress> list) {
+        long now = System.currentTimeMillis();
+        List<Store.Progress> ask = new ArrayList<>();
+        for (Store.Progress p : list) {
+            if (!p.live) continue;
+            Video v = p.video;
+            String who = channelKey(v);
+            if (who == null || who.isEmpty()) continue;
+            String key = v.service + ":" + who.toLowerCase(java.util.Locale.ROOT);
+            Long at = liveCheckedAt.get(key);
+            if (at != null && now - at < 5 * 60_000L) continue;
+            liveCheckedAt.put(key, now);
+            ask.add(p);
+        }
+        if (ask.isEmpty()) return;
+        io.execute(() -> {
+            Map<Store.Progress, Long> ended = new HashMap<>(); // → the finished recording's length, 0 when not found
+            for (Store.Progress p : ask) {
+                try {
+                    Provider pr = Provider.of(p.video.service);
+                    Channel c = pr.channel(channelKey(p.video));
+                    if (c == null || c.live) continue;
+                    long length = 0;
+                    try {
+                        Channel ch = Ui.channelOf(p.video);
+                        ch.id = channelKey(p.video);
+                        for (Video v : pr.videos(ch)) if (v.id.equals(p.video.id)) length = v.durationMs;
+                    } catch (Exception ignored) {
+                    }
+                    ended.put(p, length);
+                } catch (Exception ignored) { // unknown: keep the mark, ask again later
+                }
+            }
+            if (ended.isEmpty()) return;
+            main.post(() -> {
+                if (gone()) return;
+                for (Map.Entry<Store.Progress, Long> e : ended.entrySet()) {
+                    Store.Progress p = e.getValue() > e.getKey().positionMs ? e.getKey() : null;
+                    if (p != null) store.markEnded(p.video, e.getValue()); // now a past stream, with its full length
+                    else endedLive.add(e.getKey().video.key()); // length unknown: only the LIVE mark goes
+                }
+                fillContinue();
+            });
+        });
+    }
+
     private void fillContinue() {
         View focused = getCurrentFocus();
         boolean hadFocus = focused != null && isInside(focused, continueRow);
@@ -461,8 +522,9 @@ public class MainActivity extends Activity {
             // Round-the-clock streams have run for days: an hour count like 892:34:55 means nothing there.
             String sub = p.live ? Ui.join(v.channelName, p.positionMs < 24 * 3_600_000L ? I18n.f("left off at %s", Ui.clock(p.positionMs)) : I18n.f("watched %s", since(p.updatedAt)))
                     : Ui.join(v.channelName, I18n.f("%s left", Ui.clock(p.durationMs - p.positionMs)));
-            LinearLayout card = Ui.tag(Ui.wideCard(this, images, v.thumb, p.live ? "LIVE" : Ui.clock(p.durationMs),
-                    p.live ? Ui.LIVE : 0xCC000000, p.fraction(), v.title, sub), v.service);
+            boolean liveNow = p.live && !endedLive.contains(v.key());
+            LinearLayout card = Ui.tag(Ui.wideCard(this, images, v.thumb, liveNow ? "LIVE" : p.live ? null : Ui.clock(p.durationMs),
+                    liveNow ? Ui.LIVE : 0xCC000000, p.fraction(), v.title, sub), v.service);
             card.setOnClickListener(x -> Ui.startVideo(this, v, p.positionMs));
             card.setOnLongClickListener(x -> {
                 Ui.videoOptions(this, v, store, () -> {
@@ -478,6 +540,7 @@ public class MainActivity extends Activity {
             continueRow.getChildAt(0).requestFocus();
             firstFocusDone = true;
         }
+        checkStillLive(list);
     }
 
     /** When a focused row is rebuilt and may have become empty, move focus to its filter bar or the first visible card. */
@@ -973,16 +1036,8 @@ public class MainActivity extends Activity {
             final List<Video> out = found;
             main.post(() -> {
                 if (gen != st.gen || gone()) return;
-                // Saved entries of streams that have ended since lose their LIVE mark.
-                boolean ended = false;
-                for (Video v : out) {
-                    Store.Progress p = store.get(v);
-                    if (p != null && p.live && !v.live) {
-                        store.markEnded(v, v.durationMs);
-                        ended = true;
-                    }
-                }
-                if (ended) fillContinue();
+                // Saved entries of streams that have ended since lose their LIVE mark (and learn their full length).
+                if (store.updateFrom(out)) fillContinue();
                 st.videos = out;
                 MultiView.seedPastCache(store, out);
                 fillPast(st);

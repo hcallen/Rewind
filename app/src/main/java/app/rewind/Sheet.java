@@ -26,12 +26,19 @@ final class Sheet extends FrameLayout {
         final String title, value;
         final Runnable action;
         final boolean keepOpen;
+        /** What holding OK on the row does (null: the same as a press). */
+        Runnable hold;
 
         Row(String title, String value, Runnable action, boolean keepOpen) {
             this.title = title;
             this.value = value;
             this.action = action;
             this.keepOpen = keepOpen;
+        }
+
+        Row hold(Runnable r) {
+            hold = r;
+            return this;
         }
     }
 
@@ -55,6 +62,10 @@ final class Sheet extends FrameLayout {
     private int chipFocus;
     private final List<Row> rows = new ArrayList<>();
     private Runnable onClose;
+    /** Back (and ◀) runs this instead of only closing: a sub-menu goes back to its menu. */
+    private Runnable onBack;
+    private final TextView hint;
+    private boolean customHint;
     private int focus;
 
     private Sheet(Activity a, String title, Rows source) {
@@ -77,6 +88,7 @@ final class Sheet extends FrameLayout {
         TextView sub = Ui.text(a, "OK  choose  ·  ◀ or BACK  close", 12, Ui.MUTED, false);
         sub.setPadding(0, Ui.dp(a, 3), 0, Ui.dp(a, 14));
         panel.addView(sub);
+        hint = sub;
         list = new LinearLayout(a);
         list.setOrientation(LinearLayout.VERTICAL);
         scroll = new ScrollView(a);
@@ -106,6 +118,36 @@ final class Sheet extends FrameLayout {
     Sheet onClose(Runnable r) {
         onClose = r;
         return this;
+    }
+
+    Sheet onBack(Runnable r) {
+        onBack = r;
+        if (!customHint) hint.setText(I18n.t("OK  choose  ·  ◀ or BACK  back"));
+        return this;
+    }
+
+    /** Replaces the hint line under the title. */
+    Sheet hint(String text) {
+        customHint = true;
+        hint.setText(I18n.t(text));
+        return this;
+    }
+
+    /** Puts the focus on the first row whose title starts with this. */
+    Sheet focusRow(String titleStart) {
+        for (int i = 0; i < rows.size(); i++) {
+            if (rows.get(i).title.startsWith(titleStart)) {
+                setFocus(i);
+                break;
+            }
+        }
+        return this;
+    }
+
+    /** Back: to the menu this came from, if any, else closed. */
+    private void back() {
+        dismiss();
+        if (onBack != null) onBack.run();
     }
 
     /** Adds a search box above the rows; onChange gets the text as it is typed. */
@@ -308,6 +350,10 @@ final class Sheet extends FrameLayout {
             row.addView(v);
         }
         row.setOnClickListener(v -> choose(rows.indexOf(r)));
+        if (r.hold != null) row.setOnLongClickListener(v -> {
+            hold(rows.indexOf(r));
+            return true;
+        });
         return row;
     }
 
@@ -329,6 +375,12 @@ final class Sheet extends FrameLayout {
         }
     }
 
+    private void hold(int i) {
+        if (i < 0 || i >= rows.size() || rows.get(i).hold == null) return;
+        dismiss();
+        rows.get(i).hold.run();
+    }
+
     /** Call first from Activity.dispatchKeyEvent; true when the panel used the key. */
     static boolean key(Activity a, KeyEvent e) {
         Sheet s = current(a);
@@ -345,7 +397,7 @@ final class Sheet extends FrameLayout {
                 return true;
             }
             if (k == KeyEvent.KEYCODE_BACK) {
-                if (down && e.getRepeatCount() == 0) s.dismiss();
+                if (down && e.getRepeatCount() == 0) s.back();
                 return true;
             }
             if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT) return true;
@@ -355,13 +407,15 @@ final class Sheet extends FrameLayout {
         if (s.hasChipFocus()) {
             switch (k) {
                 case KeyEvent.KEYCODE_BACK:
+                    if (down && e.getRepeatCount() == 0) s.back();
+                    return true;
                 case KeyEvent.KEYCODE_MENU:
                     if (down && e.getRepeatCount() == 0) s.dismiss();
                     return true;
                 case KeyEvent.KEYCODE_DPAD_LEFT:
                     if (down) {
                         if (s.chipFocus > 0) s.focusChip(s.chipFocus - 1);
-                        else if (e.getRepeatCount() == 0) s.dismiss();
+                        else if (e.getRepeatCount() == 0) s.back();
                     }
                     return true;
                 case KeyEvent.KEYCODE_DPAD_RIGHT:
@@ -395,6 +449,8 @@ final class Sheet extends FrameLayout {
         switch (k) {
             case KeyEvent.KEYCODE_BACK:
             case KeyEvent.KEYCODE_DPAD_LEFT:
+                if (down && e.getRepeatCount() == 0) s.back();
+                return true;
             case KeyEvent.KEYCODE_MENU:
                 if (down && e.getRepeatCount() == 0) s.dismiss();
                 return true;
@@ -407,6 +463,12 @@ final class Sheet extends FrameLayout {
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
                 // Act on release, so the press that opened the panel (a long press) doesn't also choose.
+                // Held down (on a row that has a hold action): that instead, once, without waiting for the release.
+                if (down && e.getRepeatCount() > 0 && s.armed && s.focus < s.rows.size() && s.rows.get(s.focus).hold != null) {
+                    s.armed = false;
+                    s.hold(s.focus);
+                    return true;
+                }
                 if (!down && e.getRepeatCount() == 0 && !e.isCanceled() && s.armed) {
                     s.armed = false;
                     s.choose(s.focus);
