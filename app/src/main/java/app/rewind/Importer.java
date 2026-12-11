@@ -28,6 +28,10 @@ final class Importer {
     private static final Pattern YT_URL = Pattern.compile(
             "(?:https?://)?(?:www\\.|m\\.)?youtube\\.com/((?:@|channel/)[^\"'/?#&\\s]+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern YT_ID = Pattern.compile("UC[\\w-]{22}");
+    private static final Pattern ODYSEE_URL = Pattern.compile(
+            "(?:https?://)?(?:www\\.)?odysee\\.com/(@[^\"'/?#&\\s]+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern VAUGHN_URL = Pattern.compile(
+            "(?:https?://)?(?:www\\.)?(?:vaughn\\.live|vaughnlive\\.tv)/(\\w{2,})(?:[/?#\\s\"']|$)", Pattern.CASE_INSENSITIVE);
     private static final Pattern TWITCH_URL = Pattern.compile(
             "(?:https?://)?(?:www\\.)?twitch\\.tv/([\\w]{2,})(?:[/?#\\s\"']|$)", Pattern.CASE_INSENSITIVE);
 
@@ -101,9 +105,27 @@ final class Importer {
                 if (found.isEmpty()) return "Couldn't find those YouTube channels.";
                 return saveAll(store, found, false);
             }
+            if ("odysee".equalsIgnoreCase(defaultService) || "vaughn".equalsIgnoreCase(defaultService)) {
+                // Looked up one by one: Odysee by @name, Vaughn by its exact channel name.
+                Service s = "odysee".equalsIgnoreCase(defaultService) ? Service.ODYSEE : Service.VAUGHN;
+                List<String> missing = new ArrayList<>();
+                for (String token : text.split("[\\r\\n,;]+")) {
+                    String n = token.trim();
+                    if (n.length() < 2 || n.contains(" ")) continue;
+                    try {
+                        Channel c = s == Service.ODYSEE ? ((OdyseeProvider) Provider.of(s)).byName(n) : Provider.of(s).channel(n);
+                        found.putIfAbsent(c.key().toLowerCase(Locale.ROOT), c);
+                    } catch (Exception e) {
+                        missing.add(n);
+                    }
+                }
+                String notFound = missing.isEmpty() ? "" : " Not found on " + s.label + ": " + android.text.TextUtils.join(", ", missing) + ".";
+                if (found.isEmpty()) return "Couldn't find " + (missing.size() == 1 ? "that " + s.label + " channel" : "those " + s.label + " channels") + "." + notFound;
+                return saveAll(store, found, false) + notFound;
+            }
             if (svc == null) {
                 if (TWITCH_URL.matcher(text).find() && twitchSetupNeeded() != null) return twitchSetupNeeded();
-                return "Couldn't tell which service those names are from. Pick Kick, Rumble, Twitch or YouTube in the list, or paste full links or an export file.";
+                return "Couldn't tell which service those names are from. Pick Kick, Odysee, Rumble, Twitch, Vaughn or YouTube in the list, or paste full links or an export file.";
             }
             for (String token : text.split("[\\r\\n,;]+")) {
                 String name = token.trim().replaceFirst("^@", "");
@@ -230,6 +252,22 @@ final class Importer {
             try {
                 Channel c = yt.resolveChannel(ym.group(1));
                 if (c != null && !c.id.isEmpty()) out.putIfAbsent(c.key().toLowerCase(Locale.ROOT), c);
+            } catch (Exception ignored) {
+            }
+        }
+        Matcher om = ODYSEE_URL.matcher(text);
+        while (om.find()) {
+            try {
+                Channel c = ((OdyseeProvider) Provider.of(Service.ODYSEE)).byName(om.group(1));
+                out.putIfAbsent(c.key().toLowerCase(Locale.ROOT), c);
+            } catch (Exception ignored) {
+            }
+        }
+        Matcher vm = VAUGHN_URL.matcher(text);
+        while (vm.find()) {
+            try {
+                Channel c = Provider.of(Service.VAUGHN).channel(vm.group(1));
+                out.putIfAbsent(c.key().toLowerCase(Locale.ROOT), c);
             } catch (Exception ignored) {
             }
         }

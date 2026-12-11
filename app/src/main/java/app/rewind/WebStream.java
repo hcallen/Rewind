@@ -52,6 +52,40 @@ final class WebStream extends StreamView {
 
     private static final String EMBED_POLL = "(function(){return JSON.stringify(window.__rw?window.__rw.state():{f:false});})()";
 
+    /**
+     * Odysee's embedded player and vaughn.live's page: shows only the page's video, full size, and gives it the
+     * same window.__rw controls as the embeds. %b: start muted.
+     */
+    private static final String SITE_POLL = "(function(M){var d=document;if(!window.__rw){"
+            + "var st=d.createElement('style');st.textContent='html.__rwon,html.__rwon body{background:#000!important;overflow:hidden!important}"
+            + "html.__rwon body *{visibility:hidden!important}video.__rwv{visibility:visible!important;position:fixed!important;left:0!important;"
+            + "top:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;"
+            + "z-index:2147483640!important;object-fit:contain!important;background:#000!important;transform:none!important;"
+            + "margin:0!important;padding:0!important;border:0!important;opacity:1!important}video::-webkit-media-controls{display:none!important}';"
+            + "(d.head||d.documentElement).appendChild(st);window.__rwM=M;window.__rwWant=true;"
+            + "window.__rw={v:function(){var vs=[].slice.call(d.querySelectorAll('video')),b=null,ba=-1;"
+            + "vs.forEach(function(x){var a=(x.videoWidth||1)*(x.videoHeight||1)+(x.src||x.currentSrc?1:0);if(a>ba){ba=a;b=x;}});"
+            + "vs.forEach(function(x){if(x!==b)x.classList.remove('__rwv');});"
+            // Until there's a video the page shows as it is (a check the site asks for can be answered).
+            + "d.documentElement.classList.toggle('__rwon',!!b);if(b){b.classList.add('__rwv');"
+            // A scaled or transformed box around the video would shrink "full screen" to that box.
+            + "for(var e=b.parentElement;e&&e!==d.documentElement;e=e.parentElement){var s=e.style;"
+            + "['transform','filter','perspective','contain','zoom'].forEach(function(k){s.setProperty(k,k==='zoom'?'1':'none','important');});}}return b;},"
+            + "state:function(){var v=this.v();if(!v)return{f:false};if(v.muted!==window.__rwM)v.muted=window.__rwM;"
+            + "if(window.__rwWant&&v.paused&&v.readyState>1){var p=v.play();if(p&&p.catch)p.catch(function(){});}"
+            + "var du=v.duration;return{f:true,t:v.currentTime||0,d:isFinite(du)?du:0,p:v.paused,e:v.ended,ad:false,r:v.readyState};},"
+            + "seek:function(s){var v=this.v();if(v)v.currentTime=s;},"
+            + "play:function(){window.__rwWant=true;var v=this.v();if(v){var p=v.play();if(p&&p.catch)p.catch(function(){});}},"
+            + "pause:function(){window.__rwWant=false;var v=this.v();if(v)v.pause();},"
+            + "mute:function(b){window.__rwM=b;var v=this.v();if(v)v.muted=b;},quality:function(h){}};}"
+            + "return JSON.stringify(window.__rw.state());})(%b)";
+
+    /** Odysee live and Vaughn play in their own sites' players. */
+    private boolean sitePlayer() {
+        Service sv = video != null ? video.service : channel != null ? channel.service : null;
+        return sv == Service.ODYSEE || sv == Service.VAUGHN;
+    }
+
     /** Trims twitch.tv/videos/<id> to just the video and Twitch's synchronized VOD chat replay panel. */
     private static final String TWITCH_VOD_CSS =
             "html.__tw_on,html.__tw_on body{background:#000!important;overflow:hidden!important}"
@@ -139,7 +173,7 @@ final class WebStream extends StreamView {
      * as they arrive.
      */
     private static final String TWITCH_EMOTES_JS =
-            "(function(words,hide,bots,botNames){var w=window,d=document;w.__rwE={words:words||{},hide:hide,bots:bots,names:botNames};"
+            "(function(words,hide,bots,botNames,users){var w=window,d=document;w.__rwE={words:words||{},hide:hide,bots:bots,names:botNames,users:users||[]};"
                     + "var L=/[\\p{L}\\p{N}]/u;"
                     + "function fix(li){if(!li||li.nodeType!==1||li.tagName!=='LI')return;var E=w.__rwE;"
                     + "if(!li.__rwe){li.__rwe=1;var fs=li.querySelectorAll('.text-fragment');"
@@ -154,8 +188,8 @@ final class WebStream extends StreamView {
                     + "var c=ts[j].cloneNode(true);[].forEach.call(c.querySelectorAll('img'),function(x){x.remove();});txt+=c.textContent||'';}}"
                     + "li.__rwOnly=!!m&&!L.test(txt)&&(!!m.querySelector('img')||txt.trim().length>0);"
                     + "var au=li.querySelector('.chat-author__display-name,[data-a-target=chat-message-username]');var who=((au&&au.textContent)||'').trim().toLowerCase();"
-                    + "li.__rwBot=E.names.indexOf(who)>=0||/^![\\p{L}\\p{N}]/u.test(txt.trim());}"
-                    + "li.style.display=(E.hide&&li.__rwOnly)||(E.bots&&li.__rwBot)?'none':'';}"
+                    + "li.__rwWho=who;li.__rwBot=E.names.indexOf(who)>=0||/^![\\p{L}\\p{N}]/u.test(txt.trim());}"
+                    + "li.style.display=E.users.indexOf(li.__rwWho)>=0||(E.hide&&li.__rwOnly)||(E.bots&&li.__rwBot)?'none':'';}"
                     // Twitch rebuilds the list after a seek: __rwFix (run with each poll) finds the new one.
                     + "w.__rwFix=function(){var ul=d.querySelector('.__tw_chat ul')||d.querySelector('.video-chat__message-list-wrapper ul');if(!ul)return false;"
                     + "[].forEach.call(ul.children,fix);"
@@ -163,12 +197,18 @@ final class WebStream extends StreamView {
                     + ".observe(ul,{childList:true});}"
                     + "return true;};return w.__rwFix();})(%s,%s,%s,%s)";
 
+    private String hiddenChattersJson() {
+        org.json.JSONArray a = new org.json.JSONArray();
+        for (String n : store.hiddenChattersText().split("[,\\s]+")) if (!n.isEmpty()) a.put(n.toLowerCase(java.util.Locale.ROOT));
+        return a.toString();
+    }
+
     /** Sends the emote words and the emote-only setting to Twitch's chat replay page. */
     private void sendTwitchEmotes() {
         if (web == null || !twitchVodPage || twitchEmoteWords == null) return;
         String js = String.format(java.util.Locale.ROOT, TWITCH_EMOTES_JS,
                 new JSONObject(twitchEmoteWords).toString(), store.hideEmoteOnly() ? "true" : "false",
-                store.hideBots() ? "true" : "false", LiveChat.botNamesJson());
+                store.hideBots() ? "true" : "false", LiveChat.botNamesJson(), hiddenChattersJson());
         final java.util.Map<String, String> sent = twitchEmoteWords;
         web.evaluateJavascript(js, r -> {
             if ("true".equals(r)) sentEmoteWords = sent;
@@ -235,7 +275,7 @@ final class WebStream extends StreamView {
         @Override
         public void run() {
             if (web == null) return;
-            String code = twitchVodPage ? twitchVodPollJs() : EMBED_POLL;
+            String code = twitchVodPage ? twitchVodPollJs() : sitePlayer() ? String.format(java.util.Locale.ROOT, SITE_POLL, muted) : EMBED_POLL;
             web.evaluateJavascript(code, WebStream.this::onPoll);
             main.postDelayed(this, POLL_MS);
         }
@@ -502,7 +542,8 @@ final class WebStream extends StreamView {
 
     private boolean canLoadLive() {
         if (channel == null) return false;
-        return channel.service == Service.YOUTUBE ? !channel.liveVideoId.isEmpty()
+        if (channel.service == Service.VAUGHN) return !channel.login.isEmpty();
+        return channel.service == Service.YOUTUBE || channel.service == Service.ODYSEE ? !channel.liveVideoId.isEmpty()
                 : !channel.login.isEmpty() && !channel.login.matches("\\d+");
     }
 
@@ -544,6 +585,11 @@ final class WebStream extends StreamView {
             web.loadUrl("https://www.twitch.tv/videos/" + Http.enc(video.id.replaceFirst("^v", "")) + (s > 0 ? "?t=" + t : ""));
             return;
         }
+        if (sitePlayer()) {
+            web.loadUrl(video == null && channel.service == Service.VAUGHN ? VaughnProvider.SITE + "/" + Http.enc(VaughnProvider.clean(channel.login))
+                    : OdyseeProvider.embedUrl(video != null ? video.id : channel.liveVideoId));
+            return;
+        }
         String html;
         int maxQ = quality();
         if (video == null) {
@@ -577,7 +623,7 @@ final class WebStream extends StreamView {
                     String oldTwLogin = channel == null ? "" : channel.login;
                     channel = fresh;
                     if (r != null) liveRec = r;
-                    boolean idResolved = fresh.service == Service.YOUTUBE
+                    boolean idResolved = fresh.service == Service.YOUTUBE || fresh.service == Service.ODYSEE
                             ? !fresh.liveVideoId.isEmpty() && (!webLoaded || !fresh.liveVideoId.equals(oldYtId))
                             : !fresh.login.isEmpty() && !fresh.login.matches("\\d+") && (!webLoaded || !fresh.login.equalsIgnoreCase(oldTwLogin));
                     if (idResolved && web != null) load(0);

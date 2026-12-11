@@ -50,8 +50,9 @@ public class PhoneActivity extends Activity {
         right.addView(how);
         for (String s : new String[]{
                 "⌨  Type into the TV: searches, group names, line-up names",
-                "🔗  Open a Kick, Rumble, Twitch or YouTube link on the TV",
+                "🔗  Open a stream or channel link on the TV",
                 "🔎  Search on the TV",
+                "⚙️  Change languages, services and chat filters, like hidden chatters",
                 "🔑  Paste your Twitch client ID (easiest from a computer)",
                 "📥  Import followed channels from Kick, Rumble & YouTube",
                 "💾  Back up Rewind, or restore it here or on another TV"}) {

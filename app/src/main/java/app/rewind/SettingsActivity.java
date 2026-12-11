@@ -32,9 +32,10 @@ import java.util.concurrent.Executors;
 public class SettingsActivity extends Activity {
     static final String EXTRA_SECTION = "section";
 
-    static final String SERVICES = "services", HOME = "home", WATCHING = "watching", LIVE = "live", CHAT = "chat",
+    static final String LANGUAGE = "language", SERVICES = "services", HOME = "home", WATCHING = "watching", LIVE = "live", CHAT = "chat",
             CHANNELS = "channels", TWITCH = "twitch", KEYS = "keys", HISTORY = "history", STATS = "stats", ABOUT = "about";
     private static final String[][] SECTIONS = {
+            {LANGUAGE, "🌐", "Language"},
             {SERVICES, "📺", "Services"},
             {HOME, "🏠", "Home screen"},
             {WATCHING, "▶️", "Watching"},
@@ -60,7 +61,7 @@ public class SettingsActivity extends Activity {
     private Store store;
     private LinearLayout nav, pane;
     private ScrollView paneScroll;
-    private String section = SERVICES;
+    private String section = LANGUAGE;
     /** Where focus goes after the next rebuild of the settings (-1: the first one). */
     private int focusAfter = -1;
     private static boolean languageJustChanged;
@@ -130,7 +131,7 @@ public class SettingsActivity extends Activity {
         boolean inPane = started && f != null && isIn(f, pane);
         build();
         if (!started && languageJustChanged) {
-            // Reopened in the new language: stay on the Language row (the first row of Services).
+            // Reopened in the new language: stay on the Language row (the first row of Language).
             languageJustChanged = false;
             started = true;
             inNav = false;
@@ -236,6 +237,7 @@ public class SettingsActivity extends Activity {
             pane.removeAllViews();
             idx = 0;
             switch (section) {
+                case LANGUAGE: language(); break;
                 case SERVICES: services(); break;
                 case HOME: home(); break;
                 case WATCHING: watching(); break;
@@ -347,7 +349,7 @@ public class SettingsActivity extends Activity {
 
     /** A setting with a few choices: OK moves to the next one. */
     /** The choice after {@code v} in {@code steps}, wrapping round. */
-    private static String pastDaysLabel(int d) {
+    static String pastDaysLabel(int d) {
         return d == 0 ? I18n.t("Any age") : d == 1 ? I18n.t("Last day") : I18n.f("Last %d days", d);
     }
 
@@ -382,11 +384,11 @@ public class SettingsActivity extends Activity {
 
     // ---------------- sections ----------------
 
-    private void services() {
-        title("Services", "Choose whose streams appear in Continue watching, Following, Live now, Search and multi-view.");
+    private void language() {
+        title("Language", "The language of Rewind's menus, and of the live streams in your lists.");
         String[] langNames = new String[I18n.CODES.length];
         for (int k = 0; k < langNames.length; k++) langNames[k] = I18n.name(I18n.CODES[k]);
-        choose("🌐 Language", "The language of Rewind's menus", I18n.name(store.language()), langNames,
+        choose("Menu language", "The language of Rewind's menus", I18n.name(store.language()), langNames,
                 Arrays.asList(I18n.CODES).indexOf(store.language()), i -> {
             String next = I18n.CODES[i];
             store.setLanguage(next);
@@ -394,6 +396,13 @@ public class SettingsActivity extends Activity {
             languageJustChanged = true;
             recreate();
         });
+        final int liveLangIdx = idx;
+        row("Live stream language", "For live lists in Search and multi-view (Kick and Twitch say a stream's language)",
+                Provider.languageName(Provider.language()) + " ›", () -> SearchActivity.languageSheet(this, () -> rebuild(liveLangIdx)));
+    }
+
+    private void services() {
+        title("Services", "Choose whose streams appear in Continue watching, Following, Live now, Search and multi-view.");
         for (Service s : Service.values()) {
             boolean shown = Provider.shown(s);
             String note = shown ? (Provider.of(s).ready() ? "Shown" : I18n.t("Shown") + " · " + I18n.t(Provider.of(s).notReadyReason())) : "Hidden";
@@ -509,9 +518,6 @@ public class SettingsActivity extends Activity {
         choose("Catch-up speed", "How fast \"Catch up to live\" plays until you reach live", StreamView.speedLabel(store.catchUpSpeed()),
                 catchUpNames, catchUpNow, i -> store.setCatchUpSpeed(catchUps[i]));
         toggle("Pop-up when a channel you follow goes live", "While you watch: OK switches to it, hold OK adds it beside", Alerts.enabled(), Alerts::setEnabled);
-        final int langIdx = idx;
-        row("Live stream language", "For live lists in Search and multi-view (Kick and Twitch say a stream's language)",
-                Provider.languageName(Provider.language()) + " ›", () -> SearchActivity.languageSheet(this, () -> rebuild(langIdx)));
         String[] sorts = {"viewers", "newest", "name"};
         String[] sortNames = new String[sorts.length];
         for (int k = 0; k < sorts.length; k++) sortNames[k] = liveSortLabel(sorts[k]);
@@ -523,7 +529,7 @@ public class SettingsActivity extends Activity {
     private void chat() {
         title("Chat", "Configure live chat and past-stream chat replay. Hold OK while watching to change these for the stream you're on.");
         group("When to show");
-        toggle("Live chat", "Show chat on live streams (Kick, Rumble, Twitch and YouTube)", store.liveChat(), store::setLiveChat);
+        toggle("Live chat", "Show chat on live streams", store.liveChat(), store::setLiveChat);
         toggle("Chat replay on past streams", "Show synchronized chat replay on past streams (Kick, Twitch and YouTube)", store.chatVisible(), store::setChatVisible);
         toggle("Hype map", "Kick past streams: how busy chat was, drawn over the seek bar; ▲ ▼ jump to the busiest moments", store.hypeMap(), store::setHypeMap);
         group("Position & size");
@@ -533,13 +539,56 @@ public class SettingsActivity extends Activity {
                 ChatLayout.sizeLabels(), store.chatArea(), store::setChatArea);
         group("Appearance");
         if (ChatLayout.isSide(store.chatPosition())) {
-            toggle("Clear background, over the video", "Overlay chat over the video instead of shrinking it · Twitch and Kick chat", store.chatClear(), store::setChatClear);
+            toggle("Clear background, over the video", "Overlay chat over the video instead of shrinking it · Kick, Odysee, Twitch and Vaughn chat", store.chatClear(), store::setChatClear);
         }
         int[] textSteps = {11, 13, 16, 19};
-        choose("Chat text size", "Twitch and Kick chat", chatSizeLabel(store.chatSize()),
+        choose("Chat text size", "Kick, Odysee, Twitch and Vaughn chat", chatSizeLabel(store.chatSize()),
                 names(textSteps, SettingsActivity::chatSizeLabel), at(textSteps, store.chatSize()), i -> store.setChatSize(textSteps[i]));
-        toggle("Hide emote-only messages", "Skip messages with only emotes or emoji · Twitch and Kick chat", store.hideEmoteOnly(), store::setHideEmoteOnly);
-        toggle("Hide bots & !commands", "Skip chat bots like Nightbot and StreamElements, and messages starting with ! · Twitch and Kick chat", store.hideBots(), store::setHideBots);
+        toggle("Hide emote-only messages", "Skip messages with only emotes or emoji · Kick, Odysee, Twitch and Vaughn chat", store.hideEmoteOnly(), store::setHideEmoteOnly);
+        toggle("Hide bots & !commands", "Skip chat bots like Nightbot and StreamElements, and messages starting with ! · Kick, Odysee, Twitch and Vaughn chat", store.hideBots(), store::setHideBots);
+        group("Hidden chatters");
+        hiddenChattersRow();
+    }
+
+    /** A box of chat usernames whose messages never show, with Save. */
+    private void hiddenChattersRow() {
+        TextView note = Ui.text(this, "Messages from these usernames never show. Type names separated by commas, then Save.", 13, Ui.MUTED, false);
+        note.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 6));
+        pane.addView(note);
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+        EditText field = new EditText(this);
+        field.setText(store.hiddenChattersText());
+        field.setHint(I18n.t("username, username"));
+        field.setHintTextColor(Ui.MUTED);
+        field.setTextColor(Ui.TEXT);
+        field.setSingleLine(true);
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        StateListDrawable bg = new StateListDrawable();
+        android.graphics.drawable.GradientDrawable f = Ui.rounded(Ui.CARD, Ui.dp(this, 10));
+        f.setStroke(Ui.dp(this, 2), Ui.ACCENT);
+        bg.addState(new int[]{android.R.attr.state_focused}, f);
+        bg.addState(new int[]{}, Ui.rounded(Ui.CARD, Ui.dp(this, 10)));
+        field.setBackground(bg);
+        field.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
+        field.setTag(idx++);
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        flp.setMargins(0, 0, Ui.dp(this, 12), 0);
+        r.addView(field, flp);
+        TextView save = Ui.button(this, "Save");
+        save.setOnClickListener(v -> {
+            store.setHiddenChatters(field.getText().toString());
+            field.setText(store.hiddenChattersText());
+            Toast.makeText(this, I18n.t(store.hiddenChattersText().isEmpty() ? "No hidden chatters" : "Saved"), Toast.LENGTH_SHORT).show();
+        });
+        field.setOnEditorActionListener((v, id, e) -> {
+            save.requestFocus();
+            return false;
+        });
+        save.setTag(idx++);
+        r.addView(save);
+        pane.addView(r);
     }
 
     private void channels() {
@@ -560,7 +609,7 @@ public class SettingsActivity extends Activity {
         EditText field = new EditText(this);
         String setup = s == Service.TWITCH ? Importer.twitchSetupNeeded() : null;
         field.setHint(I18n.t(setup != null ? (Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty() ? "Add your Twitch client ID first" : "Sign in to Twitch first")
-                : s == Service.YOUTUBE ? "@handle, @handle" : s == Service.RUMBLE ? "ChannelName, ChannelName" : "username, username"));
+                : s == Service.YOUTUBE || s == Service.ODYSEE ? "@handle, @handle" : s == Service.RUMBLE ? "ChannelName, ChannelName" : "username, username"));
         field.setHintTextColor(Ui.MUTED);
         field.setTextColor(Ui.TEXT);
         field.setTextSize(16);
@@ -740,7 +789,7 @@ public class SettingsActivity extends Activity {
     }
 
     private void about() {
-        title("About & updates", I18n.f("Rewind %s · a lightweight TV app for Kick, Rumble, Twitch and YouTube.", BuildConfig.VERSION_NAME));
+        title("About & updates", I18n.f("Rewind %s · a lightweight TV app for Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube.", BuildConfig.VERSION_NAME));
         final int my = idx;
         link("Check for updates", "Looks for a newer Rewind on GitHub; your follows, settings and keys stay when it updates", () -> {
             Toast.makeText(this, I18n.t("Checking for updates…"), Toast.LENGTH_SHORT).show();
@@ -778,13 +827,13 @@ public class SettingsActivity extends Activity {
 
     // ---------------- helpers ----------------
 
-    private static String startLabel(String s) {
+    static String startLabel(String s) {
         if (s.equals("last")) return "Last live channel";
         if (s.startsWith("lineup:")) return "Line-up \"" + s.substring(7) + "\"";
         return "Home";
     }
 
-    private static String liveSortLabel(String s) {
+    static String liveSortLabel(String s) {
         return s.equals("newest") ? "Most recently started" : s.equals("name") ? "By name" : "Most viewers";
     }
 

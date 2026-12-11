@@ -102,7 +102,7 @@ final class WebPage {
 
     private static String names() {
         StringBuilder b = new StringBuilder();
-        String[][] all = {{"kick", "Kick", "channelname, anotherchannel"}, {"rumble", "Rumble", "ChannelName, AnotherChannel"}, {"twitch", "Twitch", "channelname, anotherchannel"}, {"youtube", "YouTube", "@channelhandle, @anotherhandle"}};
+        String[][] all = {{"kick", "Kick", "channelname, anotherchannel"}, {"odysee", "Odysee", "@ChannelName, @AnotherChannel"}, {"rumble", "Rumble", "ChannelName, AnotherChannel"}, {"twitch", "Twitch", "channelname, anotherchannel"}, {"vaughn", "Vaughn", "channelname, anotherchannel"}, {"youtube", "YouTube", "@channelhandle, @anotherhandle"}};
         String setup = Importer.twitchSetupNeeded();
         for (String[] n : all) {
             boolean off = n[0].equals("twitch") && setup != null;
@@ -240,6 +240,7 @@ textarea{resize:vertical}
 .row{display:flex;gap:8px;align-items:stretch}.row input{flex:1;min-width:0}.row button{margin:0}
 .lbl{display:block;margin:14px 0 6px;color:var(--muted);font-size:14px;font-weight:600}.ks{color:var(--acc);font-weight:400}
 .check{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:15px;margin-top:10px}
+.sitem{display:flex;flex-direction:column;gap:4px;margin-top:16px}.sitem:first-child{margin-top:4px}label.sitem{flex-direction:row;align-items:flex-start;color:var(--text);font-size:16px}label.sitem input{margin-top:4px}.snote{display:block;color:var(--muted);font-size:13px;margin-bottom:2px}label.sitem span{display:flex;flex-direction:column;gap:2px}.chip{cursor:pointer}
 button,.b{display:inline-flex;align-items:center;justify-content:center;gap:6px;font:inherit;font-size:16px;font-weight:700;padding:11px 16px;border-radius:10px;border:2px solid transparent;margin:12px 8px 0 0;background:var(--card2);color:var(--text);text-decoration:none;cursor:pointer}
 button:hover,.b:hover{border-color:var(--acc)}
 .go{background:var(--acc);color:var(--accd)}.go.tw{background:var(--tw);color:#fff}.go.tw:hover{border-color:#c9b0ff}
@@ -293,7 +294,7 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 <div class=brand><img class=logo src='{{K}}/icon.png' alt='' onerror="this.style.visibility='hidden'">
 <div><b>Rewind</b><small>📺 {{DEVICE}}</small><small>{{MODEL}} · {{IP}}</small></div></div>
 <div class=hint><span class=dot></span><span id=cs>Connected</span></div>
-<nav><a href='#home'><i>🏠</i>Home &amp; remote</a><a href='#following'><i>👥</i>Following</a><a href='#channels'><i>＋</i>Add channels</a><a href='#twitch'><i>🟣</i>Twitch</a><a href='#keys'><i>🔑</i>Keys</a><a href='#backup'><i>💾</i>Backup &amp; sync</a><a href='#stats'><i>📊</i>Stats</a><a href='#about'><i>ℹ️</i>About &amp; updates</a></nav>
+<nav><a href='#home'><i>🏠</i>Home &amp; remote</a><a href='#settings'><i>⚙️</i>Settings</a><a href='#following'><i>👥</i>Following</a><a href='#channels'><i>＋</i>Add channels</a><a href='#twitch'><i>🟣</i>Twitch</a><a href='#keys'><i>🔑</i>Keys</a><a href='#backup'><i>💾</i>Backup &amp; sync</a><a href='#stats'><i>📊</i>Stats</a><a href='#about'><i>ℹ️</i>About &amp; updates</a></nav>
 </aside><main>
 
 <section class=tab id=t_home><h1>Home &amp; remote</h1><p class=desc>Type text, send links, or control Rewind on {{DEVICE}} straight from here. Pick a section on the left for the rest.</p>
@@ -315,6 +316,11 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 <a class=rowi href='#twitch'><span><b>Twitch</b><small>Client ID and sign-in</small></span><em class='{{TW_CLASS}}'>{{TW_STATE}} ›</em></a>
 <a class=rowi href='#stats'><span><b>Watched today</b><small>Your stats</small></span><em>{{TODAY}} ›</em></a>
 <a class=rowi href='#backup'><span><b>Backup &amp; sync</b><small>Sync with another TV on Wi-Fi, or save a backup</small></span><em>›</em></a>
+</section>
+
+<section class=tab id=t_settings><h1>Settings</h1><p class=desc>Rewind's settings on {{DEVICE}}. Changes apply on the TV right away.</p>
+<div class=chips id=sNav></div>
+<div id=sAll><p class=muted>Loading…</p></div>
 </section>
 
 <section class=tab id=t_following><h1>Following</h1><p class=desc>Everyone you follow on this TV. Organise channels into groups that each show as a row on the home screen; tick channels to change several at once.</p>
@@ -353,7 +359,7 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 <div class=card><h2>How to get a client ID</h2>{{GUIDE}}</div>
 </section>
 
-<section class=tab id=t_keys><h1>Keys</h1><p class=desc>Twitch needs only your client ID, then a sign-in on the <a href='#twitch'>Twitch tab</a>. Kick, Rumble and YouTube need no keys. Keys stay on this TV, also when Rewind updates. Saved keys show as dots: the eye shows or hides one. Clear a box to remove that key.</p>
+<section class=tab id=t_keys><h1>Keys</h1><p class=desc>Twitch needs only your client ID, then a sign-in on the <a href='#twitch'>Twitch tab</a>. Kick, Odysee, Rumble, Vaughn Live and YouTube need no keys. Keys stay on this TV, also when Rewind updates. Saved keys show as dots: the eye shows or hides one. Clear a box to remove that key.</p>
 <div class=grp>Your API keys</div><div class=card><div id=kf>{{KEYS}}<div class=btns><button type=button class=go onclick='saveKeys()'>Save keys</button></div></div></div>
 </section>
 
@@ -376,11 +382,11 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 <div class=card><p class=sub style='margin:0'>{{STATS}}</p><p class=muted>More on the TV: side menu → Stats.</p></div>
 </section>
 
-<section class=tab id=t_about><h1>About &amp; updates</h1><p class=desc>Rewind {{VERSION}} · a lightweight TV app for Kick, Rumble, Twitch and YouTube.</p>
+<section class=tab id=t_about><h1>About &amp; updates</h1><p class=desc>Rewind {{VERSION}} · a lightweight TV app for Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube.</p>
 <div class=grp>Updates</div>
 <div class=card><h2>Check for updates</h2><p class=sub>Looks for a newer Rewind on GitHub; your follows, settings and keys stay when it updates.</p><div class=btns><button class=go onclick="go('update','','Checking for updates on the TV')">Check on the TV</button></div></div>
 <div class=grp>Privacy</div>
-<div class=card><h2>Nothing is tracked or sent anywhere</h2><p class=sub style='margin:0'>Rewind has no ads, no analytics and no Rewind servers. Any ads you see come from the streaming services themselves, inside their streams, not from Rewind. Your follows, groups, watch history, resume positions, stats, settings and API keys stay on this TV. This page runs only on your local Wi-Fi, and Rewind only talks directly to Kick, Rumble, Twitch and YouTube, to 7TV, BetterTTV and FrankerFaceZ for chat emotes, and to GitHub when checking for updates. Those services may keep their own records of what they're asked for, such as your IP address and what you watch, under their own privacy policies.</p></div>
+<div class=card><h2>Nothing is tracked or sent anywhere</h2><p class=sub style='margin:0'>Rewind has no ads, no analytics and no Rewind servers. Any ads you see come from the streaming services themselves, inside their streams, not from Rewind. Your follows, groups, watch history, resume positions, stats, settings and API keys stay on this TV. This page runs only on your local Wi-Fi, and Rewind only talks directly to Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube, to 7TV, BetterTTV and FrankerFaceZ for chat emotes, and to GitHub when checking for updates. Those services may keep their own records of what they're asked for, such as your IP address and what you watch, under their own privacy policies.</p></div>
 <div class=grp>This TV</div>
 <div class=card><h2>{{DEVICE}}</h2><p class=sub>{{MODEL}} · {{IP}}</p><p class=muted>This page: <code>{{ADDR}}</code><br>It works while Rewind is open on the TV and your phone or computer is on the same Wi-Fi.</p>
 </div>
@@ -395,13 +401,27 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 <script>
 var K='{{K}}',DEV='{{DEVICE_JS}}';
 function $(i){return document.getElementById(i)}
+function loadS(){fetch(K+'/settings',{cache:'no-store'}).then(function(r){return r.json()}).then(renderS).catch(lost)}
+function itemS(it){var id=esc(it.id),note=it.note?"<small class=snote>"+esc(it.note)+"</small>":"";
+ if(it.type=='bool')return "<label class='check sitem'><input type=checkbox data-id='"+id+"'"+(it.value=='true'?' checked':'')+" onchange='setB(this)'><span>"+esc(it.label)+note+"</span></label>";
+ if(it.type=='choice')return "<div class=sitem><label class=lbl>"+esc(it.label)+"</label>"+note+"<select data-id='"+id+"' onchange='setC(this)'>"+it.options.map(function(o){return "<option value='"+esc(o[0])+"'"+(o[0]==it.value?' selected':'')+">"+esc(o[1])+"</option>"}).join('')+"</select></div>";
+ return "<div class=sitem><label class=lbl>"+esc(it.label)+"</label>"+note+"<textarea id='si_"+id+"' rows=3 autocomplete=off autocapitalize=none spellcheck=false placeholder='username, username'>"+esc(it.value)+"</textarea><div class=btns><button class=go data-id='"+id+"' onclick='setT(this)'>Save</button></div></div>"}
+function renderS(o){var h='',n='';o.groups.forEach(function(g){n+="<button class=chip data-g='"+esc(g.id)+"' onclick='goS(this)'>"+esc(g.title)+"</button>";
+ h+="<div class=grp id='sg_"+esc(g.id)+"'>"+esc(g.title)+"</div><div class=card>"+(g.desc?"<p class=sub>"+esc(g.desc)+"</p>":"")+g.items.map(itemS).join('')+"</div>"});
+ var a=document.activeElement;if(a&&a.tagName=='TEXTAREA'&&$('sAll').contains(a))return;$('sNav').innerHTML=n;$('sAll').innerHTML=h}
+function goS(el){var g=$('sg_'+el.getAttribute('data-g'));if(g)g.scrollIntoView({behavior:'smooth'})}
+function setB(el){var o={};o[el.getAttribute('data-id')]=el.checked;saveS(o)}
+function setC(el){var o={};o[el.getAttribute('data-id')]=el.value;saveS(o)}
+function setT(el){var id=el.getAttribute('data-id'),o={};o[id]=$('si_'+id).value;el.focus();saveS(o)}
+function saveS(b){return fetch(K+'/settings',{method:'POST',body:JSON.stringify(b)}).then(function(r){return r.text().then(function(t){
+ if(!r.ok){say(t||'Not saved');loadS();return}renderS(JSON.parse(t));say('Saved on the TV')})}).catch(lost)}
 function say(s,undo){var t=$('toast'),u=$('tu');$('tt').textContent=s;u.hidden=!undo;u.onclick=function(){t.classList.remove('show');undo()};t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(function(){t.classList.remove('show')},undo?9000:4500)}
 function sayUndo(s,fn){say(s,fn)}
 function go(a,x,ok){return fetch(K+'/'+a,{method:'POST',body:x}).then(function(r){return r.text()}).then(function(t){say(t&&t!='ok'?t:ok);return t}).catch(function(){lost()})}
 function tab(){var h=(location.hash||'#home').slice(1);if(!$('t_'+h))h='home';
  document.querySelectorAll('.tab').forEach(function(e){e.classList.toggle('on',e.id=='t_'+h)});
  document.querySelectorAll('nav a').forEach(function(a){a.classList.toggle('on',a.getAttribute('href')=='#'+h)});window.scrollTo(0,0);
- var on=document.querySelector('nav a.on');if(on&&innerWidth<=820)on.scrollIntoView({block:'nearest',inline:'center'});if(h=='following')loadF();if(h=='backup')findPeers(false)}
+ var on=document.querySelector('nav a.on');if(on&&innerWidth<=820)on.scrollIntoView({block:'nearest',inline:'center'});if(h=='following')loadF();if(h=='settings')loadS();if(h=='backup')findPeers(false)}
 window.addEventListener('hashchange',tab);tab();
 function key(k){fetch(K+'/key',{method:'POST',body:k}).catch(lost)}
 document.addEventListener('keydown',function(e){var t=e.target.tagName;if(t=='INPUT'||t=='TEXTAREA'||t=='SELECT'||!$('t_home').classList.contains('on'))return;

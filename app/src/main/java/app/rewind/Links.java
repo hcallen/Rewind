@@ -12,7 +12,7 @@ import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Opens a Kick, Rumble, Twitch or YouTube link sent from a phone: a channel, a video or a live stream. */
+/** Opens a Kick, Odysee, Rumble, Twitch, Vaughn or YouTube link sent from a phone: a channel, a video or a live stream. */
 final class Links {
     private static final ExecutorService io = Executors.newSingleThreadExecutor();
     private static final Handler main = new Handler(Looper.getMainLooper());
@@ -85,6 +85,28 @@ final class Links {
                 return;
             }
         }
+        // Odysee
+        if ((m = Pattern.compile("^odysee\\.com/([^$?#][^?#]*)").matcher(u)).find()) {
+            Object o = ((OdyseeProvider) Provider.of(Service.ODYSEE)).open(m.group(1));
+            if (o instanceof Video) {
+                openVideo((Video) o);
+                return;
+            }
+            if (o instanceof Channel) {
+                Channel c = (Channel) o;
+                if (c.live) openLive(c);
+                else openChannel(c);
+                return;
+            }
+            throw new Exception("Odysee doesn't know that link");
+        }
+        // Vaughn
+        if ((m = Pattern.compile("^(?:vaughn\\.live|vaughnlive\\.tv)/(\\w+)/?$").matcher(u)).find()) {
+            Channel c = Provider.of(Service.VAUGHN).channel(m.group(1));
+            if (c.live) openLive(c);
+            else openChannel(c);
+            return;
+        }
         // Twitch
         if ((m = Pattern.compile("^twitch\\.tv/([\\w]+)/?$").matcher(u)).find()) {
             if (!Provider.of(Service.TWITCH).ready()) throw new Exception("Twitch needs your Twitch key: Settings → Your API keys");
@@ -97,7 +119,7 @@ final class Links {
                 }
             }
         }
-        throw new Exception("not a Kick, Rumble, Twitch or YouTube link Rewind knows");
+        throw new Exception("not a Kick, Odysee, Rumble, Twitch, Vaughn or YouTube link Rewind knows");
     }
 
     /** Resolves a video link and saves it to the TV's Watch later queue without interrupting playback. */
@@ -106,7 +128,7 @@ final class Links {
         if (u.isEmpty()) return "Paste a video link first.";
         try {
             Video v = resolveVideo(u);
-            if (v == null || v.id.isEmpty()) return "Paste a YouTube, Kick or Rumble video link to save to Watch later.";
+            if (v == null || v.id.isEmpty()) return "Paste a YouTube, Kick, Odysee or Rumble video link to save to Watch later.";
             main.post(() -> {
                 new Store(Provider.app).addWatchLater(v);
                 Toast.makeText(Provider.app, I18n.t("Saved to Watch later: " + J.first(v.title, v.channelName)), Toast.LENGTH_SHORT).show();
@@ -143,6 +165,11 @@ final class Links {
                 }
             }
             throw new Exception("couldn't read that Rumble video");
+        }
+        if ((m = Pattern.compile("^odysee\\.com/([^$?#][^?#]*)").matcher(u)).find()) {
+            Object o = ((OdyseeProvider) Provider.of(Service.ODYSEE)).open(m.group(1));
+            if (o instanceof Video) return (Video) o;
+            throw new Exception("that Odysee link isn't a video");
         }
         return null;
     }

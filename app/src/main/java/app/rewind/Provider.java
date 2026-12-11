@@ -81,6 +81,8 @@ abstract class Provider {
         all.put(Service.TWITCH, new TwitchProvider());
         all.put(Service.YOUTUBE, new YouTubeProvider());
         all.put(Service.RUMBLE, new RumbleProvider());
+        all.put(Service.ODYSEE, new OdyseeProvider());
+        all.put(Service.VAUGHN, new VaughnProvider());
     }
 
     static Provider of(Service s) {

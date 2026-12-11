@@ -149,6 +149,19 @@ final class LiveChat {
             startKick(c, g);
             return;
         }
+        if (c.service == Service.ODYSEE || c.service == Service.VAUGHN) {
+            if (c.service == Service.ODYSEE && c.liveVideoId.isEmpty()) {
+                setVisible(false);
+                return;
+            }
+            nativeMode = true;
+            web.setVisibility(View.GONE);
+            applyNativeStyle();
+            setVisible(true);
+            if (c.service == Service.ODYSEE) startNative(nativeKey(c), () -> runOdysee(c, g));
+            else startNative(nativeKey(c), () -> runVaughn(c, g));
+            return;
+        }
         nativeMode = false;
         stopIrc();
         nativePanel.setVisibility(View.GONE);
@@ -211,7 +224,7 @@ final class LiveChat {
     // ---------------- native Twitch live chat (official TLS IRC) ----------------
 
     /** A chat line's tag (flags): only emotes, and/or from a bot or a !command. */
-    static final int EMOTE_ONLY = 1, BOT = 2;
+    static final int EMOTE_ONLY = 1, BOT = 2, HIDDEN_USER = 4;
 
     /** Well-known chat bots on Twitch and Kick (lower case). */
     private static final java.util.Set<String> BOTS = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -253,14 +266,14 @@ final class LiveChat {
     }
 
     /** Tags a new line and hides it when a filter that's on matches. */
-    static void tag(View line, boolean emoteOnly, boolean bot, Store store) {
-        int f = (emoteOnly ? EMOTE_ONLY : 0) | (bot ? BOT : 0);
+    static void tag(View line, String user, boolean emoteOnly, boolean bot, Store store) {
+        int f = (emoteOnly ? EMOTE_ONLY : 0) | (bot ? BOT : 0) | (store.chatterHidden(user) ? HIDDEN_USER : 0);
         line.setTag(f == 0 ? null : f);
         line.setVisibility(hidden(f, store) ? View.GONE : View.VISIBLE);
     }
 
     private static boolean hidden(int f, Store store) {
-        return ((f & EMOTE_ONLY) != 0 && store.hideEmoteOnly()) || ((f & BOT) != 0 && store.hideBots());
+        return (f & HIDDEN_USER) != 0 || ((f & EMOTE_ONLY) != 0 && store.hideEmoteOnly()) || ((f & BOT) != 0 && store.hideBots());
     }
 
     /** Shows or hides the lines already on screen (after a filter setting changes). */
@@ -319,6 +332,8 @@ final class LiveChat {
     private static String nativeKey(Channel c) {
         if (c.service == Service.TWITCH) return "twitch:" + J.first(c.login, c.name).trim().toLowerCase(Locale.ROOT);
         if (c.service == Service.KICK) return "kick:" + c.id;
+        if (c.service == Service.ODYSEE) return "odysee:" + c.liveVideoId;
+        if (c.service == Service.VAUGHN) return "vaughn:" + c.id;
         return "";
     }
 
@@ -398,6 +413,159 @@ final class LiveChat {
         }
     }
 
+    /** Odysee: its live chat is the live stream's comments, checked every 2 s; each shown once, oldest first. */
+    private static final long ODYSEE_POLL_MS = 2000;
+
+    private void runOdysee(Channel c0, int myGen) {
+        int failures = 0;
+        java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
+        boolean first = true;
+        long due = 0;
+        while (ircActive && myGen == gen && !a.isFinishing() && !a.isDestroyed()) {
+            try {
+                org.json.JSONArray arr = OdyseeProvider.chat(c0.liveVideoId, 40);
+                java.util.List<org.json.JSONObject> list = new java.util.ArrayList<>();
+                for (int i = 0; i < arr.length(); i++) {
+                    org.json.JSONObject m = arr.optJSONObject(i);
+                    if (m != null && !m.optBoolean("is_hidden")) list.add(m);
+                }
+                java.util.Collections.sort(list, (x, y) -> Long.compare(x.optLong("timestamp"), y.optLong("timestamp")));
+                int skip = first ? Math.max(0, list.size() - 15) : 0;
+                int fresh = 0;
+                for (int i = skip; i < list.size(); i++) if (!seen.contains(J.str(list.get(i), "comment_id"))) fresh++;
+                long now = android.os.SystemClock.uptimeMillis();
+                long base = Math.max(now, due);
+                if (base - now > ODYSEE_POLL_MS * 2) base = now + ODYSEE_POLL_MS;
+                long spacing = first || fresh == 0 ? 0 : Math.min(800, ODYSEE_POLL_MS / fresh);
+                int n = 0;
+                for (int i = 0; i < list.size(); i++) {
+                    org.json.JSONObject m = list.get(i);
+                    String id = J.str(m, "comment_id");
+                    if (id.isEmpty() || !seen.add(id) || i < skip) continue;
+                    String user = J.str(m, "channel_name").replaceFirst("^@", "");
+                    if (user.isEmpty()) user = "Anonymous";
+                    // Stickers come as <stkr>:NAME:<stkr>; their pictures aren't public, so the name stands in.
+                    String text = J.str(m, "comment").replaceAll("<stkr>(:[^<]*:)<stkr>", "$1").replaceAll("\\s+", " ").trim();
+                    if (text.isEmpty()) continue;
+                    due = base + spacing * n++;
+                    java.util.List<Emotes.Part> parts = new java.util.ArrayList<>();
+                    parts.add(new Emotes.Part(text, null));
+                    post(user, parseColor("", user), parts, Service.ODYSEE, c0.id, myGen, due);
+                }
+                while (seen.size() > 500) {
+                    java.util.Iterator<String> it = seen.iterator();
+                    it.next();
+                    it.remove();
+                }
+                first = false;
+                failures = 0;
+            } catch (Exception ignored) {
+                failures++;
+            }
+            try {
+                Thread.sleep(failures == 0 ? ODYSEE_POLL_MS : Math.min(15_000, ODYSEE_POLL_MS * (1L << Math.min(3, failures))));
+            } catch (InterruptedException e) {
+                break;
+            }
+        }
+    }
+
+    /** Vaughn: its chat server over a WebSocket, signed in as a guest (developer.vaughnsoft.com). */
+    private volatile WebSocketLite vaughnWs;
+
+    private void runVaughn(Channel c0, int myGen) {
+        String chan = "#vl-" + VaughnProvider.clean(c0.id);
+        int backoffMs = 2000;
+        while (ircActive && myGen == gen && !a.isFinishing() && !a.isDestroyed()) {
+            WebSocketLite ws = null;
+            try {
+                ws = new WebSocketLite(VaughnProvider.chatServer(c0.id), "/mvn", 90_000);
+                vaughnWs = ws;
+                ws.send("MVN AUTH guest");
+                java.util.List<String[]> history = new java.util.ArrayList<>();
+                boolean joined = false;
+                backoffMs = 2000;
+                while (ircActive && myGen == gen) {
+                    String msg = ws.receive().replace("\0", "").trim();
+                    for (String line : msg.split("\n")) {
+                        line = line.trim();
+                        if (line.isEmpty()) continue;
+                        if (line.equals("PING")) {
+                            ws.send("PONG");
+                        } else if (!joined && line.startsWith("ACK")) {
+                            ws.send("JOIN " + chan);
+                            joined = true;
+                        } else if (line.equals("MVN HISTORYEND")) {
+                            // On joining, just the last few lines of what was said before.
+                            for (int i = Math.max(0, history.size() - 15); i < history.size(); i++) vaughnPost(history.get(i), c0, myGen);
+                            history.clear();
+                        } else {
+                            String[] m = vaughnLine(line, chan);
+                            if (m == null) continue;
+                            if (m[2] != null) history.add(m);
+                            else vaughnPost(m, c0, myGen);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (ws != null) ws.close();
+                if (vaughnWs == ws) vaughnWs = null;
+            }
+            if (!ircActive || myGen != gen) break;
+            try {
+                Thread.sleep(backoffMs);
+            } catch (InterruptedException e) {
+                break;
+            }
+            backoffMs = Math.min(15_000, backoffMs * 2);
+        }
+    }
+
+    /**
+     * A Vaughn chat line ("name;color;…;id CHAT #vl-x :text", or a HISTORY line from before joining) as
+     * {user, text, history?}; null for anything else.
+     */
+    private static String[] vaughnLine(String line, String chan) {
+        String low = chan.toLowerCase(Locale.ROOT);
+        int at = line.indexOf(" CHAT " + low + " :");
+        String marker = " CHAT " + low + " :";
+        boolean hist = false;
+        if (at < 0) {
+            at = line.indexOf(" PRIVMSG " + low + " :");
+            marker = " PRIVMSG " + low + " :";
+        }
+        if (at < 0) {
+            int h = line.indexOf(" HISTORY ");
+            int t = h < 0 ? -1 : line.indexOf(" " + low + " :", h);
+            if (t < 0) return null;
+            at = h;
+            marker = line.substring(h, t + low.length() + 3);
+            hist = true;
+        }
+        String info = line.substring(0, at), text = line.substring(at + marker.length());
+        String user = info.split(";", 2)[0].trim();
+        if (user.isEmpty() || user.startsWith(":") || user.equalsIgnoreCase("vn")) return null;
+        // The site's own notices: who came and went.
+        if (user.equalsIgnoreCase("vaughn") && text.trim().startsWith("->")) return null;
+        text = text.replace("&semi;", ";").replace("&#034;", "\"").replace("&quot;", "\"").replace("&#039;", "'")
+                .replace("&#096;", "`").replace("&#092;", "\\").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").trim();
+        if (text.isEmpty() || text.equals("<purged message>")) return null;
+        String[] parts = info.split(";");
+        String color = parts.length > 1 ? parts[1].trim() : "";
+        return new String[]{user, text, hist ? "h" : null, color};
+    }
+
+    private void vaughnPost(String[] m, Channel c0, int myGen) {
+        int color;
+        try {
+            color = m[3].isEmpty() ? parseColor("", m[0]) : Color.parseColor(m[3].matches("[0-9a-fA-F]{6}") ? "#" + m[3] : m[3]);
+        } catch (Exception e) {
+            color = parseColor("", m[0]);
+        }
+        post(m[0], color, Emotes.vaughnParts(m[1]), Service.VAUGHN, c0.id, myGen);
+    }
+
     /** Turns the channel's emote words into pictures (off the chat thread), then shows the line. */
     private void post(String user, int color, java.util.List<Emotes.Part> parts, Service service, String channelId, int myGen) {
         post(user, color, parts, service, channelId, myGen, 0);
@@ -436,6 +604,9 @@ final class LiveChat {
 
     private void stopIrc() {
         ircActive = false;
+        WebSocketLite ws = vaughnWs;
+        vaughnWs = null;
+        if (ws != null) ws.close();
         Socket s = ircSocket;
         ircSocket = null;
         if (s != null) {
@@ -551,7 +722,7 @@ final class LiveChat {
         t.setPadding(0, Ui.dp(a, 3), 0, Ui.dp(a, 3));
         applyShadow(t, !ChatLayout.isSide(store.chatPosition()) || store.chatClear());
         // Filtered lines stay in the list, hidden, so switching a setting applies at once both ways.
-        tag(t, r.emoteOnly, isBot(user, textOf(r.parts)), store);
+        tag(t, user, r.emoteOnly, isBot(user, textOf(r.parts)), store);
         nativePanel.addView(t);
         while (nativePanel.getChildCount() > MAX_LINES) nativePanel.removeViewAt(0);
         if (t.getVisibility() == View.GONE) return;
