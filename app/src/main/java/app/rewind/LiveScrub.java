@@ -50,7 +50,7 @@ final class LiveScrub {
         boolean back = k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_MEDIA_REWIND;
         boolean fwd = k == KeyEvent.KEYCODE_DPAD_RIGHT || k == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD;
         if (!active()) {
-            if (!back || !down || c == null || !c.live) return false;
+            if (!back || !down || c == null || !c.live || !c.service.liveRecordings()) return false;
             if (c.liveStartedAt <= 0) {
                 Toast.makeText(a, I18n.t("This stream's start time isn't known, so it can't be rewound."), Toast.LENGTH_SHORT).show();
                 return true;

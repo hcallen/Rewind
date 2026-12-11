@@ -228,6 +228,16 @@ abstract class StreamView {
         applyQuality();
     }
 
+    /** False where the stream comes in one quality only, or the site's player can't be told which. */
+    boolean qualityAdjustable() {
+        return service() != Service.VAUGHN;
+    }
+
+    /** The Audio only row; it saves data only where the quality can be lowered. */
+    Sheet.Row audioOnlyRow(Runnable on) {
+        return new Sheet.Row("🎧  Audio only", qualityAdjustable() ? "Black screen and the lowest picture quality, to save data" : "Black screen, sound only", on, false);
+    }
+
     Sheet.Row qualityRow() {
         String value = qualityOverride < 0 ? I18n.t("Auto") + " · " + MultiView.qualityName(quality()) : MultiView.qualityName(qualityOverride);
         return new Sheet.Row("🎚  Quality", value, () -> {

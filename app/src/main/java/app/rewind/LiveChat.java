@@ -610,10 +610,13 @@ final class LiveChat {
         Socket s = ircSocket;
         ircSocket = null;
         if (s != null) {
-            try {
-                s.close();
-            } catch (Exception ignored) {
-            }
+            // Closing TLS talks to the server, which Android forbids on the main thread.
+            new Thread(() -> {
+                try {
+                    s.close();
+                } catch (Exception ignored) {
+                }
+            }, "irc-close").start();
         }
         Thread t = ircThread;
         ircThread = null;

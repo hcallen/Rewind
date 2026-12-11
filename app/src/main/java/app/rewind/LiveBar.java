@@ -74,9 +74,11 @@ final class LiveBar extends LinearLayout {
         add.setOnClickListener(v -> multi.run());
         buttons.addView(add);
         first = add;
-        TextView past = Ui.button(a, "Past streams");
-        past.setOnClickListener(v -> ChannelActivity.open(a, c));
-        buttons.addView(past, Ui.gap(a));
+        if (c.service.pastStreams()) {
+            TextView past = Ui.button(a, "Past streams");
+            past.setOnClickListener(v -> ChannelActivity.open(a, c));
+            buttons.addView(past, Ui.gap(a));
+        }
         buttons.addView(Ui.followButton(a, store, c, touched), Ui.gap(a));
         addView(buttons);
     }
