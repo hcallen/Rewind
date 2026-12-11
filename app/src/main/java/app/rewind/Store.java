@@ -28,6 +28,29 @@ final class Store {
         follows = c.getSharedPreferences("follows", Context.MODE_PRIVATE);
         settings = c.getSharedPreferences("settings", Context.MODE_PRIVATE);
         keepAccountFollows(c);
+        keepEndedLive();
+    }
+
+    /**
+     * Streams watched while live and ended since were dropped from Continue watching as if finished (a live
+     * save is always 15 s short of its length). Once: they're marked as ended-live entries, so they show again.
+     */
+    private void keepEndedLive() {
+        if (settings.getBoolean("keptEndedLive", false)) return;
+        synchronized (WRITE_LOCK) {
+            SharedPreferences.Editor e = progress.edit();
+            for (Map.Entry<String, ?> en : progress.getAll().entrySet()) {
+                try {
+                    JSONObject o = new JSONObject(String.valueOf(en.getValue()));
+                    if (o.optBoolean("live") || o.optBoolean("ended") || o.optLong("dur") - o.optLong("pos") != 15_000L) continue;
+                    o.put("ended", true);
+                    e.putString(en.getKey(), o.toString());
+                } catch (JSONException ignored) {
+                }
+            }
+            e.apply();
+            settings.edit().putBoolean("keptEndedLive", true).apply();
+        }
     }
 
     /**
@@ -505,6 +528,13 @@ final class Store {
         return false;
     }
 
+    /** Every followed channel's key, lower case: for checking many channels at once. */
+    java.util.Set<String> followedKeys() {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        for (Followed f : followed()) out.add(f.key().toLowerCase(java.util.Locale.ROOT));
+        return out;
+    }
+
     void follow(Channel c) {
         synchronized (WRITE_LOCK) {
             List<Followed> list = followed();
@@ -858,6 +888,18 @@ final class Store {
     // ---------------- Past streams row on home ----------------
 
     static final int[] CONTINUE_COUNTS = {5, 10, 15, 20, 30, 50, 0};
+    static final int[] RECENT_COUNTS = {5, 10, 16, 25, 50};
+    /** Streamers remembered for Recently watched (the row shows {@link #recentLimit()} of them). */
+    private static final int RECENT_KEPT = 50;
+
+    /** How many streamers the Recently watched row shows. */
+    int recentLimit() {
+        return settings.getInt("recentLimit", 16);
+    }
+
+    void setRecentLimit(int n) {
+        settings.edit().putInt("recentLimit", Math.max(1, n)).apply();
+    }
     static final int[] PAST_COUNTS = {12, 24, 36, 48};
     static final int[] PAST_DAYS = {0, 1, 3, 7, 14, 30};
     static final int[] PAST_PER_SERVICE = {0, 3, 6, 12};
@@ -1040,7 +1082,7 @@ final class Store {
             copy.name = c.name.isEmpty() ? (existingName.isEmpty() ? c.id : existingName) : c.name;
             copy.avatar = c.avatar.isEmpty() ? existingAvatar : c.avatar;
             all.add(0, copy);
-            while (all.size() > 16) all.remove(all.size() - 1);
+            while (all.size() > RECENT_KEPT) all.remove(all.size() - 1);
             writeRecentChannels(all);
         }
     }

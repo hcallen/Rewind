@@ -43,6 +43,32 @@ final class SleepTimer {
         return true;
     }
 
+    /** Every choice, for the options sub-menu: Off, the times, End of video. */
+    static String[] choices() {
+        String[] out = new String[STEPS.length + 1];
+        for (int i = 0; i < STEPS.length; i++) {
+            int m = STEPS[i];
+            out[i] = m == 0 ? "Off" : m < 60 ? m + " min" : m % 60 == 0 ? (m / 60) + " h" : (m / 60) + " h " + (m % 60) + " min";
+        }
+        out[STEPS.length] = "End of video";
+        return out;
+    }
+
+    /** The ticked choice: Off or End of video; a running timer has none (its row shows the time left). */
+    static int choiceIndex() {
+        return atEnd ? STEPS.length : endsAt == 0 ? 0 : -1;
+    }
+
+    /** Sets the timer to {@link #choices()}[i], counting from now. */
+    static void set(int i) {
+        main.removeCallbacks(fire);
+        atEnd = i >= STEPS.length;
+        endsAt = 0;
+        if (atEnd || i <= 0) return;
+        endsAt = System.currentTimeMillis() + STEPS[i] * 60_000L;
+        main.postDelayed(fire, STEPS[i] * 60_000L);
+    }
+
     /** Off → 15 → 30 min, then every 30 min up to 3 h → End of video → Off. */
     static void next() {
         main.removeCallbacks(fire);

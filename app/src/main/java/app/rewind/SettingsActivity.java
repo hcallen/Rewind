@@ -347,11 +347,6 @@ public class SettingsActivity extends Activity {
 
     /** A setting with a few choices: OK moves to the next one. */
     /** The choice after {@code v} in {@code steps}, wrapping round. */
-    private static int nextOf(int[] steps, int v) {
-        for (int i = 0; i < steps.length; i++) if (steps[i] == v) return steps[(i + 1) % steps.length];
-        return steps[0];
-    }
-
     private static String pastDaysLabel(int d) {
         return d == 0 ? I18n.t("Any age") : d == 1 ? I18n.t("Last day") : I18n.f("Last %d days", d);
     }
@@ -364,6 +359,23 @@ public class SettingsActivity extends Activity {
         });
     }
 
+    /** A setting with more than two choices: a sub-menu lists them all (current one ticked). */
+    private void choose(String label, String note, String value, String[] names, int current, java.util.function.IntConsumer pick) {
+        final int my = idx;
+        row(label, note, value + " ›", () -> Ui.choiceSheet(this, label.replaceAll("^[^\\p{L}]+", ""), names, current, pick, () -> rebuild(my)));
+    }
+
+    private static int at(int[] steps, int v) {
+        for (int i = 0; i < steps.length; i++) if (steps[i] == v) return i;
+        return -1;
+    }
+
+    private static String[] names(int[] steps, java.util.function.IntFunction<String> name) {
+        String[] out = new String[steps.length];
+        for (int i = 0; i < steps.length; i++) out[i] = name.apply(steps[i]);
+        return out;
+    }
+
     private void link(String label, String note, Runnable run) {
         row(label, note, "›", run);
     }
@@ -372,11 +384,11 @@ public class SettingsActivity extends Activity {
 
     private void services() {
         title("Services", "Choose whose streams appear in Continue watching, Following, Live now, Search and multi-view.");
-        cycle("🌐 Language", "The language of Rewind's menus", I18n.name(store.language()), () -> {
-            String cur = store.language();
-            int i = 0;
-            for (int k = 0; k < I18n.CODES.length; k++) if (I18n.CODES[k].equals(cur)) i = k;
-            String next = I18n.CODES[(i + 1) % I18n.CODES.length];
+        String[] langNames = new String[I18n.CODES.length];
+        for (int k = 0; k < langNames.length; k++) langNames[k] = I18n.name(I18n.CODES[k]);
+        choose("🌐 Language", "The language of Rewind's menus", I18n.name(store.language()), langNames,
+                Arrays.asList(I18n.CODES).indexOf(store.language()), i -> {
+            String next = I18n.CODES[i];
             store.setLanguage(next);
             I18n.set(this, next);
             languageJustChanged = true;
@@ -401,28 +413,31 @@ public class SettingsActivity extends Activity {
 
     private void home() {
         title("Home screen", "The rows on the home screen, in order. Choose one to move it or hide it.");
-        cycle("When Rewind starts", "What opens first", startLabel(store.startScreen()), () -> {
-            List<String> opts = new ArrayList<>(Arrays.asList("home", "last"));
-            for (Store.Lineup l : store.lineups()) opts.add("lineup:" + l.name);
-            int i = opts.indexOf(store.startScreen());
-            store.setStartScreen(opts.get((i + 1) % opts.size()));
+        List<String> starts = new ArrayList<>(Arrays.asList("home", "last"));
+        for (Store.Lineup l : store.lineups()) starts.add("lineup:" + l.name);
+        String[] startNames = new String[starts.size()];
+        for (int k = 0; k < startNames.length; k++) startNames[k] = startLabel(starts.get(k));
+        if (starts.size() > 2) choose("When Rewind starts", "What opens first", startLabel(store.startScreen()), startNames,
+                starts.indexOf(store.startScreen()), i -> store.setStartScreen(starts.get(i)));
+        else cycle("When Rewind starts", "What opens first", startLabel(store.startScreen()), () -> {
+            int i = starts.indexOf(store.startScreen());
+            store.setStartScreen(starts.get((i + 1) % starts.size()));
         });
         toggle("Watch together card in Live now", "Show a one-click multi-view card when 2+ followed channels are live", store.watchTogetherCard(), store::setWatchTogetherCard);
         group("Continue watching row");
-        cycle("How many", "Most recently watched first",
-                store.continueLimit() == 0 ? I18n.t("No limit") : I18n.streams(store.continueLimit()), () -> {
-            store.setContinueLimit(nextOf(Store.CONTINUE_COUNTS, store.continueLimit()));
-        });
+        java.util.function.IntFunction<String> limitName = n -> n == 0 ? I18n.t("No limit") : I18n.streams(n);
+        choose("How many", "Most recently watched first", limitName.apply(store.continueLimit()),
+                names(Store.CONTINUE_COUNTS, limitName), at(Store.CONTINUE_COUNTS, store.continueLimit()), i -> store.setContinueLimit(Store.CONTINUE_COUNTS[i]));
+        group("Recently watched row");
+        choose("How many", "Most recently watched first", I18n.channels(store.recentLimit()),
+                names(Store.RECENT_COUNTS, I18n::channels), at(Store.RECENT_COUNTS, store.recentLimit()), i -> store.setRecentLimit(Store.RECENT_COUNTS[i]));
         group("Past streams row");
-        cycle("How many", "Past streams per service on the home screen", I18n.streams(store.pastCount()), () -> {
-            store.setPastCount(nextOf(Store.PAST_COUNTS, store.pastCount()));
-        });
-        cycle("How far back", "Leave out older streams", pastDaysLabel(store.pastDays()), () -> {
-            store.setPastDays(nextOf(Store.PAST_DAYS, store.pastDays()));
-        });
-        cycle("Most from one service", "So one service doesn't crowd out the others", store.pastPerService() == 0 ? I18n.t("No limit") : I18n.streams(store.pastPerService()), () -> {
-            store.setPastPerService(nextOf(Store.PAST_PER_SERVICE, store.pastPerService()));
-        });
+        choose("How many", "Past streams per service on the home screen", I18n.streams(store.pastCount()),
+                names(Store.PAST_COUNTS, I18n::streams), at(Store.PAST_COUNTS, store.pastCount()), i -> store.setPastCount(Store.PAST_COUNTS[i]));
+        choose("How far back", "Leave out older streams", pastDaysLabel(store.pastDays()),
+                names(Store.PAST_DAYS, SettingsActivity::pastDaysLabel), at(Store.PAST_DAYS, store.pastDays()), i -> store.setPastDays(Store.PAST_DAYS[i]));
+        choose("Most from one service", "So one service doesn't crowd out the others", limitName.apply(store.pastPerService()),
+                names(Store.PAST_PER_SERVICE, limitName), at(Store.PAST_PER_SERVICE, store.pastPerService()), i -> store.setPastPerService(Store.PAST_PER_SERVICE[i]));
         group("Rows");
         List<String> order = store.homeRows();
         for (int i = 0; i < order.size(); i++) {
@@ -452,19 +467,13 @@ public class SettingsActivity extends Activity {
         title("Watching", "Playing past streams and how video looks.");
         toggle("Play the next past stream", "When one ends", store.autoNext(), store::setAutoNext);
         toggle("Closed captions", "Subtitles on YouTube videos and streams, in your TV's language when there are some", store.captions(), store::setCaptions);
-        cycle("Seek step", "How far each tap of ◀ or ▶ jumps in a past stream", store.seekStepSec() + " s", () -> {
-            int[] steps = {10, 15, 30};
-            int i = 0;
-            for (int k = 0; k < steps.length; k++) if (steps[k] == store.seekStepSec()) i = k;
-            store.setSeekStepSec(steps[(i + 1) % steps.length]);
-        });
-        cycle("Highest quality", "For a single stream; lower it on a slow connection",
-                store.maxQuality() == 0 ? "Best available" : store.maxQuality() + "p", () -> {
-                    int[] steps = {0, 1080, 720, 480, 360};
-                    int i = 0;
-                    for (int k = 0; k < steps.length; k++) if (steps[k] == store.maxQuality()) i = k;
-                    store.setMaxQuality(steps[(i + 1) % steps.length]);
-                });
+        int[] seekSteps = {10, 15, 30};
+        choose("Seek step", "How far each tap of ◀ or ▶ jumps in a past stream", store.seekStepSec() + " s",
+                names(seekSteps, n -> n + " s"), at(seekSteps, store.seekStepSec()), i -> store.setSeekStepSec(seekSteps[i]));
+        int[] qualitySteps = {0, 1080, 720, 480, 360};
+        java.util.function.IntFunction<String> qualityName = q -> q == 0 ? "Best available" : q + "p";
+        choose("Highest quality", "For a single stream; lower it on a slow connection", qualityName.apply(store.maxQuality()),
+                names(qualitySteps, qualityName), at(qualitySteps, store.maxQuality()), i -> store.setMaxQuality(qualitySteps[i]));
         List<Store.Followed> hidden = store.hiddenChannels();
         final int hiddenIdx = idx;
         link(I18n.f("Hidden channels (%d)", hidden.size()), hidden.isEmpty() ? "Hide a channel from its page to stop it being suggested" : "Choose one to show it again", () -> {
@@ -485,19 +494,24 @@ public class SettingsActivity extends Activity {
 
     private void live() {
         title("Live streams", "Joining, catching up and finding live streams.");
-        cycle("Catch-up speed", "How fast \"Catch up to live\" plays until you reach live", StreamView.speedLabel(store.catchUpSpeed()), () -> {
-            float next = StreamView.nextSpeed(store.catchUpSpeed());
-            store.setCatchUpSpeed(next == 1f ? 1.25f : next); // 1.25× → 1.5× → 1.75× → 2× → 1.25×
-        });
+        float[] catchUps = {1.25f, 1.5f, 1.75f, 2f};
+        String[] catchUpNames = new String[catchUps.length];
+        int catchUpNow = 0;
+        for (int k = 0; k < catchUps.length; k++) {
+            catchUpNames[k] = StreamView.speedLabel(catchUps[k]);
+            if (Math.abs(catchUps[k] - store.catchUpSpeed()) < 0.01f) catchUpNow = k;
+        }
+        choose("Catch-up speed", "How fast \"Catch up to live\" plays until you reach live", StreamView.speedLabel(store.catchUpSpeed()),
+                catchUpNames, catchUpNow, i -> store.setCatchUpSpeed(catchUps[i]));
         toggle("Pop-up when a channel you follow goes live", null, Alerts.enabled(), Alerts::setEnabled);
         final int langIdx = idx;
         row("Live stream language", "For live lists in Search and multi-view (Kick and Twitch say a stream's language)",
                 Provider.languageName(Provider.language()) + " ›", () -> SearchActivity.languageSheet(this, () -> rebuild(langIdx)));
-        cycle("Live now order", "On the home screen", liveSortLabel(store.liveSort()), () -> {
-            String[] o = {"viewers", "newest", "name"};
-            int i = Arrays.asList(o).indexOf(store.liveSort());
-            store.setLiveSort(o[(i + 1) % o.length]);
-        });
+        String[] sorts = {"viewers", "newest", "name"};
+        String[] sortNames = new String[sorts.length];
+        for (int k = 0; k < sorts.length; k++) sortNames[k] = liveSortLabel(sorts[k]);
+        choose("Live now order", "On the home screen", liveSortLabel(store.liveSort()), sortNames,
+                Arrays.asList(sorts).indexOf(store.liveSort()), i -> store.setLiveSort(sorts[i]));
         toggle("Chat QR code on live streams", "A code in the corner: scan it to open the channel and chat on your phone", store.chatQr(), store::setChatQr);
     }
 
@@ -507,20 +521,18 @@ public class SettingsActivity extends Activity {
         toggle("Live chat", "Show chat on live streams (Kick, Rumble, Twitch and YouTube)", store.liveChat(), store::setLiveChat);
         toggle("Chat replay on past streams", "Show synchronized chat replay on past streams (Kick, Twitch and YouTube)", store.chatVisible(), store::setChatVisible);
         group("Position & size");
-        cycle("Chat position", "Left or right side of the video, or floating in a corner (half height)", ChatLayout.label(store.chatPosition()),
-                () -> store.setChatPosition(ChatLayout.next(store.chatPosition())));
-        cycle("Chat width", "How wide the chat panel is (all services)", ChatLayout.sizeLabel(store.chatArea()), () -> store.setChatArea((store.chatArea() + 1) % 4));
+        choose("Chat position", "At a side, beside or over the video; or floating in a corner (half height)", ChatLayout.label(store.chatPosition()),
+                ChatLayout.labels(), ChatLayout.indexOf(store.chatPosition()), i -> store.setChatPosition(ChatLayout.POSITIONS[i]));
+        choose("Chat width", "How wide the chat panel is (all services)", ChatLayout.sizeLabel(store.chatArea()),
+                ChatLayout.sizeLabels(), store.chatArea(), store::setChatArea);
         group("Appearance");
         if (ChatLayout.isSide(store.chatPosition())) {
-            toggle("Clear background, over the video", "Overlay chat over the video instead of shrinking it · Twitch live & past, Kick past", store.chatClear(), store::setChatClear);
+            toggle("Clear background, over the video", "Overlay chat over the video instead of shrinking it · Twitch and Kick chat", store.chatClear(), store::setChatClear);
         }
-        cycle("Chat text size", "Twitch live & past chat, Kick past chat", chatSizeLabel(store.chatSize()), () -> {
-            int[] steps = {11, 13, 16, 19};
-            int i = 1;
-            for (int k = 0; k < steps.length; k++) if (steps[k] == store.chatSize()) i = k;
-            store.setChatSize(steps[(i + 1) % steps.length]);
-        });
-        toggle("Hide emote-only messages", "Skip messages with only emotes or emoji · Twitch live chat, Kick past chat", store.hideEmoteOnly(), store::setHideEmoteOnly);
+        int[] textSteps = {11, 13, 16, 19};
+        choose("Chat text size", "Twitch and Kick chat", chatSizeLabel(store.chatSize()),
+                names(textSteps, SettingsActivity::chatSizeLabel), at(textSteps, store.chatSize()), i -> store.setChatSize(textSteps[i]));
+        toggle("Hide emote-only messages", "Skip messages with only emotes or emoji · Twitch and Kick chat", store.hideEmoteOnly(), store::setHideEmoteOnly);
     }
 
     private void channels() {
@@ -715,8 +727,9 @@ public class SettingsActivity extends Activity {
         title("Stats", "Watch time, streaks, top channels and more. Kept on this TV.");
         link("Your stats", "Today, this week, all time, streaks, channels and categories", () -> startActivity(new Intent(this, StatsActivity.class)));
         int rh = Stats.reminderHours();
-        cycle("Watch-time reminder", "A pop-up once a day when you've watched that long",
-                rh == 0 ? "Off" : "After " + rh + (rh == 1 ? " hour" : " hours"), () -> Stats.setReminderHours((Stats.reminderHours() + 1) % 5));
+        java.util.function.IntFunction<String> remindName = h -> h == 0 ? "Off" : "After " + h + (h == 1 ? " hour" : " hours");
+        choose("Watch-time reminder", "A pop-up once a day when you've watched that long", remindName.apply(rh),
+                names(new int[]{0, 1, 2, 3, 4}, remindName), rh, Stats::setReminderHours);
     }
 
     private void about() {
@@ -741,10 +754,13 @@ public class SettingsActivity extends Activity {
         });
         toggle("Check for updates automatically", "Once a day when Rewind opens", Updater.autoCheck(), Updater::setAutoCheck);
         group("Privacy");
-        TextView priv = Ui.text(this,
-                "Nothing is tracked or sent anywhere. Rewind has no ads, no analytics and no Rewind servers. "
-                        + "Your follows, groups, watch history, resume positions, stats, settings and API keys stay on this TV. "
-                        + "The phone & computer page runs only on your home Wi-Fi, and Rewind only connects directly to Kick, Rumble, Twitch and YouTube (and GitHub when checking for updates).",
+        // Translated a sentence at a time (that's how the translations are kept).
+        TextView priv = Ui.rawText(this,
+                I18n.t("Nothing is tracked or sent anywhere. Rewind has no ads, no analytics and no Rewind servers.") + " "
+                        + I18n.t("Any ads you see come from the streaming services themselves, inside their streams, not from Rewind.") + " "
+                        + I18n.t("Your follows, groups, watch history, resume positions, stats, settings and API keys stay on this TV.") + " "
+                        + I18n.t("The phone & computer page runs only on your home Wi-Fi, and Rewind connects directly only to Kick, Rumble, Twitch and YouTube, to 7TV, BetterTTV and FrankerFaceZ for chat emotes, and to GitHub when checking for updates.") + " "
+                        + I18n.t("Those services may keep their own records of what they're asked for, such as your IP address and what you watch, under their own privacy policies."),
                 15, Ui.MUTED, false);
         priv.setBackground(Ui.rounded(Ui.CARD, Ui.dp(this, 12)));
         priv.setPadding(Ui.dp(this, 18), Ui.dp(this, 14), Ui.dp(this, 18), Ui.dp(this, 14));

@@ -26,6 +26,8 @@ final class ImageLoader {
     private final java.util.Map<String, Long> failed = Collections.synchronizedMap(new java.util.HashMap<>());
     private final java.util.Map<ImageView, String> targets = Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private final ExecutorService pool = Executors.newFixedThreadPool(4);
+    /** Pictures being fetched: a second card wanting one waits for the same download. */
+    private final Set<String> loading = Collections.synchronizedSet(new HashSet<>());
     private final Handler main = new Handler(Looper.getMainLooper());
 
     void load(final String url, final ImageView iv, final int maxPx) {
@@ -44,12 +46,16 @@ final class ImageLoader {
         }
         iv.setImageDrawable(null);
         if (pool.isShutdown()) return; // the screen is closing
+        if (!loading.add(key)) return; // already on its way: shown on every card waiting for it
         try {
             pool.execute(() -> {
-                if (!key.equals(targets.get(iv))) return; // row was recycled before we started
+                if (!targets.containsValue(key)) { // every card that wanted it was recycled before we started
+                    loading.remove(key);
+                    return;
+                }
                 Bitmap bmp = null;
                 try {
-                    byte[] data = Http.getBytes(url, 3 * 1024 * 1024);
+                    byte[] data = Http.getImage(url, 3 * 1024 * 1024);
                     BitmapFactory.Options o = new BitmapFactory.Options();
                     o.inJustDecodeBounds = true;
                     BitmapFactory.decodeByteArray(data, 0, data.length, o);
@@ -66,10 +72,18 @@ final class ImageLoader {
                 if (result == null) failed.put(url, System.currentTimeMillis());
                 else cache.put(key, result);
                 main.post(() -> {
-                    if (key.equals(iv.getTag())) iv.setImageBitmap(result);
+                    loading.remove(key);
+                    if (result == null) return;
+                    java.util.List<ImageView> waiting = new java.util.ArrayList<>();
+                    synchronized (targets) {
+                        for (java.util.Map.Entry<ImageView, String> e : targets.entrySet())
+                            if (key.equals(e.getValue())) waiting.add(e.getKey());
+                    }
+                    for (ImageView v : waiting) if (key.equals(v.getTag())) v.setImageBitmap(result);
                 });
             });
         } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            loading.remove(key);
         }
     }
 

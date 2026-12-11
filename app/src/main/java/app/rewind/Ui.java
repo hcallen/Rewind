@@ -619,6 +619,22 @@ final class Ui {
         }).hint("OK  choose  ·  Hold OK  delete  ·  BACK  options").onBack(back);
     }
 
+    /**
+     * A setting with several choices as a sub-menu: every choice listed, the current one ticked. Choosing one
+     * applies it and goes {@code back} (to the options menu), as Back does.
+     */
+    static void choiceSheet(Activity a, String title, String[] labels, int current, java.util.function.IntConsumer pick, Runnable back) {
+        Sheet.show(a, title, rows -> {
+            for (int i = 0; i < labels.length; i++) {
+                final int k = i;
+                rows.add(new Sheet.Row((i == current ? "✓  " : "     ") + I18n.t(labels[i]), null, () -> {
+                    pick.accept(k);
+                    back.run();
+                }, false));
+            }
+        }).onBack(back).focusRow("✓");
+    }
+
     /** Follow / Following button. */
     static TextView followButton(Activity a, Store store, Channel c, Runnable onChange) {
         TextView b = button(a, "");

@@ -104,6 +104,9 @@ abstract class StreamView {
     /** Applies {@link #quality()} to the player. */
     abstract void applyQuality();
 
+    /** Opens this stream's options menu again (the one last shown: live or past), focused on a row. */
+    abstract void reopenMenu(String rowStart);
+
     /** Shows its bar (title, position) for a moment. */
     abstract void showOverlay();
 
@@ -214,12 +217,28 @@ abstract class StreamView {
     Sheet.Row qualityRow() {
         String value = qualityOverride < 0 ? I18n.t("Auto") + " · " + MultiView.qualityName(quality()) : MultiView.qualityName(qualityOverride);
         return new Sheet.Row("🎚  Quality", value, () -> {
-            int i = 0;
-            for (int k = 0; k < QUALITIES.length; k++) if (QUALITIES[k] == qualityOverride) i = k;
-            qualityOverride = QUALITIES[(i + 1) % QUALITIES.length];
-            applyQuality();
-            host.changed(this);
-        }, true);
+            int now = 0;
+            for (int k = 0; k < QUALITIES.length; k++) if (QUALITIES[k] == qualityOverride) now = k;
+            String[] names = new String[QUALITIES.length];
+            for (int k = 0; k < names.length; k++) {
+                int q = QUALITIES[k];
+                names[k] = q < 0 ? I18n.t("Auto") + " · " + MultiView.qualityName(autoQuality()) : MultiView.qualityName(q);
+            }
+            Ui.choiceSheet(a, "Quality", names, now, i -> {
+                qualityOverride = QUALITIES[i];
+                applyQuality();
+                host.changed(this);
+            }, () -> reopenMenu("🎚"));
+        }, false);
+    }
+
+    /** The quality "Auto" picks here. */
+    private int autoQuality() {
+        int keep = qualityOverride;
+        qualityOverride = -1;
+        int q = quality();
+        qualityOverride = keep;
+        return q;
     }
 
     /** The rows for the whole screen at the top of the options. */
@@ -229,6 +248,19 @@ abstract class StreamView {
 
     void bottomRows(List<Sheet.Row> rows) {
         host.bottomRows(this, rows);
+    }
+
+    static final float[] SPEEDS = {1f, 1.25f, 1.5f, 1.75f, 2f};
+
+    static String[] speedNames() {
+        String[] out = new String[SPEEDS.length];
+        for (int i = 0; i < out.length; i++) out[i] = SPEEDS[i] == 1f ? "Normal" : speedLabel(SPEEDS[i]);
+        return out;
+    }
+
+    static int speedIndex(float s) {
+        for (int i = 0; i < SPEEDS.length; i++) if (Math.abs(SPEEDS[i] - s) < 0.01f) return i;
+        return 0;
     }
 
     static float nextSpeed(float s) {

@@ -97,8 +97,6 @@ final class PhoneLink {
             running = true;
             WebTwitch.resume(); // a Twitch sign-in started from the page before Rewind restarted
             url = "http://" + ip + ":" + server.getLocalPort() + "/" + KEY;
-            main.removeCallbacks(WATCH);
-            main.postDelayed(WATCH, 5000);
             Thread t = new Thread(PhoneLink::serve, "phone-link");
             t.setDaemon(true);
             t.start();
@@ -107,20 +105,11 @@ final class PhoneLink {
         }
     }
 
-    /** Every 5 s while the server runs: keeps it up while Rewind is on screen. */
-    private static final Runnable WATCH = new Runnable() {
-        @Override
-        public void run() {
-            if (!running) return;
-            if (App.visible()) startGlobal();
-            main.postDelayed(this, 5000);
-        }
-    };
+    // Kept up while Rewind is on screen by App's own check every 10 s (one check, not two).
 
     static synchronized void stopGlobal() {
         running = false;
         url = null;
-        main.removeCallbacks(WATCH);
         try {
             if (server != null) server.close();
         } catch (Exception ignored) {

@@ -637,7 +637,11 @@ public class SearchActivity extends Activity {
                     }
                     if (!c.liveCategory.isEmpty()) theirCats.putIfAbsent(c.liveCategory, c.service);
                 }
-                for (List<Channel> l : lists) for (Channel c : l) if (store.isFollowed(c)) out.putIfAbsent(c.key().toLowerCase(Locale.ROOT), c);
+                java.util.Set<String> followedKeys = store.followedKeys();
+                for (List<Channel> l : lists) for (Channel c : l) {
+                    String k = c.key().toLowerCase(Locale.ROOT);
+                    if (followedKeys.contains(k)) out.putIfAbsent(k, c);
+                }
                 res = new ArrayList<>(out.values());
                 Collections.sort(res, (a, b) -> Long.compare(b.viewers, a.viewers));
             } else {

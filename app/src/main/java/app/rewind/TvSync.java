@@ -155,6 +155,7 @@ final class TvSync {
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL("http://" + ip + ":" + port + "/rewind/hello").openConnection();
+            c.setUseCaches(false);
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(700);
             c.setReadTimeout(1000);
@@ -207,6 +208,7 @@ final class TvSync {
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL("http://" + ip + ":" + port + "/rewind/backup" + (withKeys ? "?keys=1" : "")).openConnection();
+            c.setUseCaches(false);
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(4000);
             c.setReadTimeout(10000);
@@ -239,6 +241,7 @@ final class TvSync {
                     .put("data", Backup.export(withKeys));
             byte[] payload = offer.toString().getBytes(StandardCharsets.UTF_8);
             c = (HttpURLConnection) new URL("http://" + ip + ":" + port + "/rewind/sync-offer").openConnection();
+            c.setUseCaches(false);
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(4000);
             c.setReadTimeout(50_000); // wait while the user confirms on the receiving TV

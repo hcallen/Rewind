@@ -74,6 +74,8 @@ abstract class Provider {
         if (app != null) return;
         app = c.getApplicationContext();
         if (app instanceof android.app.Application) App.register((android.app.Application) app);
+        final java.io.File httpCache = new java.io.File(app.getCacheDir(), "http");
+        new Thread(() -> Http.installCache(httpCache), "http-cache").start();
         I18n.set(app, app.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("language", "auto"));
         all.put(Service.KICK, new KickProvider());
         all.put(Service.TWITCH, new TwitchProvider());

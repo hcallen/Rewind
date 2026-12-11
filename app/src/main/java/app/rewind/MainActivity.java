@@ -520,7 +520,7 @@ public class MainActivity extends Activity {
             if (effContinue != null && p.video.service != effContinue) continue;
             Video v = p.video;
             // Round-the-clock streams have run for days: an hour count like 892:34:55 means nothing there.
-            String sub = p.live ? Ui.join(v.channelName, p.positionMs < 24 * 3_600_000L ? I18n.f("left off at %s", Ui.clock(p.positionMs)) : I18n.f("watched %s", since(p.updatedAt)))
+            String sub = p.live || p.endedLive ? Ui.join(v.channelName, p.positionMs < 24 * 3_600_000L ? I18n.f("left off at %s", Ui.clock(p.positionMs)) : I18n.f("watched %s", since(p.updatedAt)))
                     : Ui.join(v.channelName, I18n.f("%s left", Ui.clock(p.durationMs - p.positionMs)));
             boolean liveNow = p.live && !endedLive.contains(v.key());
             LinearLayout card = Ui.tag(Ui.wideCard(this, images, v.thumb, liveNow ? "LIVE" : p.live ? null : Ui.clock(p.durationMs),
@@ -787,6 +787,8 @@ public class MainActivity extends Activity {
         recentRow.removeAllViews();
         List<Channel> list = store.recentChannels();
         list.removeIf(c -> !Provider.shown(c.service));
+        int limit = store.recentLimit();
+        if (list.size() > limit) list = new ArrayList<>(list.subList(0, limit));
         Map<Service, Integer> recCounts = new EnumMap<>(Service.class);
         for (Channel rc : list) recCounts.merge(rc.service, 1, Integer::sum);
         Service effRecent = fillFilterBar(recentFilterBar, recCounts, recentFilter, s -> {

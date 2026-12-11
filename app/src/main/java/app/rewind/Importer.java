@@ -334,6 +334,7 @@ final class Importer {
 
     /** Followed or recent YouTube channels still named by their ID: fills in real names, retrying sooner if any remain. */
     static synchronized void repairNames() {
+        if (System.currentTimeMillis() - repairedAt < 60_000) return; // the soonest it runs again: skip the scan
         Store store = new Store(Provider.app);
         Map<String, Channel> need = new LinkedHashMap<>();
         for (Store.Followed f : store.followed()) {

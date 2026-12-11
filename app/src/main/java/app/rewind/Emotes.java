@@ -301,12 +301,17 @@ final class Emotes {
         return new File(d, name);
     }
 
+    private static final char[] HEX = "0123456789abcdef".toCharArray();
+
     private static String pictureName(String url) {
         try {
             byte[] h = java.security.MessageDigest.getInstance("SHA-1").digest(url.getBytes(StandardCharsets.UTF_8));
-            StringBuilder sb = new StringBuilder();
-            for (byte x : h) sb.append(String.format(Locale.ROOT, "%02x", x));
-            return sb.toString();
+            char[] hex = new char[h.length * 2];
+            for (int i = 0; i < h.length; i++) {
+                hex[i * 2] = HEX[(h[i] >> 4) & 15];
+                hex[i * 2 + 1] = HEX[h[i] & 15];
+            }
+            return new String(hex);
         } catch (Exception e) {
             return Integer.toHexString(url.hashCode());
         }
