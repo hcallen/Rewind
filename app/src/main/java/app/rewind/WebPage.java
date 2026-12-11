@@ -179,8 +179,10 @@ final class WebPage {
                     : "Built into the app — paste to override";
             b.append("<label class=lbl for=k_").append(n).append(">").append(esc(Keys.label(n))).append(" <span class=ks id='s_").append(n).append("'></span></label>")
                     .append("<div class=pw><input type=text id=k_").append(n).append(" data-key=").append(n)
+                    .append(" oninput=\"this.dataset.dirty='1'\"")
                     .append(" autocomplete=off autocorrect=off autocapitalize=none spellcheck=false data-1p-ignore data-lpignore=true data-bwignore=true placeholder='").append(ph).append("'>")
-                    .append("<button type=button class=eye onclick=\"eye('").append(n).append("')\" aria-label='Show or hide'>").append(EYE).append("</button></div>");
+                    .append("<button type=button class=eye onclick=\"eye('").append(n).append("')\" aria-label='Show or hide'>").append(EYE).append("</button></div>")
+                    .append(Keys.entered(n) ? "<div style='margin:4px 0 8px'><button type=button class=ghost style='margin:0;padding:5px 10px;font-size:13px' onclick=\"clearKey('" + n + "')\">Remove saved key</button></div>" : "");
         }
         return b.toString();
     }
@@ -358,7 +360,7 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 <section class=tab id=t_backup><h1>Backup &amp; sync</h1><p class=desc>Sync directly with another TV running Rewind on your Wi-Fi, or save a backup file.</p>
 <div class=grp>Sync with another TV</div>
 <div class=card><h2>Other TVs on your home network</h2><p class=sub>Works over Wi-Fi or Ethernet. Keep both TVs awake (not on a screensaver) with Rewind open on screen, then transfer follows, groups, settings, line-ups and stats directly TV-to-TV. Sign-ins (like Twitch and Twitch Turbo player) stay private on each TV, so you'll need to sign in again on the other TV.</p>
-<div class=btns><button class=go onclick='findPeers()'>🔎 Find other TVs</button></div>
+<div class=btns><button class=go onclick='findPeers(true)'>🔎 Find other TVs</button></div>
 <label class=check><input type=checkbox id=syncKeys> Also transfer my API keys</label>
 <div id=peerList style='margin-top:10px'><p class=muted>Click Find other TVs to scan your home network.</p></div></div>
 <div class=grp>Save</div>
@@ -399,7 +401,7 @@ function go(a,x,ok){return fetch(K+'/'+a,{method:'POST',body:x}).then(function(r
 function tab(){var h=(location.hash||'#home').slice(1);if(!$('t_'+h))h='home';
  document.querySelectorAll('.tab').forEach(function(e){e.classList.toggle('on',e.id=='t_'+h)});
  document.querySelectorAll('nav a').forEach(function(a){a.classList.toggle('on',a.getAttribute('href')=='#'+h)});window.scrollTo(0,0);
- var on=document.querySelector('nav a.on');if(on&&innerWidth<=820)on.scrollIntoView({block:'nearest',inline:'center'});if(h=='following')loadF();if(h=='backup')findPeers()}
+ var on=document.querySelector('nav a.on');if(on&&innerWidth<=820)on.scrollIntoView({block:'nearest',inline:'center'});if(h=='following')loadF();if(h=='backup')findPeers(false)}
 window.addEventListener('hashchange',tab);tab();
 function key(k){fetch(K+'/key',{method:'POST',body:k}).catch(lost)}
 document.addEventListener('keydown',function(e){var t=e.target.tagName;if(t=='INPUT'||t=='TEXTAREA'||t=='SELECT'||!$('t_home').classList.contains('on'))return;
@@ -482,15 +484,17 @@ function unF(keys){if(!keys.length)return;var items=F.follows.filter(function(f)
  if(keys.length>1&&!confirm('Unfollow '+keys.length+' channels?'))return;
  editF({action:'unfollow',keys:keys},function(t){keys.forEach(function(k){delete fsel[k]});renderF();sayUndo(t,function(){editF({action:'follow',items:items})})})}
 function hideSel(){editF({action:'hide',keys:Object.keys(fsel)})}
-function loadKeys(){fetch(K+'/keys?show=1',{cache:'no-store'}).then(function(r){return r.json()}).then(function(o){
- for(var n in o){var e=$('k_'+n);if(e&&document.activeElement!==e){e.value=o[n];e.dataset.orig=o[n]}}}).catch(function(){})}
+function loadKeys(){fetch(K+'/keys?show=1',{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(o){
+ keysLoaded=true;for(var n in o){var e=$('k_'+n);if(e&&e.dataset.dirty!='1'){e.value=o[n];e.dataset.orig=o[n]}}}).catch(function(){})}
 var keysLoaded=false;
-function eye(n){var e=$('k_'+n);e.parentNode.classList.toggle('shown');if(!keysLoaded){keysLoaded=true;loadKeys()}}
+function eye(n){var e=$('k_'+n);e.parentNode.classList.toggle('shown');if(!keysLoaded)loadKeys()}
+function clearKey(n){if(!confirm('Remove this saved key from the TV?'))return;
+ fetch(K+'/keys',{method:'POST',body:encodeURIComponent(n)+'=-'}).then(function(){say('Key removed');setTimeout(function(){location.reload()},700)}).catch(lost)}
 function saveId(){var v=$('twid').value.trim();if(!v){say('Paste your client ID first');return}
  fetch(K+'/keys',{method:'POST',body:'TWITCH_CLIENT_ID='+encodeURIComponent(v)}).then(function(){say('Client ID saved. Next: sign in.');setTimeout(function(){location.reload()},900)}).catch(lost)}
 function restore(){var file=$('f').files[0];if(!file){say('Choose a backup file first');return}var r=new FileReader();r.onload=function(){go('restore',r.result,'Restored')};r.readAsText(file)}
-function findPeers(){var el=$('peerList');if(!el)return;el.innerHTML="<p class=muted>Scanning your home network…</p>";
- fetch(K+'/peers',{cache:'no-store'}).then(function(r){return r.json()}).then(function(list){
+function findPeers(force){var el=$('peerList');if(!el)return;el.innerHTML="<p class=muted>Scanning your home network…</p>";
+ fetch(K+'/peers'+(force?'?force=1':''),{cache:'no-store'}).then(function(r){return r.json()}).then(function(list){
   if(!list.length){el.innerHTML="<p class=muted>No other TVs running Rewind found. Make sure the other TV is awake (not on its screensaver) with Rewind open on screen, then try again.</p>";return}
   el.innerHTML=list.map(function(p){return "<div class=gl><span><b>📺 "+esc(p.device)+"</b><br><small>"+esc(p.model)+" · "+esc(p.ip)+" · "+p.follows+(p.follows==1?" channel":" channels")+(p.groups?" · "+p.groups+(p.groups==1?" group":" groups"):"")+"</small></span>"
    +"<div class=fa><button class=go data-ip=\\""+esc(p.ip)+"\\" data-p=\\""+p.port+"\\" data-n=\\""+esc(p.device)+"\\" onclick='syncTv(this,true)'>Send →</button>"

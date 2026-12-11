@@ -43,8 +43,13 @@ final class Ui {
     }
 
     static TextView text(Context c, String s, float sp, int color, boolean bold) {
+        return rawText(c, I18n.t(s), sp, color, bold);
+    }
+
+    /** Like {@link #text}, without translating — for user-authored names and stream titles. */
+    static TextView rawText(Context c, String s, float sp, int color, boolean bold) {
         TextView t = new TextView(c);
-        t.setText(I18n.t(s));
+        t.setText(s == null ? "" : s);
         t.setTextSize(sp);
         t.setTextColor(color);
         if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
@@ -234,7 +239,7 @@ final class Ui {
         card.setPadding(dp(c, 8), dp(c, 14), dp(c, 8), dp(c, 12));
         makeFocusable(card);
         card.addView(avatarView(c, images, name, avatar, 80, live));
-        TextView n = text(c, name, 13, TEXT, true);
+        TextView n = rawText(c, name, 13, TEXT, true);
         n.setGravity(Gravity.CENTER);
         n.setSingleLine(true);
         n.setEllipsize(TextUtils.TruncateAt.END);
@@ -408,7 +413,7 @@ final class Ui {
             if (p != null && p.resumable()) {
                 Sheet.show(a, v.title.isEmpty() ? "Live stream" : v.title, rows -> {
                     rows.add(new Sheet.Row("🔴  Where it is now", "The live point", () -> startVideoAtLive(a, v), false));
-                    rows.add(new Sheet.Row("▶  Resume", "From " + clock(p.positionMs), () -> startVideo(a, v, p.positionMs), false));
+                    rows.add(new Sheet.Row("▶  Resume", I18n.f("From %s", clock(p.positionMs)), () -> startVideo(a, v, p.positionMs), false));
                     rows.add(new Sheet.Row("⏮  Start from the beginning", null, () -> startVideo(a, v, 0), false));
                 });
             } else startVideoAtLive(a, v);
@@ -505,7 +510,7 @@ final class Ui {
         Sheet.show(a, v.title.isEmpty() ? "Video" : v.title, rows -> {
             Store.Progress p = store.get(v);
             rows.add(new Sheet.Row("⏮  Play from the beginning", null, () -> startVideo(a, v, 0), false));
-            if (p != null && p.resumable()) rows.add(new Sheet.Row("▶  Resume", "From " + clock(p.positionMs), () -> startVideo(a, v, p.positionMs), false));
+            if (p != null && p.resumable()) rows.add(new Sheet.Row("▶  Resume", I18n.f("From %s", clock(p.positionMs)), () -> startVideo(a, v, p.positionMs), false));
             boolean queued = store.inWatchLater(v);
             if (!v.live) rows.add(new Sheet.Row(queued ? "✓  Remove from Watch later" : "🕒  Add to Watch later",
                     queued ? "In your Watch later row on home" : "Save to Watch later on home", () -> {
@@ -532,7 +537,8 @@ final class Ui {
         LinearLayout box = new LinearLayout(c);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView title = text(c, label == null || label.isEmpty() ? "Audio playing" : label, 18, 0xFF555E66, true);
+        TextView title = label == null || label.isEmpty() ? text(c, "Audio playing", 18, 0xFF555E66, true)
+                : rawText(c, label, 18, 0xFF555E66, true);
         title.setGravity(Gravity.CENTER);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
@@ -570,7 +576,7 @@ final class Ui {
     /** Follow / Following button. */
     static TextView followButton(Activity a, Store store, Channel c, Runnable onChange) {
         TextView b = button(a, "");
-        Runnable label = () -> b.setText(store.isFollowed(c) ? "Following ✓" : "Follow");
+        Runnable label = () -> b.setText(I18n.t(store.isFollowed(c) ? "Following ✓" : "Follow"));
         label.run();
         b.setOnClickListener(v -> {
             if (store.isFollowed(c)) store.unfollow(c);

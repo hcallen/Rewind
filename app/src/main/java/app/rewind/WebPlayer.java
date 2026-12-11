@@ -122,6 +122,8 @@ public class WebPlayer extends Activity {
     private boolean ytChatOk = true;
     private LiveChat liveChat;
     private FrameLayout dimOverlay;
+    private boolean eatDimUp;
+    private boolean webLoaded;
     private float speed = 1f;
     private boolean catchUp;
 
@@ -262,7 +264,10 @@ public class WebPlayer extends Activity {
             root.addView(overlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         } else {
             liveBar = new LiveBar(this, images, store, this::watchFromStart, this::multiView, this::showOverlay);
-            scrub = new LiveScrub(this, root, store, io, main);
+            scrub = new LiveScrub(this, root, store, io, main, () -> {
+                handedOff = true;
+                finish();
+            });
             chatQr = new ChatQr(this, root);
             chatQr.update(channel, store);
             liveBar.show(channel);
@@ -290,8 +295,14 @@ public class WebPlayer extends Activity {
         if (video != null) store.recordWatched(Ui.channelOf(video));
         else if (channel != null) store.recordWatched(channel);
         openedAt = SystemClock.uptimeMillis();
-        load(startMs);
+        if (video != null || canLoadLive()) load(startMs);
         main.postDelayed(poll, POLL_MS);
+    }
+
+    private boolean canLoadLive() {
+        if (channel == null) return false;
+        return channel.service == Service.YOUTUBE ? !channel.liveVideoId.isEmpty()
+                : !channel.login.isEmpty() && !channel.login.matches("\\d+");
     }
 
     private Service service() {
@@ -310,6 +321,7 @@ public class WebPlayer extends Activity {
     }
 
     private void load(long ms) {
+        webLoaded = true;
         if (quality < 0) quality = store.maxQuality();
         if (kickPage) {
             web.loadUrl(KickProvider.videoPageUrl(video, ms));
@@ -344,8 +356,14 @@ public class WebPlayer extends Activity {
                 final Video r = rec;
                 main.post(() -> {
                     if (isFinishing()) return;
+                    String oldYtId = channel == null ? "" : channel.liveVideoId;
+                    String oldTwLogin = channel == null ? "" : channel.login;
                     channel = fresh;
                     if (r != null) liveRec = r;
+                    boolean idResolved = fresh.service == Service.YOUTUBE
+                            ? !fresh.liveVideoId.isEmpty() && (!webLoaded || !fresh.liveVideoId.equals(oldYtId))
+                            : !fresh.login.isEmpty() && !fresh.login.matches("\\d+") && (!webLoaded || !fresh.login.equalsIgnoreCase(oldTwLogin));
+                    if (idResolved && web != null) load(0);
                     store.recordWatched(fresh);
                     if (chatQr != null) chatQr.update(fresh, store);
                     if (liveChat != null) {
@@ -722,7 +740,6 @@ public class WebPlayer extends Activity {
     }
 
     private void watchFromStart() {
-        pause();
         // The recording takes over: stop saving this live position (it would overwrite where you are in
         // the recording, which is the same stream) and close, so Back returns to where you came from.
         Ui.watchFromStart(this, channel, store, io, main, () -> {
@@ -914,7 +931,14 @@ public class WebPlayer extends Activity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         if (dimOverlay != null && dimOverlay.getVisibility() == View.VISIBLE) {
-            if (e.getAction() == KeyEvent.ACTION_DOWN) dimOverlay.setVisibility(View.GONE);
+            if (e.getAction() == KeyEvent.ACTION_DOWN) {
+                dimOverlay.setVisibility(View.GONE);
+                eatDimUp = true;
+            }
+            return true;
+        }
+        if (eatDimUp) {
+            if (e.getAction() == KeyEvent.ACTION_UP) eatDimUp = false;
             return true;
         }
         if (Sheet.key(this, e)) return true;
@@ -1028,7 +1052,11 @@ public class WebPlayer extends Activity {
             return true;
         }
         if (k == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || k == KeyEvent.KEYCODE_MEDIA_PLAY || k == KeyEvent.KEYCODE_MEDIA_PAUSE) {
-            togglePlay();
+            if (e.getRepeatCount() == 0) {
+                if (k == KeyEvent.KEYCODE_MEDIA_PLAY && !paused) return true;
+                if (k == KeyEvent.KEYCODE_MEDIA_PAUSE && paused) return true;
+                togglePlay();
+            }
             return true;
         }
         if (k == KeyEvent.KEYCODE_MENU) {
@@ -1115,7 +1143,12 @@ public class WebPlayer extends Activity {
         if (web == null) return;
         if (pendingSeekMs >= 0) {
             main.removeCallbacks(applySeek);
-            applySeek.run();
+            if (video != null && video.live && pendingSeekMs > durMs - 5000) {
+                if (positionTrusted) store.save(video, pendingSeekMs, Math.max(durMs, pendingSeekMs));
+                pendingSeekMs = -1;
+            } else {
+                applySeek.run();
+            }
         }
         save();
         pause();

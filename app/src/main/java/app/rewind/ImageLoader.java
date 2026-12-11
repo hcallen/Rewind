@@ -54,7 +54,9 @@ final class ImageLoader {
                     o.inJustDecodeBounds = true;
                     BitmapFactory.decodeByteArray(data, 0, data.length, o);
                     int sample = 1;
-                    while (o.outWidth / (sample * 2) >= maxPx && o.outHeight / (sample * 2) >= maxPx / 2) sample *= 2;
+                    if (maxPx > 0) {
+                        while (o.outWidth / (sample * 2) >= maxPx && o.outHeight / (sample * 2) >= maxPx / 2) sample *= 2;
+                    }
                     o = new BitmapFactory.Options();
                     o.inSampleSize = sample;
                     bmp = BitmapFactory.decodeByteArray(data, 0, data.length, o);
@@ -72,6 +74,7 @@ final class ImageLoader {
     }
 
     void shutdown() {
+        main.removeCallbacksAndMessages(null);
         pool.shutdownNow();
     }
 }

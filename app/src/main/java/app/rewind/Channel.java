@@ -39,4 +39,27 @@ final class Channel implements Serializable {
             return "https://web.kick.com/api/v1/channels/" + numericId + "/thumbnail.jpeg?height=360";
         return "";
     }
+
+    Channel copy() {
+        Channel c = new Channel();
+        c.service = service;
+        c.id = id;
+        c.login = login;
+        c.name = name;
+        c.avatar = avatar;
+        c.bio = bio;
+        c.followers = followers;
+        c.numericId = numericId;
+        c.live = live;
+        c.liveTitle = liveTitle;
+        c.liveCategory = liveCategory;
+        c.language = language;
+        c.viewers = viewers;
+        c.liveThumb = liveThumb;
+        c.liveStartedAt = liveStartedAt;
+        c.playUrl = playUrl;
+        c.liveVideoId = liveVideoId;
+        c.hasPastStreams = hasPastStreams;
+        return c;
+    }
 }

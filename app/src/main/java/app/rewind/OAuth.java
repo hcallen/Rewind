@@ -69,7 +69,7 @@ final class OAuth {
         Map<String, String> f = new LinkedHashMap<>();
         f.put("client_id", cfg.clientId);
         f.put(cfg.scopeParam, cfg.scope);
-        JSONObject o = (JSONObject) Http.postForm(cfg.deviceUrl, f);
+        JSONObject o = Http.postFormObject(cfg.deviceUrl, f);
         DeviceCode d = new DeviceCode();
         d.deviceCode = J.str(o, "device_code");
         d.userCode = J.str(o, "user_code");
@@ -90,7 +90,7 @@ final class OAuth {
         f.put("device_code", d.deviceCode);
         f.put("grant_type", "urn:ietf:params:oauth:grant-type:device_code");
         try {
-            save((JSONObject) Http.postForm(cfg.tokenUrl, f));
+            save(Http.postFormObject(cfg.tokenUrl, f));
             return true;
         } catch (Http.HttpError e) {
             String b = e.body;
@@ -135,7 +135,7 @@ final class OAuth {
         f.put("grant_type", "refresh_token");
         f.put("refresh_token", refresh);
         try {
-            save((JSONObject) Http.postForm(cfg.tokenUrl, f));
+            save(Http.postFormObject(cfg.tokenUrl, f));
         } catch (Http.HttpError e) {
             if (e.code == 400 || e.code == 401) signOut(); // refresh token no longer valid: sign in again
             throw e;

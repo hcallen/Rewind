@@ -187,7 +187,10 @@ public class NativePlayer extends Activity {
             liveChat = new LiveChat(this, io, main);
             liveChat.attach(outer, root);
             liveBar = new LiveBar(this, images, store, this::watchFromStart, this::multiView, this::showOverlay);
-            scrub = new LiveScrub(this, root, store, io, main);
+            scrub = new LiveScrub(this, root, store, io, main, () -> {
+                handedOff = true;
+                finish();
+            });
             chatQr = new ChatQr(this, root);
             chatQr.update(channel, store);
             liveBar.show(channel);
@@ -425,7 +428,6 @@ public class NativePlayer extends Activity {
     }
 
     private void watchFromStart() {
-        player.pause();
         // The recording takes over: stop saving this live position (it would overwrite where you are in
         // the recording, which is the same stream) and close, so Back returns to where you came from.
         Ui.watchFromStart(this, channel, store, io, main, () -> {
@@ -465,7 +467,9 @@ public class NativePlayer extends Activity {
     }
 
     private long liveEdgeMs() {
-        return video.startedAt > 0 ? System.currentTimeMillis() - video.startedAt : player.getDuration();
+        if (video.startedAt > 0) return Math.max(0, System.currentTimeMillis() - video.startedAt);
+        long d = player.getDuration();
+        return d == C.TIME_UNSET ? Math.max(0, video.durationMs) : Math.max(0, d);
     }
 
     /** Position in the stream (from its start). */
@@ -686,10 +690,19 @@ public class NativePlayer extends Activity {
 
     // ---------------- keys ----------------
 
+    private boolean eatDimUp;
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         if (dimOverlay != null && dimOverlay.getVisibility() == View.VISIBLE) {
-            if (e.getAction() == KeyEvent.ACTION_DOWN) dimOverlay.setVisibility(View.GONE);
+            if (e.getAction() == KeyEvent.ACTION_DOWN) {
+                dimOverlay.setVisibility(View.GONE);
+                eatDimUp = true;
+            }
+            return true;
+        }
+        if (eatDimUp) {
+            if (e.getAction() == KeyEvent.ACTION_UP) eatDimUp = false;
             return true;
         }
         if (Sheet.key(this, e)) return true;
@@ -712,15 +725,17 @@ public class NativePlayer extends Activity {
                     centerLongPressed = false;
                     return true;
                 }
+                if (message.getVisibility() == View.VISIBLE) {
+                    retries = 0;
+                    loadLive();
+                    return true;
+                }
                 if (visible && !liveBar.hasButtons()) {
                     liveOptions();
                     return true;
                 }
                 if (!visible) {
-                    if (message.getVisibility() == View.VISIBLE) {
-                        retries = 0;
-                        loadLive();
-                    } else showOverlay();
+                    showOverlay();
                     return true;
                 }
             }
@@ -734,11 +749,21 @@ public class NativePlayer extends Activity {
                 return true;
             }
             if (k == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || k == KeyEvent.KEYCODE_MEDIA_PLAY || k == KeyEvent.KEYCODE_MEDIA_PAUSE) {
-                if (player.isPlaying()) player.pause();
-                else {
-                    // Rejoin the live edge after a pause.
-                    player.seekToDefaultPosition();
-                    player.play();
+                if (e.getRepeatCount() == 0) {
+                    if (k == KeyEvent.KEYCODE_MEDIA_PAUSE) {
+                        player.pause();
+                    } else if (k == KeyEvent.KEYCODE_MEDIA_PLAY) {
+                        if (!player.getPlayWhenReady()) {
+                            player.seekToDefaultPosition();
+                            player.play();
+                        }
+                    } else if (player.getPlayWhenReady()) {
+                        player.pause();
+                    } else {
+                        // Rejoin the live edge after a pause.
+                        player.seekToDefaultPosition();
+                        player.play();
+                    }
                 }
                 return true;
             }

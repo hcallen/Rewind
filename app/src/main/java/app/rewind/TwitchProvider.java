@@ -77,7 +77,7 @@ final class TwitchProvider extends Provider {
         f.put("client_secret", secret);
         f.put("grant_type", "client_credentials");
         try {
-            JSONObject o = (JSONObject) Http.postForm("https://id.twitch.tv/oauth2/token", f);
+            JSONObject o = Http.postFormObject("https://id.twitch.tv/oauth2/token", f);
             token = J.str(o, "access_token");
             tokenFor = forKeys;
             tokenUntil = System.currentTimeMillis() + Math.max(60, o.optLong("expires_in", 3600) - 300) * 1000L;
@@ -93,7 +93,7 @@ final class TwitchProvider extends Provider {
             h.put("Client-Id", Keys.get(Keys.TWITCH_CLIENT_ID));
             h.put("Authorization", "Bearer " + token(attempt > 0));
             try {
-                return (JSONObject) Http.getJson("https://api.twitch.tv/helix/" + path, h);
+                return Http.getJsonObject("https://api.twitch.tv/helix/" + path, h);
             } catch (Http.HttpError e) {
                 if (e.code != 401 || attempt > 0) throw e;
             }
@@ -175,7 +175,7 @@ final class TwitchProvider extends Provider {
             h.put("Client-Id", Keys.get(Keys.TWITCH_CLIENT_ID));
             h.put("Authorization", "Bearer " + auth().token(attempt > 0));
             try {
-                return (JSONObject) Http.getJson("https://api.twitch.tv/helix/" + path, h);
+                return Http.getJsonObject("https://api.twitch.tv/helix/" + path, h);
             } catch (Http.HttpError e) {
                 if (e.code != 401 || attempt > 0) throw e;
             }

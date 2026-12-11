@@ -53,7 +53,7 @@ final class SleepTimer {
         int cur = 0;
         if (endsAt != 0) {
             long left = (endsAt - System.currentTimeMillis()) / 60_000;
-            for (int i = 1; i < STEPS.length; i++) if (left < STEPS[i]) {
+            for (int i = 1; i < STEPS.length; i++) if (left <= STEPS[i]) {
                 cur = i;
                 break;
             }

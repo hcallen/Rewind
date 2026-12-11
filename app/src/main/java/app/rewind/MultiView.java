@@ -79,6 +79,7 @@ public class MultiView extends Activity {
     private boolean allMuted;
     private TextView hint;
     private boolean longPressed;
+    private boolean exiting;
 
     /** Followed live streams for multi-view add/change and channel switcher. */
     private static List<Channel> followedLiveCache;
@@ -598,6 +599,8 @@ public class MultiView extends Activity {
         Video vid; // non-null when this pane is playing a past stream
         Video liveRec;
         long startedAtMs;
+        long lastPosMs, lastDurMs;
+        boolean paused;
         boolean muted = true;
         boolean retried;
         int videoW, videoH;
@@ -801,8 +804,12 @@ public class MultiView extends Activity {
             });
         }
 
-        @SuppressLint("SetJavaScriptEnabled")
         void playVideo(Video v) {
+            playVideo(v, false);
+        }
+
+        @SuppressLint("SetJavaScriptEnabled")
+        void playVideo(Video v, boolean fromStart) {
             retried = false;
             stop();
             vid = v;
@@ -811,7 +818,7 @@ public class MultiView extends Activity {
             final int g = ++gen;
             spinner.setVisibility(View.VISIBLE);
             status.setVisibility(View.GONE);
-            Store.Progress pr = store.get(v);
+            Store.Progress pr = fromStart ? null : store.get(v);
             long startMs = pr != null && pr.resumable() ? pr.positionMs : 0;
             if (v.service == Service.RUMBLE) {
                 if (v.playUrl == null || v.playUrl.isEmpty()) {
@@ -893,10 +900,20 @@ public class MultiView extends Activity {
         }
 
         private void watchKickVod(int webGen, int step) {
-            if (webGen != gen || web == null || isFinishing()) return;
+            if (webGen != gen || web == null || paused || isFinishing()) return;
             web.evaluateJavascript(String.format(WebPlayer.POLL_JS, "true"), val -> {
-                if (webGen != gen || web == null || isFinishing()) return;
-                boolean found = val != null && val.contains("\\\"f\\\":true");
+                if (webGen != gen || web == null || paused || isFinishing()) return;
+                boolean found = false;
+                try {
+                    org.json.JSONObject o = new org.json.JSONObject(String.valueOf(new org.json.JSONTokener(val).nextValue()));
+                    found = o.optBoolean("f", false);
+                    long pos = Math.round(o.optDouble("t", 0) * 1000), dur = Math.round(o.optDouble("d", 0) * 1000);
+                    if (dur > 0) {
+                        lastPosMs = pos;
+                        lastDurMs = dur;
+                    }
+                } catch (Exception ignored) {
+                }
                 web.evaluateJavascript("(function(){var m=window.__ktv&&window.__ktv.main;if(m){m.muted=" + muted + ";m.volume=" + (muted ? 0 : 1) + ";if(m.paused)m.play();}})()", null);
                 if (found) spinner.setVisibility(View.GONE);
                 if (step < 40) main.postDelayed(() -> watchKickVod(webGen, step + 1), found ? 2000 : 1000);
@@ -970,7 +987,12 @@ public class MultiView extends Activity {
         }
 
         void stop() {
+            saveSync(store);
             gen++;
+            paused = false;
+            liveRec = null;
+            startedAtMs = 0;
+            lastPosMs = lastDurMs = 0;
             if (player != null) {
                 player.release();
                 player = null;
@@ -988,30 +1010,61 @@ public class MultiView extends Activity {
             videoW = videoH = 0;
         }
 
+        /** Synchronously saves a past stream's latest known progress (safe before pause/teardown). */
+        void saveSync(Store s) {
+            if (s == null || vid == null || vid.live) return;
+            if (player != null) {
+                long pos = Math.max(0, player.getCurrentPosition()), dur = Math.max(0, player.getDuration());
+                if (dur > 0) {
+                    lastPosMs = pos;
+                    lastDurMs = dur;
+                }
+            }
+            if (lastDurMs > 0 && lastPosMs >= Store.MIN_RESUME_MS) s.save(vid, lastPosMs, lastDurMs);
+        }
+
         /** A past stream: remembers where it's got to (Continue watching, and full screen carries on from there). */
         void savePosition(Store store, Runnable then) {
-            if (vid == null || vid.live) {
+            final Video v = vid;
+            if (v == null || v.live) {
                 if (then != null) then.run();
                 return;
             }
             if (player != null) {
                 long pos = Math.max(0, player.getCurrentPosition()), dur = Math.max(0, player.getDuration());
-                if (dur > 0 && pos >= Store.MIN_RESUME_MS) store.save(vid, pos, dur);
+                if (dur > 0) {
+                    lastPosMs = pos;
+                    lastDurMs = dur;
+                    if (pos >= Store.MIN_RESUME_MS) store.save(v, pos, dur);
+                }
                 if (then != null) then.run();
             } else if (web != null) {
-                web.evaluateJavascript("(function(){return JSON.stringify(window.__rw?window.__rw.state():{f:false});})()", r -> {
+                String js = v.service == Service.KICK
+                        ? "(function(){var m=window.__ktv&&window.__ktv.main;return JSON.stringify(m?{f:true,t:m.currentTime||0,d:isFinite(m.duration)?m.duration:0}:{f:false});})()"
+                        : "(function(){return JSON.stringify(window.__rw?window.__rw.state():{f:false});})()";
+                web.evaluateJavascript(js, r -> {
                     try {
                         org.json.JSONObject o = new org.json.JSONObject(String.valueOf(new org.json.JSONTokener(r).nextValue()));
                         long pos = Math.round(o.optDouble("t", 0) * 1000), dur = Math.round(o.optDouble("d", 0) * 1000);
-                        if (dur > 0 && pos >= Store.MIN_RESUME_MS) store.save(vid, pos, dur);
+                        if (dur > 0) {
+                            if (v == vid) {
+                                lastPosMs = pos;
+                                lastDurMs = dur;
+                            }
+                            if (pos >= Store.MIN_RESUME_MS) store.save(v, pos, dur);
+                        }
                     } catch (Exception ignored) {
                     }
                     if (then != null) then.run();
                 });
-            } else if (then != null) then.run();
+            } else {
+                saveSync(store);
+                if (then != null) then.run();
+            }
         }
 
         void pause(boolean p) {
+            paused = p;
             if (player != null) {
                 if (p) player.pause();
                 else {
@@ -1020,12 +1073,17 @@ public class MultiView extends Activity {
                 }
             }
             if (web != null) {
+                boolean kickVod = vid != null && vid.service == Service.KICK;
                 if (p) {
-                    web.evaluateJavascript("window.__rw&&window.__rw.pause()", null);
+                    web.evaluateJavascript(kickVod
+                            ? "(function(){var m=window.__ktv&&window.__ktv.main;if(m)m.pause();})()"
+                            : "window.__rw&&window.__rw.pause()", null);
                     web.onPause();
                 } else {
                     web.onResume();
-                    web.evaluateJavascript("window.__rw&&window.__rw.play()", null);
+                    web.evaluateJavascript(kickVod
+                            ? "(function(){var m=window.__ktv&&window.__ktv.main;if(m){m.muted=" + muted + ";m.volume=" + (muted ? 0 : 1) + ";m.play();}})()"
+                            : "window.__rw&&window.__rw.play()", null);
                 }
             }
         }
@@ -1098,12 +1156,15 @@ public class MultiView extends Activity {
 
     /** Leaves multi-view, carrying on with the highlighted stream full screen. */
     private void exitKeeping() {
+        if (exiting) return;
+        exiting = true;
         Pane p = panes.isEmpty() ? null : panes.get(active);
         if (p != null && p.vid != null) {
+            final Video v = p.vid;
             p.savePosition(store, () -> {
                 if (isFinishing()) return;
-                Store.Progress pr = store.get(p.vid);
-                Ui.startVideo(this, p.vid, pr != null && pr.resumable() ? pr.positionMs : 0);
+                Store.Progress pr = store.get(v);
+                Ui.startVideo(this, v, pr != null && pr.resumable() ? pr.positionMs : 0);
                 finish();
             });
             return;
@@ -1178,9 +1239,9 @@ public class MultiView extends Activity {
 
     // ---------------- quality ----------------
 
-    private static final int[] QUALITIES = {0, 1080, 720, 540, 360};
+    private static final int[] QUALITIES = {0, 1080, 720, 480, 360};
 
-    /** The next choice after h: Best, 1080p, 720p, 540p, 360p, then Best again. */
+    /** The next choice after h: Best, 1080p, 720p, 480p, 360p, then Best again. */
     static int nextQuality(int h) {
         int i = indexOf(QUALITIES, h);
         return QUALITIES[(i + 1) % QUALITIES.length];
@@ -1188,7 +1249,7 @@ public class MultiView extends Activity {
 
     /** Picture height each stream gets with n streams on screen, unless the viewer chose one. */
     private static int autoQuality(int n) {
-        return n <= 1 ? 0 : n == 2 ? 720 : 540;
+        return n <= 1 ? 0 : n == 2 ? 720 : 480;
     }
 
     private int sharedQuality() {
@@ -1197,7 +1258,7 @@ public class MultiView extends Activity {
     }
 
     static int bitrateFor(int h) {
-        return h >= 1080 ? 8_000_000 : h >= 720 ? 4_500_000 : h >= 540 ? 2_500_000 : 1_200_000;
+        return h >= 1080 ? 8_000_000 : h >= 720 ? 4_500_000 : h >= 480 ? 2_000_000 : 1_200_000;
     }
 
     static String qualityName(int h) {
@@ -1328,7 +1389,11 @@ public class MultiView extends Activity {
             if (p != null && p.ch != null) {
                 Channel c = p.ch;
                 rows.add(new Sheet.Row("⛶  Watch this one full screen", c.name, this::exitKeeping, false));
-                rows.add(new Sheet.Row("⏮  Watch from the start", c.name, () -> Ui.watchFromStart(this, c, store, io, main), false));
+                if (p.vid == null) rows.add(new Sheet.Row("⏮  Watch from the start", c.name, () -> Ui.watchFromStart(this, c, store, io, main), false));
+                else {
+                    final Video pv = p.vid;
+                    rows.add(new Sheet.Row("⏮  Restart from 0:00", c.name, () -> p.playVideo(pv, true), false));
+                }
                 boolean fol = store.isFollowed(c);
                 rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", c.name, () -> {
                     if (fol) store.unfollow(c);
@@ -1424,8 +1489,11 @@ public class MultiView extends Activity {
     static void zap(Activity a, Channel current, int dir, Store store, Handler main) {
         if (current == null) return;
         List<Channel> live = new ArrayList<>();
-        if (followedLiveCache != null && System.currentTimeMillis() - followedLiveCachedAt < 180_000) {
-            for (Channel c : followedLiveCache) if (c.live) live.add(c);
+        if (followedLiveCache != null && followedCacheKey(store).equals(followedLiveKey)
+                && System.currentTimeMillis() - followedLiveCachedAt < 180_000) {
+            for (Channel c : followedLiveCache) {
+                if (c.live && Provider.shown(c.service) && !store.isHidden(c)) live.add(c);
+            }
         }
         if (live.size() < 2) {
             pickToSwitch(a, current, store, main);
@@ -1551,17 +1619,18 @@ public class MultiView extends Activity {
             }
         }
         for (Pane p : panes) {
-            p.savePosition(store, null); // runs before the pause below takes effect
+            p.saveSync(store);
+            p.savePosition(store, null);
             p.pause(true);
         }
     }
 
-    /** Every 30 s: past streams in the panes remember where they've got to. */
+    /** Every 15 s: past streams in the panes remember where they've got to. */
     private final Runnable savePast = new Runnable() {
         @Override
         public void run() {
             for (Pane p : panes) p.savePosition(store, null);
-            main.postDelayed(this, 30_000);
+            main.postDelayed(this, 15_000);
         }
     };
 
@@ -1572,7 +1641,7 @@ public class MultiView extends Activity {
         reportNow();
         for (Pane p : panes) p.pause(false);
         main.removeCallbacks(savePast);
-        main.postDelayed(savePast, 30_000);
+        main.postDelayed(savePast, 15_000);
     }
 
     @Override

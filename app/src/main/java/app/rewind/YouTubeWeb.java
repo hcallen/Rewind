@@ -26,8 +26,8 @@ final class YouTubeWeb {
 
     private static Map<String, String> headers() {
         Map<String, String> h = new HashMap<>();
-        Locale l = Locale.getDefault();
-        h.put("Accept-Language", l.toLanguageTag() + "," + l.getLanguage() + ";q=0.9,en;q=0.8");
+        // Always request English so relative times ("3 days ago"), counts ("17K"), and subscriber text parse reliably on any TV locale.
+        h.put("Accept-Language", "en-US,en;q=0.9");
         h.put("Cookie", "SOCS=CAI"); // skip the cookie-consent page
         return h;
     }
@@ -44,7 +44,17 @@ final class YouTubeWeb {
         try {
             if (html.charAt(i) == '{') return (JSONObject) new JSONTokener(html.substring(i)).nextValue();
             if (html.charAt(i) != '\'') throw new IOException("YouTube page without data");
-            int end = html.indexOf("';", i + 1);
+            int end = -1;
+            for (int j = i + 1; j < html.length(); j++) {
+                char c = html.charAt(j);
+                if (c == '\\') {
+                    j++;
+                } else if (c == '\'') {
+                    end = j;
+                    break;
+                }
+            }
+            if (end < 0) throw new IOException("YouTube page without data");
             return new JSONObject(unescape(html.substring(i + 1, end)));
         } catch (IOException e) {
             throw e;
@@ -366,7 +376,7 @@ final class YouTubeWeb {
     }
 
     private static Video videoOembed(String id) throws IOException {
-        JSONObject o = (JSONObject) Http.getJson("https://www.youtube.com/oembed?url=" + Http.enc("https://www.youtube.com/watch?v=" + id) + "&format=json", null);
+        JSONObject o = Http.getJsonObject("https://www.youtube.com/oembed?url=" + Http.enc("https://www.youtube.com/watch?v=" + id) + "&format=json", null);
         Video v = new Video();
         v.service = Service.YOUTUBE;
         v.id = id;
@@ -447,17 +457,13 @@ final class YouTubeWeb {
 
     private static final Pattern ENTRY = Pattern.compile("<yt:videoId>([^<]+)</yt:videoId>.*?<published>([^<]+)</published>", Pattern.DOTALL);
 
-    /** Newest publish time in the channel's public feed (small and quick), or 0. */
-    static long newestInFeed(String channelId) {
-        try {
-            String s = Http.getString("https://www.youtube.com/feeds/videos.xml?channel_id=" + Http.enc(channelId), null);
-            long newest = 0;
-            Matcher m = ENTRY.matcher(s);
-            while (m.find()) newest = Math.max(newest, J.utc(m.group(2)));
-            return newest;
-        } catch (IOException e) {
-            return 0;
-        }
+    /** Newest publish time in the channel's public feed (small and quick), or 0 if empty. Throws on network error. */
+    static long newestInFeed(String channelId) throws IOException {
+        String s = Http.getString("https://www.youtube.com/feeds/videos.xml?channel_id=" + Http.enc(channelId), null);
+        long newest = 0;
+        Matcher m = ENTRY.matcher(s);
+        while (m.find()) newest = Math.max(newest, J.utc(m.group(2)));
+        return newest;
     }
 
     static Map<String, Channel> byId(List<Channel> list) {

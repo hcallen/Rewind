@@ -264,8 +264,8 @@ public class SearchActivity extends Activity {
     }
 
     private void labels() {
-        followBtn.setText(followingOnly ? "✓ Following only" : "Following only");
-        langBtn.setText("🌐 " + Provider.languageName(Provider.language()) + " ▾");
+        followBtn.setText(I18n.t(followingOnly ? "✓ Following only" : "Following only"));
+        langBtn.setText("🌐 " + I18n.t(Provider.languageName(Provider.language())) + " ▾");
     }
 
     /** Picks the language for live lists (Kick and Twitch say what language a stream is in). */
@@ -318,6 +318,7 @@ public class SearchActivity extends Activity {
             // Categories differ by service: start the chips again from that service's own.
             categories.clear();
             categories.addAll(startingCategories(svc));
+            pendingCat = null;
             if (selectedCat != null && svc != Service.KICK && svc != Service.TWITCH) {
                 boolean has = false;
                 for (String c : categories) has |= c.equalsIgnoreCase(selectedCat);
@@ -416,6 +417,7 @@ public class SearchActivity extends Activity {
             TextView b = chip(cat, active, Ui.ACCENT, 0xFF0B0D0E);
             b.setTag(cat.toLowerCase(Locale.ROOT));
             b.setOnClickListener(v -> {
+                pendingCat = null;
                 selectedCat = active ? null : cat; // choosing the selected one again clears it
                 fillCategories(true);
                 if (selectedCat == null) {
@@ -498,6 +500,7 @@ public class SearchActivity extends Activity {
             List<Channel> res = new ArrayList<>();
             String ql = q.toLowerCase(Locale.ROOT);
             for (Store.Followed f : store.allFollowed()) {
+                if (!Provider.shown(f.service)) continue;
                 if (only != null && f.service != only) continue;
                 if (f.name.toLowerCase(Locale.ROOT).contains(ql) || f.id.toLowerCase(Locale.ROOT).contains(ql)) {
                     Channel c = new Channel();
@@ -621,7 +624,7 @@ public class SearchActivity extends Activity {
             boolean have = false;
             for (String existing : categories) have |= existing.equalsIgnoreCase(theirs.get(i));
             if (!have) {
-                categories.add(Math.min(1, categories.size()), theirs.get(i));
+                categories.add(0, theirs.get(i));
                 changed = true;
             }
         }
@@ -686,12 +689,19 @@ public class SearchActivity extends Activity {
 
     /** Followed channels (for the chosen service) that are live; cached for a minute. */
     private List<Channel> followedLive(Service only) {
-        String key = (only == null ? "all" : only.name()) + "|" + store.allFollowed().size();
+        List<Store.Followed> all = store.allFollowed();
+        StringBuilder kb = new StringBuilder(only == null ? "all" : only.name()).append('|');
+        for (Store.Followed f : all) {
+            if (Provider.usable(f.service) && (only == null || f.service == only)) {
+                kb.append(f.key().toLowerCase(Locale.ROOT)).append(',');
+            }
+        }
+        String key = kb.toString();
         synchronized (this) {
             if (followedLive != null && key.equals(followedFor) && System.currentTimeMillis() - followedAt < 60_000) return followedLive;
         }
         Map<Service, List<Store.Followed>> byService = new EnumMap<>(Service.class);
-        for (Store.Followed f : store.allFollowed()) {
+        for (Store.Followed f : all) {
             if (!Provider.usable(f.service) || (only != null && f.service != only)) continue;
             List<Store.Followed> l = byService.get(f.service);
             if (l == null) byService.put(f.service, l = new ArrayList<>());

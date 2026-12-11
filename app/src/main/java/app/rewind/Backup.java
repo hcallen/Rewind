@@ -70,11 +70,15 @@ final class Backup {
             }
             ready.add(e);
         }
-        for (SharedPreferences.Editor e : ready) e.commit();
-        I18n.set(Provider.app, prefs("settings").getString("language", "auto"));
-        Store.invalidateCaches();
-        Stats.clearPending();
-        MultiView.clearCache();
+        synchronized (Store.WRITE_LOCK) {
+            synchronized (Stats.class) {
+                Stats.clearPending();
+                for (SharedPreferences.Editor e : ready) e.commit();
+            }
+            I18n.set(Provider.app, prefs("settings").getString("language", "auto"));
+            Store.invalidateCaches();
+            MultiView.clearCache();
+        }
         return n;
     }
 

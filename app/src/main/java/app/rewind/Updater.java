@@ -41,11 +41,11 @@ final class Updater {
             try {
                 Release r = check();
                 main.post(() -> {
-                    if (r == null) Toast.makeText(Provider.app, I18n.t("Rewind " + BuildConfig.VERSION_NAME + " is the latest version."), Toast.LENGTH_SHORT).show();
+                    if (r == null) Toast.makeText(Provider.app, I18n.f("Rewind %s is the latest version.", BuildConfig.VERSION_NAME), Toast.LENGTH_SHORT).show();
                     else if (!a.isFinishing() && !a.isDestroyed()) offer(a, r, BG);
                 });
             } catch (Exception e) {
-                main.post(() -> Toast.makeText(Provider.app, I18n.t("Couldn't check for updates: " + e.getMessage()), Toast.LENGTH_LONG).show());
+                main.post(() -> Toast.makeText(Provider.app, I18n.f("Couldn't check for updates: %s", e.getMessage()), Toast.LENGTH_LONG).show());
             }
         });
     }

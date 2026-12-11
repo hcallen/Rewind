@@ -458,15 +458,15 @@ public class SettingsActivity extends Activity {
         });
         cycle("Highest quality", "For a single stream; lower it on a slow connection",
                 store.maxQuality() == 0 ? "Best available" : store.maxQuality() + "p", () -> {
-                    int[] steps = {0, 1080, 720, 480};
+                    int[] steps = {0, 1080, 720, 480, 360};
                     int i = 0;
                     for (int k = 0; k < steps.length; k++) if (steps[k] == store.maxQuality()) i = k;
                     store.setMaxQuality(steps[(i + 1) % steps.length]);
                 });
         List<Store.Followed> hidden = store.hiddenChannels();
+        final int hiddenIdx = idx;
         link(I18n.f("Hidden channels (%d)", hidden.size()), hidden.isEmpty() ? "Hide a channel from its page to stop it being suggested" : "Choose one to show it again", () -> {
             if (store.hiddenChannels().isEmpty()) return;
-            final int my = idx - 1;
             Sheet.show(this, "Hidden channels", rows -> {
                 for (Store.Followed f : store.hiddenChannels()) {
                     rows.add(new Sheet.Row("👁  " + f.name, f.service.label + " · show again", () -> {
@@ -474,7 +474,7 @@ public class SettingsActivity extends Activity {
                         c.service = f.service;
                         c.id = f.id;
                         store.setHidden(c, false);
-                        rebuild(my);
+                        rebuild(hiddenIdx);
                     }, false));
                 }
             });
@@ -654,7 +654,7 @@ public class SettingsActivity extends Activity {
             if (Keys.entered(k)) anyEntered = true;
             // The secret isn't needed (Twitch uses the client ID and a sign-in): listed only when shown and set.
             if (k.equals(Keys.TWITCH_CLIENT_SECRET) && (!showKeys || Keys.get(k).isEmpty())) continue;
-            String state = Keys.get(k).isEmpty() ? "Not set" : Keys.entered(k) ? "Entered on this TV" : "Built into the app";
+            String state = I18n.t(Keys.get(k).isEmpty() ? "Not set" : Keys.entered(k) ? "Entered on this TV" : "Built into the app");
             if (showKeys && !Keys.get(k).isEmpty()) state += " · " + Keys.get(k);
             link(Keys.label(k), state, () -> PhoneActivity.open(this));
         }

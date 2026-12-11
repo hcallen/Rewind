@@ -145,6 +145,16 @@ final class Http {
         return parse(getString(url, headers));
     }
 
+    static org.json.JSONObject getJsonObject(String url) throws IOException {
+        return getJsonObject(url, null);
+    }
+
+    static org.json.JSONObject getJsonObject(String url, Map<String, String> headers) throws IOException {
+        Object o = getJson(url, headers);
+        if (o instanceof org.json.JSONObject) return (org.json.JSONObject) o;
+        throw new IOException("Unexpected response");
+    }
+
     /** POSTs a form and returns the JSON reply. */
     static Object postForm(String url, Map<String, String> form) throws IOException {
         StringBuilder b = new StringBuilder();
@@ -158,6 +168,12 @@ final class Http {
         } finally {
             c.disconnect();
         }
+    }
+
+    static org.json.JSONObject postFormObject(String url, Map<String, String> form) throws IOException {
+        Object o = postForm(url, form);
+        if (o instanceof org.json.JSONObject) return (org.json.JSONObject) o;
+        throw new IOException("Unexpected response");
     }
 
     static Object parse(String s) throws IOException {

@@ -24,17 +24,19 @@ final class LiveScrub {
     private final Store store;
     private final ExecutorService io;
     private final Handler main;
+    private final Runnable onCommit;
     private final Runnable commit = this::commit;
     private Channel channel;
     private SeekBar bar;
     private long pending = -1; // from the stream's start
 
-    LiveScrub(Activity a, FrameLayout root, Store store, ExecutorService io, Handler main) {
+    LiveScrub(Activity a, FrameLayout root, Store store, ExecutorService io, Handler main, Runnable onCommit) {
         this.a = a;
         this.root = root;
         this.store = store;
         this.io = io;
         this.main = main;
+        this.onCommit = onCommit;
     }
 
     boolean active() {
@@ -128,7 +130,10 @@ final class LiveScrub {
             main.post(() -> {
                 if (a.isFinishing()) return;
                 if (v == null) Toast.makeText(a, I18n.t("This stream's recording isn't available."), Toast.LENGTH_LONG).show();
-                else Ui.startVideo(a, v, at);
+                else {
+                    Ui.startVideo(a, v, at);
+                    if (onCommit != null) onCommit.run();
+                }
             });
         });
     }
