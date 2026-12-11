@@ -132,13 +132,48 @@ If you have **Twitch Turbo** or channel subscriptions, you can also optionally s
 
 ## Installing
 
-On a Fire TV or Android TV with the **Downloader** app, enter the code **8683997** (or open <a href="https://aftv.news/8683997" target="_blank" rel="noopener noreferrer">aftv.news/8683997</a> in any browser). It downloads the latest <a href="https://github.com/hcallen/rewind/releases/latest/download/Rewind.apk" target="_blank" rel="noopener noreferrer">Rewind.apk</a>:
+One APK works on Google TV, Android TV and Amazon Fire TV. The latest version is always at the same link (<a href="https://github.com/hcallen/rewind/releases/latest/download/Rewind.apk" target="_blank" rel="noopener noreferrer">Rewind.apk</a>):
 
 ```
 https://github.com/hcallen/rewind/releases/latest/download/Rewind.apk
 ```
 
-Or with adb: `adb install -r Rewind.apk`. New versions install over the old one and keep your follows, places, settings and keys; Rewind can also update itself from **Settings → About & updates** (and reopen automatically after updating once granted *Display over other apps*: `adb shell appops set app.rewind SYSTEM_ALERT_WINDOW allow`).
+It also has a short link that's easier to type with a remote: <a href="https://aftv.news/8683997" target="_blank" rel="noopener noreferrer">aftv.news/8683997</a>, or just the code **8683997** in the **Downloader** app.
+
+Once Rewind is installed, later versions can be installed from inside the app under **Settings → About & updates**.
+
+### A. Downloader app (easiest)
+
+**Google TV / Android TV**
+1. Settings → System → About → click **Android TV OS build** 7 times to turn on Developer options.
+2. Install **Downloader** (by AFTVnews) from the Play Store.
+3. Settings → Apps → Security & restrictions → **Unknown sources** → allow **Downloader**.
+4. Open Downloader, enter **8683997**, and choose **Install**.
+
+**Amazon Fire TV / Fire Stick**
+1. Install **Downloader** (by AFTVnews) from the Amazon Appstore.
+2. Settings → My Fire TV → **Developer options** → **Install unknown apps** → turn on **Downloader**. If Developer options is missing: Settings → My Fire TV → **About** → click your device's name 7 times.
+3. Open Downloader, enter **8683997**, and choose **Install**.
+
+### B. From a computer with ADB
+
+**TV on Ethernet (or Wi-Fi):**
+1. On the TV, turn on ADB (enable Developer options first using the steps above):
+   - Google TV: Settings → System → Developer options → **USB debugging**. This also enables ADB over the network.
+   - Fire TV: Settings → My Fire TV → Developer options → **ADB debugging**.
+2. Find the TV's IP address: Settings → Network & Internet (Google TV) or Settings → My Fire TV → About → Network (Fire TV).
+3. On the computer: `adb connect <tv-ip>:5555`, then accept the **Allow USB debugging?** prompt on the TV.
+4. `adb install -r Rewind.apk`
+
+**TV on Wi-Fi, using wireless debugging:**
+1. On the TV: Developer options → **Wireless debugging** → **Pair device with pairing code**.
+2. `adb pair <tv-ip>:<pair-port>` (enter the code), then `adb connect <tv-ip>:<port>`.
+3. `adb install -r Rewind.apk`
+
+### C. From a phone
+Send `Rewind.apk` with **Send Files to TV** (installed on both phone and TV), then open it on the TV.
+
+Rewind appears in the TV's app row (on Fire TV, under **Your Apps & Games**). New versions install over the old one and keep your follows, places, settings and keys; Rewind can also update itself from **Settings → About & updates** (and reopen automatically after updating once granted *Display over other apps*: `adb shell appops set app.rewind SYSTEM_ALERT_WINDOW allow`).
 
 ## Building
 
