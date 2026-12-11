@@ -74,7 +74,7 @@ public class ChannelActivity extends Activity {
 
         TextView title = Ui.text(this, "Past streams", 22, Ui.TEXT, true);
         title.setPadding(Ui.dp(this, 8), Ui.dp(this, 12), 0, Ui.dp(this, 4));
-        col.addView(title);
+        if (channel.service.pastStreams()) col.addView(title);
         status = Ui.message(this, "Loading…");
         status.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), 0, 0);
         col.addView(status);
@@ -262,7 +262,7 @@ public class ChannelActivity extends Activity {
         }
         grid.removeAllViews();
         if (videos.isEmpty()) {
-            status.setVisibility(View.VISIBLE);
+            status.setVisibility(channel.service.pastStreams() ? View.VISIBLE : View.GONE);
             status.setText(channel.hasPastStreams ? "No past streams yet." : "This channel doesn't keep past streams.");
             return;
         }

@@ -58,7 +58,7 @@ final class WebStream extends StreamView {
      */
     private static final String SITE_POLL = "(function(M){var d=document;if(!window.__rw){"
             + "var st=d.createElement('style');st.textContent='html.__rwon,html.__rwon body{background:#000!important;overflow:hidden!important}"
-            + "html.__rwon body *{visibility:hidden!important}video.__rwv{visibility:visible!important;position:fixed!important;left:0!important;"
+            + "html.__rwon body *{visibility:hidden!important}html.__rwon body video.__rwv{visibility:visible!important;position:fixed!important;left:0!important;"
             + "top:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;"
             + "z-index:2147483640!important;object-fit:contain!important;background:#000!important;transform:none!important;"
             + "margin:0!important;padding:0!important;border:0!important;opacity:1!important}video::-webkit-media-controls{display:none!important}';"
@@ -79,6 +79,11 @@ final class WebStream extends StreamView {
             + "pause:function(){window.__rwWant=false;var v=this.v();if(v)v.pause();},"
             + "mute:function(b){window.__rwM=b;var v=this.v();if(v)v.muted=b;},quality:function(h){}};}"
             + "return JSON.stringify(window.__rw.state());})(%b)";
+
+    @Override
+    boolean qualityAdjustable() {
+        return !sitePlayer() && super.qualityAdjustable();
+    }
 
     /** Odysee live and Vaughn play in their own sites' players. */
     private boolean sitePlayer() {
@@ -1004,11 +1009,11 @@ final class WebStream extends StreamView {
         main.removeCallbacks(hideOverlay);
         Sheet.show(a, channel.name, rows -> {
             topRows(rows);
-            if (channel.live) rows.add(new Sheet.Row("⏮  Watch from the start", "The stream so far, saved as you go", this::watchFromStart, false));
-            rows.add(new Sheet.Row("🎞  Past streams", null, () -> ChannelActivity.open(a, channel), false));
-            rows.add(qualityRow());
+            if (channel.live && channel.service.liveRecordings()) rows.add(new Sheet.Row("⏮  Watch from the start", "The stream so far, saved as you go", this::watchFromStart, false));
+            if (channel.service.pastStreams()) rows.add(new Sheet.Row("🎞  Past streams", null, () -> ChannelActivity.open(a, channel), false));
+            if (qualityAdjustable()) rows.add(qualityRow());
             if (channel.live) rows.add(new Sheet.Row("💬  Chat", "Manage chat settings", () -> chatMenu(true), false));
-            rows.add(new Sheet.Row("🎧  Audio only", "Black screen and the lowest picture quality, to save data", this::audioOnlyOn, false));
+            rows.add(audioOnlyRow(this::audioOnlyOn));
             if (channel.service == Service.YOUTUBE) rows.add(captionsRow());
             rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(true, "🌙")), false));
             boolean fol = store.isFollowed(channel);
@@ -1261,7 +1266,7 @@ final class WebStream extends StreamView {
                 catchUp = false;
                 setSpeed(SPEEDS[i]);
             }, backTo(false, "⏩")), false));
-            rows.add(qualityRow());
+            if (qualityAdjustable()) rows.add(qualityRow());
             if (video.live && speedable() && !caughtUp()) rows.add(new Sheet.Row("🏃  Catch up to live", catchUp ? "On · " + speedLabel(store.catchUpSpeed()) + " until you reach live" : "Plays at " + speedLabel(store.catchUpSpeed()) + " until you reach live", () -> {
                 catchUp = !catchUp;
                 setSpeed(catchUp ? store.catchUpSpeed() : 1f);
@@ -1275,7 +1280,7 @@ final class WebStream extends StreamView {
                 positionTrusted = true;
                 updateOverlay();
             }, () -> overlay.setBookmarks(store.bookmarks(video)), this::backToOptions), false));
-            rows.add(new Sheet.Row("🎧  Audio only", "Black screen and the lowest picture quality, to save data", this::audioOnlyOn, false));
+            rows.add(audioOnlyRow(this::audioOnlyOn));
             if (chat != null || (ytChat != null && ytChatOk) || video.service == Service.TWITCH) rows.add(new Sheet.Row("💬  Chat", "Manage chat settings", () -> chatMenu(false), false));
             rows.add(new Sheet.Row("✓  Mark as watched and close", null, () -> {
                 store.markWatched(video);

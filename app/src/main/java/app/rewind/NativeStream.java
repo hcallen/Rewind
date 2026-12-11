@@ -449,11 +449,11 @@ final class NativeStream extends StreamView {
         main.removeCallbacks(hideOverlay);
         Sheet.show(a, channel.name, rows -> {
             topRows(rows);
-            if (channel.live) rows.add(new Sheet.Row("⏮  Watch from the start", "The stream so far, saved as you go", this::watchFromStart, false));
-            rows.add(new Sheet.Row("🎞  Past streams", null, () -> ChannelActivity.open(a, channel), false));
-            rows.add(qualityRow());
+            if (channel.live && channel.service.liveRecordings()) rows.add(new Sheet.Row("⏮  Watch from the start", "The stream so far, saved as you go", this::watchFromStart, false));
+            if (channel.service.pastStreams()) rows.add(new Sheet.Row("🎞  Past streams", null, () -> ChannelActivity.open(a, channel), false));
+            if (qualityAdjustable()) rows.add(qualityRow());
             if (channel.live) rows.add(new Sheet.Row("💬  Chat", "Manage chat settings", () -> chatMenu(true), false));
-            rows.add(new Sheet.Row("🎧  Audio only", "Black screen and the lowest picture quality, to save data", this::audioOnlyOn, false));
+            rows.add(audioOnlyRow(this::audioOnlyOn));
             rows.add(new Sheet.Row("📊  Stream info", showStats ? "Shown" : "Hidden", () -> {
                 showStats = !showStats;
                 statsView.setVisibility(showStats ? View.VISIBLE : View.GONE);
@@ -889,7 +889,7 @@ final class NativeStream extends StreamView {
                 catchUp = false;
                 setSpeed(SPEEDS[i]);
             }, backTo(false, "⏩")), false));
-            rows.add(qualityRow());
+            if (qualityAdjustable()) rows.add(qualityRow());
             if (growing() && !atLiveEdge()) rows.add(new Sheet.Row("🏃  Catch up to live", catchUp ? "On · " + speedLabel(store.catchUpSpeed()) + " until you reach live" : "Plays at " + speedLabel(store.catchUpSpeed()) + " until you reach live", () -> {
                 catchUp = !catchUp;
                 setSpeed(catchUp ? store.catchUpSpeed() : 1f);
@@ -901,7 +901,7 @@ final class NativeStream extends StreamView {
                 seekStream(ms);
                 updateSeekBar();
             }, () -> seekBar.setBookmarks(store.bookmarks(video)), this::backToOptions), false));
-            rows.add(new Sheet.Row("🎧  Audio only", "Black screen and the lowest picture quality, to save data", this::audioOnlyOn, false));
+            rows.add(audioOnlyRow(this::audioOnlyOn));
             rows.add(new Sheet.Row("📊  Stream info", showStats ? "Shown" : "Hidden", () -> {
                 showStats = !showStats;
                 statsView.setVisibility(showStats ? View.VISIBLE : View.GONE);

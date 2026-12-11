@@ -20,6 +20,16 @@ enum Service {
         this.textColor = textColor;
     }
 
+    /** Whether channels here have past streams or videos to list. */
+    boolean pastStreams() {
+        return this != VAUGHN;
+    }
+
+    /** Whether a live stream here can be watched from its start (or rewound) while it's on. */
+    boolean liveRecordings() {
+        return this == KICK || this == RUMBLE || this == TWITCH || this == YOUTUBE;
+    }
+
     static Service of(String name) {
         Service s = tryOf(name);
         return s != null ? s : KICK;

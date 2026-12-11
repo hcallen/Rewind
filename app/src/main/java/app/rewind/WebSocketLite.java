@@ -118,9 +118,14 @@ final class WebSocketLite implements AutoCloseable {
 
     @Override
     public void close() {
-        try {
-            sock.close();
-        } catch (IOException ignored) {
-        }
+        // Closing TLS sends a goodbye to the server: never on the main thread (Android stops the app for that).
+        Runnable shut = () -> {
+            try {
+                sock.close();
+            } catch (IOException ignored) {
+            }
+        };
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) new Thread(shut, "ws-close").start();
+        else shut.run();
     }
 }
