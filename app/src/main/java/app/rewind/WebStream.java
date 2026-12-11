@@ -859,11 +859,7 @@ final class WebStream extends StreamView {
             if (chatOn() && positionTrusted && chat != null) chat.update(video.startedAt + posMs);
             if (ytChat != null && positionTrusted) ytChat.evaluateJavascript("window.postMessage({'yt-player-video-progress':" + (posMs / 1000.0)
                     + ",'yt-player-video-id':" + org.json.JSONObject.quote(video.id) + "},'*')", null);
-            if (catchUp && video.live && liveEdgeMs() - posMs < 60_000) {
-                catchUp = false;
-                setSpeed(1f);
-                android.widget.Toast.makeText(a, I18n.t("Caught up with live"), android.widget.Toast.LENGTH_SHORT).show();
-            }
+            if (catchUp && video.live) checkCatchUp();
         }
 
         boolean playing = found && !paused && readyState >= 2;
@@ -1173,7 +1169,63 @@ final class WebStream extends StreamView {
     }
 
     private boolean caughtUp() {
-        return video.live && liveEdgeMs() - posMs <= CAUGHT_UP_MS && posMs >= durMs - 3000;
+        return video.live && ((liveEdgeMs() - posMs <= CAUGHT_UP_MS && posMs >= durMs - 3000)
+                || (liveReachedAt > 0 && posMs >= liveReachedAt - 5000));
+    }
+
+    /** Catch-up is done this close to live. */
+    private static final long CATCH_UP_DONE_MS = 10_000;
+    /** Where catch-up reached live (stream ms), so the menu knows you're there; 0 = not yet. */
+    private long liveReachedAt;
+    /** A stretch of catch-up playing: when it began (uptime) and where (stream ms). */
+    private long cuWall, cuPos;
+    private final java.util.ArrayDeque<Long> cuStalls = new java.util.ArrayDeque<>();
+
+    /**
+     * Keeps the faster speed until you're really at live: within a few seconds of it, or once the player
+     * can't move faster than real time any more (it has run out of stream ahead, which is where live is).
+     */
+    private void checkCatchUp() {
+        long wall = SystemClock.uptimeMillis();
+        if (reloading || pendingSeekMs >= 0 || !positionTrusted || (video.service != Service.YOUTUBE && posMs >= durMs - 3000)) {
+            cuWall = 0; // a newer copy of the recording takes over at its end (and switches to live when close)
+            return;
+        }
+        if (liveEdgeMs() - posMs < CATCH_UP_DONE_MS) {
+            reachedLive();
+            return;
+        }
+        if (paused) {
+            cuWall = 0;
+            return;
+        }
+        if (readyState < 3) { // waiting for more of the stream
+            cuWall = 0;
+            cuStalls.addLast(wall);
+            while (!cuStalls.isEmpty() && wall - cuStalls.peekFirst() > 20_000) cuStalls.removeFirst();
+            if (cuStalls.size() >= 6) reachedLive(); // keeps running dry: nothing more ahead
+            return;
+        }
+        if (cuWall == 0) {
+            cuWall = wall;
+            cuPos = posMs;
+        } else if (wall - cuWall >= 6000) {
+            double rate = (posMs - cuPos) / (double) (wall - cuWall);
+            if (rate < 1 + (speed - 1) / 3) reachedLive();
+            cuWall = wall;
+            cuPos = posMs;
+        }
+    }
+
+    private void reachedLive() {
+        catchUp = false;
+        cuWall = 0;
+        cuStalls.clear();
+        setSpeed(1f);
+        liveReachedAt = posMs;
+        // Where live is, in the player's own terms (YouTube's pages don't give Rewind a start time).
+        if (video.startedAt <= 0) video.startedAt = System.currentTimeMillis() - posMs;
+        android.widget.Toast.makeText(a, I18n.t("Caught up with live"), android.widget.Toast.LENGTH_SHORT).show();
     }
 
     /** Reopens the player at a position, which also fetches the latest recording of a live stream. */
@@ -1276,6 +1328,9 @@ final class WebStream extends StreamView {
             if (qualityAdjustable()) rows.add(qualityRow());
             if (video.live && speedable() && !caughtUp()) rows.add(new Sheet.Row("🏃  Catch up to live", catchUp ? "On · " + speedLabel(store.catchUpSpeed()) + " until you reach live" : "Plays at " + speedLabel(store.catchUpSpeed()) + " until you reach live", () -> {
                 catchUp = !catchUp;
+                cuWall = 0;
+                cuStalls.clear();
+                liveReachedAt = 0;
                 setSpeed(catchUp ? store.catchUpSpeed() : 1f);
             }, true));
             if (video.service == Service.YOUTUBE) rows.add(captionsRow());
