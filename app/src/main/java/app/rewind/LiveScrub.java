@@ -75,6 +75,14 @@ final class LiveScrub {
         return k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN;
     }
 
+    /** YouTube keeps only about the last 12 hours of a live stream to go back through. */
+    private static final long YOUTUBE_DVR_MS = 12 * 3600_000L;
+
+    /** The furthest back the stream's recording reaches. */
+    private long earliest() {
+        return channel.service == Service.YOUTUBE ? Math.max(0, liveEdge() - YOUTUBE_DVR_MS + 60_000) : 0;
+    }
+
     private long liveEdge() {
         return Math.max(0, System.currentTimeMillis() - channel.liveStartedAt);
     }
@@ -95,7 +103,7 @@ final class LiveScrub {
     private void step(int dir, int repeat) {
         long step = repeat < 6 ? 10_000 : repeat < 20 ? 30_000 : 120_000;
         long edge = liveEdge();
-        pending = Math.max(0, Math.min(edge - MIN_BEHIND_MS + 1, pending + dir * step));
+        pending = Math.max(earliest(), Math.min(edge - MIN_BEHIND_MS + 1, pending + dir * step));
         if (dir > 0 && pending > edge - MIN_BEHIND_MS) {
             cancel();
             Toast.makeText(a, I18n.t("Back to live"), Toast.LENGTH_SHORT).show();

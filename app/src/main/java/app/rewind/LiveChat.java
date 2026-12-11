@@ -39,7 +39,8 @@ import javax.net.ssl.SSLSocketFactory;
  * - Kick: the channel's recent chat messages from Kick's site, checked every couple of seconds.
  * Both show in a lightweight native panel (same look and controls as past-stream ChatPanel: solid/clear
  * background, text size, emote pictures from Twitch / Kick / 7TV, emote-only filter).
- * - YouTube, Rumble: each site's own pop-out chat page in a WebView.
+ * - YouTube: its own chat page, out of sight, read for new messages and shown in the same native panel.
+ * - Rumble: its own pop-out chat page in a WebView.
  */
 final class LiveChat {
     static final int WIDTH_DP = 320;
@@ -149,8 +150,8 @@ final class LiveChat {
             startKick(c, g);
             return;
         }
-        if (c.service == Service.ODYSEE || c.service == Service.VAUGHN) {
-            if (c.service == Service.ODYSEE && c.liveVideoId.isEmpty()) {
+        if (c.service == Service.ODYSEE || c.service == Service.VAUGHN || c.service == Service.YOUTUBE) {
+            if (c.service != Service.VAUGHN && c.liveVideoId.isEmpty()) {
                 setVisible(false);
                 return;
             }
@@ -159,6 +160,7 @@ final class LiveChat {
             applyNativeStyle();
             setVisible(true);
             if (c.service == Service.ODYSEE) startNative(nativeKey(c), () -> runOdysee(c, g));
+            else if (c.service == Service.YOUTUBE) startNative(nativeKey(c), () -> runYouTube(c, g));
             else startNative(nativeKey(c), () -> runVaughn(c, g));
             return;
         }
@@ -334,6 +336,7 @@ final class LiveChat {
         if (c.service == Service.KICK) return "kick:" + c.id;
         if (c.service == Service.ODYSEE) return "odysee:" + c.liveVideoId;
         if (c.service == Service.VAUGHN) return "vaughn:" + c.id;
+        if (c.service == Service.YOUTUBE) return "youtube:" + c.liveVideoId;
         return "";
     }
 
@@ -466,6 +469,101 @@ final class LiveChat {
                 Thread.sleep(failures == 0 ? ODYSEE_POLL_MS : Math.min(15_000, ODYSEE_POLL_MS * (1L << Math.min(3, failures))));
             } catch (InterruptedException e) {
                 break;
+            }
+        }
+    }
+
+    /**
+     * YouTube: its own live chat page, kept out of sight, is read for new messages twice a second; they show
+     * in Rewind's chat like every other service. Standard emoji become text, channel emoji pictures.
+     */
+    private static final String YT_READ = "(function(){var d=document,out=[],first=!window.__rwInit;window.__rwInit=1;"
+            + "var els=d.querySelectorAll('yt-live-chat-text-message-renderer,yt-live-chat-paid-message-renderer');"
+            + "for(var i=0;i<els.length;i++){var e=els[i],id=e.id;if(!id||e.__rw===id)continue;e.__rw=id;"
+            + "var an=e.querySelector('#author-name'),name='';if(an)for(var n=an.firstChild;n;n=n.nextSibling)if(n.nodeType==3)name+=n.nodeValue;"
+            + "var m=e.querySelector('#message'),p=[];if(m)for(var n=m.firstChild;n;n=n.nextSibling){"
+            + "if(n.nodeType==3)p.push([n.nodeValue]);else if(n.tagName=='IMG'){var al=n.alt||'';"
+            + "if(al&&/^[^a-z0-9:]*$/i.test(al))p.push([al]);else if(n.src&&n.src.indexOf('http')==0)p.push([n.getAttribute('shared-tooltip-text')||al,n.src]);}"
+            + "else p.push([n.textContent||'']);}"
+            + "var am=e.querySelector('#purchase-amount');"
+            + "out.push({u:name.trim(),t:e.getAttribute('author-type')||'',p:p,a:am?am.textContent.trim():''});}"
+            + "return JSON.stringify({o:out,f:first,ok:!!d.querySelector('yt-live-chat-item-list-renderer')});})()";
+    private static final long YOUTUBE_POLL_MS = 500;
+
+    private void runYouTube(Channel c0, int myGen) {
+        String url = "https://www.youtube.com/live_chat?v=" + Http.enc(c0.liveVideoId) + "&dark_theme=1";
+        main.post(() -> {
+            if (web == null || myGen != gen) return;
+            loaded = url;
+            web.loadUrl(url);
+        });
+        boolean first = true;
+        long due = 0;
+        while (ircActive && myGen == gen && !a.isFinishing() && !a.isDestroyed()) {
+            try {
+                Thread.sleep(YOUTUBE_POLL_MS);
+            } catch (InterruptedException e) {
+                break;
+            }
+            final String[] res = new String[1];
+            java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+            main.post(() -> {
+                if (web == null || myGen != gen || !url.equals(loaded)) {
+                    done.countDown();
+                    return;
+                }
+                web.evaluateJavascript(YT_READ, r -> {
+                    res[0] = r;
+                    done.countDown();
+                });
+            });
+            try {
+                if (!done.await(5, java.util.concurrent.TimeUnit.SECONDS) || res[0] == null) continue;
+            } catch (InterruptedException e) {
+                break;
+            }
+            try {
+                org.json.JSONObject o = new org.json.JSONObject(String.valueOf(new org.json.JSONTokener(res[0]).nextValue()));
+                if (!o.optBoolean("ok")) continue; // still loading
+                org.json.JSONArray arr = o.optJSONArray("o");
+                if (arr == null || arr.length() == 0) {
+                    first = false;
+                    continue;
+                }
+                int skip = first ? Math.max(0, arr.length() - 15) : 0; // on joining, just the last few
+                long now = android.os.SystemClock.uptimeMillis();
+                long base = Math.max(now, due);
+                if (base - now > YOUTUBE_POLL_MS * 2) base = now + YOUTUBE_POLL_MS;
+                int fresh = arr.length() - skip;
+                long spacing = first ? 0 : Math.min(600, YOUTUBE_POLL_MS / Math.max(1, fresh));
+                int n = 0;
+                for (int i = skip; i < arr.length(); i++) {
+                    org.json.JSONObject m = arr.optJSONObject(i);
+                    if (m == null) continue;
+                    String user = J.str(m, "u").replaceFirst("^@", "");
+                    if (user.isEmpty()) continue;
+                    java.util.List<Emotes.Part> parts = new java.util.ArrayList<>();
+                    String amount = J.str(m, "a");
+                    if (!amount.isEmpty()) parts.add(new Emotes.Part("💰 " + amount + "  ", null));
+                    org.json.JSONArray p = m.optJSONArray("p");
+                    for (int k = 0; p != null && k < p.length(); k++) {
+                        org.json.JSONArray q = p.optJSONArray(k);
+                        if (q == null) continue;
+                        String text = q.optString(0, "");
+                        String pic = q.length() > 1 ? q.optString(1, null) : null;
+                        if (pic != null) parts.add(new Emotes.Part(text, pic));
+                        else if (!text.isEmpty()) parts.add(new Emotes.Part(text, null));
+                    }
+                    if (parts.isEmpty()) continue;
+                    String type = J.str(m, "t");
+                    // YouTube's own colours for the channel owner, moderators and members.
+                    int color = "owner".equals(type) ? 0xFFFFD600 : "moderator".equals(type) ? 0xFF5E84F1
+                            : "member".equals(type) ? 0xFF2BA640 : parseColor("", user);
+                    due = base + spacing * n++;
+                    post(user, color, parts, Service.YOUTUBE, c0.id, myGen, due);
+                }
+                first = false;
+            } catch (Exception ignored) {
             }
         }
     }
@@ -604,6 +702,11 @@ final class LiveChat {
 
     private void stopIrc() {
         ircActive = false;
+        if (web != null && loaded != null && loaded.contains("youtube.com/live_chat")
+                && android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            web.loadUrl("about:blank");
+            loaded = null;
+        }
         WebSocketLite ws = vaughnWs;
         vaughnWs = null;
         if (ws != null) ws.close();
@@ -760,8 +863,6 @@ final class LiveChat {
             switch (c.service) {
                 case KICK:
                     return "https://kick.com/popout/" + J.first(c.login, c.id) + "/chat";
-                case YOUTUBE:
-                    return c.liveVideoId.isEmpty() ? null : "https://www.youtube.com/live_chat?v=" + c.liveVideoId + "&dark_theme=1";
                 case RUMBLE: {
                     if (c.liveVideoId.isEmpty()) return null;
                     String page = c.liveVideoId.startsWith("http") ? c.liveVideoId : RumbleProvider.SITE + (c.liveVideoId.startsWith("/") ? "" : "/") + c.liveVideoId;
