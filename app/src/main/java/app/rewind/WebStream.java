@@ -139,7 +139,7 @@ final class WebStream extends StreamView {
      * as they arrive.
      */
     private static final String TWITCH_EMOTES_JS =
-            "(function(words,hide){var w=window,d=document;w.__rwE={words:words||{},hide:hide};"
+            "(function(words,hide,bots,botNames){var w=window,d=document;w.__rwE={words:words||{},hide:hide,bots:bots,names:botNames};"
                     + "var L=/[\\p{L}\\p{N}]/u;"
                     + "function fix(li){if(!li||li.nodeType!==1||li.tagName!=='LI')return;var E=w.__rwE;"
                     + "if(!li.__rwe){li.__rwe=1;var fs=li.querySelectorAll('.text-fragment');"
@@ -152,20 +152,23 @@ final class WebStream extends StreamView {
                     + "var m=li.querySelector('.video-chat__message');var txt='';"
                     + "if(m){var ts=m.querySelectorAll('.text-fragment,.mention-fragment,a');for(var j=0;j<ts.length;j++){"
                     + "var c=ts[j].cloneNode(true);[].forEach.call(c.querySelectorAll('img'),function(x){x.remove();});txt+=c.textContent||'';}}"
-                    + "li.__rwOnly=!!m&&!L.test(txt)&&(!!m.querySelector('img')||txt.trim().length>0);}"
-                    + "li.style.display=E.hide&&li.__rwOnly?'none':'';}"
+                    + "li.__rwOnly=!!m&&!L.test(txt)&&(!!m.querySelector('img')||txt.trim().length>0);"
+                    + "var au=li.querySelector('.chat-author__display-name,[data-a-target=chat-message-username]');var who=((au&&au.textContent)||'').trim().toLowerCase();"
+                    + "li.__rwBot=E.names.indexOf(who)>=0||/^![\\p{L}\\p{N}]/u.test(txt.trim());}"
+                    + "li.style.display=(E.hide&&li.__rwOnly)||(E.bots&&li.__rwBot)?'none':'';}"
                     // Twitch rebuilds the list after a seek: __rwFix (run with each poll) finds the new one.
                     + "w.__rwFix=function(){var ul=d.querySelector('.__tw_chat ul')||d.querySelector('.video-chat__message-list-wrapper ul');if(!ul)return false;"
                     + "[].forEach.call(ul.children,fix);"
                     + "if(ul.__rwObs!==ul){ul.__rwObs=ul;new MutationObserver(function(ms){ms.forEach(function(x){[].forEach.call(x.addedNodes,fix);});})"
                     + ".observe(ul,{childList:true});}"
-                    + "return true;};return w.__rwFix();})(%s,%s)";
+                    + "return true;};return w.__rwFix();})(%s,%s,%s,%s)";
 
     /** Sends the emote words and the emote-only setting to Twitch's chat replay page. */
     private void sendTwitchEmotes() {
         if (web == null || !twitchVodPage || twitchEmoteWords == null) return;
         String js = String.format(java.util.Locale.ROOT, TWITCH_EMOTES_JS,
-                new JSONObject(twitchEmoteWords).toString(), store.hideEmoteOnly() ? "true" : "false");
+                new JSONObject(twitchEmoteWords).toString(), store.hideEmoteOnly() ? "true" : "false",
+                store.hideBots() ? "true" : "false", LiveChat.botNamesJson());
         final java.util.Map<String, String> sent = twitchEmoteWords;
         web.evaluateJavascript(js, r -> {
             if ("true".equals(r)) sentEmoteWords = sent;
@@ -958,35 +961,10 @@ final class WebStream extends StreamView {
             if (channel.live) rows.add(new Sheet.Row("⏮  Watch from the start", "The stream so far, saved as you go", this::watchFromStart, false));
             rows.add(new Sheet.Row("🎞  Past streams", null, () -> ChannelActivity.open(a, channel), false));
             rows.add(qualityRow());
-            if (channel.live) rows.add(new Sheet.Row("💬  Live chat", store.liveChat() ? "Shown" : "Hidden", () -> {
-                store.setLiveChat(!store.liveChat());
-                relayout();
-            }, true));
-            if (channel.live && store.liveChat()) {
-                rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(store.chatPosition()), () -> Ui.choiceSheet(a, "Chat position",
-                    ChatLayout.labels(), ChatLayout.indexOf(store.chatPosition()), i -> {
-                    store.setChatPosition(ChatLayout.POSITIONS[i]);
-                    liveChat.relayout();
-                    syncLiveBarMargin();
-                }, backTo(true, "📍")), false));
-                rows.add(new Sheet.Row("↔  Chat width", ChatLayout.sizeLabel(store.chatArea()), () -> Ui.choiceSheet(a, "Chat width",
-                    ChatLayout.sizeLabels(), store.chatArea(), i -> {
-                    store.setChatArea(i);
-                    liveChat.relayout();
-                    syncLiveBarMargin();
-                }, backTo(true, "↔")), false));
-                if (liveChat != null && liveChat.isNative()) chatLookRows(rows, true, () -> {
-                    liveChat.relayout();
-                    syncLiveBarMargin();
-                });
-            }
-            rows.add(new Sheet.Row("🌑  Dim screen (audio only)", "Keep listening with a black screen", () -> dimOverlay.setVisibility(View.VISIBLE), false));
+            if (channel.live) rows.add(new Sheet.Row("💬  Chat", "Manage chat settings", () -> chatMenu(true), false));
+            rows.add(new Sheet.Row("🎧  Audio only", "Black screen and the lowest picture quality, to save data", this::audioOnlyOn, false));
             if (channel.service == Service.YOUTUBE) rows.add(captionsRow());
             rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(true, "🌙")), false));
-            rows.add(new Sheet.Row("💬  Chat on your phone", store.chatQr() ? "QR code shown · scan it to open the channel and chat" : "Show a QR code in the corner to open the channel and chat", () -> {
-                store.setChatQr(!store.chatQr());
-                chatQr.update(channel, store);
-            }, true));
             boolean fol = store.isFollowed(channel);
             rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
                 if (store.isFollowed(channel)) store.unfollow(channel);
@@ -999,6 +977,88 @@ final class WebStream extends StreamView {
     }
 
     /** Chat background, emote-only messages and text size. */
+    // ---------------- chat sub-menu ----------------
+
+    /** Every chat setting in one sub-menu; Back returns to the options menu, on its Chat row. */
+    private void chatMenu(boolean live) {
+        Sheet.show(a, live ? "Live chat" : "Chat replay", rows -> {
+            if (live) liveChatRows(rows);
+            else replayChatRows(rows);
+        }).onBack(backTo(live, "💬  Chat"));
+    }
+
+    private Runnable backToChat(boolean live, String rowStart) {
+        return () -> {
+            chatMenu(live);
+            Sheet s = Sheet.current(a);
+            if (s != null) s.focusRow(rowStart);
+        };
+    }
+
+    private void liveChatRows(List<Sheet.Row> rows) {
+        if (channel.live) rows.add(new Sheet.Row("💬  Live chat", store.liveChat() ? "Shown" : "Hidden", () -> {
+            store.setLiveChat(!store.liveChat());
+            relayout();
+        }, true));
+        if (channel.live && store.liveChat()) {
+            rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(store.chatPosition()), () -> Ui.choiceSheet(a, "Chat position",
+                ChatLayout.labels(), ChatLayout.indexOf(store.chatPosition()), i -> {
+                store.setChatPosition(ChatLayout.POSITIONS[i]);
+                liveChat.relayout();
+                syncLiveBarMargin();
+            }, backToChat(true, "📍")), false));
+            rows.add(new Sheet.Row("↔  Chat width", ChatLayout.sizeLabel(store.chatArea()), () -> Ui.choiceSheet(a, "Chat width",
+                ChatLayout.sizeLabels(), store.chatArea(), i -> {
+                store.setChatArea(i);
+                liveChat.relayout();
+                syncLiveBarMargin();
+            }, backToChat(true, "↔")), false));
+            if (liveChat != null && liveChat.isNative()) chatLookRows(rows, true, () -> {
+                liveChat.relayout();
+                syncLiveBarMargin();
+            });
+        }
+        rows.add(new Sheet.Row("💬  Chat on your phone", store.chatQr() ? "QR code shown · scan it to open the channel and chat" : "Show a QR code in the corner to open the channel and chat", () -> {
+            store.setChatQr(!store.chatQr());
+            chatQr.update(channel, store);
+        }, true));
+    }
+
+    private void replayChatRows(List<Sheet.Row> rows) {
+        if (chat != null || (ytChat != null && ytChatOk) || video.service == Service.TWITCH) {
+            rows.add(new Sheet.Row("💬  Chat replay", store.chatVisible() ? "Shown" : "Hidden", () -> {
+                boolean next = !store.chatVisible();
+                store.setChatVisible(next);
+                if (video.service == Service.TWITCH && next && !twitchVodPage) {
+                    twitchVodPage = true;
+                    twitchChatFound = false;
+                    startMs = posMs;
+                    startApplied = false;
+                    positionTrusted = false;
+                    found = false;
+                    cover.setVisibility(View.VISIBLE);
+                    coverText.setText(I18n.t("Loading…"));
+                    openedAt = SystemClock.uptimeMillis();
+                    load(posMs);
+                }
+                applyChatLayout();
+            }, true));
+            if (store.chatVisible()) {
+                rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(store.chatPosition()), () -> Ui.choiceSheet(a, "Chat position",
+                    ChatLayout.labels(), ChatLayout.indexOf(store.chatPosition()), i -> {
+                    store.setChatPosition(ChatLayout.POSITIONS[i]);
+                    applyChatLayout();
+                }, backToChat(false, "📍")), false));
+                rows.add(new Sheet.Row("↔  Chat width", ChatLayout.sizeLabel(store.chatArea()), () -> Ui.choiceSheet(a, "Chat width",
+                    ChatLayout.sizeLabels(), store.chatArea(), i -> {
+                    store.setChatArea(i);
+                    applyChatLayout();
+                }, backToChat(false, "↔")), false));
+            }
+        }
+        if ((chat != null || twitchVodPage) && store.chatVisible()) chatLookRows(rows, false, this::applyChatLayout);
+    }
+
     private void chatLookRows(List<Sheet.Row> rows, boolean live, Runnable apply) {
         if (ChatLayout.isSide(store.chatPosition())) {
             rows.add(new Sheet.Row("🪟  Chat background", store.chatClear() ? "Clear, over the video" : "Solid, beside the video", () -> {
@@ -1009,6 +1069,12 @@ final class WebStream extends StreamView {
         rows.add(new Sheet.Row("😀  Emote-only messages", store.hideEmoteOnly() ? "Hidden" : "Shown", () -> {
             store.setHideEmoteOnly(!store.hideEmoteOnly());
             sendTwitchEmotes();
+            if (liveChat != null) liveChat.applyEmoteOnly();
+        }, true));
+        rows.add(new Sheet.Row("🤖  Bots & !commands", store.hideBots() ? "Hidden" : "Shown", () -> {
+            store.setHideBots(!store.hideBots());
+            sendTwitchEmotes();
+            if (chat != null) chat.applyEmoteOnly();
             if (liveChat != null) liveChat.applyEmoteOnly();
         }, true));
         rows.add(new Sheet.Row("🔠  Chat text size", SettingsActivity.chatSizeLabel(store.chatSize()), () -> {
@@ -1029,7 +1095,7 @@ final class WebStream extends StreamView {
             if (chat != null) chat.applyTextSize();
             apply.run();
 
-            }, backTo(live, "🔠"));
+            }, backToChat(live, "🔠"));
 
         }, false));
     }
@@ -1163,39 +1229,8 @@ final class WebStream extends StreamView {
                 positionTrusted = true;
                 updateOverlay();
             }, () -> overlay.setBookmarks(store.bookmarks(video)), this::backToOptions), false));
-            rows.add(new Sheet.Row("🌑  Dim screen (audio only)", "Keep listening with a black screen", () -> dimOverlay.setVisibility(View.VISIBLE), false));
-            if (chat != null || (ytChat != null && ytChatOk) || video.service == Service.TWITCH) {
-                rows.add(new Sheet.Row("💬  Chat replay", store.chatVisible() ? "Shown" : "Hidden", () -> {
-                    boolean next = !store.chatVisible();
-                    store.setChatVisible(next);
-                    if (video.service == Service.TWITCH && next && !twitchVodPage) {
-                        twitchVodPage = true;
-                        twitchChatFound = false;
-                        startMs = posMs;
-                        startApplied = false;
-                        positionTrusted = false;
-                        found = false;
-                        cover.setVisibility(View.VISIBLE);
-                        coverText.setText(I18n.t("Loading…"));
-                        openedAt = SystemClock.uptimeMillis();
-                        load(posMs);
-                    }
-                    applyChatLayout();
-                }, true));
-                if (store.chatVisible()) {
-                    rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(store.chatPosition()), () -> Ui.choiceSheet(a, "Chat position",
-                        ChatLayout.labels(), ChatLayout.indexOf(store.chatPosition()), i -> {
-                        store.setChatPosition(ChatLayout.POSITIONS[i]);
-                        applyChatLayout();
-                    }, backTo(false, "📍")), false));
-                    rows.add(new Sheet.Row("↔  Chat width", ChatLayout.sizeLabel(store.chatArea()), () -> Ui.choiceSheet(a, "Chat width",
-                        ChatLayout.sizeLabels(), store.chatArea(), i -> {
-                        store.setChatArea(i);
-                        applyChatLayout();
-                    }, backTo(false, "↔")), false));
-                }
-            }
-            if ((chat != null || twitchVodPage) && store.chatVisible()) chatLookRows(rows, false, this::applyChatLayout);
+            rows.add(new Sheet.Row("🎧  Audio only", "Black screen and the lowest picture quality, to save data", this::audioOnlyOn, false));
+            if (chat != null || (ytChat != null && ytChatOk) || video.service == Service.TWITCH) rows.add(new Sheet.Row("💬  Chat", "Manage chat settings", () -> chatMenu(false), false));
             rows.add(new Sheet.Row("✓  Mark as watched and close", null, () -> {
                 store.markWatched(video);
                 positionTrusted = false; // keep the watched mark
@@ -1236,11 +1271,17 @@ final class WebStream extends StreamView {
 
     // ---------------- keys ----------------
 
+    private void audioOnlyOn() {
+        dimOverlay.setVisibility(View.VISIBLE);
+        setAudioOnly(true);
+    }
+
     @Override
     boolean key(KeyEvent e) {
         if (dimOverlay != null && dimOverlay.getVisibility() == View.VISIBLE) {
             if (e.getAction() == KeyEvent.ACTION_DOWN) {
                 dimOverlay.setVisibility(View.GONE);
+                setAudioOnly(false);
                 eatDimUp = true;
             }
             return true;

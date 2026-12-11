@@ -210,20 +210,70 @@ final class LiveChat {
 
     // ---------------- native Twitch live chat (official TLS IRC) ----------------
 
-    /** A chat line's tag when it's only emotes. */
-    static final Object EMOTE_ONLY = "emote-only";
+    /** A chat line's tag (flags): only emotes, and/or from a bot or a !command. */
+    static final int EMOTE_ONLY = 1, BOT = 2;
 
-    /** Shows or hides the emote-only lines already on screen (after the setting changes). */
-    static void applyEmoteOnly(android.view.ViewGroup panel, boolean hide) {
+    /** Well-known chat bots on Twitch and Kick (lower case). */
+    private static final java.util.Set<String> BOTS = new java.util.HashSet<>(java.util.Arrays.asList(
+            // Twitch: moderation, commands, alerts, loyalty and game bots streamers commonly add
+            "nightbot", "streamelements", "streamlabs", "moobot", "fossabot", "wizebot", "deepbot", "coebot",
+            "phantombot", "ankhbot", "botisimo", "scorpbot", "vivbot", "sery_bot", "supibot", "streamholics",
+            "stay_hydrated_bot", "pretzelrocks", "buttsbot", "titlechange_bot", "kofistreambot", "streamcaptainbot",
+            "tangiabot", "soundalerts", "streamstickers", "own3d", "blerp", "creatisbot", "lumiastream",
+            "songlistbot", "frostytoolsdotcom", "commanderroot", "streamlootsbot", "pokemoncommunitygame",
+            "dixperbro", "timeoutwithbits", "thepositivebot", "streamroutine_bot", "rainmaker", "lattemotte",
+            "wzbot", "overrustlelogs", "drapsnatt", "streamkit", "botrixbot", "mixitupbot", "mix_it_up_bot",
+            "firebot", "lolrankbot", "fishmoley", "sidearms_bot", "playwithviewersbot", "streamraiders",
+            "marbles_on_stream", "jtv", "twitchnotify", "streamdeckerbot", "electricallongboard",
+            // Kick
+            "botrix", "botrixoficial", "kickbot", "kicklet", "kick_bot", "kicklet_bot", "kickbotapp",
+            "streamelements_kick", "fossabot_kick"));
+
+
+    static String botNamesJson() {
+        return new org.json.JSONArray(BOTS).toString();
+    }
+
+    /** A bot's line or a !command (or a reply to one starting with it). */
+    static boolean isBot(String user, String text) {
+        if (user != null && BOTS.contains(user.trim().toLowerCase(java.util.Locale.ROOT))) return true;
+        String t = text == null ? "" : text.trim();
+        return t.length() > 1 && t.charAt(0) == '!' && Character.isLetterOrDigit(t.codePointAt(1));
+    }
+
+    /** The first words of a line made of pieces. */
+    static String textOf(java.util.List<Emotes.Part> parts) {
+        if (parts == null) return "";
+        StringBuilder b = new StringBuilder();
+        for (Emotes.Part p : parts) {
+            if (p.text != null) b.append(p.text);
+            if (b.length() > 40) break;
+        }
+        return b.toString();
+    }
+
+    /** Tags a new line and hides it when a filter that's on matches. */
+    static void tag(View line, boolean emoteOnly, boolean bot, Store store) {
+        int f = (emoteOnly ? EMOTE_ONLY : 0) | (bot ? BOT : 0);
+        line.setTag(f == 0 ? null : f);
+        line.setVisibility(hidden(f, store) ? View.GONE : View.VISIBLE);
+    }
+
+    private static boolean hidden(int f, Store store) {
+        return ((f & EMOTE_ONLY) != 0 && store.hideEmoteOnly()) || ((f & BOT) != 0 && store.hideBots());
+    }
+
+    /** Shows or hides the lines already on screen (after a filter setting changes). */
+    static void applyFilters(android.view.ViewGroup panel, Store store) {
         if (panel == null) return;
         for (int i = 0; i < panel.getChildCount(); i++) {
             View v = panel.getChildAt(i);
-            if (v.getTag() == EMOTE_ONLY) v.setVisibility(hide ? View.GONE : View.VISIBLE);
+            if (v.getTag() instanceof Integer) v.setVisibility(hidden((Integer) v.getTag(), store) ? View.GONE : View.VISIBLE);
         }
     }
 
     void applyEmoteOnly() {
-        applyEmoteOnly(nativePanel, store.hideEmoteOnly());
+        applyFilters(nativePanel, store);
     }
 
     private void applyNativeStyle() {
@@ -500,9 +550,8 @@ final class LiveChat {
         t.setTextSize(store.chatSize());
         t.setPadding(0, Ui.dp(a, 3), 0, Ui.dp(a, 3));
         applyShadow(t, !ChatLayout.isSide(store.chatPosition()) || store.chatClear());
-        // Emote-only lines stay in the list, hidden, so switching the setting applies at once both ways.
-        t.setTag(r.emoteOnly ? EMOTE_ONLY : null);
-        if (r.emoteOnly && store.hideEmoteOnly()) t.setVisibility(View.GONE);
+        // Filtered lines stay in the list, hidden, so switching a setting applies at once both ways.
+        tag(t, r.emoteOnly, isBot(user, textOf(r.parts)), store);
         nativePanel.addView(t);
         while (nativePanel.getChildCount() > MAX_LINES) nativePanel.removeViewAt(0);
         if (t.getVisibility() == View.GONE) return;

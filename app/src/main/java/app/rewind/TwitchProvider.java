@@ -106,8 +106,19 @@ final class TwitchProvider extends Provider {
     }
 
     private static String size(String template, int w, int h) {
-        return template.replace("{width}", String.valueOf(w)).replace("{height}", String.valueOf(h))
-                .replace("%{width}", String.valueOf(w)).replace("%{height}", String.valueOf(h));
+        // Past streams use %{width}, live ones {width}: the longer form first, or a stray % is left behind.
+        return template.replace("%{width}", String.valueOf(w)).replace("%{height}", String.valueOf(h))
+                .replace("{width}", String.valueOf(w)).replace("{height}", String.valueOf(h));
+    }
+
+    /**
+     * A past stream's picture: one of the four frames Twitch keeps from it (the same one each time for a
+     * stream), rather than always its first. Still being processed: the live picture, or the channel's.
+     */
+    static String vodThumb(String raw, String videoId, Channel ch) {
+        if (raw.isEmpty() || raw.contains("/_404/")) return !ch.liveThumb.isEmpty() ? ch.liveThumb : ch.avatar;
+        String u = size(raw, 480, 270).replace("//thumb/", "/thumb/");
+        return u.replace("/thumb/thumb0-", "/thumb/thumb" + Math.floorMod(videoId.hashCode(), 4) + "-");
     }
 
     /** "&language=xx" when a stream language is chosen. */
@@ -318,7 +329,7 @@ final class TwitchProvider extends Provider {
             v.startedAt = J.utc(J.str(o, "created_at"));
             v.durationMs = J.duration(J.str(o, "duration"));
             String thumb = J.str(o, "thumbnail_url");
-            v.thumb = thumb.isEmpty() ? ch.liveThumb : size(thumb, 480, 270);
+            v.thumb = vodThumb(thumb, v.id, ch);
             v.live = ch.live && !ch.liveVideoId.isEmpty() && ch.liveVideoId.equals(J.str(o, "stream_id"));
             if (v.live) {
                 v.durationMs = Math.max(v.durationMs, System.currentTimeMillis() - v.startedAt);

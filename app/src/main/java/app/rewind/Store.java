@@ -298,6 +298,24 @@ final class Store {
         settings.edit().putInt("seekStep", sec).apply();
     }
 
+    /** The chat hype map over past streams' seek bar. */
+    boolean hypeMap() {
+        return settings.getBoolean("hypeMap", true);
+    }
+
+    void setHypeMap(boolean on) {
+        settings.edit().putBoolean("hypeMap", on).apply();
+    }
+
+    /** Hide chat bots (Nightbot, StreamElements…) and !commands. */
+    boolean hideBots() {
+        return settings.getBoolean("hideBots", false);
+    }
+
+    void setHideBots(boolean on) {
+        settings.edit().putBoolean("hideBots", on).apply();
+    }
+
     boolean hideEmoteOnly() {
         return settings.getBoolean("hideEmoteOnly", false);
     }
@@ -419,10 +437,33 @@ final class Store {
     }
 
     /** A channel's past streams, freshly loaded: saved entries of them learn they've ended, or their full length. */
+    /** Saved pictures from before: Twitch's size placeholders were left half filled in ("-%480x%270"). */
+    static String fixThumb(String t) {
+        return t.indexOf('%') < 0 ? t : t.replaceAll("-%(\\d+)x%(\\d+)", "-$1x$2");
+    }
+
+    /** A saved stream whose picture was missing or still being processed gets the one it has now. */
+    private boolean refreshThumb(Video v) {
+        if (v.thumb.isEmpty() || v.thumb.contains("/_404/")) return false;
+        String s = progress.getString(v.key(), null);
+        if (s == null) return false;
+        try {
+            JSONObject o = new JSONObject(s);
+            String old = o.optString("thumb", "");
+            if (!old.isEmpty() && !old.contains("/_404/") && !old.contains("%")) return false;
+            o.put("thumb", v.thumb);
+            progress.edit().putString(v.key(), o.toString()).apply();
+            return true;
+        } catch (JSONException e) {
+            return false;
+        }
+    }
+
     boolean updateFrom(List<Video> videos) {
         boolean changed = false;
         if (videos == null) return false;
         for (Video v : videos) {
+            if (refreshThumb(v)) changed = true;
             if (v.live) continue;
             Progress p = get(v);
             if (p != null && (p.live || v.durationMs > p.durationMs)) {
@@ -487,7 +528,8 @@ final class Store {
         v.channelLogin = o.optString("clogin", v.channelId);
         v.channelName = o.optString("name", "");
         v.avatar = o.optString("avatar", "");
-        v.thumb = o.optString("thumb", "");
+        v.thumb = fixThumb(o.optString("thumb", ""));
+        if (v.thumb.contains("/_404/")) v.thumb = v.avatar; // Twitch hadn't made a picture yet
         v.startedAt = o.optLong("started");
         v.category = o.optString("category", "");
         v.playUrl = o.optString("play", "");
@@ -889,6 +931,24 @@ final class Store {
 
     static final int[] CONTINUE_COUNTS = {5, 10, 15, 20, 30, 50, 0};
     static final int[] RECENT_COUNTS = {5, 10, 16, 25, 50};
+    /** Group rows: streams in all (0 = no limit) and per streamer. */
+    static final int[] GROUP_TOTALS = {5, 10, 16, 25, 0}, GROUP_PER_STREAMER = {1, 2, 3, 5};
+
+    int groupTotal() {
+        return settings.getInt("groupTotal", 16);
+    }
+
+    void setGroupTotal(int n) {
+        settings.edit().putInt("groupTotal", Math.max(0, n)).apply();
+    }
+
+    int groupPerStreamer() {
+        return settings.getInt("groupPerStreamer", 1);
+    }
+
+    void setGroupPerStreamer(int n) {
+        settings.edit().putInt("groupPerStreamer", Math.max(1, n)).apply();
+    }
     /** Streamers remembered for Recently watched (the row shows {@link #recentLimit()} of them). */
     private static final int RECENT_KEPT = 50;
 
@@ -1137,7 +1197,7 @@ final class Store {
                 v.channelLogin = o.optString("clogin", v.channelId);
                 v.channelName = o.optString("name", "");
                 v.avatar = o.optString("avatar", "");
-                v.thumb = o.optString("thumb", "");
+                v.thumb = fixThumb(o.optString("thumb", ""));
                 v.startedAt = o.optLong("started");
                 v.durationMs = o.optLong("dur");
                 v.category = o.optString("category", "");

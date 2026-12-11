@@ -206,6 +206,7 @@ abstract class StreamView {
 
     /** The picture height to play at; 0 = best available. */
     int quality() {
+        if (audioOnly) return AUDIO_ONLY_HEIGHT;
         if (qualityOverride >= 0) return qualityOverride;
         if (host.count() <= 1) return Math.max(0, store.maxQuality());
         int chosen = store.multiQuality();
@@ -213,6 +214,16 @@ abstract class StreamView {
     }
 
     private static final int[] QUALITIES = {-1, 0, 1080, 720, 480, 360};
+
+    /** Audio only: a black screen, and the picture at its lowest so little data is used. */
+    static final int AUDIO_ONLY_HEIGHT = 160;
+    boolean audioOnly;
+
+    void setAudioOnly(boolean on) {
+        if (audioOnly == on) return;
+        audioOnly = on;
+        applyQuality();
+    }
 
     Sheet.Row qualityRow() {
         String value = qualityOverride < 0 ? I18n.t("Auto") + " · " + MultiView.qualityName(quality()) : MultiView.qualityName(qualityOverride);

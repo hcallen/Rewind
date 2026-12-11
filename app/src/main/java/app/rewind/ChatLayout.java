@@ -77,8 +77,11 @@ final class ChatLayout {
         return w;
     }
 
-    private static int height(Context c, int size) {
-        return Math.round(c.getResources().getDisplayMetrics().heightPixels * CORNER_HEIGHT);
+    /** A corner chat's height: half of what it sits in (in multi-view, its pane, not the whole screen). */
+    private static int height(Context c, View parent) {
+        int h = c.getResources().getDisplayMetrics().heightPixels;
+        if (parent != null && parent.getHeight() > 0) h = Math.min(h, parent.getHeight() - parent.getPaddingTop() - parent.getPaddingBottom());
+        return Math.round(h * CORNER_HEIGHT);
     }
 
     /**
@@ -98,7 +101,7 @@ final class ChatLayout {
             lp.gravity = (pos.equals("left") ? Gravity.START : Gravity.END) | Gravity.TOP;
             lp.setMargins(0, 0, 0, 0);
         } else {
-            lp.height = height(c, store.chatArea());
+            lp.height = height(c, parent);
             lp.gravity = (pos.startsWith("top") ? Gravity.TOP : Gravity.BOTTOM) | (pos.endsWith("left") ? Gravity.START : Gravity.END);
             lp.setMargins(m, m, m, m);
         }

@@ -80,6 +80,30 @@ final class NativeStream extends StreamView {
     private TextView statsView;
     private boolean showStats;
     private FrameLayout dimOverlay;
+    /** Kick past streams: chat activity along the stream (null until worked out). */
+    private Hype.Map hype, hypeLoaded;
+    private ChatSource chatSrc;
+    private static final String SEEK_HINT = "OK pause · ◀ ▶ seek · hold OK for options",
+            HYPE_HINT = "OK pause · ◀ ▶ seek · ▲ ▼ busiest chat · hold OK for options";
+
+    /** How busy chat was along the stream: a graph over the bar, ▲ ▼ jump between the busiest moments. */
+    private void loadHype() {
+        if (chatSrc == null || !store.hypeMap()) return;
+        if (hypeLoaded != null) {
+            applyHype();
+            return;
+        }
+        Hype.load(a, video, chatSrc, m -> {
+            if (released) return;
+            hypeLoaded = m;
+            applyHype();
+        });
+    }
+
+    private void applyHype() {
+        hype = store.hypeMap() ? hypeLoaded : null;
+        if (seekBar != null) seekBar.setHype(hype, hype != null && !hype.moments.isEmpty() ? HYPE_HINT : SEEK_HINT);
+    }
     private VideoSize lastSize;
     private float speed = 1f;
     private boolean catchUp;
@@ -179,7 +203,7 @@ final class NativeStream extends StreamView {
             liveBar.setVisibility(View.GONE);
             root.addView(liveBar, bottom);
         } else {
-            seekBar = new SeekBar(a, video, "OK pause · ◀ ▶ seek · hold OK for options");
+            seekBar = new SeekBar(a, video, SEEK_HINT);
             seekBar.setBookmarks(store.bookmarks(video));
             seekBar.setVisibility(View.GONE);
             root.addView(seekBar, bottom);
@@ -189,6 +213,8 @@ final class NativeStream extends StreamView {
                 chat = new ChatPanel(a, src, store);
                 chat.emotesFor(video.service, J.first(video.channelLogin, video.channelId));
                 outer.addView(chat, new FrameLayout.LayoutParams(Ui.dp(a, 300), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END));
+                chatSrc = src;
+                loadHype();
             }
         }
         statsView = Ui.text(a, "", 12, 0xFFE6EDF3, false);
@@ -341,7 +367,9 @@ final class NativeStream extends StreamView {
     boolean usesArrow(int keyCode) {
         if (video == null) return (liveBar != null && liveBar.getVisibility() == View.VISIBLE && liveBar.hasButtons())
                 || (scrub != null && scrub.active() && sideways(keyCode));
-        return sideways(keyCode) && (pendingSeekMs >= 0 || seekBar.getVisibility() == View.VISIBLE);
+        boolean barUp = pendingSeekMs >= 0 || seekBar.getVisibility() == View.VISIBLE;
+        boolean vertical = keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN;
+        return barUp && (sideways(keyCode) || (vertical && hype != null && !hype.moments.isEmpty()));
     }
 
     @Override
@@ -424,34 +452,14 @@ final class NativeStream extends StreamView {
             if (channel.live) rows.add(new Sheet.Row("⏮  Watch from the start", "The stream so far, saved as you go", this::watchFromStart, false));
             rows.add(new Sheet.Row("🎞  Past streams", null, () -> ChannelActivity.open(a, channel), false));
             rows.add(qualityRow());
-            if (channel.live) rows.add(new Sheet.Row("💬  Live chat", store.liveChat() ? "Shown" : "Hidden", () -> {
-                store.setLiveChat(!store.liveChat());
-                relayout();
-            }, true));
-            if (channel.live && store.liveChat()) {
-                rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(store.chatPosition()), () -> Ui.choiceSheet(a, "Chat position",
-                    ChatLayout.labels(), ChatLayout.indexOf(store.chatPosition()), i -> {
-                    store.setChatPosition(ChatLayout.POSITIONS[i]);
-                    liveChat.relayout();
-                }, backTo(true, "📍")), false));
-                rows.add(new Sheet.Row("↔  Chat width", ChatLayout.sizeLabel(store.chatArea()), () -> Ui.choiceSheet(a, "Chat width",
-                    ChatLayout.sizeLabels(), store.chatArea(), i -> {
-                    store.setChatArea(i);
-                    liveChat.relayout();
-                }, backTo(true, "↔")), false));
-                if (liveChat.isNative()) chatLookRows(rows, true, () -> liveChat.relayout());
-            }
-            rows.add(new Sheet.Row("🌑  Dim screen (audio only)", "Keep listening with a black screen", () -> dimOverlay.setVisibility(View.VISIBLE), false));
+            if (channel.live) rows.add(new Sheet.Row("💬  Chat", "Manage chat settings", () -> chatMenu(true), false));
+            rows.add(new Sheet.Row("🎧  Audio only", "Black screen and the lowest picture quality, to save data", this::audioOnlyOn, false));
             rows.add(new Sheet.Row("📊  Stream info", showStats ? "Shown" : "Hidden", () -> {
                 showStats = !showStats;
                 statsView.setVisibility(showStats ? View.VISIBLE : View.GONE);
                 if (showStats) updateStats();
             }, true));
             rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(true, "🌙")), false));
-            rows.add(new Sheet.Row("💬  Chat on your phone", store.chatQr() ? "QR code shown · scan it to open the channel and chat" : "Show a QR code in the corner to open the channel and chat", () -> {
-                store.setChatQr(!store.chatQr());
-                chatQr.update(channel, store);
-            }, true));
             boolean fol = store.isFollowed(channel);
             rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
                 if (store.isFollowed(channel)) store.unfollow(channel);
@@ -464,6 +472,75 @@ final class NativeStream extends StreamView {
     }
 
     /** Chat background, emote-only messages and text size (the app's own chat panels). */
+    // ---------------- chat sub-menu ----------------
+
+    /** Every chat setting in one sub-menu; Back returns to the options menu, on its Chat row. */
+    private void chatMenu(boolean live) {
+        Sheet.show(a, live ? "Live chat" : "Chat replay", rows -> {
+            if (live) liveChatRows(rows);
+            else replayChatRows(rows);
+        }).onBack(backTo(live, "💬  Chat"));
+    }
+
+    private Runnable backToChat(boolean live, String rowStart) {
+        return () -> {
+            chatMenu(live);
+            Sheet s = Sheet.current(a);
+            if (s != null) s.focusRow(rowStart);
+        };
+    }
+
+    private void liveChatRows(List<Sheet.Row> rows) {
+        if (channel.live) rows.add(new Sheet.Row("💬  Live chat", store.liveChat() ? "Shown" : "Hidden", () -> {
+            store.setLiveChat(!store.liveChat());
+            relayout();
+        }, true));
+        if (channel.live && store.liveChat()) {
+            rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(store.chatPosition()), () -> Ui.choiceSheet(a, "Chat position",
+                ChatLayout.labels(), ChatLayout.indexOf(store.chatPosition()), i -> {
+                store.setChatPosition(ChatLayout.POSITIONS[i]);
+                liveChat.relayout();
+            }, backToChat(true, "📍")), false));
+            rows.add(new Sheet.Row("↔  Chat width", ChatLayout.sizeLabel(store.chatArea()), () -> Ui.choiceSheet(a, "Chat width",
+                ChatLayout.sizeLabels(), store.chatArea(), i -> {
+                store.setChatArea(i);
+                liveChat.relayout();
+            }, backToChat(true, "↔")), false));
+            if (liveChat.isNative()) chatLookRows(rows, true, () -> liveChat.relayout());
+        }
+        rows.add(new Sheet.Row("💬  Chat on your phone", store.chatQr() ? "QR code shown · scan it to open the channel and chat" : "Show a QR code in the corner to open the channel and chat", () -> {
+            store.setChatQr(!store.chatQr());
+            chatQr.update(channel, store);
+        }, true));
+    }
+
+    private void replayChatRows(List<Sheet.Row> rows) {
+        if (chat != null) {
+            rows.add(new Sheet.Row("💬  Chat replay", store.chatVisible() ? "Shown" : "Hidden", () -> {
+                store.setChatVisible(!store.chatVisible());
+                relayout();
+            }, true));
+            if (store.chatVisible()) {
+                rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(store.chatPosition()), () -> Ui.choiceSheet(a, "Chat position",
+                    ChatLayout.labels(), ChatLayout.indexOf(store.chatPosition()), i -> {
+                    store.setChatPosition(ChatLayout.POSITIONS[i]);
+                    relayout();
+                }, backToChat(false, "📍")), false));
+                rows.add(new Sheet.Row("↔  Chat width", ChatLayout.sizeLabel(store.chatArea()), () -> Ui.choiceSheet(a, "Chat width",
+                    ChatLayout.sizeLabels(), store.chatArea(), i -> {
+                    store.setChatArea(i);
+                    relayout();
+                }, backToChat(false, "↔")), false));
+                chatLookRows(rows, false, this::relayout);
+            }
+        }
+        if (chatSrc != null && video.durationMs >= 10 * 60_000L) rows.add(new Sheet.Row("🔥  Hype map", store.hypeMap() ? "Shown" : "Hidden", () -> {
+            store.setHypeMap(!store.hypeMap());
+            if (store.hypeMap()) loadHype();
+            else applyHype();
+        }, true));
+    }
+
     private void chatLookRows(List<Sheet.Row> rows, boolean live, Runnable apply) {
         if (ChatLayout.isSide(store.chatPosition())) {
             rows.add(new Sheet.Row("🪟  Chat background", store.chatClear() ? "Clear, over the video" : "Solid, beside the video", () -> {
@@ -477,6 +554,11 @@ final class NativeStream extends StreamView {
                     if (chat != null) chat.applyEmoteOnly();
                     if (liveChat != null) liveChat.applyEmoteOnly();
                 }, true));
+        rows.add(new Sheet.Row("🤖  Bots & !commands", store.hideBots() ? "Hidden" : "Shown", () -> {
+            store.setHideBots(!store.hideBots());
+            if (chat != null) chat.applyEmoteOnly();
+            if (liveChat != null) liveChat.applyEmoteOnly();
+        }, true));
         rows.add(new Sheet.Row("🔠  Chat text size", SettingsActivity.chatSizeLabel(store.chatSize()), () -> {
 
             int[] steps = {11, 13, 16, 19};
@@ -495,7 +577,7 @@ final class NativeStream extends StreamView {
             if (chat != null) chat.applyTextSize();
             apply.run();
 
-            }, backTo(live, "🔠"));
+            }, backToChat(live, "🔠"));
 
         }, false));
     }
@@ -738,6 +820,25 @@ final class NativeStream extends StreamView {
         main.postDelayed(applySeek, SEEK_APPLY_MS);
     }
 
+    /** ▼ the next busiest moment of chat, ▲ the one before (a little before where you are, so it can be replayed). */
+    private void jumpToHype(int dir) {
+        if (!startApplied) return;
+        long base = pendingSeekMs >= 0 ? pendingSeekMs : streamPos();
+        Long to = null;
+        for (long m : hype.moments) {
+            if (dir > 0 && m > base + 5_000) {
+                to = m;
+                break;
+            }
+            if (dir < 0 && m < base - 15_000) to = m;
+        }
+        if (to == null) {
+            showOverlay();
+            return;
+        }
+        nudge(to - base);
+    }
+
     private void togglePlay() {
         if (player.getPlaybackState() == Player.STATE_ENDED) {
             seekStream(0);
@@ -793,32 +894,14 @@ final class NativeStream extends StreamView {
                 catchUp = !catchUp;
                 setSpeed(catchUp ? store.catchUpSpeed() : 1f);
             }, true));
-            if (chat != null) {
-                rows.add(new Sheet.Row("💬  Chat replay", store.chatVisible() ? "Shown" : "Hidden", () -> {
-                    store.setChatVisible(!store.chatVisible());
-                    relayout();
-                }, true));
-                if (store.chatVisible()) {
-                    rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(store.chatPosition()), () -> Ui.choiceSheet(a, "Chat position",
-                        ChatLayout.labels(), ChatLayout.indexOf(store.chatPosition()), i -> {
-                        store.setChatPosition(ChatLayout.POSITIONS[i]);
-                        relayout();
-                    }, backTo(false, "📍")), false));
-                    rows.add(new Sheet.Row("↔  Chat width", ChatLayout.sizeLabel(store.chatArea()), () -> Ui.choiceSheet(a, "Chat width",
-                        ChatLayout.sizeLabels(), store.chatArea(), i -> {
-                        store.setChatArea(i);
-                        relayout();
-                    }, backTo(false, "↔")), false));
-                    chatLookRows(rows, false, this::relayout);
-                }
-            }
+            if (chat != null) rows.add(new Sheet.Row("💬  Chat", "Manage chat settings", () -> chatMenu(false), false));
             rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(false, "🌙")), false));
             List<Long> bms = store.bookmarks(video);
             rows.add(new Sheet.Row(bms.isEmpty() ? "📑  Bookmarks" : "📑  Bookmarks (" + bms.size() + ")", "Manage bookmarks", () -> Ui.bookmarksSheet(a, video, store, this::streamPos, ms -> {
                 seekStream(ms);
                 updateSeekBar();
             }, () -> seekBar.setBookmarks(store.bookmarks(video)), this::backToOptions), false));
-            rows.add(new Sheet.Row("🌑  Dim screen (audio only)", "Keep listening with a black screen", () -> dimOverlay.setVisibility(View.VISIBLE), false));
+            rows.add(new Sheet.Row("🎧  Audio only", "Black screen and the lowest picture quality, to save data", this::audioOnlyOn, false));
             rows.add(new Sheet.Row("📊  Stream info", showStats ? "Shown" : "Hidden", () -> {
                 showStats = !showStats;
                 statsView.setVisibility(showStats ? View.VISIBLE : View.GONE);
@@ -902,6 +985,11 @@ final class NativeStream extends StreamView {
 
     // ---------------- keys ----------------
 
+    private void audioOnlyOn() {
+        dimOverlay.setVisibility(View.VISIBLE);
+        setAudioOnly(true);
+    }
+
     private boolean eatDimUp;
 
     @Override
@@ -909,6 +997,7 @@ final class NativeStream extends StreamView {
         if (dimOverlay != null && dimOverlay.getVisibility() == View.VISIBLE) {
             if (e.getAction() == KeyEvent.ACTION_DOWN) {
                 dimOverlay.setVisibility(View.GONE);
+                setAudioOnly(false);
                 eatDimUp = true;
             }
             return true;
@@ -1041,7 +1130,12 @@ final class NativeStream extends StreamView {
                 return true;
             case KeyEvent.KEYCODE_DPAD_UP:
             case KeyEvent.KEYCODE_DPAD_DOWN:
-                if (down) showOverlay();
+                if (down) {
+                    boolean barUp = pendingSeekMs >= 0 || seekBar.getVisibility() == View.VISIBLE;
+                    if (barUp && e.getRepeatCount() == 0 && hype != null && !hype.moments.isEmpty())
+                        jumpToHype(k == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : -1);
+                    else showOverlay();
+                }
                 return true;
             case KeyEvent.KEYCODE_MENU:
                 if (down && e.getRepeatCount() == 0) showOptions();

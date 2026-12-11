@@ -438,6 +438,11 @@ public class SettingsActivity extends Activity {
                 names(Store.PAST_DAYS, SettingsActivity::pastDaysLabel), at(Store.PAST_DAYS, store.pastDays()), i -> store.setPastDays(Store.PAST_DAYS[i]));
         choose("Most from one service", "So one service doesn't crowd out the others", limitName.apply(store.pastPerService()),
                 names(Store.PAST_PER_SERVICE, limitName), at(Store.PAST_PER_SERVICE, store.pastPerService()), i -> store.setPastPerService(Store.PAST_PER_SERVICE[i]));
+        group("Group rows");
+        choose("How many", "Each group's newest streams, live first", limitName.apply(store.groupTotal()),
+                names(Store.GROUP_TOTALS, limitName), at(Store.GROUP_TOTALS, store.groupTotal()), i -> store.setGroupTotal(Store.GROUP_TOTALS[i]));
+        choose("Per streamer", "So one streamer doesn't fill the row", I18n.streams(store.groupPerStreamer()),
+                names(Store.GROUP_PER_STREAMER, I18n::streams), at(Store.GROUP_PER_STREAMER, store.groupPerStreamer()), i -> store.setGroupPerStreamer(Store.GROUP_PER_STREAMER[i]));
         group("Rows");
         List<String> order = store.homeRows();
         for (int i = 0; i < order.size(); i++) {
@@ -503,7 +508,7 @@ public class SettingsActivity extends Activity {
         }
         choose("Catch-up speed", "How fast \"Catch up to live\" plays until you reach live", StreamView.speedLabel(store.catchUpSpeed()),
                 catchUpNames, catchUpNow, i -> store.setCatchUpSpeed(catchUps[i]));
-        toggle("Pop-up when a channel you follow goes live", null, Alerts.enabled(), Alerts::setEnabled);
+        toggle("Pop-up when a channel you follow goes live", "While you watch: OK switches to it, hold OK adds it beside", Alerts.enabled(), Alerts::setEnabled);
         final int langIdx = idx;
         row("Live stream language", "For live lists in Search and multi-view (Kick and Twitch say a stream's language)",
                 Provider.languageName(Provider.language()) + " ›", () -> SearchActivity.languageSheet(this, () -> rebuild(langIdx)));
@@ -520,6 +525,7 @@ public class SettingsActivity extends Activity {
         group("When to show");
         toggle("Live chat", "Show chat on live streams (Kick, Rumble, Twitch and YouTube)", store.liveChat(), store::setLiveChat);
         toggle("Chat replay on past streams", "Show synchronized chat replay on past streams (Kick, Twitch and YouTube)", store.chatVisible(), store::setChatVisible);
+        toggle("Hype map", "Kick past streams: how busy chat was, drawn over the seek bar; ▲ ▼ jump to the busiest moments", store.hypeMap(), store::setHypeMap);
         group("Position & size");
         choose("Chat position", "At a side, beside or over the video; or floating in a corner (half height)", ChatLayout.label(store.chatPosition()),
                 ChatLayout.labels(), ChatLayout.indexOf(store.chatPosition()), i -> store.setChatPosition(ChatLayout.POSITIONS[i]));
@@ -533,6 +539,7 @@ public class SettingsActivity extends Activity {
         choose("Chat text size", "Twitch and Kick chat", chatSizeLabel(store.chatSize()),
                 names(textSteps, SettingsActivity::chatSizeLabel), at(textSteps, store.chatSize()), i -> store.setChatSize(textSteps[i]));
         toggle("Hide emote-only messages", "Skip messages with only emotes or emoji · Twitch and Kick chat", store.hideEmoteOnly(), store::setHideEmoteOnly);
+        toggle("Hide bots & !commands", "Skip chat bots like Nightbot and StreamElements, and messages starting with ! · Twitch and Kick chat", store.hideBots(), store::setHideBots);
     }
 
     private void channels() {
