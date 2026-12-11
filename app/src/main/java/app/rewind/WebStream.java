@@ -818,6 +818,12 @@ final class WebStream extends StreamView {
             }
         }
 
+        // YouTube's pages don't say when a stream started (to Rewind); its player, playing at live, is that far in.
+        // (Its reported length can run ahead of live, so the live position is what seeking lines up with.)
+        if (video == null && found && !ad && t > 60 && channel != null && channel.live && channel.service == Service.YOUTUBE
+                && channel.liveStartedAt <= 0 && !o.optBoolean("p", true) && o.optInt("r") >= 3) {
+            channel.liveStartedAt = System.currentTimeMillis() - (long) (t * 1000);
+        }
         if (video != null && found && !ad && d > 0) {
             durMs = (long) (d * 1000);
             long now = (long) (t * 1000);
@@ -845,6 +851,7 @@ final class WebStream extends StreamView {
                     seekTo(startMs);
                 } else if (seekRetries >= 5 && now >= Store.MIN_RESUME_MS) {
                     positionTrusted = true; // the spot didn't take: carry on (and save) from where it is
+                    if (video.live) android.widget.Toast.makeText(a, I18n.t("This stream can't be rewound that far, so it plays from where it can."), android.widget.Toast.LENGTH_LONG).show();
                 }
             }
             if (pendingSeekMs < 0) posMs = now;

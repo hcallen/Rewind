@@ -539,13 +539,13 @@ public class SettingsActivity extends Activity {
                 ChatLayout.sizeLabels(), store.chatArea(), store::setChatArea);
         group("Appearance");
         if (ChatLayout.isSide(store.chatPosition())) {
-            toggle("Clear background, over the video", "Overlay chat over the video instead of shrinking it · Kick, Odysee, Twitch and Vaughn chat", store.chatClear(), store::setChatClear);
+            toggle("Clear background, over the video", "Overlay chat over the video instead of shrinking it · Kick, Odysee, Twitch, Vaughn and YouTube chat", store.chatClear(), store::setChatClear);
         }
         int[] textSteps = {11, 13, 16, 19};
-        choose("Chat text size", "Kick, Odysee, Twitch and Vaughn chat", chatSizeLabel(store.chatSize()),
+        choose("Chat text size", "Kick, Odysee, Twitch, Vaughn and YouTube chat", chatSizeLabel(store.chatSize()),
                 names(textSteps, SettingsActivity::chatSizeLabel), at(textSteps, store.chatSize()), i -> store.setChatSize(textSteps[i]));
-        toggle("Hide emote-only messages", "Skip messages with only emotes or emoji · Kick, Odysee, Twitch and Vaughn chat", store.hideEmoteOnly(), store::setHideEmoteOnly);
-        toggle("Hide bots & !commands", "Skip chat bots like Nightbot and StreamElements, and messages starting with ! · Kick, Odysee, Twitch and Vaughn chat", store.hideBots(), store::setHideBots);
+        toggle("Hide emote-only messages", "Skip messages with only emotes or emoji · Kick, Odysee, Twitch, Vaughn and YouTube chat", store.hideEmoteOnly(), store::setHideEmoteOnly);
+        toggle("Hide bots & !commands", "Skip chat bots like Nightbot and StreamElements, and messages starting with ! · Kick, Odysee, Twitch, Vaughn and YouTube chat", store.hideBots(), store::setHideBots);
         group("Hidden chatters");
         hiddenChattersRow();
     }
