@@ -13,6 +13,16 @@ final class WebPage {
     private WebPage() {
     }
 
+    static String diagnostics(String title, java.util.Map<String, String> data) {
+        StringBuilder b = new StringBuilder();
+        b.append("<details class=card><summary>").append(esc(I18n.t(title))).append("</summary>");
+        for (java.util.Map.Entry<String, String> e : data.entrySet()) {
+            b.append("<div class=hrow><b>").append(esc(I18n.t(e.getKey()))).append("</b><span>")
+                    .append(esc(e.getValue())).append("</span></div>");
+        }
+        return b.append("</details>").toString();
+    }
+
     private static String esc(String s) {
         return Html.escapeHtml(s == null ? "" : s);
     }
@@ -412,6 +422,7 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 <section class=tab id=t_about><h1>About &amp; updates</h1><p class=desc>Rewind {{VERSION}} · a lightweight TV app for BitChute, Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube.</p>
 <div class=grp>Updates</div>
 <div class=card><h2>Check for updates</h2><p class=sub>Looks for a newer Rewind on GitHub; your follows, settings and keys stay when it updates.</p><div class=btns><button class=go onclick="go('update','','Checking for updates on the TV')">Check on the TV</button></div><div id=sAbout></div></div>
+<div id=startupBody></div>
 <div class=grp>Crash reports</div>
 <div class=card><p class=sub>If Rewind crashes, what happened is saved on this TV (the newest 10), to look at or share when reporting a problem. Nothing is sent anywhere.</p><div id=crashBody><p class=muted>Loading…</p></div></div>
 <div class=grp>Privacy</div>
@@ -458,9 +469,10 @@ var SG={language:'language',services:'services',homescreen:'home',watching:'watc
 function tab(){var h=(location.hash||'#home').slice(1);if(h=='keys')h='twitch';if(h=='settings')h='language';var page=SG[h]?'settings':h;sGroup=SG[h]||null;if(!$('t_'+page))h=page='home';
  document.querySelectorAll('.tab').forEach(function(e){e.classList.toggle('on',e.id=='t_'+page)});
  document.querySelectorAll('nav a').forEach(function(a){a.classList.toggle('on',a.getAttribute('href')=='#'+h)});window.scrollTo(0,0);
- var on=document.querySelector('nav a.on');if(on)on.scrollIntoView({block:'nearest',inline:'center'});if(h=='following')loadF();if(sGroup)loadS();if(h=='backup')findPeers(false);if(h=='stats')loadStats();if(h=='about'){loadCrashes();loadS()}if(h=='history')loadHist()}
+ var on=document.querySelector('nav a.on');if(on)on.scrollIntoView({block:'nearest',inline:'center'});if(h=='following')loadF();if(sGroup)loadS();if(h=='backup')findPeers(false);if(h=='stats')loadStats();if(h=='about'){loadStartup();loadCrashes();loadS()}if(h=='history')loadHist()}
 function loadHist(){fetch(K+'/history',{cache:'no-store'}).then(function(r){return r.text()}).then(function(t){$('histBody').innerHTML=t}).catch(lost)}
 function histDo(x,ask){if(ask&&!confirm(ask+'?'))return;fetch(K+'/history',{method:'POST',body:x}).then(function(r){return r.text()}).then(function(t){$('histBody').innerHTML=t;say(ask?'Cleared':'Saved')}).catch(lost)}
+function loadStartup(){fetch(K+'/startup',{cache:'no-store'}).then(function(r){return r.text()}).then(function(t){$('startupBody').innerHTML=t}).catch(lost)}
 function loadCrashes(){fetch(K+'/crashes',{cache:'no-store'}).then(function(r){return r.text()}).then(function(t){$('crashBody').innerHTML=t}).catch(lost)}
 function clearCrashes(){if(!confirm('Delete all crash reports on the TV?'))return;fetch(K+'/crashes',{method:'POST',body:'clear'}).then(function(r){return r.text()}).then(function(t){$('crashBody').innerHTML=t;say('Crash reports deleted')}).catch(lost)}
 function loadStats(){fetch(K+'/stats',{cache:'no-store'}).then(function(r){return r.text()}).then(function(t){$('statsBody').innerHTML=t}).catch(lost)}

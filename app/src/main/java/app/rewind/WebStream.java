@@ -52,13 +52,20 @@ final class WebStream extends StreamView {
     private static final long CAUGHT_UP_MS = 60_000;
     private static final int CHAT_W = 300; // dp
 
-    private static final String EMBED_POLL = "(function(){return JSON.stringify(window.__rw?window.__rw.state():{f:false});})()";
+    // Pass the helper only for visible monitors. Never let an unavailable metric break player polling.
+    private static final String VIDEO_HEALTH = "function(v){var h={};try{if(!v)return h;"
+            + "h.videoResolution=v.videoWidth+'x'+v.videoHeight;h.speed=v.playbackRate;"
+            + "for(var i=0;i<v.buffered.length;i++)if(v.buffered.start(i)<=v.currentTime&&v.buffered.end(i)>=v.currentTime){"
+            + "h.bufferSize=v.buffered.end(i)-v.currentTime;break;}"
+            + "if(v.getVideoPlaybackQuality)h.skippedFrames=v.getVideoPlaybackQuality().droppedVideoFrames;"
+            + "else h.skippedFrames=v.webkitDroppedFrameCount;}catch(e){}return h;}";
+    private static final String EMBED_POLL = "(function(){return JSON.stringify(window.__rw?window.__rw.state(%b):{f:false});})()";
 
     /**
      * Odysee's embedded player and vaughn.live's page: shows only the page's video, full size, and gives it the
      * same window.__rw controls as the embeds. %b: start muted.
      */
-    private static final String SITE_POLL = "(function(M){var d=document;if(!window.__rw){"
+    private static final String SITE_POLL = "(function(M,health){var d=document;if(!window.__rw){"
             + "var st=d.createElement('style');st.textContent='html.__rwon,html.__rwon body{background:#000!important;overflow:hidden!important}"
             + "html.__rwon body *{visibility:hidden!important}html.__rwon body video.__rwv{visibility:visible!important;position:fixed!important;left:0!important;"
             + "top:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;"
@@ -73,14 +80,14 @@ final class WebStream extends StreamView {
             // A scaled or transformed box around the video would shrink "full screen" to that box.
             + "for(var e=b.parentElement;e&&e!==d.documentElement;e=e.parentElement){var s=e.style;"
             + "['transform','filter','perspective','contain','zoom'].forEach(function(k){s.setProperty(k,k==='zoom'?'1':'none','important');});}}return b;},"
-            + "state:function(){var v=this.v();if(!v)return{f:false};if(v.muted!==window.__rwM)v.muted=window.__rwM;"
+            + "state:function(health){var v=this.v();if(!v)return{f:false};if(v.muted!==window.__rwM)v.muted=window.__rwM;"
             + "if(window.__rwWant&&v.paused&&v.readyState>1){var p=v.play();if(p&&p.catch)p.catch(function(){});}"
-            + "var du=v.duration;return{f:true,t:v.currentTime||0,d:isFinite(du)?du:0,p:v.paused,e:v.ended,ad:false,r:v.readyState};},"
+            + "var du=v.duration;return{health:health?health(v):null,f:true,t:v.currentTime||0,d:isFinite(du)?du:0,p:v.paused,e:v.ended,ad:false,r:v.readyState};},"
             + "seek:function(s){var v=this.v();if(v)v.currentTime=s;},"
             + "play:function(){window.__rwWant=true;var v=this.v();if(v){var p=v.play();if(p&&p.catch)p.catch(function(){});}},"
             + "pause:function(){window.__rwWant=false;var v=this.v();if(v)v.pause();},"
             + "mute:function(b){window.__rwM=b;var v=this.v();if(v)v.muted=b;},quality:function(h){}};}"
-            + "return JSON.stringify(window.__rw.state());})(%b)";
+            + "return JSON.stringify(window.__rw.state(health));})(%b,%s)";
 
     @Override
     boolean qualityAdjustable() {
@@ -112,6 +119,7 @@ final class WebStream extends StreamView {
                     + "font-size:var(--tw-cfs,14px)!important;line-height:1.35!important;text-shadow:var(--tw-csh,none)!important}"
                     + "html.__tw_on.__tw_showchat .__tw_chat::-webkit-scrollbar{display:none!important}"
                     + "html.__tw_on.__tw_showchat .__tw_chat *{visibility:visible!important;font-size:inherit!important;line-height:inherit!important}"
+                    + "html.__tw_on.__tw_showchat.__tw_clear .__tw_chat :is(div,ul,li){background-color:transparent!important}"
                     + "html.__tw_on.__tw_showchat .__tw_chat ul{width:100%!important;max-width:100%!important;margin:0!important;padding:0!important;list-style:none!important}"
                     + "html.__tw_on.__tw_showchat .__tw_chat img{vertical-align:middle!important}"
                     + "html.__tw_on.__tw_showchat .__tw_chat button,"
@@ -131,7 +139,7 @@ final class WebStream extends StreamView {
                     + "html.__rw_nobadges .__tw_chat [data-a-target='chat-badge'],html.__rw_nobadges .__tw_chat .chat-badge{display:none!important}";
 
     private static final String TWITCH_VOD_POLL_JS =
-            "(function(on,showChat,vl,vw,cl,cr,ct,cb,cw,ch,co,crad,cbg,cfs,csh,badges,scrape){var w=window,d=document,K=w.__ktv;if(!K){K=w.__ktv={mod:[]};}"
+            "(function(on,showChat,vl,vw,cl,cr,ct,cb,cw,ch,co,crad,cbg,cfs,csh,badges,scrape,health){var w=window,d=document,K=w.__ktv;if(!K){K=w.__ktv={mod:[]};}"
                     + "var R=d.documentElement;R.classList.add('tw-root--theme-dark');R.classList.remove('tw-root--theme-light');"
                     + "if(!d.getElementById('__tw_css')){var st=d.createElement('style');st.id='__tw_css';st.textContent=" + JSONObject.quote(TWITCH_VOD_CSS) + ";(d.head||R).appendChild(st);}"
                     + "var P=['transform','filter','perspective','contain','clip-path','backdrop-filter','will-change'];"
@@ -163,6 +171,7 @@ final class WebStream extends StreamView {
                     + "R.style.setProperty('--tw-vh',bh+'px');R.style.setProperty('--tw-vt',((ah-bh)/2)+'px');"
                     + "R.style.setProperty('--tw-cl',cl);R.style.setProperty('--tw-cr',cr);R.style.setProperty('--tw-ct',ct);R.style.setProperty('--tw-cb',cb);"
                     + "R.style.setProperty('--tw-cw',cw);R.style.setProperty('--tw-ch',ch);R.style.setProperty('--tw-co',co);R.style.setProperty('--tw-crad',crad);"
+                    + "R.classList.toggle('__tw_clear',cbg==='transparent');"
                     + "R.style.setProperty('--tw-cbg',cbg);R.style.setProperty('--tw-cfs',cfs);R.style.setProperty('--tw-csh',csh);"
                     + "function clearAnc(el){for(var e=el&&el.parentElement;e&&e!==d.body&&e!==R;e=e.parentElement){if(!e.__ktvm){e.__ktvm=1;K.mod.push(e);"
                     + "for(var j=0;j<P.length;j++)e.style.setProperty(P[j],P[j]==='will-change'?'auto':'none','important');}}}"
@@ -176,7 +185,7 @@ final class WebStream extends StreamView {
                     + "var pe=nd.nodeType===3?nd.parentElement:nd;if(pe&&pe.closest&&pe.closest('.__tw_ts,button,[class*=\"timestamp\"]'))continue;"
                     + "if(nd.nodeType===3){if(nd.nodeValue)ps.push(['t',nd.nodeValue]);}else if(nd.tagName==='IMG')ps.push(['e',nd.alt||'',nd.currentSrc||nd.src||'']);}"
                     + "ms.push({u:(au.textContent||'').trim(),c:getComputedStyle(au).color,b:bd,p:ps});}if(ms.length>60)ms=ms.slice(-60);}"
-                    + "return JSON.stringify({ms:ms,f:!!m,t:m?m.currentTime:0,d:m&&isFinite(m.duration)?m.duration:0,p:m?m.paused:true,"
+                    + "return JSON.stringify({health:health?health(m):null,ms:ms,f:!!m,t:m?m.currentTime:0,d:m&&isFinite(m.duration)?m.duration:0,p:m?m.paused:true,"
                     + "e:m?m.ended:false,ad:!!(a&&a!==m),r:m?m.readyState:0,ch:!!c,cm:!!(c&&c.querySelector('li .chat-author__display-name,li .video-chat__message'))});})";
 
     private ImageLoader images;
@@ -242,6 +251,7 @@ final class WebStream extends StreamView {
     private long startMs;
 
     private FrameLayout root;
+    private final StreamHealth health;
     private WebView web;
     private FrameLayout cover;
     private TextView coverText;
@@ -316,7 +326,8 @@ final class WebStream extends StreamView {
         @Override
         public void run() {
             if (web == null) return;
-            String code = twitchVodPage ? twitchVodPollJs() : sitePlayer() ? String.format(java.util.Locale.ROOT, SITE_POLL, muted) : EMBED_POLL;
+            String code = twitchVodPage ? twitchVodPollJs() : sitePlayer() ? String.format(java.util.Locale.ROOT, SITE_POLL, muted,
+                    health.shown() ? VIDEO_HEALTH : "null") : EMBED_POLL.replace("%b", Boolean.toString(health.shown()));
             web.evaluateJavascript(code, WebStream.this::onPoll);
             main.postDelayed(this, POLL_MS);
         }
@@ -399,11 +410,11 @@ final class WebStream extends StreamView {
         String ch = side ? "100vh" : hPct + "vh";
         String co = "1";
         String crad = side ? "0" : "12px";
-        String cbg = !side ? "rgba(14,14,16,0.58)" : clear ? "rgba(14,14,16,0.52)" : "#0e0e10";
+        String cbg = clear ? "transparent" : "#0e0e10";
         String cfs = Math.max(11, Math.min(22, store.chatSize() + 1)) + "px";
         String csh = clear ? "0 1px 3px rgba(0,0,0,0.9)" : "none";
         String args = on + "," + show + ",'" + vl + "','" + vw + "','" + cl + "','" + cr + "','" + ct + "','" + cb
-                + "','" + cw + "','" + ch + "','" + co + "','" + crad + "','" + cbg + "','" + cfs + "','" + csh + "'," + store.chatBadges() + "," + scrape;
+                + "','" + cw + "','" + ch + "','" + co + "','" + crad + "','" + cbg + "','" + cfs + "','" + csh + "'," + store.chatBadges() + "," + scrape + "," + (health.shown() ? VIDEO_HEALTH : "null");
         return TWITCH_VOD_POLL_JS + "(" + args + ")";
     }
     private final Runnable hideOverlay = () -> {
@@ -524,6 +535,7 @@ final class WebStream extends StreamView {
             root.addView(liveBar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         }
 
+        health = new StreamHealth(root);
         dimOverlay = Ui.dimOverlay(a, video != null ? video.title : channel.name);
         root.addView(dimOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -569,6 +581,7 @@ final class WebStream extends StreamView {
 
     @Override
     void relayout() {
+        health.place(several(), 0, 0);
         if (liveChat != null && channel != null && resumed) {
             liveChat.show(channel, store.liveChat() && chatHere());
             syncLiveBarMargin();
@@ -608,7 +621,8 @@ final class WebStream extends StreamView {
 
     @Override
     boolean expectPlaying() {
-        return resumed && everPlayed && !userPaused && !ended && !reloading && !ad && pendingSeekMs < 0
+        return resumed && everPlayed && !userPaused && !ended && !ad && pendingSeekMs < 0
+                && (!reloading || SystemClock.uptimeMillis() - openedAt >= 15_000)
                 && (video != null || (channel != null && channel.live));
     }
 
@@ -798,7 +812,7 @@ final class WebStream extends StreamView {
                 + "#message,#author-name,yt-live-chat-text-message-renderer{overflow-wrap:anywhere!important}"
                 + (store.chatBadges() ? "" : "#chat-badges,#chip-badges{display:none!important}")
                 + (clear ? "html,body,yt-live-chat-app,yt-live-chat-renderer,yt-live-chat-item-list-renderer,#chat-messages,#contents,#item-list,#item-scroller,#items"
-                + "{background:transparent!important}body{background:rgba(0,0,0,.3)!important}"
+                + ",yt-live-chat-text-message-renderer{background:transparent!important}"
                 + "yt-live-chat-text-message-renderer{text-shadow:0 1px 3px #000!important}#message{color:#fff!important}" : "");
         ytChat.evaluateJavascript("(function(){var s=document.getElementById('__rw');if(!s){s=document.createElement('style');s.id='__rw';"
                 + "document.documentElement.appendChild(s);}s.textContent=" + JSONObject.quote(css) + ";})()", null);
@@ -825,7 +839,7 @@ final class WebStream extends StreamView {
             if (feed != null) {
                 boolean on = feedMode() && chatOn();
                 feed.setVisibility(on ? View.VISIBLE : View.GONE);
-                boolean clear = !ChatLayout.isSide(store.chatPosition()) || store.chatClear();
+                boolean clear = ChatLayout.overVideo(store);
                 feed.setClear(clear);
                 ChatLayout.place(feed, web, on, clear, store);
             }
@@ -842,8 +856,7 @@ final class WebStream extends StreamView {
         if (cv == null) return;
         boolean on = chatOn();
         cv.setVisibility(on ? View.VISIBLE : View.GONE);
-        boolean side = ChatLayout.isSide(store.chatPosition());
-        boolean clear = side ? store.chatClear() : true;
+        boolean clear = ChatLayout.overVideo(store);
         if (chat != null) chat.setClear(clear);
         else styleYtChat(clear);
         ChatLayout.place(cv, web, on, clear, store);
@@ -957,6 +970,13 @@ final class WebStream extends StreamView {
         }
         boolean wasPaused = paused;
         if (isStream) paused = o.optBoolean("p", true);
+        if (health.shown()) {
+            StreamHealth.State state = ended ? StreamHealth.State.ENDED
+                    : !found || ad ? StreamHealth.State.LOADING
+                    : userPaused || (paused && readyState >= 3) ? StreamHealth.State.PAUSED
+                    : readyState < 3 ? StreamHealth.State.BUFFERING : StreamHealth.State.PLAYING;
+            health.web(state, found && !ad ? o.optJSONObject("health") : null, video == null);
+        }
         if (isStream && found && !paused && !ad && readyState >= 2) {
             everPlayed = true;
             noteProgress(Math.round(t * 1000));
@@ -1169,6 +1189,7 @@ final class WebStream extends StreamView {
             if (qualityAdjustable()) rows.add(qualityRow());
             if (channel.live && channel.service.liveChat()) rows.add(new Sheet.Row("💬  Chat", "Manage chat settings", () -> chatMenu(true), false));
             rows.add(audioOnlyRow(this::audioOnlyOn));
+            rows.add(health.row());
             if (channel.service == Service.YOUTUBE) rows.add(captionsRow());
             if (!several()) rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(true, "🌙")), false));
             boolean fol = store.isFollowed(channel);
@@ -1384,7 +1405,7 @@ final class WebStream extends StreamView {
     /** Reopens the player at a position, which also fetches the latest recording of a live stream. */
     private void reloadAt(long ms) {
         if (web == null) return;
-        ms = Math.max(0, Math.min(ms, liveEdgeMs() - 30_000));
+        ms = Math.max(0, Math.min(ms, video.live ? liveEdgeMs() - 30_000 : durMs - 1000));
         if (positionTrusted) store.save(video, ms, Math.max(durMs, ms));
         reloading = true;
         startMs = ms;
@@ -1547,6 +1568,7 @@ final class WebStream extends StreamView {
                 updateOverlay();
             }, () -> overlay.setBookmarks(store.bookmarks(video)), this::backToOptions), false));
             rows.add(audioOnlyRow(this::audioOnlyOn));
+            rows.add(health.row());
             if (replayChatThere()) rows.add(new Sheet.Row("💬  Chat", "Manage chat settings", () -> chatMenu(false), false));
             rows.add(new Sheet.Row("✓  Mark as watched and close", null, () -> {
                 store.markWatched(video);
@@ -1769,6 +1791,7 @@ final class WebStream extends StreamView {
 
     @Override
     void pause() {
+        health.suspend();
         if (!resumed) return;
         resumed = false;
         stats.stop();

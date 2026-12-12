@@ -754,9 +754,7 @@ public class SearchActivity extends Activity {
         int availDp = Math.round(getResources().getDisplayMetrics().widthPixels / density) - 96;
         int cardWdp = availDp / LIVE_COLUMNS - 16;
         for (Channel c : list) {
-            String sub = Ui.join(c.name, c.viewers > 0 ? I18n.f("%s watching", Ui.count(c.viewers)) : null, Ui.liveFor(c));
-            LinearLayout card = Ui.inProgress(Ui.tag(Ui.wideCard(this, cardWdp, images, c.thumbUrl(), "LIVE", Ui.LIVE, 0,
-                    c.liveTitle.isEmpty() ? c.name : c.liveTitle, sub), c.service), store.liveProgressFor(c) != null);
+            LinearLayout card = Ui.liveCard(this, cardWdp, images, c, store);
             card.setOnClickListener(v -> Ui.openLive(this, c, store));
             card.setOnLongClickListener(v -> {
                 tileOptions(c, () -> {
@@ -897,6 +895,7 @@ public class SearchActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        ImageLoader.navigation(e);
         if (Sheet.key(this, e)) return true;
         if (Ui.menuKey(this, e)) return true;
         int k = e.getKeyCode();

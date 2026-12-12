@@ -6,7 +6,7 @@ A lightweight app for Android TV, Google TV and Fire TV that puts **BitChute, Ki
 
 | | |
 |---|---|
-| ![The home screen: Relax (a follow group), Live now and Watch together](docs/screenshots/home.jpg) | ![Options over two streams, in sections: Streams (add, change, full screen, remove), then This stream](docs/screenshots/multiview-options.jpg) |
+| ![Watch together in Live now and the Relax follow group](docs/screenshots/home.png) | ![Options over two streams, in sections: Streams (add, change, full screen, remove), then This stream](docs/screenshots/multiview-options.jpg) |
 | **Home:** Continue watching, Live now, follow groups and line-ups from every service | **Multi-view options (`Hold OK` / `Menu`):** grouped into Streams, This stream and All streams |
 | ![Multi-view grid: four live streams at once](docs/screenshots/multiview.jpg) | ![Multi-view focus layout: one large stream with three beside it](docs/screenshots/multiview-focus.jpg) |
 | **Multi-view:** up to four streams at once; steer the sound with `◀ ▲ ▼ ▶` | **Focus layout:** one large stream with the rest beside it |
@@ -22,6 +22,7 @@ A lightweight app for Android TV, Google TV and Fire TV that puts **BitChute, Ki
 ## Features
 
 ### Home screen
+- **Stream tiles** show the title on the first line and the channel and viewing details underneath. Service badges, live status, duration and progress appear on the thumbnail.
 - **All seven services in one place**: Continue watching, Watch later, Live now, Past streams, Following, your follow groups, Recently watched and saved line-ups.
 - **Your layout**: reorder or hide rows, filter each by service, and set how many streams each shows. Streams from the last 24 hours are marked **NEW**.
 - **Side menu**: press ◀ at the left edge for search, stats, settings and a jump to any row.
@@ -34,7 +35,7 @@ A lightweight app for Android TV, Google TV and Fire TV that puts **BitChute, Ki
 - **When a live stream ends**, Rewind can follow a Twitch raid while you’re signed in or switch to the live channel you follow with the most viewers. The 10-second countdown gives you time to pick another channel or stay put. In **Settings → Live streams**, you can also choose **Show the choices** or **Do nothing**.
 - **Watch from the start**: join live, resume where you left off, or start from the beginning (Kick, Rumble, Twitch and YouTube).
 - **Pause, rewind and catch up**: go back with ◀ (up to 12 hours on YouTube), then catch up to live at `1.25×`–`2×`.
-- **Live chat**: beside or over the video, in any size, with emotes (including 7TV, BetterTTV and FrankerFaceZ) and badges on Kick, Twitch and Rumble.
+- **Live chat**: beside the video or over it with a fully transparent background and shadowed text, with emotes (including 7TV, BetterTTV and FrankerFaceZ) and badges on Kick, Twitch and Rumble.
 - **Chat filters**: hide bots, `!commands`, emote-only messages or chosen chatters. Scan a QR code to chat from your phone.
 - **Fast switching**: **CH+ / CH-** steps through your live follows, and **Change stream** searches everything.
 - **Quality, captions (YouTube) and audio only**, which saves data.
@@ -47,6 +48,7 @@ A lightweight app for Android TV, Google TV and Fire TV that puts **BitChute, Ki
 - **Bookmarks, Watch later, `1×`–`2×` speed, Up next and a sleep timer.**
 
 ### Multi-view
+- **Watch together** opens the first two to four live channels in a row, using its current service filter and live sort order. One switch in **Settings → Home screen** controls the card in both **Live now** and follow groups.
 - **Up to four streams at once**, live or past, from any mix of services. Show them in a **Grid**, or one large in **Focus**.
 - **Chat column**: the streams on one side and the picked stream's chat on the other, so chat never covers a stream.
 - **Each stream keeps its own** seek bar, chat, speed and quality. Only the picked one plays sound.
@@ -59,6 +61,13 @@ A lightweight app for Android TV, Google TV and Fire TV that puts **BitChute, Ki
 - **Import follows** from YouTube (Google Takeout, NewPipe, LibreTube, FreeTube), Kick, Rumble or your Twitch account.
 - **Search and browse** every service at once, by category or language.
 - **Go-live pop-ups**: press **OK** to switch to the channel, or hold **OK** to watch it beside your stream.
+
+### Stream health and performance
+- **Hold OK** or press **Menu** during playback and choose **Stream health**. Each stream has its own overlay, including in multi-view. It shows playback status and time spent buffering since opening the monitor, plus the measurements the player reports, such as resolution, frame rate, bitrate, dropped frames, buffered seconds and live delay.
+- **Settings → Watching** includes **Low memory mode** for smaller pictures, a smaller image cache and shorter built-in player buffers. Rewind also adapts thumbnails to fast scrolling and memory pressure.
+- **Preload channels** keeps live channel details ready for switching. **Recover frozen streams** retries stalled playback up to three times. Both switches are in **Watching** on the TV and phone.
+- **History & storage** on the TV and **History** on the phone include a **Storage dashboard** for cached pictures, web pages, history, settings and free space.
+- **About & updates → Startup diagnostics** shows app setup, first layout, live check duration and time until the remote is ready on both the TV and phone page.
 
 ### Phone & computer page
 Choose **Phone & computer** in the side menu and scan the QR code, or open `http://<tv-ip>:13390/rewind` on the same network.
@@ -136,11 +145,11 @@ Rewind appears in the TV's app row (on Fire TV, under **Your Apps & Games**). Up
 | Past stream | ◀ ▶ | Seek by your chosen step (10/15/30 s; hold for bigger steps up to 2 min) |
 | Past stream | Rewind / Fast-forward | Seek 1 min |
 | Past stream | ▲ ▼ | Show progress (with gold bookmark ticks) |
-| Past stream | Hold OK / Menu | Options: add or change stream, jump to live (if still live), start from the beginning, speed, catch up to live, quality, chat, sleep timer, bookmarks, hype moments (Kick), audio only, stream info, captions (YouTube), mark watched, open the channel, open on your phone |
+| Past stream | Hold OK / Menu | Options: add or change stream, jump to live (if still live), start from the beginning, speed, catch up to live, quality, chat, sleep timer, bookmarks, hype moments (Kick), audio only, stream health, captions (YouTube), mark watched, open the channel, open on your phone |
 | Live stream | ◀ | Rewind (Kick, Rumble, Twitch & YouTube). Hold for bigger steps, OK plays from there, Back returns to live |
 | Live stream | OK / Play-Pause | Pause or play. It resumes where you paused; **Jump to live** in the options goes back to now |
 | Live stream | ▲ ▼ ▶ | Info bar (channel, title, viewers) |
-| Live stream | Hold OK / Menu | Options: add or change stream, jump to live (when behind), watch from the start, past streams, quality, chat (position, size, filters, chat from your phone), audio only, stream info, sleep timer, follow, open on your phone. Each service shows the options it supports |
+| Live stream | Hold OK / Menu | Options: add or change stream, jump to live (when behind), watch from the start, past streams, quality, chat (position, size, filters, chat from your phone), audio only, stream health, sleep timer, follow, open on your phone. Each service shows the options it supports |
 | Live stream | CH+ / CH- | Zap to the next / previous live stream |
 | Multi-view | ◀ ▲ ▼ ▶ | Pick a stream; it gets the sound and chat. The first press shows which one is picked. While its progress bar shows, ◀ ▶ seek |
 | Multi-view | OK | Pause or play the picked stream |

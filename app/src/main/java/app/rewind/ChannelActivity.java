@@ -273,9 +273,7 @@ public class ChannelActivity extends Activity {
         View toFocus = null;
         for (Video v : videos) {
             Store.Progress p = store.getFor(v);
-            float frac = p == null ? 0 : p.fraction();
-            LinearLayout card = Ui.inProgress(Ui.wideCard(this, cardWdp, images, v.thumb, v.live ? "LIVE" : Ui.clock(v.durationMs), v.live ? Ui.LIVE : 0xCC000000, frac,
-                    v.title, Ui.videoSubtitle(this, v, p)), Ui.started(p));
+            LinearLayout card = Ui.videoCard(this, cardWdp, images, v, p);
             card.setTag("v:" + v.id);
             card.setOnClickListener(x -> Ui.openVideo(this, v, store));
             card.setOnLongClickListener(x -> {

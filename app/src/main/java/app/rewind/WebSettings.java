@@ -154,6 +154,9 @@ final class WebSettings {
         out.add(home);
 
         out.add(new Group("watching", "Watching", "Playing past streams and how video looks.")
+                .bool("lowMemory", SettingsActivity.label("lowMemory"), SettingsActivity.note("lowMemory"), s::lowMemory, s::setLowMemory)
+                .bool("preload", SettingsActivity.label("preload"), SettingsActivity.note("preload"), s::preload, s::setPreload)
+                .bool("autoRecover", SettingsActivity.label("autoRecover"), SettingsActivity.note("autoRecover"), s::autoRecover, s::setAutoRecover)
                 .bool("autoNext", SettingsActivity.label("autoNext"), SettingsActivity.note("autoNext"), s::autoNext, s::setAutoNext)
                 .bool("captions", SettingsActivity.label("captions"), SettingsActivity.note("captions"), s::captions, s::setCaptions)
                 .ints("seekStep", SettingsActivity.label("seekStep"), SettingsActivity.note("seekStep"), new int[]{10, 15, 30}, n -> n + " s", s::seekStepSec, s::setSeekStepSec)

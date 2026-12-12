@@ -161,7 +161,7 @@ final class LiveChat {
     private void setVisible(boolean on) {
         if (nativePanel != null) {
             nativePanel.setVisibility(on ? View.VISIBLE : View.GONE);
-            ChatLayout.place(nativePanel, video, on, !ChatLayout.isSide(store.chatPosition()) || store.chatClear(), store);
+            ChatLayout.place(nativePanel, video, on, ChatLayout.overVideo(store), store);
         }
         if (onVisibilityChanged != null) onVisibilityChanged.run();
     }
@@ -252,18 +252,8 @@ final class LiveChat {
     private void applyNativeStyle() {
         if (nativePanel == null) return;
         applyEmoteOnly();
-        boolean side = ChatLayout.isSide(store.chatPosition());
-        boolean clear = !side || store.chatClear();
-        if (!side) {
-            nativePanel.setBackground(Ui.rounded(0x940E0E10, Ui.dp(a, 12)));
-        } else if (clear) {
-            android.graphics.drawable.GradientDrawable.Orientation dir = store.chatPosition().equals("left")
-                    ? android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT
-                    : android.graphics.drawable.GradientDrawable.Orientation.RIGHT_LEFT;
-            nativePanel.setBackground(new android.graphics.drawable.GradientDrawable(dir, new int[]{0x66000000, 0x00000000}));
-        } else {
-            nativePanel.setBackgroundColor(0xF0101315);
-        }
+        boolean clear = ChatLayout.overVideo(store);
+        ChatLayout.background(nativePanel, clear);
         int sz = store.chatSize();
         for (int i = 0; i < nativePanel.getChildCount(); i++) {
             View v = nativePanel.getChildAt(i);
@@ -909,7 +899,7 @@ final class LiveChat {
         t.setTextColor(Ui.TEXT);
         t.setTextSize(store.chatSize());
         t.setPadding(0, Ui.dp(a, 3), 0, Ui.dp(a, 3));
-        applyShadow(t, !ChatLayout.isSide(store.chatPosition()) || store.chatClear());
+        applyShadow(t, ChatLayout.overVideo(store));
         // Filtered lines stay in the list, hidden, so switching a setting applies at once both ways.
         tag(t, user, r.emoteOnly, isBot(user, textOf(r.parts)), store);
         nativePanel.addView(t);

@@ -189,6 +189,37 @@ final class Ui {
         return lp;
     }
 
+    /** One picture, badge and text layout for live, recorded and partially watched streams. */
+    private static LinearLayout streamCard(Context c, int width, ImageLoader images, Service service,
+                                           String thumbnail, String title, String channel, String details,
+                                           boolean live, long duration, float progress, boolean started) {
+        String heading = title == null ? "" : title.trim();
+        if (heading.isEmpty()) heading = channel;
+        String subtitle = heading.equalsIgnoreCase(channel) ? details
+                : channel.isEmpty() ? details : details.isEmpty() ? channel : channel + " · " + details;
+        LinearLayout card = wideCard(c, width, images, thumbnail == null ? "" : thumbnail,
+                live ? "LIVE" : clock(duration), live ? LIVE : 0xCC000000, progress, heading, subtitle);
+        return inProgress(tag(card, service), started);
+    }
+
+    static LinearLayout liveCard(Context c, int width, ImageLoader images, Channel ch, Store store) {
+        String details = join(ch.viewers > 0 ? I18n.f("%s watching", count(ch.viewers)) : null,
+                liveFor(ch), ch.liveCategory);
+        return streamCard(c, width, images, ch.service, ch.thumbUrl(), ch.liveTitle, J.first(ch.name, ch.login),
+                details, true, 0, 0, store.liveProgressFor(ch) != null);
+    }
+
+    static LinearLayout videoCard(Context c, int width, ImageLoader images, Video v, Store.Progress p) {
+        return streamCard(c, width, images, v.service, v.thumb, v.title, J.first(v.channelName, v.channelLogin),
+                videoSubtitle(c, v, p), v.live, v.durationMs, p == null ? 0 : p.fraction(), started(p));
+    }
+
+    static LinearLayout resumeCard(Context c, ImageLoader images, Store.Progress p, String details) {
+        Video v = p.video;
+        return streamCard(c, WIDE_W, images, v.service, v.thumb, v.title, J.first(v.channelName, v.channelLogin),
+                details, p.live, p.durationMs, p.fraction(), started(p));
+    }
+
     /** 16:9 card: picture, optional badge, optional progress bar, a title and a line under it (each scrolls while focused if too long). */
     static LinearLayout wideCard(Context c, ImageLoader images, String imageUrl, String badge, int badgeColor,
                                  float progress, String title, String subtitle) {
@@ -235,14 +266,14 @@ final class Ui {
         card.addView(pic);
         }
 
-        TextView t = text(c, title, 13, TEXT, true);
+        TextView t = imageUrl == null ? text(c, title, 13, TEXT, true) : rawText(c, title, 13, TEXT, true);
         // One line each, and always both on picture tiles, so every tile is the same size; long ones scroll.
         scrollWhenFocused(t);
         evenLines(t);
         t.setPadding(dp(c, 4), dp(c, 8), dp(c, 4), 0);
         card.addView(t, new LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT));
         if (imageUrl != null || (subtitle != null && !subtitle.isEmpty())) {
-            TextView s = text(c, subtitle == null ? "" : subtitle, 11, MUTED, false);
+            TextView s = imageUrl == null ? text(c, subtitle, 11, MUTED, false) : rawText(c, subtitle, 11, MUTED, false);
             scrollWhenFocused(s);
             evenLines(s);
             s.setPadding(dp(c, 4), dp(c, 2), dp(c, 4), 0);

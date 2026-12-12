@@ -72,7 +72,9 @@ final class WebHistory {
                     .append(esc(I18n.t(it.id.equals("stats") ? "Reset" : "Clear"))).append("</button></div>");
         }
         if (open) b.append("</div>");
-        long size = CacheLimit.bytesIn(Provider.app.getCacheDir());
+        Diagnostics.Storage storage = new Diagnostics.Storage();
+        long size = storage.cache;
+        b.append(WebPage.diagnostics("Storage dashboard", storage.rows));
         b.append("<div class=grp>").append(esc(I18n.t("Storage"))).append("</div><div class=card>")
                 .append("<div class=hrow><div><b>").append(esc(I18n.t("Clear cache"))).append(" · ").append(esc(Stats.bytes(size)))
                 .append("</b><p class=sub>").append(esc(I18n.t("Saved pictures, emotes, hype maps and web pages · they download again when needed")))

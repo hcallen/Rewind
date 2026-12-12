@@ -336,6 +336,38 @@ final class Store {
         settings.edit().putBoolean("captions", on).apply();
     }
 
+    boolean lowMemory() {
+        return settings.getBoolean("lowMemory", lowRamDevice);
+    }
+
+    private static boolean lowRamDevice;
+
+    static void detectMemory(Context context) {
+        android.app.ActivityManager am = context.getSystemService(android.app.ActivityManager.class);
+        lowRamDevice = am != null && am.isLowRamDevice();
+    }
+
+    void setLowMemory(boolean on) {
+        settings.edit().putBoolean("lowMemory", on).apply();
+        ImageLoader.configure(on);
+    }
+
+    boolean preload() {
+        return settings.getBoolean("preload", true);
+    }
+
+    void setPreload(boolean on) {
+        settings.edit().putBoolean("preload", on).apply();
+    }
+
+    boolean autoRecover() {
+        return settings.getBoolean("autoRecover", true);
+    }
+
+    void setAutoRecover(boolean on) {
+        settings.edit().putBoolean("autoRecover", on).apply();
+    }
+
     boolean autoNext() {
         return settings.getBoolean("autoNext", true);
     }
@@ -1120,7 +1152,6 @@ final class Store {
         return !settings.getStringSet("homeHidden", java.util.Collections.emptySet()).contains(id);
     }
 
-    /** Show a one-click "Watch N live together" multi-view card in Live now (off by default). */
     // ---------------- Past streams row on home ----------------
 
     // Defaults: a row shows 4–5 tiles at a time, so 10–20 fill a couple of screens without loading lots of pictures
@@ -1221,6 +1252,7 @@ final class Store {
         return pastCount() + "/" + pastDays() + "/" + pastPerService();
     }
 
+    /** One switch for Live now and follow groups. */
     boolean watchTogetherCard() {
         return settings.getBoolean("watchTogetherCard", false);
     }

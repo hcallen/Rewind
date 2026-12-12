@@ -34,6 +34,13 @@ final class App implements Application.ActivityLifecycleCallbacks {
 
     static void register(Application a) {
         a.registerActivityLifecycleCallbacks(new App());
+        a.registerComponentCallbacks(new android.content.ComponentCallbacks2() {
+            @Override public void onConfigurationChanged(android.content.res.Configuration config) {}
+            @Override public void onLowMemory() { ImageLoader.trim(true); }
+            @Override public void onTrimMemory(int level) {
+                if (level >= TRIM_MEMORY_RUNNING_LOW) ImageLoader.trim(level >= TRIM_MEMORY_RUNNING_CRITICAL);
+            }
+        });
     }
 
     /** The activity on screen, or null. */

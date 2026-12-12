@@ -351,6 +351,9 @@ final class PhoneLink {
                 send(out, "200 OK", "text/html; charset=utf-8", WebHistory.pageHtml());
                 return;
             }
+            case "/startup":
+                send(out, "200 OK", "text/html; charset=utf-8", WebPage.diagnostics("Startup diagnostics", Diagnostics.startup()));
+                return;
             case "/crashes":
                 if (post) Crashes.clear();
                 send(out, "200 OK", "text/html; charset=utf-8", Crashes.pageHtml());

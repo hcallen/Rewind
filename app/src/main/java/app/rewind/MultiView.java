@@ -91,6 +91,35 @@ public class MultiView extends Activity implements StreamView.Host {
         followedPastKey = followedCacheKey(store);
     }
 
+    static void seedLiveCache(Store store, List<Channel> live) {
+        Collections.sort(live, (a, b) -> Long.compare(b.viewers, a.viewers));
+        followedLiveCache = live;
+        followedLiveCachedAt = System.currentTimeMillis();
+        followedLiveKey = followedCacheKey(store);
+    }
+
+    // While playing, refresh only channel metadata. No second player, playlist or video download.
+    private Future<?> preloadTask;
+    private final Runnable preload = new Runnable() {
+        @Override public void run() {
+            if (!started) return;
+            long interval = Math.min(150_000, Store.liveCheckSec() * 1000L);
+            main.postDelayed(this, interval);
+            if (!store.preload() || (preloadTask != null && !preloadTask.isDone())) return;
+            String key = followedCacheKey(store);
+            long stamp = followedLiveCachedAt;
+            if (key.equals(followedLiveKey) && System.currentTimeMillis() - stamp < interval - 5000) return;
+            preloadTask = pickerPool.submit(() -> {
+                List<Channel> channels = loadFollowedLive(store);
+                if (Thread.currentThread().isInterrupted()) return;
+                main.post(() -> {
+                    if (started && store.preload() && stamp == followedLiveCachedAt && key.equals(followedCacheKey(store)))
+                        seedLiveCache(store, channels);
+                });
+            });
+        }
+    };
+
     private static String followedCacheKey(Store store) {
         StringBuilder b = new StringBuilder();
         for (Service s : Service.values()) if (Provider.usable(s)) b.append(s.name()).append(',');
@@ -418,6 +447,9 @@ public class MultiView extends Activity implements StreamView.Host {
         for (Future<List<Channel>> f : followed) {
             try {
                 for (Channel c : f.get(6, java.util.concurrent.TimeUnit.SECONDS)) if (c.live) fl.add(c);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
             } catch (Exception ignored) {
             }
         }
@@ -498,16 +530,17 @@ public class MultiView extends Activity implements StreamView.Host {
         public void run() {
             main.postDelayed(this, WATCH_EVERY_MS);
             if (!started) return;
+            boolean recover = store.autoRecover();
             long now = android.os.SystemClock.uptimeMillis();
             for (Pane p : new ArrayList<>(panes)) {
                 StreamView s = p.s;
                 if (s.released) continue;
-                if (!s.expectPlaying()) {
+                if (!recover || !s.expectPlaying()) {
                     s.resetProgress();
                     continue;
                 }
                 // Three tries in a row: it's likely really gone (it starts again once it moves).
-                if (s.recoveries < 3 && now - s.progressAt > STALL_MS && now - s.recoveredAt > STALL_MS + WATCH_EVERY_MS * 2) {
+                if (s.recoveries < 3 && now - s.progressAt > STALL_MS && (s.recoveries == 0 || now - s.recoveredAt > STALL_MS + WATCH_EVERY_MS * 2)) {
                     s.recoveredAt = now;
                     s.recoveries++;
                     s.resetProgress();
@@ -1385,6 +1418,8 @@ public class MultiView extends Activity implements StreamView.Host {
             p.s.resume();
             p.s.resetProgress();
         }
+        main.removeCallbacks(preload);
+        main.postDelayed(preload, 8000);
         main.removeCallbacks(watchdog);
         main.postDelayed(watchdog, WATCH_EVERY_MS);
         Pane a = activePane();
@@ -1395,6 +1430,8 @@ public class MultiView extends Activity implements StreamView.Host {
     protected void onStop() {
         super.onStop();
         started = false;
+        main.removeCallbacks(preload);
+        if (preloadTask != null) preloadTask.cancel(true);
         ChatLayout.clearColumn(chatColumn); // other screens place their chat as usual
         main.removeCallbacks(watchdog);
         PhoneLink.clearNow(this);

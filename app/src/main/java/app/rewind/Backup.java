@@ -77,6 +77,7 @@ final class Backup {
             }
             I18n.set(Provider.app, prefs("settings").getString("language", "auto"));
             Store.invalidateCaches();
+            ImageLoader.configure(new Store(Provider.app).lowMemory());
             MultiView.clearCache();
         }
         return n;

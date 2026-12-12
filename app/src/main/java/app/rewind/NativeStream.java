@@ -88,8 +88,7 @@ final class NativeStream extends StreamView {
     private LiveChat liveChat;
     /** Kick past streams: synchronized chat replay. */
     private ChatPanel chat;
-    private TextView statsView;
-    private boolean showStats;
+    private final StreamHealth health;
     private FrameLayout dimOverlay;
     /** Kick past streams: chat activity along the stream (null until worked out). */
     private Hype.Map hypeLoaded;
@@ -212,7 +211,7 @@ final class NativeStream extends StreamView {
             if (player == null) return;
             if (player.isPlaying()) noteProgress(player.getCurrentPosition());
             else if (!expectPlaying()) resetProgress();
-            if (showStats && statsView != null) updateStats();
+            if (started && health.shown()) updateHealth();
             if (video == null) {
                 if (liveRec != null && livePlayStartMs > 0 && SystemClock.uptimeMillis() - lastSave > SAVE_EVERY_MS) saveLive();
                 return;
@@ -283,14 +282,7 @@ final class NativeStream extends StreamView {
                 loadHype();
             }
         }
-        statsView = Ui.text(a, "", 12, 0xFFE6EDF3, false);
-        statsView.setBackground(Ui.rounded(0xCC0D1117, Ui.dp(a, 8)));
-        statsView.setPadding(Ui.dp(a, 12), Ui.dp(a, 8), Ui.dp(a, 12), Ui.dp(a, 8));
-        statsView.setVisibility(View.GONE);
-        statsView.setHorizontallyScrolling(true); // each line stays whole; new lines only where the text has one
-        FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
-        slp.setMargins(Ui.dp(a, 20), Ui.dp(a, 20), 0, 0);
-        root.addView(statsView, slp);
+        health = new StreamHealth(root);
 
         dimOverlay = Ui.dimOverlay(a, video != null ? video.title : channel.name);
         outer.addView(dimOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -323,7 +315,7 @@ final class NativeStream extends StreamView {
                     }
                 })));
         // Smaller buffers when it joins other streams: several players share a TV with little memory.
-        if (host.count() > 1) pb.setLoadControl(new androidx.media3.exoplayer.DefaultLoadControl.Builder()
+        if (host.count() > 1 || store.lowMemory()) pb.setLoadControl(new androidx.media3.exoplayer.DefaultLoadControl.Builder()
                 .setBufferDurationsMs(4000, 15000, 1500, 2500).build());
         player = pb.build();
         applyQuality();
@@ -454,7 +446,7 @@ final class NativeStream extends StreamView {
         if (chat != null) {
             boolean on = store.chatVisible() && chatHere() && chat.available();
             chat.setVisibility(on ? View.VISIBLE : View.GONE);
-            boolean clear = !ChatLayout.isSide(store.chatPosition()) || store.chatClear();
+            boolean clear = ChatLayout.overVideo(store);
             chat.setClear(clear);
             ChatLayout.place(chat, surfaceHolder(), on, clear, store);
             FrameLayout.LayoutParams olp = (FrameLayout.LayoutParams) seekBar.getLayoutParams();
@@ -469,7 +461,7 @@ final class NativeStream extends StreamView {
     /** Chat over the video: the channel bar stays clear of it. (Beside the video, the bar moves with the video.) */
     private void syncLiveBarMargin() {
         if (liveBar == null) return;
-        boolean over = !ChatLayout.isSide(store.chatPosition()) || store.chatClear();
+        boolean over = ChatLayout.overVideo(store);
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) liveBar.getLayoutParams();
         int[] bm = ChatLayout.barMargins(box, store, liveChat != null && liveChat.visible() && over);
         lp.leftMargin = bm[0];
@@ -658,11 +650,7 @@ final class NativeStream extends StreamView {
             if (qualityAdjustable()) rows.add(qualityRow());
             if (channel.live && channel.service.liveChat()) rows.add(new Sheet.Row("💬  Chat", "Manage chat settings", () -> chatMenu(true), false));
             rows.add(audioOnlyRow(this::audioOnlyOn));
-            rows.add(new Sheet.Row("📊  Stream info", showStats ? "Shown" : "Hidden", () -> {
-                showStats = !showStats;
-                statsView.setVisibility(showStats ? View.VISIBLE : View.GONE);
-                if (showStats) updateStats();
-            }, true));
+            rows.add(health.row());
             if (!several()) rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(true, "🌙")), false));
             boolean fol = store.isFollowed(channel);
             rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
@@ -783,28 +771,33 @@ final class NativeStream extends StreamView {
         }, true));
     }
 
-    private void updateStats() {
-        if (player == null || statsView == null) return;
+    private void updateHealth() {
+        StreamHealth.State state = player.getPlayerError() != null ? StreamHealth.State.ERROR
+                : player.getPlaybackState() == Player.STATE_ENDED ? StreamHealth.State.ENDED
+                : !player.getPlayWhenReady() ? StreamHealth.State.PAUSED
+                : player.getPlaybackState() == Player.STATE_BUFFERING ? StreamHealth.State.BUFFERING
+                : player.isPlaying() ? StreamHealth.State.PLAYING : StreamHealth.State.LOADING;
         androidx.media3.common.Format vf = player.getVideoFormat();
         androidx.media3.common.Format af = player.getAudioFormat();
         StringBuilder b = new StringBuilder();
         if (vf != null) {
-            b.append(vf.width).append('×').append(vf.height);
-            if (vf.frameRate > 0) b.append(" · ").append(Math.round(vf.frameRate)).append(" fps");
-            if (vf.bitrate > 0) b.append(" · ").append(String.format(java.util.Locale.US, "%.1f Mbps", vf.bitrate / 1_000_000f));
-            if (vf.codecs != null && !vf.codecs.isEmpty()) b.append('\n').append("Video: ").append(vf.codecs);
+            b.append(StreamHealth.format(vf.width > 0 && vf.height > 0 ? vf.width + "×" + vf.height : "",
+                    vf.frameRate, vf.bitrate / 1000.0));
+            if (vf.codecs != null && !vf.codecs.isEmpty()) {
+                if (b.length() > 0) b.append('\n');
+                b.append(I18n.t("Video")).append("  ").append(vf.codecs);
+            }
         }
         if (af != null && af.sampleRate > 0) {
             if (b.length() > 0) b.append('\n');
-            b.append("Audio: ").append(af.sampleRate / 1000).append(" kHz");
+            b.append(I18n.t("Audio")).append("  ").append(af.sampleRate / 1000).append(" kHz");
             if (af.bitrate > 0) b.append(" · ").append(af.bitrate / 1000).append(" kbps");
         }
-        long bufSec = Math.max(0, (player.getBufferedPosition() - player.getCurrentPosition()) / 1000);
-        if (b.length() > 0) b.append('\n');
-        b.append("Buffer: ").append(bufSec).append(" s");
-        long offset = video == null ? player.getCurrentLiveOffset() : C.TIME_UNSET; // past streams: no live to be behind
-        if (offset != C.TIME_UNSET && offset >= 0) b.append(" · Live delay: ").append(offset / 1000).append(" s");
-        statsView.setText(b.toString());
+        long offset = video == null ? player.getCurrentLiveOffset() : C.TIME_UNSET;
+        androidx.media3.exoplayer.DecoderCounters counters = player.getVideoDecoderCounters();
+        if (counters != null) counters.ensureUpdated();
+        health.render(state, b.toString(), player.getTotalBufferedDuration() / 1000.0,
+                offset < 0 ? -1 : offset / 1000.0, counters == null ? -1 : counters.droppedBufferCount);
     }
 
     private void watchFromStart() {
@@ -1126,11 +1119,7 @@ final class NativeStream extends StreamView {
                     ? I18n.f("%d busy moments in chat", hypeLoaded.moments(video.durationMs).size())
                     : I18n.t("Jump to chat's busiest moments"), this::hypeMoments, false));
             rows.add(audioOnlyRow(this::audioOnlyOn));
-            rows.add(new Sheet.Row("📊  Stream info", showStats ? "Shown" : "Hidden", () -> {
-                showStats = !showStats;
-                statsView.setVisibility(showStats ? View.VISIBLE : View.GONE);
-                if (showStats) updateStats();
-            }, true));
+            rows.add(health.row());
             rows.add(new Sheet.Row("✓  Mark as watched and close", null, () -> {
                 store.markWatched(video);
                 startApplied = false; // keep the watched mark
@@ -1205,25 +1194,7 @@ final class NativeStream extends StreamView {
             vw = Math.round(h * ratio);
         }
         surface.setLayoutParams(new FrameLayout.LayoutParams(vw, vh, Gravity.CENTER));
-        placeStats((w - vw) / 2, (h - vh) / 2);
-    }
-
-    /**
-     * Stream info sits on the picture's top-left corner, not out on the black bars around it. In multi-view it is
-     * smaller and stays below the stream's name label.
-     */
-    private void placeStats(int videoLeft, int videoTop) {
-        if (statsView == null) return;
-        boolean small = several();
-        int pad = Ui.dp(a, small ? 8 : 20);
-        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) statsView.getLayoutParams();
-        lp.gravity = Gravity.TOP | Gravity.START;
-        lp.leftMargin = videoLeft + pad;
-        lp.topMargin = Math.max(videoTop + pad, small ? Ui.dp(a, 54) : 0);
-        statsView.setLayoutParams(lp);
-        statsView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, small ? 10 : 12);
-        int p = Ui.dp(a, small ? 8 : 12), q = Ui.dp(a, small ? 5 : 8);
-        statsView.setPadding(p, q, p, q);
+        health.place(several(), (w - vw) / 2, (h - vh) / 2);
     }
 
     // ---------------- keys ----------------
@@ -1425,6 +1396,7 @@ final class NativeStream extends StreamView {
 
     @Override
     void pause() {
+        health.suspend();
         started = false;
         main.removeCallbacks(retryLoad);
         stats.stop();

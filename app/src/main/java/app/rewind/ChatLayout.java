@@ -51,6 +51,16 @@ final class ChatLayout {
         if (column == c) column = null;
     }
 
+    /** Only chat drawn directly on the picture has a transparent background. */
+    static boolean overVideo(Store store) {
+        return !columnOn() && (!isSide(store.chatPosition()) || store.chatClear());
+    }
+
+    static void background(View panel, boolean overVideo) {
+        if (overVideo) panel.setBackground(null);
+        else panel.setBackgroundColor(0xF0101315);
+    }
+
     static boolean columnOn() {
         return column != null;
     }

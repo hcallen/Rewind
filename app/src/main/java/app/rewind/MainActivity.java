@@ -26,6 +26,7 @@ import java.util.concurrent.Future;
 /** Home: Continue watching, Live now & Past streams (followed channels), Following, groups and saved multi-views. */
 public class MainActivity extends Activity {
 
+    private Diagnostics startup;
     private final ExecutorService io = Executors.newFixedThreadPool(6);
     private final Handler main = new Handler(Looper.getMainLooper());
     private ImageLoader images;
@@ -122,13 +123,21 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle b) {
+        startup = Diagnostics.begin();
         super.onCreate(b);
         Provider.init(this);
         Ui.fullScreenBg(this);
+        startup.initialized();
         images = new ImageLoader();
         store = new Store(this);
 
         ScrollView scroll = new ScrollView(this);
+        scroll.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                v.removeOnLayoutChangeListener(this);
+                startup.firstLayout();
+            }
+        });
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
         col = new LinearLayout(this);
@@ -262,6 +271,7 @@ public class MainActivity extends Activity {
                 names.add(title.getText().toString());
                 runs.add(() -> {
                     View f = firstIn(items);
+                    if (together(f)) f = firstTile(items);
                     if (f != null) f.requestFocus();
                     // Show the row from its title down.
                     scroll.post(() -> {
@@ -376,7 +386,7 @@ public class MainActivity extends Activity {
         super.onPause();
         main.removeCallbacks(liveTick);
         main.removeCallbacks(clockTick);
-        if (holdKeys) releaseKeys();
+        if (holdKeys) releaseKeys(false);
     }
 
     @Override
@@ -469,6 +479,13 @@ public class MainActivity extends Activity {
     private static final long HOLD_KEYS_MAX_MS = 15_000;
     private final Runnable releaseKeys = this::releaseKeys;
 
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        // A launch interrupted by another screen can release the key lock before Home is visible.
+        if (focused && startFocusSet && !holdKeys) startup.ready();
+    }
+
     private void holdKeysWhileLoading() {
         holdKeys = true;
         loadingScreen.animate().cancel();
@@ -479,9 +496,14 @@ public class MainActivity extends Activity {
     }
 
     private void releaseKeys() {
+        releaseKeys(true);
+    }
+
+    private void releaseKeys(boolean interactive) {
         main.removeCallbacks(releaseKeys);
         if (!holdKeys) return;
         holdKeys = false;
+        if (interactive && hasWindowFocus() && !isFinishing()) startup.ready();
         loadingScreen.animate().alpha(0f).setDuration(250).withEndAction(() -> loadingScreen.setVisibility(View.GONE)).start();
         if (!startFocusSet) {
             // First time in: start at the top row's first tile, now that every row is in place.
@@ -717,10 +739,10 @@ public class MainActivity extends Activity {
             if (effContinue != null && p.video.service != effContinue) continue;
             Video v = p.video;
             // Round-the-clock streams have run for days: an hour count like 892:34:55 means nothing there.
-            String sub = p.live || p.endedLive ? Ui.join(v.channelName, p.positionMs < 24 * 3_600_000L ? I18n.f("left off at %s", Ui.clock(p.positionMs)) : I18n.f("watched %s", since(p.updatedAt)))
-                    : Ui.join(v.channelName, I18n.f("%s left", Ui.clock(p.durationMs - p.positionMs)));
-            LinearLayout card = Ui.tag(Ui.wideCard(this, images, v.thumb, p.live ? "LIVE" : Ui.clock(p.durationMs),
-                    p.live ? Ui.LIVE : 0xCC000000, p.fraction(), v.title, sub), v.service);
+            String details = p.live || p.endedLive
+                    ? (p.positionMs < 24 * 3_600_000L ? I18n.f("left off at %s", Ui.clock(p.positionMs)) : I18n.f("watched %s", since(p.updatedAt)))
+                    : I18n.f("%s left", Ui.clock(p.durationMs - p.positionMs));
+            LinearLayout card = Ui.resumeCard(this, images, p, details);
             // Still live: Watch live, Resume or Watch from the start. Otherwise Resume or Start from the beginning.
             card.setOnClickListener(x -> Ui.openVideo(this, v, store));
             card.setOnLongClickListener(x -> {
@@ -751,7 +773,11 @@ public class MainActivity extends Activity {
 
     private final Map<View, Spot> spots = new HashMap<>();
     /** The "Watch together" tile: opens several streams, so the highlight never lands on it by itself. */
-    private static final String TOGETHER = "together";
+    private static final String TOGETHER = "together:";
+
+    private static boolean together(View v) {
+        return v != null && v.getTag() instanceof String && ((String) v.getTag()).startsWith(TOGETHER);
+    }
 
     /** True when the highlight is in this row; remembers on which tile, for {@link #restoreFocus}. */
     private boolean holdFocus(View focused, ViewGroup row) {
@@ -781,7 +807,7 @@ public class MainActivity extends Activity {
                     if (!(v instanceof ViewGroup) || ((ViewGroup) v).getChildCount() == 0) break;
                     v = ((ViewGroup) v).getChildAt(Math.min(i, ((ViewGroup) v).getChildCount() - 1));
                 }
-                if (TOGETHER.equals(v.getTag())) v = firstTile(row);
+                if (together(v)) v = firstTile((ViewGroup) v.getParent());
             }
         }
         if (v == null || v == row || !v.isFocusable() || !v.isShown()) v = firstTile(row);
@@ -793,7 +819,10 @@ public class MainActivity extends Activity {
     /** The first tile of a row that is a stream or channel. */
     private static View firstTile(ViewGroup row) {
         View v = firstIn(row);
-        if (v != null && TOGETHER.equals(v.getTag()) && row.getChildCount() > 1) return row.getChildAt(1);
+        if (together(v)) {
+            ViewGroup strip = (ViewGroup) v.getParent();
+            if (strip.getChildCount() > 1) return strip.getChildAt(1);
+        }
         return v;
     }
 
@@ -817,10 +846,7 @@ public class MainActivity extends Activity {
         for (Video v : list) {
             if (effWatchLater != null && v.service != effWatchLater) continue;
             Store.Progress p = store.getFor(v);
-            float frac = p == null ? 0 : p.fraction();
-            String sub = Ui.join(v.channelName, Ui.videoSubtitle(this, v, p));
-            LinearLayout card = Ui.inProgress(Ui.tag(Ui.wideCard(this, images, v.thumb, Ui.clock(v.durationMs), 0xCC000000, frac, v.title, sub), v.service),
-                    Ui.started(p));
+            LinearLayout card = Ui.videoCard(this, Ui.WIDE_W, images, v, p);
             card.setOnClickListener(x -> Ui.openVideo(this, v, store));
             card.setOnLongClickListener(x -> {
                 Ui.videoOptions(this, v, store, () -> {
@@ -892,7 +918,7 @@ public class MainActivity extends Activity {
             if (!filteredLive.isEmpty()) {
                 Ui.setRowVisible(liveRow, true);
                 liveStatus.setVisibility(View.GONE);
-                if (store.watchTogetherCard() && filteredLive.size() >= 2) addWatchTogetherCard(liveRow, filteredLive);
+                addWatchTogetherCard(liveRow, filteredLive, "live");
                 for (Channel c : filteredLive) addFollowedLiveCard(liveRow, c);
             } else if (!live.isEmpty()) {
                 Ui.setRowVisible(liveRow, false);
@@ -932,7 +958,8 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void addWatchTogetherCard(LinearLayout row, List<Channel> live) {
+    private void addWatchTogetherCard(LinearLayout row, List<Channel> live, String rowKey) {
+        if (!store.watchTogetherCard() || live.size() < 2) return;
         int n = Math.min(4, live.size());
         List<Channel> pick = new ArrayList<>(live.subList(0, n));
         StringBuilder names = new StringBuilder();
@@ -942,17 +969,14 @@ public class MainActivity extends Activity {
         }
         String badge = "MULTI-VIEW · " + n;
         LinearLayout card = Ui.wideCard(this, images, pick.get(0).thumbUrl(), badge, Ui.ACCENT, 0,
-                "Watch " + n + " live together", names.toString());
+                I18n.f("Watch %d live together", n), names.toString());
         card.setOnClickListener(v -> MultiView.openChannels(this, pick, store.multiFocus()));
-        card.setTag(TOGETHER);
+        card.setTag(TOGETHER + rowKey);
         row.addView(card, Ui.cardParams(this, Ui.WIDE_W));
     }
 
     private void addFollowedLiveCard(LinearLayout row, Channel c) {
-        String sub = Ui.join(c.liveCategory, c.viewers > 0 ? I18n.f("%s watching", Ui.count(c.viewers)) : null, Ui.liveFor(c));
-        String title = c.name + ": " + c.liveTitle;
-        LinearLayout card = Ui.inProgress(Ui.tag(Ui.wideCard(this, images, c.thumbUrl(), "LIVE", Ui.LIVE, 0, title, sub), c.service),
-                store.liveProgressFor(c) != null);
+        LinearLayout card = Ui.liveCard(this, Ui.WIDE_W, images, c, store);
         card.setOnClickListener(v -> Ui.openLive(this, c, store));
         card.setOnLongClickListener(v -> {
             followedOptions(c);
@@ -1018,7 +1042,7 @@ public class MainActivity extends Activity {
             List<Channel> live = new ArrayList<>(), off = new ArrayList<>();
             for (String k : g.keys) {
                 Store.Followed f = byKey.get(k);
-                if (f == null) continue;
+                if (f == null || !Provider.shown(f.service)) continue;
                 Channel c = fresh == null ? null : fresh.get(k);
                 if (c == null) {
                     c = new Channel();
@@ -1061,6 +1085,7 @@ public class MainActivity extends Activity {
                 }
             }
             sortLive(live);
+            addWatchTogetherCard(row, Store.dropHidden(live), fk);
             // Each group's newest streams: who's live first, then past streams newest first.
             int total = store.groupTotal() <= 0 ? Integer.MAX_VALUE : store.groupTotal(), per = store.groupPerStreamer(), shownN = 0;
             for (Channel c : live) {
@@ -1259,6 +1284,7 @@ public class MainActivity extends Activity {
     }
 
     private void loadFollowing() {
+        startup.checking();
         final int gen = ++followGen;
         lastFollowLoad = System.currentTimeMillis();
         lastFollowKeys = followKeys();
@@ -1277,6 +1303,7 @@ public class MainActivity extends Activity {
         }
         if (list.isEmpty() && extra.isEmpty()) {
             followLoading = false;
+            startup.checked();
             pastAll.videos.clear();
             pastAll.lastKeys = "";
             fillFollowing();
@@ -1316,10 +1343,19 @@ public class MainActivity extends Activity {
             main.post(() -> {
                 if (gen != followGen || gone()) return;
                 followLoading = false;
+                startup.checked();
                 liveRefreshedAt = System.currentTimeMillis();
                 showLiveClock();
                 store.refreshFollowedBatch(out);
                 fresh = out;
+                if (store.preload() && lastFollowKeys.equals(followKeys())) {
+                    List<Channel> preload = new ArrayList<>();
+                    for (Store.Followed f : list) {
+                        Channel c = out.get(f.key().toLowerCase(java.util.Locale.ROOT));
+                        if (c != null && c.live && !Store.hidden(c)) preload.add(c);
+                    }
+                    MultiView.seedLiveCache(store, preload);
+                }
                 steady(() -> {
                     fillFollowing();
                     loadPast(false);
@@ -1361,10 +1397,7 @@ public class MainActivity extends Activity {
     /** A past stream's card: thumbnail, length, how far you got. */
     private void addVideoCard(LinearLayout row, Video v) {
         Store.Progress p = store.getFor(v);
-        float frac = p == null ? 0 : p.fraction();
-        String sub = Ui.join(v.channelName, Ui.videoSubtitle(this, v, p));
-        LinearLayout card = Ui.inProgress(Ui.tag(Ui.wideCard(this, images, v.thumb, Ui.clock(v.durationMs), 0xCC000000, frac, v.title, sub), v.service),
-                Ui.started(p));
+        LinearLayout card = Ui.videoCard(this, Ui.WIDE_W, images, v, p);
         card.setOnClickListener(x -> Ui.openVideo(this, v, store));
         card.setOnLongClickListener(x -> {
             Ui.videoOptions(this, v, store, () -> {
@@ -1504,6 +1537,7 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        ImageLoader.navigation(e);
         if (holdKeys) {
             int k = e.getKeyCode();
             if (k == android.view.KeyEvent.KEYCODE_DPAD_UP || k == android.view.KeyEvent.KEYCODE_DPAD_DOWN

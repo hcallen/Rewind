@@ -348,7 +348,10 @@ public class SettingsActivity extends Activity {
         String chatAll = "Kick, Odysee, Twitch, Vaughn and YouTube chat";
         String[][] t = {
                 {"streamLang", "Live stream language", "For live lists in Search and multi-view (Kick, Odysee and Twitch say a stream's language)"},
-                {"watchTogether", "Watch together card in Live now", "Show a one-click multi-view card when 2+ followed channels are live"},
+                {"watchTogether", "Watch together in Live now and groups", "Show a one-click multi-view card when 2+ followed channels are live"},
+                {"lowMemory", "Low memory mode", "Use smaller thumbnails, a smaller picture cache and shorter video buffers"},
+                {"preload", "Preload channels", "Keep live channel details ready for quick switching"},
+                {"autoRecover", "Recover frozen streams", "Retry a stalled player up to three times"},
                 {"autoNext", "Play the next past stream", "When one ends"},
                 {"captions", "Closed captions", "Subtitles on YouTube videos and streams, in your TV's language when there are some"},
                 {"seekStep", "Seek step", "How far each tap of ◀ or ▶ jumps in a past stream"},
@@ -533,6 +536,9 @@ public class SettingsActivity extends Activity {
 
     private void watching() {
         title("Watching", "Playing past streams and how video looks.");
+        toggle(label("lowMemory"), note("lowMemory"), store.lowMemory(), store::setLowMemory);
+        toggle(label("preload"), note("preload"), store.preload(), store::setPreload);
+        toggle(label("autoRecover"), note("autoRecover"), store.autoRecover(), store::setAutoRecover);
         toggle(label("autoNext"), note("autoNext"), store.autoNext(), store::setAutoNext);
         toggle(label("captions"), note("captions"), store.captions(), store::setCaptions);
         int[] seekSteps = {10, 15, 30};
@@ -805,6 +811,13 @@ public class SettingsActivity extends Activity {
         link("Save or restore a backup", "Opens the phone & computer page: choose Backup & sync there", () -> PhoneActivity.open(this));
     }
 
+    private void diagnostics(String title, java.util.Map<String, String> data) {
+        Sheet.show(this, title, rows -> {
+            for (java.util.Map.Entry<String, String> e : data.entrySet())
+                rows.add(new Sheet.Row(e.getKey(), e.getValue(), () -> {}, false));
+        });
+    }
+
     private void history() {
         title("History & storage", "What Rewind remembers about your watching, and the space its saved files take, kept only on this TV. Clear any of it here.");
         String lastGroup = null;
@@ -814,6 +827,17 @@ public class SettingsActivity extends Activity {
             clearRow(it.label, it.note, it.any, it.run);
         }
         group("Storage");
+        link("Storage dashboard", null, () -> {
+            Sheet sheet = Sheet.show(this, "Storage dashboard", rows ->
+                    rows.add(new Sheet.Row("Loading…", null, () -> {}, false)));
+            io.execute(() -> {
+                Diagnostics.Storage storage = new Diagnostics.Storage();
+                main.post(() -> {
+                    if (!isFinishing() && !isDestroyed() && Sheet.current(this) == sheet)
+                        diagnostics("Storage dashboard", storage.rows);
+                });
+            });
+        });
         final int my = idx;
         View cache = row("Clear cache", "Saved pictures, emotes, hype maps and web pages · they download again when needed", "…", () ->
                 Sheet.show(this, I18n.t("Clear cache") + "?", rows -> {
@@ -878,6 +902,7 @@ public class SettingsActivity extends Activity {
             });
         });
         toggle(label("autoUpdate"), note("autoUpdate"), Updater.autoCheck(), Updater::setAutoCheck);
+        link("Startup diagnostics", null, () -> diagnostics("Startup diagnostics", Diagnostics.startup()));
         group("Privacy");
         // Short points, one per line (each translated on its own); the phone & computer page shows the same.
         LinearLayout priv = new LinearLayout(this);

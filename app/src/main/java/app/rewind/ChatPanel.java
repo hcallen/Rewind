@@ -254,21 +254,10 @@ final class ChatPanel extends ChatLines {
 
     private boolean clear;
 
-    /** Clear: translucent over the video with a text shadow; solid dark panel when beside the video. */
+    /** Clear: transparent over the video with a text shadow; solid dark panel when beside the video. */
     void setClear(boolean on) {
         clear = on;
-        boolean side = ChatLayout.isSide(store.chatPosition());
-        if (!side) {
-            setBackground(Ui.rounded(0x940E0E10, Ui.dp(getContext(), 12)));
-        } else if (on) {
-            android.graphics.drawable.GradientDrawable.Orientation dir = store.chatPosition().equals("left")
-                    ? android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT
-                    : android.graphics.drawable.GradientDrawable.Orientation.RIGHT_LEFT;
-            setBackground(new android.graphics.drawable.GradientDrawable(dir, new int[]{0x66000000, 0x00000000}));
-        } else {
-            setBackground(null);
-            setBackgroundColor(0xF0101315);
-        }
+        ChatLayout.background(this, on);
         for (int i = 0; i < getChildCount(); i++) if (getChildAt(i) instanceof TextView) shadow((TextView) getChildAt(i));
     }
 

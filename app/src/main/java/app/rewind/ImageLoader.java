@@ -22,6 +22,28 @@ final class ImageLoader {
             return value.getByteCount();
         }
     };
+    private static volatile boolean lowMemory;
+    private static volatile long pressureUntil;
+    private static long lastArrow, movingUntil;
+
+    static void configure(boolean low) {
+        lowMemory = low;
+        cache.resize((int) Math.min((low ? 8L : 32L) << 20, Runtime.getRuntime().maxMemory() / (low ? 12 : 6)));
+    }
+
+    static void trim(boolean critical) {
+        pressureUntil = android.os.SystemClock.uptimeMillis() + 60_000;
+        cache.trimToSize(critical ? 0 : cache.maxSize() / 2);
+    }
+
+    static void navigation(android.view.KeyEvent e) {
+        int k = e.getKeyCode();
+        if (e.getAction() != android.view.KeyEvent.ACTION_DOWN || k < android.view.KeyEvent.KEYCODE_DPAD_UP || k > android.view.KeyEvent.KEYCODE_DPAD_RIGHT) return;
+        long now = android.os.SystemClock.uptimeMillis();
+        if (now - lastArrow < 180) movingUntil = now + 180;
+        lastArrow = now;
+    }
+
     private final java.util.Map<String, Long> failed = Collections.synchronizedMap(new java.util.HashMap<>());
     private final java.util.Map<ImageView, String> targets = Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private final ExecutorService pool = Workers.IMAGES;
@@ -31,8 +53,11 @@ final class ImageLoader {
     private final Set<String> loading = Collections.synchronizedSet(new HashSet<>());
     private final Handler main = new Handler(Looper.getMainLooper());
 
-    void load(final String url, final ImageView iv, final int maxPx) {
-        final String key = url + "@" + maxPx;
+    void load(final String url, final ImageView iv, final int requested) {
+        long now = android.os.SystemClock.uptimeMillis();
+        boolean small = lowMemory || now < pressureUntil;
+        int maxPx = small && requested > 0 ? Math.min(requested, 240) : requested;
+        final String key = url + "@" + maxPx + (small ? "s" : "");
         iv.setTag(key);
         targets.put(iv, key);
         Long failedAt = url == null ? null : failed.get(url);
@@ -47,6 +72,12 @@ final class ImageLoader {
         }
         iv.setImageDrawable(null);
         if (closed) return; // the screen is closing
+        if (now < movingUntil) {
+            main.postDelayed(() -> {
+                if (!closed && key.equals(iv.getTag()) && iv.isAttachedToWindow()) load(url, iv, requested);
+            }, movingUntil - now);
+            return;
+        }
         if (!loading.add(key)) return; // already on its way: shown on every card waiting for it
         try {
             pool.execute(() -> {
@@ -64,6 +95,8 @@ final class ImageLoader {
                     if (maxPx > 0) {
                         while (o.outWidth / (sample * 2) >= maxPx && o.outHeight / (sample * 2) >= maxPx / 2) sample *= 2;
                     }
+                    // A very wide or tall source must still fit the per-picture allocation budget.
+                    while ((long) (o.outWidth / sample) * (o.outHeight / sample) > (small ? 160_000 : 1_000_000)) sample *= 2;
                     boolean opaque = "image/jpeg".equals(o.outMimeType); // no see-through parts: half the memory
                     o = new BitmapFactory.Options();
                     o.inSampleSize = sample;
@@ -72,7 +105,9 @@ final class ImageLoader {
                         o.inDither = true;
                     }
                     bmp = BitmapFactory.decodeByteArray(data, 0, data.length, o);
-                } catch (Exception | OutOfMemoryError ignored) {
+                } catch (OutOfMemoryError exhausted) {
+                    trim(true);
+                } catch (Exception ignored) {
                 }
                 final Bitmap result = bmp;
                 if (result == null) failed.put(url, System.currentTimeMillis());
@@ -85,7 +120,13 @@ final class ImageLoader {
                         for (java.util.Map.Entry<ImageView, String> e : targets.entrySet())
                             if (key.equals(e.getValue())) waiting.add(e.getKey());
                     }
-                    for (ImageView v : waiting) if (key.equals(v.getTag())) v.setImageBitmap(result);
+                    for (ImageView v : waiting) if (key.equals(v.getTag())) {
+                        long wait = movingUntil - android.os.SystemClock.uptimeMillis();
+                        if (wait <= 0) v.setImageBitmap(result);
+                        else main.postDelayed(() -> {
+                            if (!closed && key.equals(v.getTag())) v.setImageBitmap(result);
+                        }, wait);
+                    }
                 });
             });
         } catch (java.util.concurrent.RejectedExecutionException ignored) {
