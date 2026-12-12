@@ -136,8 +136,7 @@ final class WebSettings {
                     return String.valueOf(now);
                 }, v -> s.setCatchUpSpeed(Float.parseFloat(v)))
                 .bool("alerts", "Pop-up when a channel you follow goes live", "A small card in the corner that says who just went live. While you're watching, press OK to switch to them or hold OK to add them beside your stream.", Alerts::enabled, Alerts::setEnabled)
-                .choice("liveSort", "Live now order", "On the home screen", sortOpts, s::liveSort, s::setLiveSort)
-                .bool("chatQr", "Chat QR code on live streams", "A code in the corner: scan it to open the channel and chat on your phone", s::chatQr, s::setChatQr));
+                .choice("liveSort", "Live now order", "On the home screen", sortOpts, s::liveSort, s::setLiveSort));
 
         String[] posLabels = ChatLayout.labels();
         String[][] posOpts = new String[ChatLayout.PLACES.length][];

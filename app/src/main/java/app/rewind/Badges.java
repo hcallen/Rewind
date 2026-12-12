@@ -26,7 +26,7 @@ final class Badges {
     private Badges() {
     }
 
-    private static final String DRAWN = "badge:", KICK_SUB = "kicksub:";
+    private static final String DRAWN = "badge:", KICK_SUB = "kicksub:", TWITCH_BADGE = "twitch:";
 
     // ---------------- which badges a chatter has ----------------
 
@@ -56,30 +56,37 @@ final class Badges {
         return out;
     }
 
-    /** From Twitch's {@code badges} tag ("moderator/1,subscriber/12"); null when there are none we draw. */
+    /** From Twitch's {@code badges} tag ("moderator/1,subscriber/12"); null when there are none. See {@link #resolve}. */
     static List<Emotes.Part> twitch(String tag) {
         if (tag == null || tag.isEmpty()) return null;
         List<Emotes.Part> out = new ArrayList<>();
-        for (String b : tag.split(",")) {
-            int slash = b.indexOf('/');
-            String pic = drawn(slash < 0 ? b : b.substring(0, slash), Service.TWITCH);
-            if (pic != null) out.add(new Emotes.Part("", pic));
-        }
+        for (String b : tag.split(",")) if (b.indexOf('/') > 0) out.add(new Emotes.Part("", TWITCH_BADGE + b));
         return out.isEmpty() ? null : out;
     }
 
-    /** Kick subscriber badges become the channel's own picture for that many months (may load the list: not on the main thread). */
-    static List<Emotes.Part> resolve(List<Emotes.Part> badges, String slug) {
+    /**
+     * The pictures to show (may load the channel's lists: not on the main thread). Kick subscriber badges become the
+     * channel's own picture for that many months, Twitch's the ones Twitch has for them; without those, a drawn icon.
+     * {@code channel}: Kick's slug, or Twitch's numeric user id.
+     */
+    static List<Emotes.Part> resolve(List<Emotes.Part> badges, String channel) {
         if (badges == null) return null;
         List<Emotes.Part> out = new ArrayList<>(badges.size());
         for (Emotes.Part p : badges) {
+            if (p.url.startsWith(TWITCH_BADGE)) {
+                String b = p.url.substring(TWITCH_BADGE.length());
+                String pic = Emotes.twitchBadge(b, channel);
+                if (pic == null) pic = drawn(b.substring(0, b.indexOf('/')), Service.TWITCH);
+                if (pic != null) out.add(new Emotes.Part("", pic));
+                continue;
+            }
             if (!p.url.startsWith(KICK_SUB)) {
                 out.add(p);
                 continue;
             }
             int months = Integer.parseInt(p.url.substring(KICK_SUB.length())), best = 0;
             String url = drawn("subscriber", Service.KICK);
-            for (Map.Entry<String, String> e : Emotes.kickSubBadges(slug).entrySet()) {
+            for (Map.Entry<String, String> e : Emotes.kickSubBadges(channel).entrySet()) {
                 int m = Integer.parseInt(e.getKey());
                 if (m <= months && m > best) {
                     best = m;

@@ -238,7 +238,6 @@ final class WebStream extends StreamView {
     /** Polls since the page loaded: an embed that hasn't started gets a nudge. */
     private int embedPolls;
     private LiveScrub scrub;
-    private ChatQr chatQr;
     /** Watch time for Settings → Stats. */
     private final Stats.Ticker stats = new Stats.Ticker(new Stats.Source() {
         @Override
@@ -431,8 +430,6 @@ final class WebStream extends StreamView {
                 finish();
             });
             scrub.behind = this::behindFromPause;
-            chatQr = new ChatQr(a, root);
-            chatQr.update(channel, store);
             liveBar.show(channel);
             liveBar.setVisibility(View.GONE);
             root.addView(liveBar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
@@ -642,7 +639,6 @@ final class WebStream extends StreamView {
                             : !fresh.login.isEmpty() && !fresh.login.matches("\\d+") && (!webLoaded || !fresh.login.equalsIgnoreCase(oldTwLogin));
                     if (idResolved && web != null) load(0);
                     store.recordWatched(fresh);
-                    if (chatQr != null) chatQr.update(fresh, store);
                     if (liveChat != null) {
                         liveChat.show(fresh, store.liveChat() && chatHere());
                         syncLiveBarMargin();
@@ -1128,10 +1124,8 @@ final class WebStream extends StreamView {
                 syncLiveBarMargin();
             });
         }
-        rows.add(new Sheet.Row("💬  Chat on your phone", store.chatQr() ? "QR code shown · scan it to open the channel and chat" : "Show a QR code in the corner to open the channel and chat", () -> {
-            store.setChatQr(!store.chatQr());
-            chatQr.update(channel, store);
-        }, true));
+        rows.add(new Sheet.Row("💬  Chat on your phone", "A QR code to open the channel and chat there",
+                () -> Sheet.qr(a, "Chat on your phone", channel.name, QrActivity.link(channel), backToChat(true, "💬  Chat on your phone")), false));
     }
 
     private void replayChatRows(List<Sheet.Row> rows) {
@@ -1179,7 +1173,26 @@ final class WebStream extends StreamView {
         }, true);
     }
 
+    private Sheet.Row textSizeRow(boolean live, Runnable apply) {
+        return new Sheet.Row("🔠  Chat text size", SettingsActivity.chatSizeLabel(store.chatSize()), () -> {
+            int[] steps = {11, 13, 16, 19};
+            int now = 1;
+            String[] names = new String[steps.length];
+            for (int k = 0; k < steps.length; k++) {
+                if (steps[k] == store.chatSize()) now = k;
+                names[k] = SettingsActivity.chatSizeLabel(steps[k]);
+            }
+            Ui.choiceSheet(a, "Chat text size", names, now, i -> {
+                store.setChatSize(steps[i]);
+                if (chat != null) chat.applyTextSize();
+                apply.run();
+            }, backToChat(live, "🔠"));
+        }, false);
+    }
+
+    /** The chat's look, under its position and width. */
     private void chatLookRows(List<Sheet.Row> rows, boolean live, Runnable apply) {
+        rows.add(textSizeRow(live, apply));
         rows.add(new Sheet.Row("😀  Emote-only messages", store.hideEmoteOnly() ? "Hidden" : "Shown", () -> {
             store.setHideEmoteOnly(!store.hideEmoteOnly());
             sendTwitchEmotes();
@@ -1192,27 +1205,6 @@ final class WebStream extends StreamView {
             if (liveChat != null) liveChat.applyEmoteOnly();
         }, true));
         if (hasBadges()) rows.add(badgesRow());
-        rows.add(new Sheet.Row("🔠  Chat text size", SettingsActivity.chatSizeLabel(store.chatSize()), () -> {
-
-            int[] steps = {11, 13, 16, 19};
-
-            int now = 1;
-
-            for (int k = 0; k < steps.length; k++) if (steps[k] == store.chatSize()) now = k;
-
-            String[] names = new String[steps.length];
-
-            for (int k = 0; k < steps.length; k++) names[k] = SettingsActivity.chatSizeLabel(steps[k]);
-
-            Ui.choiceSheet(a, "Chat text size", names, now, i -> {
-
-                store.setChatSize(steps[i]);
-            if (chat != null) chat.applyTextSize();
-            apply.run();
-
-            }, backToChat(live, "🔠"));
-
-        }, false));
     }
 
     private void watchFromStart() {

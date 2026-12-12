@@ -523,7 +523,6 @@ public class SettingsActivity extends Activity {
         for (int k = 0; k < sorts.length; k++) sortNames[k] = liveSortLabel(sorts[k]);
         choose("Live now order", "On the home screen", liveSortLabel(store.liveSort()), sortNames,
                 Arrays.asList(sorts).indexOf(store.liveSort()), i -> store.setLiveSort(sorts[i]));
-        toggle("Chat QR code on live streams", "A code in the corner: scan it to open the channel and chat on your phone", store.chatQr(), store::setChatQr);
     }
 
     private void chat() {
@@ -537,10 +536,10 @@ public class SettingsActivity extends Activity {
                 ChatLayout.labels(), ChatLayout.indexOf(ChatLayout.place(store)), i -> ChatLayout.setPlace(store, ChatLayout.PLACES[i]));
         choose("Chat width", "How wide the chat panel is (all services)", ChatLayout.sizeLabel(store.chatArea()),
                 ChatLayout.sizeLabels(), store.chatArea(), store::setChatArea);
-        group("Appearance");
         int[] textSteps = {11, 13, 16, 19};
         choose("Chat text size", "Kick, Odysee, Twitch, Vaughn and YouTube chat", chatSizeLabel(store.chatSize()),
                 names(textSteps, SettingsActivity::chatSizeLabel), at(textSteps, store.chatSize()), i -> store.setChatSize(textSteps[i]));
+        group("Appearance");
         toggle("Chat badges", "Moderator, VIP, subscriber and other badges before names · Kick and Twitch chat, and YouTube chat replay", store.chatBadges(), store::setChatBadges);
         toggle("Hide emote-only messages", "Skip messages with only emotes or emoji · Kick, Odysee, Twitch, Vaughn and YouTube chat", store.hideEmoteOnly(), store::setHideEmoteOnly);
         toggle("Hide bots & !commands", "Skip chat bots like Nightbot and StreamElements, and messages starting with ! · Kick, Odysee, Twitch, Vaughn and YouTube chat", store.hideBots(), store::setHideBots);
