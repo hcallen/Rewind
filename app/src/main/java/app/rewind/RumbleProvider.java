@@ -268,6 +268,42 @@ final class RumbleProvider extends Provider {
         return out;
     }
 
+    private static final Pattern VIDEO_NUMBER = Pattern.compile("\"video_id\":(\\d+)");
+    /** Where Rumble's chat answers; its emote list says when that changes. */
+    private static volatile String chatApi = "https://web7.rumble.com/chat/api";
+
+    /** The live stream's chat number, from its page; "" when it has none. */
+    static String chatId(String liveVideoId) throws IOException {
+        String page = liveVideoId.startsWith("http") ? liveVideoId : SITE + (liveVideoId.startsWith("/") ? "" : "/") + liveVideoId;
+        return find(VIDEO_NUMBER, Http.getString(page, null));
+    }
+
+    /** A live stream's chat as it happens: one "data: {…}" line for each batch of messages. */
+    static String chatFeed(String chatId) {
+        return chatApi + "/chat/" + chatId + "/stream";
+    }
+
+    /** The emotes a chat can use (the channel's and Rumble's own): name → picture. */
+    static Map<String, String> chatEmotes(String chatId) throws IOException {
+        JSONObject o = Http.getJsonObject(SITE + "/service.php?name=emote.list&chat_id=" + chatId);
+        JSONObject user = o.optJSONObject("user"), chat = user == null ? null : user.optJSONObject("chat");
+        String api = chat == null ? "" : J.str(chat, "endpoint");
+        if (api.matches("https://[a-z0-9-]+\\.rumble\\.com/[a-z0-9/]+")) chatApi = api;
+        Map<String, String> out = new LinkedHashMap<>();
+        JSONObject data = o.optJSONObject("data");
+        JSONArray sets = data == null ? null : data.optJSONArray("items");
+        for (int i = 0; sets != null && i < sets.length(); i++) {
+            JSONObject set = sets.optJSONObject(i);
+            JSONArray list = set == null ? null : set.optJSONArray("emotes");
+            for (int k = 0; list != null && k < list.length(); k++) {
+                JSONObject e = list.optJSONObject(k);
+                String file = e == null ? "" : J.str(e, "file");
+                if (file.startsWith("https://")) out.put(J.str(e, "name"), file);
+            }
+        }
+        return out;
+    }
+
     private static String find(Pattern p, String s) {
         Matcher m = p.matcher(s);
         return m.find() ? m.group(1) : "";

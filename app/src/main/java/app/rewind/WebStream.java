@@ -1119,7 +1119,7 @@ final class WebStream extends StreamView {
                 liveChat.relayout();
                 syncLiveBarMargin();
             }, backToChat(true, "↔")), false));
-            if (liveChat != null && liveChat.isNative()) chatLookRows(rows, true, () -> {
+            if (liveChat != null) chatLookRows(rows, true, () -> {
                 liveChat.relayout();
                 syncLiveBarMargin();
             });

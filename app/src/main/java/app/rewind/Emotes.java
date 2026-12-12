@@ -155,6 +155,32 @@ final class Emotes {
         return m;
     }
 
+    private static final java.util.regex.Pattern RUMBLE_CODE = java.util.regex.Pattern.compile(":([\\w+-]+)(?=:)");
+
+    private static Map<String, String> rumbleEmotes(String chatId) {
+        return cached("rumble:" + chatId, () -> RumbleProvider.chatEmotes(chatId));
+    }
+
+    /** A Rumble chat line split into text and emotes (":r+usa:"); may load the chat's emote list. */
+    static List<Part> rumbleParts(String text, String chatId) {
+        List<Part> out = new ArrayList<>();
+        Map<String, String> m = rumbleEmotes(chatId);
+        java.util.regex.Matcher c = RUMBLE_CODE.matcher(text);
+        int from = 0, at = 0;
+        while (at < text.length() && c.find(at)) {
+            String url = m.get(c.group(1));
+            if (url == null) {
+                at = c.end(); // its last colon may begin the next code
+                continue;
+            }
+            if (c.start() > from) out.add(new Part(text.substring(from, c.start()), null));
+            out.add(new Part(text.substring(c.start(), c.end() + 1), url));
+            from = at = c.end() + 1;
+        }
+        if (from < text.length()) out.add(new Part(text.substring(from), null));
+        return out;
+    }
+
     /** A Vaughn chat line split into text and emotes: "(code)" anywhere, other codes as whole words. */
     static List<Part> vaughnParts(String text) {
         Map<String, String> m = vaughnEmotes();
@@ -311,10 +337,10 @@ final class Emotes {
 
     /**
      * Loads every emote picture the channel's chat can use (its own, the global ones, 7TV's), in the background,
-     * so chat never waits on a picture. {@code id}: Twitch's numeric user id, or Kick's channel slug.
+     * so chat never waits on a picture. {@code id}: Twitch's numeric user id, Kick's channel slug, or a Rumble chat's number.
      */
     static void preload(Service service, String id) {
-        if (id == null || id.isEmpty() || (service != Service.TWITCH && service != Service.KICK)) return;
+        if (id == null || id.isEmpty() || (service != Service.TWITCH && service != Service.KICK && service != Service.RUMBLE)) return;
         String key = service + ":" + id;
         Long at = preloadedAt.get(key);
         long now = System.currentTimeMillis();
@@ -327,6 +353,7 @@ final class Emotes {
                     pruneDisk();
                 }
                 java.util.LinkedHashSet<String> urls = new java.util.LinkedHashSet<>();
+                if (service == Service.RUMBLE) urls.addAll(rumbleEmotes(id).values());
                 if (service == Service.KICK) urls.addAll(cached("kicklist:" + id, () -> kickList(id)).values());
                 urls.addAll(words(service, id).values());
                 for (String u : urls) {

@@ -28,8 +28,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Random;
 import java.util.concurrent.ExecutorService;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import javax.net.ssl.SSLSocketFactory;
 
@@ -37,10 +35,10 @@ import javax.net.ssl.SSLSocketFactory;
  * Chat beside a live stream.
  * - Twitch: Twitch's official TLS IRC chat gateway (irc.chat.twitch.tv:6697), anonymous and read-only.
  * - Kick: the channel's recent chat messages from Kick's site, checked every couple of seconds.
- * Both show in a lightweight native panel (same look and controls as past-stream ChatPanel: solid/clear
+ * They show in a lightweight native panel (same look and controls as past-stream ChatPanel: solid/clear
  * background, text size, emote pictures from Twitch / Kick / 7TV, emote-only filter).
  * - YouTube: its own chat page, out of sight, read for new messages and shown in the same native panel.
- * - Rumble: its own pop-out chat page in a WebView.
+ * - Rumble: the feed its own chat page reads, with no sign-in.
  */
 final class LiveChat {
     static final int WIDTH_DP = 320;
@@ -62,7 +60,6 @@ final class LiveChat {
     private View video;
     private String loaded;
     private int gen;
-    private boolean nativeMode;
     private boolean wantOn;
     private Channel currentChannel;
     private String ircLogin;
@@ -107,17 +104,13 @@ final class LiveChat {
         outer.addView(nativePanel, new FrameLayout.LayoutParams(Ui.dp(a, WIDTH_DP), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END));
     }
 
-    boolean isNative() {
-        return nativeMode;
-    }
-
     /** Shows (or hides) chat for the channel's current stream. */
     void show(Channel c, boolean on) {
         if (web == null || nativePanel == null) return;
         currentChannel = c;
         wantOn = on;
         // Already showing this channel's chat: keep it running (a new generation would stop its reader).
-        if (on && c != null && c.live && nativeMode && ircActive && ircThread != null && ircThread.isAlive()
+        if (on && c != null && c.live && ircActive && ircThread != null && ircThread.isAlive()
                 && nativeKey(c).equals(ircLogin)) {
             applyNativeStyle();
             setVisible(true);
@@ -135,8 +128,6 @@ final class LiveChat {
                 setVisible(false);
                 return;
             }
-            nativeMode = true;
-            web.setVisibility(View.GONE);
             applyNativeStyle();
             setVisible(true);
             if (c.id.matches("\\d+")) Emotes.preload(Service.TWITCH, c.id);
@@ -144,84 +135,45 @@ final class LiveChat {
             return;
         }
         if (c.service == Service.KICK) {
-            nativeMode = true;
-            web.setVisibility(View.GONE);
             applyNativeStyle();
             setVisible(true);
             Emotes.preload(Service.KICK, c.id);
             startKick(c, g);
             return;
         }
-        if (c.service == Service.ODYSEE || c.service == Service.VAUGHN || c.service == Service.YOUTUBE) {
-            if (c.service != Service.VAUGHN && c.liveVideoId.isEmpty()) {
-                setVisible(false);
-                return;
-            }
-            nativeMode = true;
-            web.setVisibility(View.GONE);
-            applyNativeStyle();
-            setVisible(true);
-            if (c.service == Service.ODYSEE) startNative(nativeKey(c), () -> runOdysee(c, g));
-            else if (c.service == Service.YOUTUBE) startNative(nativeKey(c), () -> runYouTube(c, g));
-            else startNative(nativeKey(c), () -> runVaughn(c, g));
+        if (c.service != Service.VAUGHN && c.liveVideoId.isEmpty()) {
+            stopIrc();
+            setVisible(false);
             return;
         }
-        nativeMode = false;
-        stopIrc();
-        nativePanel.setVisibility(View.GONE);
-        io.execute(() -> {
-            String url = url(c);
-            main.post(() -> {
-                if (web == null || g != gen || a.isFinishing() || a.isDestroyed()) return;
-                if (url == null) {
-                    setVisible(false);
-                    return;
-                }
-                if (!url.equals(loaded)) {
-                    loaded = url;
-                    web.loadUrl(url);
-                }
-                setVisible(true);
-            });
-        });
+        applyNativeStyle();
+        setVisible(true);
+        if (c.service == Service.ODYSEE) startNative(nativeKey(c), () -> runOdysee(c, g));
+        else if (c.service == Service.YOUTUBE) startNative(nativeKey(c), () -> runYouTube(c, g));
+        else if (c.service == Service.RUMBLE) startNative(nativeKey(c), () -> runRumble(c, g));
+        else startNative(nativeKey(c), () -> runVaughn(c, g));
     }
 
     boolean visible() {
-        if (nativeMode) return nativePanel != null && nativePanel.getVisibility() == View.VISIBLE;
-        return web != null && web.getVisibility() == View.VISIBLE;
+        return nativePanel != null && nativePanel.getVisibility() == View.VISIBLE;
     }
 
     private void setVisible(boolean on) {
-        if (nativeMode) {
-            if (web != null) web.setVisibility(View.GONE);
-            if (nativePanel != null) {
-                nativePanel.setVisibility(on ? View.VISIBLE : View.GONE);
-                ChatLayout.place(nativePanel, video, on, !ChatLayout.isSide(store.chatPosition()) || store.chatClear(), store);
-            }
-        } else {
-            if (nativePanel != null) nativePanel.setVisibility(View.GONE);
-            if (web != null) {
-                web.setVisibility(on ? View.VISIBLE : View.GONE);
-                ChatLayout.place(web, video, on, ChatLayout.isSide(store.chatPosition()) && store.chatClear(), store);
-            }
+        if (nativePanel != null) {
+            nativePanel.setVisibility(on ? View.VISIBLE : View.GONE);
+            ChatLayout.place(nativePanel, video, on, !ChatLayout.isSide(store.chatPosition()) || store.chatClear(), store);
         }
         if (onVisibilityChanged != null) onVisibilityChanged.run();
     }
 
     void pause(boolean p) {
-        if (nativeMode) {
-            if (p) stopIrc();
-            else if (wantOn && currentChannel != null && currentChannel.live) show(currentChannel, true);
-            return;
-        }
-        if (web == null) return;
-        if (p) web.onPause();
-        else web.onResume();
+        if (p) stopIrc();
+        else if (wantOn && currentChannel != null && currentChannel.live) show(currentChannel, true);
     }
 
     /** After the position, size, background or text size changes in options. */
     void relayout() {
-        if (nativeMode) applyNativeStyle();
+        applyNativeStyle();
         setVisible(visible());
     }
 
@@ -343,6 +295,7 @@ final class LiveChat {
         if (c.service == Service.ODYSEE) return "odysee:" + c.liveVideoId;
         if (c.service == Service.VAUGHN) return "vaughn:" + c.id;
         if (c.service == Service.YOUTUBE) return "youtube:" + c.liveVideoId;
+        if (c.service == Service.RUMBLE) return "rumble:" + c.liveVideoId;
         return "";
     }
 
@@ -352,6 +305,9 @@ final class LiveChat {
         if (!key.equals(ircLogin)) {
             nativePanel.removeAllViews();
             nativePanel.addView(nativeEmpty);
+            synchronized (rumbleSeen) {
+                rumbleSeen.clear();
+            }
         }
         ircLogin = key;
         ircActive = true;
@@ -574,6 +530,101 @@ final class LiveChat {
         }
     }
 
+    /** Rumble: its chat page's feed, one line for each batch of messages. It says something at least every 25 s. */
+    private volatile java.net.HttpURLConnection rumbleFeed;
+    private static final int RUMBLE_SILENCE_MS = 60_000;
+    /** Messages already shown: the feed repeats the last ones each time it's opened (after a pause, or a lost connection). */
+    private final java.util.LinkedHashSet<String> rumbleSeen = new java.util.LinkedHashSet<>();
+
+    private void runRumble(Channel c0, int myGen) {
+        int backoffMs = 2000;
+        String chatId = null;
+        java.util.Map<String, String> badges = new java.util.HashMap<>();
+        while (ircActive && myGen == gen && !a.isFinishing() && !a.isDestroyed()) {
+            java.net.HttpURLConnection feed = null;
+            try {
+                if (chatId == null) chatId = RumbleProvider.chatId(c0.liveVideoId);
+                if (chatId.isEmpty()) { // no chat on this stream
+                    main.post(() -> {
+                        if (myGen == gen) setVisible(false);
+                    });
+                    return;
+                }
+                Emotes.preload(Service.RUMBLE, chatId);
+                feed = Http.openFeed(RumbleProvider.chatFeed(chatId), RUMBLE_SILENCE_MS);
+                rumbleFeed = feed;
+                try (BufferedReader in = new BufferedReader(new InputStreamReader(feed.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while (ircActive && myGen == gen && (line = in.readLine()) != null) {
+                        if (!line.startsWith("data:")) continue;
+                        rumbleLines(new org.json.JSONObject(line.substring(5)), chatId, badges, myGen);
+                        backoffMs = 2000;
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (feed != null) feed.disconnect();
+                if (rumbleFeed == feed) rumbleFeed = null;
+            }
+            if (!ircActive || myGen != gen) break;
+            try {
+                Thread.sleep(backoffMs);
+            } catch (InterruptedException e) {
+                break;
+            }
+            backoffMs = Math.min(30_000, backoffMs * 2);
+        }
+    }
+
+    private void rumbleLines(org.json.JSONObject event, String chatId, java.util.Map<String, String> badges, int myGen) {
+        org.json.JSONObject data = event.optJSONObject("data");
+        if (data == null) return;
+        org.json.JSONObject config = data.optJSONObject("config"), known = config == null ? null : config.optJSONObject("badges");
+        if (known != null) {
+            for (java.util.Iterator<String> it = known.keys(); it.hasNext(); ) {
+                String name = it.next();
+                org.json.JSONObject b = known.optJSONObject(name), icons = b == null ? null : b.optJSONObject("icons");
+                String icon = icons == null ? "" : J.first(J.str(icons, "96"), J.str(icons, "48"));
+                if (icon.startsWith("/")) badges.put(name, RumbleProvider.SITE + icon);
+            }
+        }
+        org.json.JSONArray messages = data.optJSONArray("messages");
+        if (messages == null) return;
+        java.util.Map<String, org.json.JSONObject> users = byId(data.optJSONArray("users")), channels = byId(data.optJSONArray("channels"));
+        // On joining (or coming back), just the last few lines of what was said before.
+        int skip = "init".equals(J.str(event, "type")) ? Math.max(0, messages.length() - JOIN_LINES) : 0;
+        for (int i = 0; i < messages.length(); i++) {
+            org.json.JSONObject m = messages.optJSONObject(i);
+            if (m == null || myGen != gen) continue;
+            synchronized (rumbleSeen) {
+                if (!rumbleSeen.add(J.str(m, "id"))) continue;
+                if (rumbleSeen.size() > 500) rumbleSeen.remove(rumbleSeen.iterator().next());
+            }
+            if (i < skip) continue;
+            org.json.JSONObject user = users.get(m.optString("user_id"));
+            org.json.JSONObject as = channels.get(m.optString("channel_id")); // written as one of their channels
+            String name = J.first(as == null ? "" : J.str(as, "username"), user == null ? "" : J.str(user, "username"));
+            String text = J.str(m, "text").replaceAll("\\s+", " ").trim();
+            org.json.JSONObject rant = m.optJSONObject("rant");
+            int cents = rant == null ? 0 : rant.optInt("price_cents");
+            if (name.isEmpty() || (text.isEmpty() && cents == 0)) continue;
+            java.util.List<Emotes.Part> parts = Emotes.rumbleParts(text, chatId);
+            if (cents > 0) parts.add(0, new Emotes.Part("💰 $" + (cents % 100 == 0 ? String.valueOf(cents / 100)
+                    : String.format(Locale.US, "%.2f", cents / 100f)) + "  ", null));
+            post(name, parseColor(user == null ? "" : J.str(user, "color"), name), parts,
+                    Badges.rumble(user == null ? null : user.optJSONArray("badges"), badges), Service.RUMBLE, chatId, myGen, 0);
+        }
+    }
+
+    private static java.util.Map<String, org.json.JSONObject> byId(org.json.JSONArray list) {
+        java.util.Map<String, org.json.JSONObject> out = new java.util.HashMap<>();
+        for (int i = 0; list != null && i < list.length(); i++) {
+            org.json.JSONObject o = list.optJSONObject(i);
+            if (o != null) out.put(o.optString("id"), o);
+        }
+        return out;
+    }
+
     /** Vaughn: its chat server over a WebSocket, signed in as a guest (developer.vaughnsoft.com). */
     private volatile WebSocketLite vaughnWs;
 
@@ -717,6 +768,9 @@ final class LiveChat {
         WebSocketLite ws = vaughnWs;
         vaughnWs = null;
         if (ws != null) ws.close();
+        java.net.HttpURLConnection feed = rumbleFeed;
+        rumbleFeed = null;
+        if (feed != null) new Thread(feed::disconnect, "rumble-close").start(); // not on the main thread, like the socket below
         Socket s = ircSocket;
         ircSocket = null;
         if (s != null) {
@@ -861,25 +915,6 @@ final class LiveChat {
     private static int readable(int c) {
         int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, bl = c & 0xFF;
         return (r * 299 + g * 587 + bl * 114) / 1000 < 90 ? 0xFFB0B8BD : (c | 0xFF000000);
-    }
-
-    private static String url(Channel c) {
-        try {
-            switch (c.service) {
-                case KICK:
-                    return "https://kick.com/popout/" + J.first(c.login, c.id) + "/chat";
-                case RUMBLE: {
-                    if (c.liveVideoId.isEmpty()) return null;
-                    String page = c.liveVideoId.startsWith("http") ? c.liveVideoId : RumbleProvider.SITE + (c.liveVideoId.startsWith("/") ? "" : "/") + c.liveVideoId;
-                    Matcher m = Pattern.compile("\"video_id\":(\\d+)").matcher(Http.getString(page, null));
-                    return m.find() ? RumbleProvider.SITE + "/chat/popup/" + m.group(1) : null;
-                }
-                default:
-                    return null;
-            }
-        } catch (Exception e) {
-            return null;
-        }
     }
 
     void release() {
