@@ -6,7 +6,7 @@ A lightweight app for Android TV, Google TV and Fire TV that puts **BitChute, Ki
 
 | | |
 |---|---|
-| ![Watch together in Live now and the Relax follow group](docs/screenshots/home.png) | ![Options over two streams, in sections: Streams (add, change, full screen, remove), then This stream](docs/screenshots/multiview-options.jpg) |
+| ![Watch together in Live now and the Relax follow group](docs/screenshots/home.jpg) | ![Options over two streams, in sections: Streams (add, change, full screen, remove), then This stream](docs/screenshots/multiview-options.jpg) |
 | **Home:** Continue watching, Live now, follow groups and line-ups from every service | **Multi-view options (`Hold OK` / `Menu`):** grouped into Streams, This stream and All streams |
 | ![Multi-view grid: four live streams at once](docs/screenshots/multiview.jpg) | ![Multi-view focus layout: one large stream with three beside it](docs/screenshots/multiview-focus.jpg) |
 | **Multi-view:** up to four streams at once; steer the sound with `◀ ▲ ▼ ▶` | **Focus layout:** one large stream with the rest beside it |
@@ -14,7 +14,7 @@ A lightweight app for Android TV, Google TV and Fire TV that puts **BitChute, Ki
 | **Add stream:** followed live channels first, or search any streamer | **Live options:** add or change a stream, watch from the start, past streams, quality and chat |
 | ![Search: chess channels from BitChute, Kick, Odysee, Rumble, Twitch, Vaughn and YouTube in one list](docs/screenshots/search.jpg) | ![A channel page: live now, follow, groups and hide, and past streams](docs/screenshots/channel.jpg) |
 | **Search:** channels from every service in one list | **Channel page:** live now, follow, groups and past streams |
-| ![Live streams settings with When a live stream ends selected](docs/screenshots/live-streams.png) | ![The phone & computer page: send links, Watch later, a remote D-pad and the sleep timer, with the TV's settings sections in the menu](docs/screenshots/web.jpg) |
+| ![Live streams settings with When a live stream ends selected](docs/screenshots/live-streams.jpg) | ![The phone & computer page: send links, Watch later, a remote D-pad and the sleep timer, with the TV's settings sections in the menu](docs/screenshots/web.jpg) |
 | **Live streams** lets you choose what happens when a stream ends. | **Companion page:** send links, Watch later, a remote and the sleep timer |
 | ![Settings: sections on the left; Chat on the right, in groups: when to show, then position and size](docs/screenshots/settings.jpg) | ![Your stats: watch time, sessions, streaks and the last two weeks by service](docs/screenshots/stats.jpg) |
 | **Settings:** sections on the left, choices on the right | **Stats:** watch time, streaks, the last two weeks, data used and services |
