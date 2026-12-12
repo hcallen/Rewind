@@ -696,6 +696,28 @@ final class Emotes {
         }
     }
 
+    /** Twitch's picture for a badge ("subscriber/12"): the channel's own, else Twitch's; null when there's none. */
+    static String twitchBadge(String badge, String channelId) {
+        String own = channelId == null || channelId.isEmpty() ? null
+                : cached("badges:twitch:" + channelId, () -> twitchBadgeList("chat/badges?broadcaster_id=" + Http.enc(channelId))).get(badge);
+        return own != null ? own : cachedDaily("badges:twitch", () -> twitchBadgeList("chat/badges/global")).get(badge);
+    }
+
+    private static Map<String, String> twitchBadgeList(String path) throws Exception {
+        JSONArray sets = ((TwitchProvider) Provider.of(Service.TWITCH)).api(path).optJSONArray("data");
+        Map<String, String> out = new HashMap<>();
+        for (int i = 0; sets != null && i < sets.length(); i++) {
+            JSONObject set = sets.optJSONObject(i);
+            JSONArray versions = set == null ? null : set.optJSONArray("versions");
+            for (int k = 0; versions != null && k < versions.length(); k++) {
+                JSONObject v = versions.optJSONObject(k);
+                String url = v == null ? "" : J.first(J.str(v, "image_url_4x"), J.str(v, "image_url_2x"));
+                if (url.startsWith("https://")) out.put(J.str(set, "set_id") + "/" + J.str(v, "id"), url);
+            }
+        }
+        return out;
+    }
+
     /** A Kick channel's own subscriber badges: months → picture. */
     static Map<String, String> kickSubBadges(String slug) {
         if (slug == null || slug.isEmpty()) return Collections.emptyMap();

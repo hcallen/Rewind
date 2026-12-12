@@ -117,6 +117,35 @@ final class Sheet extends FrameLayout {
         return s;
     }
 
+    /** A box in the middle with a QR code to scan; OK or Back closes it and runs {@code back} (the menu it came from). */
+    static void qr(Activity a, String title, String what, String url, Runnable back) {
+        close(a);
+        Sheet s = new Sheet(a, title, rows -> {
+        });
+        s.popup = true;
+        s.onBack = back;
+        s.panel.removeView(s.scroll);
+        s.panel.setGravity(Gravity.CENTER_HORIZONTAL);
+        s.hint.setText(I18n.t("Point your phone's camera at the code"));
+        TextView name = Ui.rawText(a, what, 15, Ui.ACCENT, true);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        s.panel.addView(name, 1);
+        android.widget.ImageView code = new android.widget.ImageView(a);
+        code.setImageBitmap(PhoneLink.qr(url, Ui.dp(a, 240)));
+        s.panel.addView(code, new LinearLayout.LayoutParams(Ui.dp(a, 240), Ui.dp(a, 240)));
+        TextView keys = Ui.text(a, "OK or BACK  back to options", 12, Ui.MUTED, false);
+        keys.setPadding(0, Ui.dp(a, 14), 0, 0);
+        s.panel.addView(keys);
+        s.panel.setLayoutParams(new LayoutParams(Ui.dp(a, 340), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        s.setOnClickListener(v -> s.back());
+        ViewGroup content = a.findViewById(android.R.id.content);
+        content.addView(s, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    /** Only something to look at: OK and Back both go back. */
+    private boolean popup;
+
     Sheet onClose(Runnable r) {
         onClose = r;
         return this;
@@ -425,6 +454,16 @@ final class Sheet extends FrameLayout {
         if (s == null) return false;
         int k = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        if (s.popup) {
+            if (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_DPAD_LEFT) {
+                if (down && e.getRepeatCount() == 0) s.back();
+            } else if (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) {
+                // On release, so the menu it goes back to doesn't get this press too.
+                if (!down && s.armed) s.back();
+                else if (down && e.getRepeatCount() == 0) s.armed = true;
+            } else if (k == KeyEvent.KEYCODE_MENU && down && e.getRepeatCount() == 0) s.dismiss();
+            return true;
+        }
         if (s.search != null && s.search.hasFocus()) {
             // Typing in the search box: Down goes to chips or results; Back closes; the rest is the box's.
             if (k == KeyEvent.KEYCODE_DPAD_DOWN) {

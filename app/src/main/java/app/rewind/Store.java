@@ -226,15 +226,6 @@ final class Store {
         settings.edit().putFloat("catchUpSpeed", s).apply();
     }
 
-    /** A QR code in the corner of live streams, to chat on your phone. */
-    boolean chatQr() {
-        return settings.getBoolean("chatQr", false);
-    }
-
-    void setChatQr(boolean on) {
-        settings.edit().putBoolean("chatQr", on).apply();
-    }
-
     /** Where chat sits: right, left, top-right, bottom-right, top-left or bottom-left. */
     String chatPosition() {
         return settings.getString("chatPosition", "right");
