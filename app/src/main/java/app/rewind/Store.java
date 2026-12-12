@@ -891,6 +891,13 @@ final class Store {
         return out;
     }
 
+    /** How many of a group's channels are still followed (an unfollowed one is remembered, but not shown or counted). */
+    static int countIn(Group g, List<Followed> list) {
+        int n = 0;
+        for (Followed f : list) if (g.keys.contains(f.key().toLowerCase(java.util.Locale.ROOT))) n++;
+        return n;
+    }
+
     void addGroup(String name) {
         String n = name == null ? "" : name.trim();
         if (n.isEmpty()) return;
