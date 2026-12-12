@@ -1043,7 +1043,9 @@ public class MultiView extends Activity implements StreamView.Host {
         chatColumn.setVisibility(col > 0 ? View.VISIBLE : View.GONE);
         ChatLayout.setColumn(col > 0 ? chatColumn : null);
         Pane on = activePane();
-        columnNote.setText(I18n.t(on != null && on.s.chatInPage() ? COLUMN_NOTE_IN_PAGE : COLUMN_NOTE));
+        columnNote.setText(on != null && on.s.service() != null && !on.s.service().liveChat() && on.s.video() == null
+                ? I18n.f("%s streams have no chat", on.s.service().label)
+                : I18n.t(on != null && on.s.chatInPage() ? COLUMN_NOTE_IN_PAGE : COLUMN_NOTE));
         for (int i = 0; i < n; i++) {
             Pane p = panes.get(i);
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) p.box.getLayoutParams();

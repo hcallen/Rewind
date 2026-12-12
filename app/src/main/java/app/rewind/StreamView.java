@@ -48,12 +48,12 @@ abstract class StreamView {
     }
 
     /**
-     * Opens the right kind of stream view: the app's own player for Kick, Rumble and Odysee's past videos, the
-     * site's player for Twitch, YouTube, Vaughn and Odysee live.
+     * Opens the right kind of stream view: the app's own player for BitChute, Kick, Odysee, Rumble and Vaughn live, the
+     * site's player for Twitch and YouTube.
      */
     static StreamView create(Activity a, Host host, FrameLayout box, Store store, Channel c, Video v, long startMs, boolean atLive) {
         Service s = v != null ? v.service : c.service;
-        return s == Service.KICK || s == Service.RUMBLE || (s == Service.ODYSEE && v != null && !v.live) || (s == Service.VAUGHN && v == null)
+        return s == Service.BITCHUTE || s == Service.KICK || s == Service.RUMBLE || s == Service.ODYSEE || (s == Service.VAUGHN && v == null)
                 ? new NativeStream(a, host, box, store, c, v, startMs)
                 : new WebStream(a, host, box, store, c, v, startMs, atLive);
     }

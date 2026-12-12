@@ -78,6 +78,7 @@ abstract class Provider {
         final java.io.File httpCache = new java.io.File(app.getCacheDir(), "http");
         new Thread(() -> Http.installCache(httpCache), "http-cache").start();
         I18n.set(app, app.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("language", "auto"));
+        all.put(Service.BITCHUTE, new BitChuteProvider());
         all.put(Service.KICK, new KickProvider());
         all.put(Service.TWITCH, new TwitchProvider());
         all.put(Service.YOUTUBE, new YouTubeProvider());
@@ -109,7 +110,7 @@ abstract class Provider {
     /** Languages offered for live lists: ISO code → name. */
     static final String[] LANGUAGES = {"en", "es", "pt", "fr", "de", "it", "ar", "ru", "tr", "pl", "nl", "sv", "ja", "ko", "zh", "hi", "id", "th", "vi", "uk"};
 
-    /** The language chosen for live lists ("" = any). Kick and Twitch say what language a stream is in. */
+    /** The language chosen for live lists ("" = any). Kick, Odysee and Twitch say what language a stream is in (Service.languages()). */
     static String language() {
         return app == null ? "" : app.getSharedPreferences("settings", Context.MODE_PRIVATE).getString("streamLanguage", "");
     }

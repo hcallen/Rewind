@@ -347,7 +347,7 @@ public class SettingsActivity extends Activity {
     static {
         String chatAll = "Kick, Odysee, Twitch, Vaughn and YouTube chat";
         String[][] t = {
-                {"streamLang", "Live stream language", "For live lists in Search and multi-view (Kick and Twitch say a stream's language)"},
+                {"streamLang", "Live stream language", "For live lists in Search and multi-view (Kick, Odysee and Twitch say a stream's language)"},
                 {"watchTogether", "Watch together card in Live now", "Show a one-click multi-view card when 2+ followed channels are live"},
                 {"autoNext", "Play the next past stream", "When one ends"},
                 {"captions", "Closed captions", "Subtitles on YouTube videos and streams, in your TV's language when there are some"},
@@ -380,7 +380,7 @@ public class SettingsActivity extends Activity {
             "Ads you see come from the streaming services, inside their streams.",
             "Your follows, history, stats, settings and keys stay on this TV.",
             "The phone & computer page only works on your home network.",
-            "Rewind only connects to Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube; to 7TV, BetterTTV and FrankerFaceZ for emotes; and to GitHub for updates.",
+            "Rewind only connects to BitChute, Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube; to 7TV, BetterTTV and FrankerFaceZ for emotes; and to GitHub for updates.",
             "Those services may keep their own records, like your IP address and what you watch.",
     };
 
@@ -667,7 +667,7 @@ public class SettingsActivity extends Activity {
         EditText field = new EditText(this);
         String setup = s == Service.TWITCH ? Importer.twitchSetupNeeded() : null;
         field.setHint(I18n.t(setup != null ? (Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty() ? "Add your Twitch client ID first" : "Sign in to Twitch first")
-                : s == Service.YOUTUBE || s == Service.ODYSEE ? "@handle, @handle" : s == Service.RUMBLE ? "ChannelName, ChannelName" : "username, username"));
+                : s == Service.YOUTUBE || s == Service.ODYSEE ? "@handle, @handle" : s == Service.RUMBLE || s == Service.BITCHUTE ? "ChannelName, ChannelName" : "username, username"));
         field.setHintTextColor(Ui.MUTED);
         field.setTextColor(Ui.TEXT);
         field.setTextSize(16);
@@ -849,7 +849,7 @@ public class SettingsActivity extends Activity {
     }
 
     private void about() {
-        title("About & updates", I18n.f("Rewind %s · a lightweight TV app for Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube.", BuildConfig.VERSION_NAME));
+        title("About & updates", I18n.f("Rewind %s · a lightweight TV app for BitChute, Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube.", BuildConfig.VERSION_NAME));
         final int my = idx;
         link("Check for updates", "Looks for a newer Rewind on GitHub; your follows, settings and keys stay when it updates", () -> {
             Toast.makeText(this, I18n.t("Checking for updates…"), Toast.LENGTH_SHORT).show();

@@ -3,6 +3,7 @@ package app.rewind;
 /** The streaming sites Rewind mixes together. */
 enum Service {
     // Alphabetical: every list, chip row and filter shows the services in this order.
+    BITCHUTE("BitChute", 0xFFEF4137, 0xFFFFFFFF),
     KICK("Kick", 0xFF53FC18, 0xFF0B0D0E),
     ODYSEE("Odysee", 0xFFEF1970, 0xFFFFFFFF),
     RUMBLE("Rumble", 0xFF85C742, 0xFF0B0D0E),
@@ -23,6 +24,16 @@ enum Service {
     /** Whether channels here have past streams or videos to list. */
     boolean pastStreams() {
         return this != VAUGHN;
+    }
+
+    /** Whether live streams here have a chat (BitChute's have none): no chat options without one. */
+    boolean liveChat() {
+        return this != BITCHUTE;
+    }
+
+    /** Whether Search's language choice means anything here: only these say what language a stream is in. */
+    boolean languages() {
+        return this == KICK || this == ODYSEE || this == TWITCH;
     }
 
     /** Whether a live stream here can be watched from its start (or rewound) while it's on. */

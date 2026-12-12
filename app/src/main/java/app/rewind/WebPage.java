@@ -116,7 +116,7 @@ final class WebPage {
 
     private static String names() {
         StringBuilder b = new StringBuilder();
-        String[][] all = {{"kick", "Kick", "channelname, anotherchannel"}, {"odysee", "Odysee", "@ChannelName, @AnotherChannel"}, {"rumble", "Rumble", "ChannelName, AnotherChannel"}, {"twitch", "Twitch", "channelname, anotherchannel"}, {"vaughn", "Vaughn", "channelname, anotherchannel"}, {"youtube", "YouTube", "@channelhandle, @anotherhandle"}};
+        String[][] all = {{"bitchute", "BitChute", "ChannelName, AnotherChannel"}, {"kick", "Kick", "channelname, anotherchannel"}, {"odysee", "Odysee", "@ChannelName, @AnotherChannel"}, {"rumble", "Rumble", "ChannelName, AnotherChannel"}, {"twitch", "Twitch", "channelname, anotherchannel"}, {"vaughn", "Vaughn", "channelname, anotherchannel"}, {"youtube", "YouTube", "@channelhandle, @anotherhandle"}};
         String setup = Importer.twitchSetupNeeded();
         for (String[] n : all) {
             boolean off = n[0].equals("twitch") && setup != null;
@@ -409,7 +409,7 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 
 <section class=tab id=t_history><h1>History &amp; storage</h1><p class=desc>What Rewind remembers about your watching, and the space its saved files take, kept only on this TV. Clear any of it here.</p><div id=histBody><p class=muted>Loading…</p></div></section>
 
-<section class=tab id=t_about><h1>About &amp; updates</h1><p class=desc>Rewind {{VERSION}} · a lightweight TV app for Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube.</p>
+<section class=tab id=t_about><h1>About &amp; updates</h1><p class=desc>Rewind {{VERSION}} · a lightweight TV app for BitChute, Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube.</p>
 <div class=grp>Updates</div>
 <div class=card><h2>Check for updates</h2><p class=sub>Looks for a newer Rewind on GitHub; your follows, settings and keys stay when it updates.</p><div class=btns><button class=go onclick="go('update','','Checking for updates on the TV')">Check on the TV</button></div><div id=sAbout></div></div>
 <div class=grp>Crash reports</div>

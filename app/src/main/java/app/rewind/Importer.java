@@ -30,6 +30,8 @@ final class Importer {
     private static final Pattern YT_ID = Pattern.compile("UC[\\w-]{22}");
     private static final Pattern ODYSEE_URL = Pattern.compile(
             "(?:https?://)?(?:www\\.)?odysee\\.com/(@[^\"'/?#&\\s]+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern BITCHUTE_URL = Pattern.compile(
+            "(?:https?://)?(?:www\\.|old\\.)?bitchute\\.com/channel/([\\w-]{2,})", Pattern.CASE_INSENSITIVE);
     private static final Pattern VAUGHN_URL = Pattern.compile(
             "(?:https?://)?(?:www\\.)?(?:vaughn\\.live|vaughnlive\\.tv)/(\\w{2,})(?:[/?#\\s\"']|$)", Pattern.CASE_INSENSITIVE);
     private static final Pattern TWITCH_URL = Pattern.compile(
@@ -96,7 +98,7 @@ final class Importer {
             parseRumbleHtml(text, found);
         }
 
-        // 3. Kick/Rumble/YouTube/Twitch URLs anywhere in the text
+        // 3. Service URLs anywhere in the text
         if (found.isEmpty()) {
             parseUrls(text, found);
         }
@@ -130,9 +132,9 @@ final class Importer {
                 if (found.isEmpty()) return "Couldn't find those YouTube channels.";
                 return saveAll(store, found, false);
             }
-            if ("odysee".equalsIgnoreCase(defaultService) || "vaughn".equalsIgnoreCase(defaultService)) {
-                // Looked up one by one: Odysee by @name, Vaughn by its exact channel name.
-                Service s = "odysee".equalsIgnoreCase(defaultService) ? Service.ODYSEE : Service.VAUGHN;
+            if ("odysee".equalsIgnoreCase(defaultService) || "vaughn".equalsIgnoreCase(defaultService) || "bitchute".equalsIgnoreCase(defaultService)) {
+                // Looked up one by one: Odysee by @name, Vaughn by its exact channel name, BitChute by its short name.
+                Service s = "odysee".equalsIgnoreCase(defaultService) ? Service.ODYSEE : "bitchute".equalsIgnoreCase(defaultService) ? Service.BITCHUTE : Service.VAUGHN;
                 List<String> missing = new ArrayList<>();
                 for (String token : text.split("[\\r\\n,;]+")) {
                     String n = token.trim();
@@ -150,7 +152,7 @@ final class Importer {
             }
             if (svc == null) {
                 if (TWITCH_URL.matcher(text).find() && twitchSetupNeeded() != null) return twitchSetupNeeded();
-                return "Couldn't tell which service those names are from. Pick Kick, Odysee, Rumble, Twitch, Vaughn or YouTube in the list, or paste full links or an export file.";
+                return "Couldn't tell which service those names are from. Pick BitChute, Kick, Odysee, Rumble, Twitch, Vaughn or YouTube in the list, or paste full links or an export file.";
             }
             for (String token : text.split("[\\r\\n,;]+")) {
                 String name = token.trim().replaceFirst("^@", "");
@@ -284,6 +286,14 @@ final class Importer {
         while (om.find()) {
             try {
                 Channel c = ((OdyseeProvider) Provider.of(Service.ODYSEE)).byName(om.group(1));
+                out.putIfAbsent(c.key().toLowerCase(Locale.ROOT), c);
+            } catch (Exception ignored) {
+            }
+        }
+        Matcher bm = BITCHUTE_URL.matcher(text);
+        while (bm.find()) {
+            try {
+                Channel c = Provider.of(Service.BITCHUTE).channel(bm.group(1));
                 out.putIfAbsent(c.key().toLowerCase(Locale.ROOT), c);
             } catch (Exception ignored) {
             }

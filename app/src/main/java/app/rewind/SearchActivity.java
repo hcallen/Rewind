@@ -79,7 +79,7 @@ public class SearchActivity extends Activity {
         if (s == Service.RUMBLE) return RUMBLE_CATS;
         if (s == Service.YOUTUBE) return YOUTUBE_CATS;
         if (s == Service.KICK || s == Service.TWITCH || s == Service.ODYSEE) return Collections.emptyList(); // their real categories load next
-        if (s == Service.VAUGHN) return Collections.emptyList(); // Vaughn has no categories
+        if (s == Service.VAUGHN || s == Service.BITCHUTE) return Collections.emptyList(); // no categories to list
         return DEFAULT_CATS;
     }
 
@@ -291,13 +291,20 @@ public class SearchActivity extends Activity {
     private void labels() {
         followBtn.setText(I18n.t(followingOnly ? "✓ Following only" : "Following only"));
         langBtn.setText("🌐 " + I18n.t(Provider.languageName(Provider.language())) + " ▾");
+        // Only where it means something: a service that says what language its streams are in, or all of them
+        // when one of those is among them. Other services' lists never apply it.
+        boolean langs = false;
+        if (filter != null) langs = filter.languages();
+        else for (Provider p : Provider.readyOnes()) langs |= p.service().languages();
+        if (langBtn.hasFocus() && !langs) followBtn.requestFocus();
+        langBtn.setVisibility(langs ? View.VISIBLE : View.GONE);
     }
 
-    /** Picks the language for live lists (Kick and Twitch say what language a stream is in). */
+    /** Picks the language for live lists (Kick, Odysee and Twitch say what language a stream is in). */
     static void languageSheet(Activity a, Runnable after) {
         String now = Provider.language();
         Sheet.show(a, "Live streams in", rows -> {
-            rows.add(new Sheet.Row((now.isEmpty() ? "✓  " : "     ") + "Any language", "Kick and Twitch say what language a stream is in; streams on the other services always show", () -> {
+            rows.add(new Sheet.Row((now.isEmpty() ? "✓  " : "     ") + "Any language", "Kick, Odysee and Twitch say what language a stream is in; streams on the other services always show", () -> {
                 Provider.setLanguage("");
                 after.run();
             }, false));
@@ -340,6 +347,7 @@ public class SearchActivity extends Activity {
             filter = svc;
             store.setCategoryService(svc);
             fillFilters(true);
+            labels(); // the language choice shows only for services that say a stream's language
             // Categories only show once an explicit service is filtered on.
             categories.clear();
             catServices.clear();
@@ -659,6 +667,7 @@ public class SearchActivity extends Activity {
         io.execute(() -> {
             ExecutorService pool = Executors.newFixedThreadPool(4);
             List<List<Channel>> lists = new ArrayList<>();
+            int failures = 0;
             List<Channel> followed;
             try {
                 List<Future<List<Channel>>> fs = new ArrayList<>();
@@ -667,7 +676,8 @@ public class SearchActivity extends Activity {
                 for (Future<List<Channel>> f : fs) {
                     try {
                         lists.add(f.get());
-                    } catch (Exception ignored) {
+                    } catch (Exception e) { // that service didn't answer: the others still show
+                        failures++;
                     }
                 }
             } finally {
@@ -694,10 +704,11 @@ public class SearchActivity extends Activity {
             } else {
                 res = interleave(lists);
             }
+            final boolean allFailed = !providers.isEmpty() && failures == providers.size();
             main.post(() -> {
                 if (gen != liveGen || isFinishing()) return;
                 if (mine && showCategories()) frontCategories(theirCats);
-                fillLive(topic, res, mine);
+                fillLive(topic, res, mine, allFailed);
             });
         });
     }
@@ -724,11 +735,15 @@ public class SearchActivity extends Activity {
         }
     }
 
-    private void fillLive(String topic, List<Channel> list, boolean mine) {
+    private void fillLive(String topic, List<Channel> list, boolean mine, boolean couldntLoad) {
         liveGrid.removeAllViews();
         liveLoading.setVisibility(View.GONE);
         if (list.isEmpty()) {
             String where = filter == null ? "" : " on " + filter.label;
+            if (couldntLoad) { // not "nothing is live": the service didn't answer
+                liveTitle.setText(I18n.f("Couldn't reach %s. Choose Refresh to try again.", filter == null ? I18n.t("the services") : filter.label));
+                return;
+            }
             liveTitle.setText(topic == null ? (mine ? "None of the channels you follow are live" + where + " right now."
                     : "No live streams" + where + " right now.")
                     : mine ? "None of the channels you follow are live in " + topic + where + " right now."

@@ -42,10 +42,24 @@ final class OdyseeProvider extends Provider {
     private static JSONObject rpc(String method, JSONObject params) throws IOException {
         try {
             JSONObject body = new JSONObject().put("jsonrpc", "2.0").put("method", method).put("params", params);
-            JSONObject r = Http.postJson(RPC + "?m=" + method, body);
-            JSONObject res = r.optJSONObject("result");
-            if (res == null) throw new IOException("Odysee didn't answer");
-            return res;
+            for (int attempt = 0; ; attempt++) {
+                JSONObject r = Http.postJson(RPC + "?m=" + method, body);
+                JSONObject res = r.optJSONObject("result");
+                if (res != null) return res;
+                // Odysee's server sometimes answers with an error instead: once more, after a moment.
+                if (attempt >= 1) {
+                    // Odysee's own reason, for the log; the screen just says it didn't answer.
+                    JSONObject err = r.optJSONObject("error");
+                    android.util.Log.w("Rewind", "Odysee " + method + ": " + (err == null ? "no result" : J.str(err, "message")));
+                    throw new IOException("Odysee didn't answer");
+                }
+                try {
+                    Thread.sleep(800);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("Odysee didn't answer");
+                }
+            }
         } catch (JSONException e) {
             throw new IOException(e);
         }
@@ -177,7 +191,12 @@ final class OdyseeProvider extends Provider {
         c.liveThumb = pic(J.first(J.str(live, "ThumbnailURL"), thumbOf(claim)), 480, 270);
         JSONArray langs = v == null ? null : v.optJSONArray("languages");
         if (langs != null && langs.length() > 0) c.language = langs.optString(0, "");
+        String hls = J.str(live, "VideoURL");
+        if (hls.startsWith("https://")) c.playUrl = hls; // played in the app's own player, with Odysee's page as the referrer
     }
+
+    /** Odysee's video servers only answer requests that come from its own pages. */
+    static final String REFERER = SITE + "/";
 
     // ---------------- Provider ----------------
 

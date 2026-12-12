@@ -179,7 +179,8 @@ final class Stats {
             bump("wch:" + week(now) + "|" + it.channelKey, ms);
             if (!it.channelName.isEmpty()) names.put("chn:" + it.channelKey, it.channelName);
         }
-        if (it.category != null && !it.category.isEmpty()) bump("cat:" + it.category, ms);
+        // Per service: Kick's "Just Chatting" and Twitch's are told apart ("cat:" alone, from before, has no service).
+        if (it.category != null && !it.category.isEmpty()) bump("cats:" + it.service.name() + "|" + it.category, ms);
         if (pendingSince == 0) pendingSince = now;
         if (now - pendingSince > 60_000) flush();
     }
@@ -277,6 +278,86 @@ final class Stats {
         }
         Collections.sort(out, (a, b) -> Long.compare(b.getValue(), a.getValue()));
         return out.size() > n ? new ArrayList<>(out.subList(0, n)) : out;
+    }
+
+    /** A most-watched category: its name, the service it's on (null for time saved before services were kept). */
+    static final class Category {
+        final String name;
+        final Service service;
+        final long ms;
+
+        Category(String name, Service service, long ms) {
+            this.name = name;
+            this.service = service;
+            this.ms = ms;
+        }
+
+        /** "Just Chatting · Kick". */
+        String label() {
+            return service == null ? name : name + " · " + service.label;
+        }
+
+        int color() {
+            return service == null ? 0xFFFFC34A : service.color;
+        }
+    }
+
+    /**
+     * Category time saved before services were kept ("cat:Name") moves to its service when the watch history
+     * shows that category on one service only. A name seen on several (like Just Chatting) stays as it was.
+     * Only does anything while such old entries are left (a restored backup may bring some back).
+     */
+    private static synchronized void sortOldCategories() {
+        SharedPreferences p = prefs();
+        boolean old = false;
+        for (String k : p.getAll().keySet()) old |= k.startsWith("cat:");
+        if (!old || Provider.app == null) return;
+        Map<String, java.util.Set<Service>> seen = new java.util.HashMap<>();
+        for (Map.Entry<String, ?> e : Provider.app.getSharedPreferences("progress", android.content.Context.MODE_PRIVATE).getAll().entrySet()) {
+            int colon = e.getKey().indexOf(':');
+            Service s = colon > 0 ? Service.tryOf(e.getKey().substring(0, colon)) : null;
+            if (s == null || !(e.getValue() instanceof String)) continue;
+            try {
+                String cat = new org.json.JSONObject((String) e.getValue()).optString("category", "");
+                if (!cat.isEmpty()) {
+                    java.util.Set<Service> set = seen.get(cat);
+                    if (set == null) seen.put(cat, set = java.util.EnumSet.noneOf(Service.class));
+                    set.add(s);
+                }
+            } catch (org.json.JSONException ignored) {
+            }
+        }
+        SharedPreferences.Editor ed = p.edit();
+        for (Map.Entry<String, ?> e : p.getAll().entrySet()) {
+            if (!e.getKey().startsWith("cat:") || !(e.getValue() instanceof Long)) continue;
+            String cat = e.getKey().substring(4);
+            java.util.Set<Service> on = seen.get(cat);
+            if (on == null || on.size() != 1) continue;
+            String to = "cats:" + on.iterator().next().name() + "|" + cat;
+            ed.putLong(to, p.getLong(to, 0) + (Long) e.getValue()).remove(e.getKey());
+        }
+        ed.apply();
+    }
+
+    /** The most-watched categories, each on its own service, largest first. */
+    static List<Category> topCategories(int n) {
+        sortOldCategories();
+        List<Category> out = new ArrayList<>();
+        for (Map.Entry<String, Long> e : top("cats:", Integer.MAX_VALUE)) {
+            int bar = e.getKey().indexOf('|');
+            Service s = bar > 0 ? Service.tryOf(e.getKey().substring(0, bar)) : null;
+            if (s != null) out.add(new Category(e.getKey().substring(bar + 1), s, e.getValue()));
+        }
+        for (Map.Entry<String, Long> e : top("cat:", Integer.MAX_VALUE)) out.add(new Category(e.getKey(), null, e.getValue()));
+        Collections.sort(out, (a, b) -> Long.compare(b.ms, a.ms));
+        return out.size() > n ? new ArrayList<>(out.subList(0, n)) : out;
+    }
+
+    /** "Name · Kick": a most-watched channel with its service (key = "KICK:id"). Used by the TV and the phone page. */
+    static String channelLabel(String key) {
+        int colon = key.indexOf(':');
+        Service s = colon > 0 ? Service.tryOf(key.substring(0, colon)) : null;
+        return s == null ? channelName(key) : channelName(key) + " · " + s.label;
     }
 
     static String channelName(String key) {
@@ -652,16 +733,16 @@ final class Stats {
                 int colon = e.getKey().indexOf(':');
                 if (colon < 0) continue;
                 Service sv = Service.tryOf(e.getKey().substring(0, colon));
-                barHtml(b, channelName(e.getKey()), e.getValue(), max, sv == null ? 0xFF5EE37A : sv.color, time(e.getValue()) + pct(e.getValue(), get("total")));
+                barHtml(b, channelLabel(e.getKey()), e.getValue(), max, sv == null ? 0xFF5EE37A : sv.color, time(e.getValue()) + pct(e.getValue(), get("total")));
             }
             b.append("</div>");
         }
 
-        List<Map.Entry<String, Long>> cats = top("cat:", 8);
+        List<Category> cats = topCategories(8);
         if (!cats.isEmpty()) {
             b.append("<div class=grp>Top categories</div><div class=card>");
-            long max = cats.get(0).getValue();
-            for (Map.Entry<String, Long> e : cats) barHtml(b, e.getKey(), e.getValue(), max, 0xFFFFC34A, time(e.getValue()) + pct(e.getValue(), get("total")));
+            long max = cats.get(0).ms;
+            for (Category c : cats) barHtml(b, c.label(), c.ms, max, c.color(), time(c.ms) + pct(c.ms, get("total")));
             b.append("</div>");
         }
 

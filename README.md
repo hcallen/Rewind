@@ -1,6 +1,6 @@
 # Rewind
 
-A lightweight app for Android TV, Google TV and Fire TV that puts **Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube** together in one place, made for the remote. It remembers where you stopped in every past stream, can start a live stream from its beginning, and plays up to four streams at once. Nothing is tracked, everything stays on your TV, and the app is under 1 MB.
+A lightweight app for Android TV, Google TV and Fire TV that puts **BitChute, Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube** together in one place, made for the remote. It remembers where you stopped in every past stream, can start a live stream from its beginning, and plays up to four streams at once. Nothing is tracked, everything stays on your TV, and the app is under 1 MB.
 
 ![Multi-view: all four services live at once — Rumble, Twitch, YouTube and Kick side by side](docs/screenshots/multiview-services.jpg)
 
@@ -14,7 +14,7 @@ A lightweight app for Android TV, Google TV and Fire TV that puts **Kick, Odysee
 | **Chat column:** the picked stream's chat beside the streams, not over them | **Multi-view options (`Hold OK` / `Menu`):** grouped into Streams, This stream and All streams |
 | ![Adding a stream right over a full-screen live stream: followed live channels first, search and service filters](docs/screenshots/add-stream.jpg) | ![Live stream options: add stream, change stream, watch from the start, past streams, quality and chat](docs/screenshots/live-options.jpg) |
 | **Add stream:** followed live channels first, or search any streamer | **Live options:** add or change a stream, watch from the start, past streams, quality and chat |
-| ![Search: chess channels from Kick, Rumble, Twitch and YouTube in one list](docs/screenshots/search.jpg) | ![A channel page: live now, follow, groups and hide, and past streams](docs/screenshots/channel.jpg) |
+| ![Search: chess channels from BitChute, Kick, Odysee, Rumble, Twitch, Vaughn and YouTube in one list](docs/screenshots/search.jpg) | ![A channel page: live now, follow, groups and hide, and past streams](docs/screenshots/channel.jpg) |
 | **Search:** channels from every service in one list | **Channel page:** live now, follow, groups and past streams |
 | ![Phone & computer: QR code and address for the companion page](docs/screenshots/phone.jpg) | ![The phone & computer page: send links, Watch later, a remote D-pad and the sleep timer, with the TV's settings sections in the menu](docs/screenshots/web.jpg) |
 | **Phone & computer:** scan the code to open the companion page | **Companion page:** send links, Watch later, a remote and the sleep timer |
@@ -153,9 +153,9 @@ Rewind appears in the TV's app row (on Fire TV, under **Your Apps & Games**). Up
 
 ## Following channels
 
-Kick, Odysee, Rumble, Vaughn Live and YouTube work right away, with no account or key. Twitch needs a [one-time setup](#twitch-setup) first.
+BitChute, Kick, Odysee, Rumble, Vaughn Live and YouTube work right away, with no account or key. Twitch needs a [one-time setup](#twitch-setup) first.
 
-**By name**: in **Settings → Add channels**, type names separated by commas and choose **Add** (`@channelhandle` for YouTube and Odysee). The phone & computer page has the same boxes and is easier to type on.
+**By name**: in **Settings → Add channels**, type names separated by commas and choose **Add** (`@channelhandle` for YouTube and Odysee; the name in the channel's link for BitChute, like `omegon` from bitchute.com/channel/omegon). The phone & computer page has the same boxes and is easier to type on.
 
 **From a list**: choose **Phone & computer** in the side menu, open the address it shows on a computer on the same network, and go to **Add channels**. Paste channel links or names, or choose a file:
 
@@ -225,4 +225,4 @@ Rewind doesn't track you or send your information anywhere. There are no ads, an
 
 ## License
 
-Rewind is released under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You're free to use, study, change and share it for any noncommercial purpose; selling it or using it commercially isn't permitted. Streams, channel names and pictures belong to their creators and to Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube.
+Rewind is released under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You're free to use, study, change and share it for any noncommercial purpose; selling it or using it commercially isn't permitted. Streams, channel names and pictures belong to their creators and to BitChute, Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube.

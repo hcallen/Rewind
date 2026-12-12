@@ -127,16 +127,16 @@ public class StatsActivity extends Activity {
                 int colon = key.indexOf(':');
                 if (colon < 0) continue;
                 Service s = Service.tryOf(key.substring(0, colon));
-                bar(Stats.channelName(key), e.getValue(), max, s == null ? Ui.ACCENT : s.color, Stats.time(e.getValue()) + Stats.pct(e.getValue(), Stats.get("total")));
+                bar(Stats.channelLabel(key), e.getValue(), max, s == null ? Ui.ACCENT : s.color, Stats.time(e.getValue()) + Stats.pct(e.getValue(), Stats.get("total")));
             }
         }
 
         // Categories
-        List<Map.Entry<String, Long>> cats = Stats.top("cat:", 8);
+        List<Stats.Category> cats = Stats.topCategories(8);
         if (!cats.isEmpty()) {
             heading("Top categories");
-            long max = cats.get(0).getValue();
-            for (Map.Entry<String, Long> e : cats) bar(e.getKey(), e.getValue(), max, 0xFFFFC34A, Stats.time(e.getValue()) + Stats.pct(e.getValue(), Stats.get("total")));
+            long max = cats.get(0).ms;
+            for (Stats.Category c : cats) bar(c.label(), c.ms, max, c.color(), Stats.time(c.ms) + Stats.pct(c.ms, Stats.get("total")));
         }
 
         // Hours

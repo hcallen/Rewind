@@ -298,8 +298,13 @@ final class NativeStream extends StreamView {
 
         ExoPlayer.Builder pb = new ExoPlayer.Builder(a);
         // Data used: the player counts what it downloads as it arrives (the stats ticker collects it).
+        androidx.media3.datasource.DefaultHttpDataSource.Factory http = new androidx.media3.datasource.DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true);
+        // Odysee's video servers answer only requests from its own pages.
+        if ((video != null ? video.service : channel.service) == Service.ODYSEE)
+            http.setDefaultRequestProperties(java.util.Collections.singletonMap("Referer", OdyseeProvider.REFERER));
         pb.setMediaSourceFactory(new androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
-                new androidx.media3.datasource.DefaultDataSource.Factory(a).setTransferListener(new androidx.media3.datasource.TransferListener() {
+                new androidx.media3.datasource.DefaultDataSource.Factory(a, http).setTransferListener(new androidx.media3.datasource.TransferListener() {
                     @Override
                     public void onTransferInitializing(androidx.media3.datasource.DataSource s, androidx.media3.datasource.DataSpec d, boolean net) {
                     }
@@ -529,6 +534,8 @@ final class NativeStream extends StreamView {
                 c = Provider.of(c0.service).channel(c0.id);
             } catch (Exception e) {
                 err = e;
+                // The service didn't answer, but the list it came from already gave the stream's address: play that.
+                if (c0.live && !c0.playUrl.isEmpty()) c = c0;
             }
             final Channel ch = c;
             final Exception error = err;
@@ -645,7 +652,7 @@ final class NativeStream extends StreamView {
             if (channel.live && channel.service.liveRecordings()) rows.add(new Sheet.Row("⏮  Watch from the start", "The stream so far, saved as you go", this::watchFromStart, false));
             if (channel.service.pastStreams()) rows.add(new Sheet.Row("🎞  Past streams", null, () -> ChannelActivity.open(a, channel), false));
             if (qualityAdjustable()) rows.add(qualityRow());
-            if (channel.live) rows.add(new Sheet.Row("💬  Chat", "Manage chat settings", () -> chatMenu(true), false));
+            if (channel.live && channel.service.liveChat()) rows.add(new Sheet.Row("💬  Chat", "Manage chat settings", () -> chatMenu(true), false));
             rows.add(audioOnlyRow(this::audioOnlyOn));
             rows.add(new Sheet.Row("📊  Stream info", showStats ? "Shown" : "Hidden", () -> {
                 showStats = !showStats;
@@ -824,6 +831,27 @@ final class NativeStream extends StreamView {
                     if (isFinishing() || isDestroyed() || player == null || video != v) return;
                     if (url == null) showMessage("This video can't be played.");
                     else start(url);
+                });
+            });
+            return;
+        }
+        if (video.service == Service.BITCHUTE && video.playUrl.isEmpty()) {
+            // A BitChute video's file is looked up when it's played (one request, not one per video listed).
+            final Video v = video;
+            io.execute(() -> {
+                String u = null;
+                try {
+                    u = BitChuteProvider.mediaUrl(v.id);
+                } catch (Exception ignored) {
+                }
+                final String url = u;
+                main.post(() -> {
+                    if (isFinishing() || isDestroyed() || player == null || video != v) return;
+                    if (url == null) showMessage("This video can't be played.");
+                    else {
+                        v.playUrl = url;
+                        start(url);
+                    }
                 });
             });
             return;

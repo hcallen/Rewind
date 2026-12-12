@@ -12,7 +12,7 @@ import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Opens a Kick, Odysee, Rumble, Twitch, Vaughn or YouTube link sent from a phone: a channel, a video or a live stream. */
+/** Opens a BitChute, Kick, Odysee, Rumble, Twitch, Vaughn or YouTube link sent from a phone: a channel, a video or a live stream. */
 final class Links {
     // Built once: a link is matched against these every time one is opened.
     private static final Pattern YT_VIDEO = Pattern.compile("^(?:youtube\\.com/(?:watch\\?(?:.*&)?v=|live/|shorts/)|youtu\\.be/)([\\w-]{11})");
@@ -22,6 +22,8 @@ final class Links {
     private static final Pattern RUMBLE_CHANNEL = Pattern.compile("^rumble\\.com/((?:c|user)/[^/?#]+)");
     private static final Pattern RUMBLE_CHANNEL_HREF = Pattern.compile("href=\"/((?:c|user)/[^\"/?#]+)[\"?#]"); // Rumble adds "?e9s=…" to it
     private static final Pattern ODYSEE = Pattern.compile("^odysee\\.com/([^$?#][^?#]*)");
+    private static final Pattern BITCHUTE_VIDEO = Pattern.compile("^(?:old\\.|api\\.)?bitchute\\.com/(?:video|embed)/([\\w-]+)");
+    private static final Pattern BITCHUTE_CHANNEL = Pattern.compile("^(?:old\\.)?bitchute\\.com/channel/([\\w-]+)");
     private static final Pattern VAUGHN = Pattern.compile("^(?:vaughn\\.live|vaughnlive\\.tv)/(\\w+)/?$");
     private static final Pattern TWITCH_CHANNEL = Pattern.compile("^twitch\\.tv/([\\w]+)/?$");
     private static final Pattern RUMBLE_VIDEO = Pattern.compile("^rumble\\.com/(v[\\w-]+)");
@@ -121,6 +123,19 @@ final class Links {
             }
             throw new Exception("Odysee doesn't know that link");
         }
+        // BitChute
+        if ((m = BITCHUTE_VIDEO.matcher(u)).find()) {
+            Object o = ((BitChuteProvider) Provider.of(Service.BITCHUTE)).open(m.group(1));
+            if (o instanceof Video) openVideo((Video) o);
+            else openLive((Channel) o);
+            return;
+        }
+        if ((m = BITCHUTE_CHANNEL.matcher(u)).find()) {
+            Channel c = Provider.of(Service.BITCHUTE).channel(m.group(1));
+            if (c.live) openLive(c);
+            else openChannel(c);
+            return;
+        }
         // Vaughn
         if ((m = VAUGHN.matcher(u)).find()) {
             Channel c = Provider.of(Service.VAUGHN).channel(m.group(1));
@@ -140,7 +155,7 @@ final class Links {
                 }
             }
         }
-        throw new Exception("not a Kick, Odysee, Rumble, Twitch, Vaughn or YouTube link Rewind knows");
+        throw new Exception("not a BitChute, Kick, Odysee, Rumble, Twitch, Vaughn or YouTube link Rewind knows");
     }
 
     /** Resolves a video link and saves it to the TV's Watch later queue without interrupting playback. */
@@ -149,7 +164,7 @@ final class Links {
         if (u.isEmpty()) return "Paste a video link first.";
         try {
             Video v = resolveVideo(u);
-            if (v == null || v.id.isEmpty()) return "Paste a YouTube, Kick, Odysee or Rumble video link to save to Watch later.";
+            if (v == null || v.id.isEmpty()) return "Paste a BitChute, Kick, Odysee, Rumble or YouTube video link to save to Watch later.";
             main.post(() -> {
                 new Store(Provider.app).addWatchLater(v);
                 Toast.makeText(Provider.app, I18n.t("Saved to Watch later: " + J.first(v.title, v.channelName)), Toast.LENGTH_SHORT).show();
@@ -197,6 +212,11 @@ final class Links {
             Object o = ((OdyseeProvider) Provider.of(Service.ODYSEE)).open(m.group(1));
             if (o instanceof Video) return (Video) o;
             throw new Exception("that Odysee link isn't a video");
+        }
+        if ((m = BITCHUTE_VIDEO.matcher(u)).find()) {
+            Object o = ((BitChuteProvider) Provider.of(Service.BITCHUTE)).open(m.group(1));
+            if (o instanceof Video) return (Video) o;
+            throw new Exception("that BitChute video is live now");
         }
         return null;
     }
