@@ -60,7 +60,7 @@ public class PhoneActivity extends Activity {
             t.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
             right.addView(t);
         }
-        TextView note = Ui.text(this, "This page runs only on your home Wi-Fi while Rewind is open — nothing is tracked or sent anywhere.", 13, Ui.MUTED, false);
+        TextView note = Ui.text(this, "This page runs only on your home network while Rewind is open — nothing is tracked or sent anywhere.", 13, Ui.MUTED, false);
         note.setPadding(0, Ui.dp(this, 14), 0, 0);
         right.addView(note);
         row.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));

@@ -353,7 +353,10 @@ final class NativeStream extends StreamView {
                     }
                 }
                 if (state == Player.STATE_ENDED) {
-                    if (video == null) showMessage("The stream has ended.");
+                    if (video == null) {
+                        showMessage("The stream has ended.");
+                        liveEnded();
+                    }
                     else if (snapshot && video.live && refreshSnapshot()) save();
                     else if (snapshot && video.live) caughtUpOrEnded();
                     else finished();
@@ -553,6 +556,7 @@ final class NativeStream extends StreamView {
                 if (!ch.live || ch.playUrl.isEmpty()) {
                     showMessage(ch.name + " is offline.");
                     showOverlay();
+                    if (c0.live && !ch.live) liveEnded(); // it was live a moment ago
                     return;
                 }
                 player.setMediaItem(mediaItem(ch.playUrl));

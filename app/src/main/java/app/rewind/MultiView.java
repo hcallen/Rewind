@@ -982,6 +982,17 @@ public class MultiView extends Activity implements StreamView.Host {
         styleBadges();
     }
 
+    @Override
+    public void switchTo(StreamView s, Channel c) {
+        if (isFinishing() || isDestroyed() || c == null) return;
+        for (Pane p : panes) {
+            if (p.s == s) {
+                replace(p, c, null, 0, false);
+                return;
+            }
+        }
+    }
+
     // ---------------- layout, sound, badges ----------------
 
     private void applySound() {

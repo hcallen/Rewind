@@ -169,6 +169,8 @@ final class WebSettings {
         String[] sorts = {"viewers", "newest", "name"};
         String[][] sortOpts = new String[sorts.length][];
         for (int i = 0; i < sorts.length; i++) sortOpts[i] = new String[]{sorts[i], SettingsActivity.liveSortLabel(sorts[i])};
+        String[][] endOpts = new String[LiveEnd.MODES.length][];
+        for (int i = 0; i < endOpts.length; i++) endOpts[i] = new String[]{LiveEnd.MODES[i], LiveEnd.label(LiveEnd.MODES[i])};
         out.add(new Group("live", "Live streams", "Joining, catching up and finding live streams.")
                 .choice("catchUp", SettingsActivity.label("catchUp"), SettingsActivity.note("catchUp"), catchOpts, () -> {
                     float now = s.catchUpSpeed();
@@ -176,6 +178,7 @@ final class WebSettings {
                     return String.valueOf(now);
                 }, v -> s.setCatchUpSpeed(Float.parseFloat(v)))
                 .bool("alerts", SettingsActivity.label("alerts"), SettingsActivity.note("alerts"), Alerts::enabled, Alerts::setEnabled)
+                .choice("liveEnd", SettingsActivity.label("liveEnd"), SettingsActivity.note("liveEnd"), endOpts, s::liveEnd, s::setLiveEnd)
                 .ints("liveCheck", SettingsActivity.label("liveCheck"), SettingsActivity.note("liveCheck"), Store.LIVE_CHECK_SECS, Store::liveCheckLabel, Store::liveCheckSec, s::setLiveCheckSec)
                 .bool("liveRefreshInfo", SettingsActivity.label("liveRefreshInfo"), SettingsActivity.note("liveRefreshInfo"), Store::liveRefreshInfo, s::setLiveRefreshInfo)
                 .choice("liveSort", SettingsActivity.label("liveSort"), SettingsActivity.note("liveSort"), sortOpts, s::liveSort, s::setLiveSort));

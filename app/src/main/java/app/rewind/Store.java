@@ -344,6 +344,16 @@ final class Store {
         settings.edit().putBoolean("autoNext", on).apply();
     }
 
+    /** What happens when a live stream ends: one of LiveEnd.MODES. */
+    String liveEnd() {
+        String m = settings.getString("liveEnd", LiveEnd.RAID);
+        return java.util.Arrays.asList(LiveEnd.MODES).contains(m) ? m : LiveEnd.RAID;
+    }
+
+    void setLiveEnd(String m) {
+        settings.edit().putString("liveEnd", m).apply();
+    }
+
 
     /** First seek step when tapping ◀ / ▶ in a past stream: 10, 15 or 30 seconds. */
     int seekStepSec() {
@@ -780,12 +790,19 @@ final class Store {
 
     /** Keeps stored names and pictures current when a channel's page is opened. */
     void refreshFollowed(Channel c) {
-        boolean goodName = !c.name.isEmpty() && !c.name.equals(c.id);
+        refreshFollowedBatch(Collections.singletonMap(c.key().toLowerCase(java.util.Locale.ROOT), c));
+    }
+
+    /** Home already indexes its results by lower-case channel key. Read and write each list at most once. */
+    void refreshFollowedBatch(Map<String, Channel> fresh) {
+        if (fresh.isEmpty()) return;
         synchronized (WRITE_LOCK) {
             List<Followed> list = followed();
             boolean changed = false;
             for (Followed f : list) {
-                if (f.key().equalsIgnoreCase(c.key())) {
+                Channel c = fresh.get(f.key().toLowerCase(java.util.Locale.ROOT));
+                if (c != null) {
+                    boolean goodName = !c.name.isEmpty() && !c.name.equals(c.id);
                     if (goodName && !c.name.equals(f.name)) {
                         f.name = c.name;
                         changed = true;
@@ -801,7 +818,9 @@ final class Store {
             List<Channel> rec = recentChannels();
             boolean recChanged = false;
             for (Channel r : rec) {
-                if (r.key().equalsIgnoreCase(c.key())) {
+                Channel c = fresh.get(r.key().toLowerCase(java.util.Locale.ROOT));
+                if (c != null) {
+                    boolean goodName = !c.name.isEmpty() && !c.name.equals(c.id);
                     if (goodName && (r.name.isEmpty() || r.name.equals(r.id))) {
                         r.name = c.name;
                         recChanged = true;

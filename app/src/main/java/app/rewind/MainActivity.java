@@ -1318,7 +1318,7 @@ public class MainActivity extends Activity {
                 followLoading = false;
                 liveRefreshedAt = System.currentTimeMillis();
                 showLiveClock();
-                for (Channel c : out.values()) store.refreshFollowed(c);
+                store.refreshFollowedBatch(out);
                 fresh = out;
                 steady(() -> {
                     fillFollowing();

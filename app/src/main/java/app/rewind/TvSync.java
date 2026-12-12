@@ -29,7 +29,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Finds other TVs running Rewind on the same home Wi-Fi network and transfers follows, groups,
+ * Finds other TVs running Rewind on the same home network and transfers follows, groups,
  * watch history, settings, line-ups, stats and (optionally) API keys directly TV-to-TV — always
  * requiring explicit user confirmation before replacing any TV's setup.
  */
@@ -368,7 +368,7 @@ final class TvSync {
         }
     }
 
-    /** TV UI sheet: scans the home Wi-Fi for other Rewind TVs and lets you copy in either direction. */
+    /** TV UI sheet: scans the home network for other Rewind TVs and lets you copy in either direction. */
     static void openSheet(Activity a, ExecutorService io, Handler main) {
         final boolean[] scanning = {true};
         final List<Peer>[] found = new List[]{new ArrayList<>()};

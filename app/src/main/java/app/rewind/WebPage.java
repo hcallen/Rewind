@@ -344,7 +344,7 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 <a class=rowi href='#following'><span><b>Following</b><small>See, group, hide and unfollow your channels</small></span><em>{{FOLLOWS}} ›</em></a>
 <a class=rowi href='#twitch'><span><b>Twitch</b><small>Client ID and sign-in</small></span><em class='{{TW_CLASS}}'>{{TW_STATE}} ›</em></a>
 <a class=rowi href='#stats'><span><b>Watched today</b><small>Your stats</small></span><em>{{TODAY}} ›</em></a>
-<a class=rowi href='#backup'><span><b>Backup &amp; sync</b><small>Sync with another TV on Wi-Fi, or save a backup</small></span><em>›</em></a>
+<a class=rowi href='#backup'><span><b>Backup &amp; sync</b><small>Sync with another TV on your network, or save a backup</small></span><em>›</em></a>
 </section>
 
 <section class=tab id=t_settings><h1 id=sTitle>Settings</h1><p class=desc id=sDesc></p>
@@ -389,7 +389,7 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 <div class=card><h2>How to get a client ID</h2>{{GUIDE}}</div>
 </section>
 
-<section class=tab id=t_backup><h1>Backup &amp; sync</h1><p class=desc>Sync directly with another TV running Rewind on your Wi-Fi, or save a backup file.</p>
+<section class=tab id=t_backup><h1>Backup &amp; sync</h1><p class=desc>Sync directly with another TV running Rewind on your network, or save a backup file.</p>
 <div class=grp>Sync with another TV</div>
 <div class=card><h2>Other TVs on your home network</h2><p class=sub>Works over Wi-Fi or Ethernet. Keep both TVs awake (not on a screensaver) with Rewind open on screen, then transfer follows, groups, settings, line-ups and stats directly TV-to-TV. Sign-ins (like Twitch and Twitch Turbo player) stay private on each TV, so you'll need to sign in again on the other TV.</p>
 <div class=btns><button class=go onclick='findPeers(true)'>🔎 Find other TVs</button></div>
@@ -417,13 +417,13 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 <div class=grp>Privacy</div>
 <div class=card><ul class=priv>{{PRIVACY}}</ul></div>
 <div class=grp>This TV</div>
-<div class=card><h2>{{DEVICE}}</h2><p class=sub>{{MODEL}} · {{IP}}</p><p class=muted>This page: <code>{{ADDR}}</code><br>It works while Rewind is open on the TV and your phone or computer is on the same Wi-Fi.</p>
+<div class=card><h2>{{DEVICE}}</h2><p class=sub>{{MODEL}} · {{IP}}</p><p class=muted>This page: <code>{{ADDR}}</code></p>
 </div>
 </section>
 </main></div>
 
 <div id=off><div class=offc><img src='{{K}}/icon.png' alt='' onerror="this.style.display='none'" style='width:72px;height:72px;border-radius:18px;display:block;margin:0 auto 18px'><div class=spin></div><h2>Reconnecting to {{DEVICE}}…</h2><p class=sub>The TV isn't answering. This page reconnects by itself.</p>
-<ol><li>Turn on the TV and open <b>Rewind</b>.</li><li>Keep Rewind open: the page works only while it's open.</li><li>Make sure this phone or computer is on the same Wi-Fi as the TV.</li><li>Still nothing? On the TV, open the side menu → <b>Phone &amp; computer</b> and scan the code again (the TV's address may have changed).</li></ol>
+<ol><li>Turn on the TV and open <b>Rewind</b>.</li><li>Keep Rewind open: the page works only while it's open.</li><li>Make sure this phone or computer is on the same network as the TV.</li><li>Still nothing? On the TV, open the side menu → <b>Phone &amp; computer</b> and scan the code again (the TV's address may have changed).</li></ol>
 <p class=muted id=offt></p><button class=go onclick='poll()'>Try now</button></div></div>
 <div id=toast><span id=tt></span><button id=tu class=go hidden>Undo</button></div>
 

@@ -45,6 +45,9 @@ abstract class StreamView {
 
         /** Something the badges show changed (title, quality). */
         void changed(StreamView s);
+
+        /** Plays this live channel in this stream's place (its stream ended). */
+        void switchTo(StreamView s, Channel c);
     }
 
     /**
@@ -53,9 +56,14 @@ abstract class StreamView {
      */
     static StreamView create(Activity a, Host host, FrameLayout box, Store store, Channel c, Video v, long startMs, boolean atLive) {
         Service s = v != null ? v.service : c.service;
-        return s == Service.BITCHUTE || s == Service.KICK || s == Service.RUMBLE || s == Service.ODYSEE || (s == Service.VAUGHN && v == null)
+        StreamView view = s == Service.BITCHUTE || s == Service.KICK || s == Service.RUMBLE || s == Service.ODYSEE || (s == Service.VAUGHN && v == null)
                 ? new NativeStream(a, host, box, store, c, v, startMs)
                 : new WebStream(a, host, box, store, c, v, startMs, atLive);
+        if (v == null) {
+            ON_SCREEN.add(view);
+            view.main.postDelayed(view.endCheck, 5000);
+        }
+        return view;
     }
 
     final Activity a;
@@ -77,6 +85,81 @@ abstract class StreamView {
         this.host = host;
         this.box = box;
         this.store = store;
+    }
+
+    // ---------------- when a live stream ends ----------------
+
+    /** How often a live stream on screen checks that it's still live; a "no" is checked again sooner. */
+    private static final long END_CHECK_MS = 60_000, RECHECK_MS = 15_000;
+    private int notLive;
+    private boolean endSeen, checkedOnce;
+    private final Runnable endCheck = this::checkLiveEnd;
+    /** Streams that may be showing, for raid news. */
+    private static final java.util.Set<StreamView> ON_SCREEN = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+
+    /** A raid was just seen: a live stream on screen whose streamer raided moves on now. */
+    static void raidSeen() {
+        for (StreamView s : new java.util.ArrayList<>(ON_SCREEN)) {
+            Channel c = s.channel();
+            if (!s.released && c != null && s.video() == null && Raids.target(c) != null) s.liveEnded();
+        }
+    }
+
+    /**
+     * Asks the service whether the live channel is still live: two "no"s in a row and it has ended. (A player
+     * can't always tell: a site's player may just show its own offline screen.) Only while Rewind is on screen.
+     */
+    private void checkLiveEnd() {
+        if (released || endSeen) return;
+        final Channel c = channel();
+        String mode = store.liveEnd();
+        if (c == null || !c.live || !a.hasWindowFocus() || LiveEnd.OFF.equals(mode)) {
+            notLive = 0;
+            main.postDelayed(endCheck, END_CHECK_MS);
+            return;
+        }
+        if (LiveEnd.RAID.equals(mode) || LiveEnd.ASK.equals(mode)) Raids.watch(c);
+        if (!checkedOnce) {
+            checkedOnce = true;
+            // The first look comes early only for Twitch (a small request), so its raid can be heard from the start.
+            if (c.service != Service.TWITCH) {
+                main.postDelayed(endCheck, checkEvery(c));
+                return;
+            }
+        }
+        io.execute(() -> {
+            boolean live;
+            try {
+                Channel now = Provider.of(c.service).channel(c.id);
+                live = now == null || now.live;
+            } catch (Exception e) {
+                live = true; // couldn't tell: ask again later
+            }
+            final boolean stillLive = live;
+            main.post(() -> {
+                if (released || endSeen || channel() != c) {
+                    if (!released && !endSeen) main.postDelayed(endCheck, checkEvery(c));
+                    return;
+                }
+                notLive = stillLive ? 0 : notLive + 1;
+                if (notLive >= 2) liveEnded();
+                else main.postDelayed(endCheck, notLive > 0 ? RECHECK_MS : checkEvery(c));
+            });
+        });
+    }
+
+    /** YouTube's check reads the channel's page, so it's done less often. */
+    private static long checkEvery(Channel c) {
+        return c.service == Service.YOUTUBE ? 3 * END_CHECK_MS : END_CHECK_MS;
+    }
+
+    /** The live stream on screen has ended (the player saw it, or the check did): what's next, once. */
+    void liveEnded() {
+        Channel c = channel();
+        if (released || endSeen || c == null || video() != null) return;
+        endSeen = true;
+        main.removeCallbacks(endCheck);
+        LiveEnd.offer(this, c);
     }
 
     // ---------------- what each kind of stream provides ----------------

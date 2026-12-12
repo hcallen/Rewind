@@ -356,6 +356,7 @@ public class SettingsActivity extends Activity {
                 {"catchUp", "Catch-up speed", "How fast \"Catch up to live\" plays until you reach live"},
                 {"alerts", "Pop-up when a channel you follow goes live", "A small card in the corner that says who just went live. While you're watching, press OK to switch to them or hold OK to add them beside your stream."},
                 {"liveSort", "Live now order", "On the home screen"},
+                {"liveEnd", "When a live stream ends", "Follow a Twitch raid to where the streamer sent their viewers, or go to the live channel you follow with the most viewers, after a 10-second countdown"},
                 {"cacheMax", "Max cache size", "When it's full, the oldest saved files are deleted first"},
                 {"liveRefreshInfo", "Show when it checks who's live", "On the home screen: when it last checked (top right), and a pop-up at the bottom while it checks"},
                 {"liveCheck", "Check who's live", "How often Live now and live pop-ups look for channels going live"},
@@ -575,6 +576,8 @@ public class SettingsActivity extends Activity {
         choose(label("catchUp"), note("catchUp"), StreamView.speedLabel(store.catchUpSpeed()),
                 catchUpNames, catchUpNow, i -> store.setCatchUpSpeed(catchUps[i]));
         toggle(label("alerts"), note("alerts"), Alerts.enabled(), Alerts::setEnabled);
+        choose(label("liveEnd"), note("liveEnd"), LiveEnd.label(store.liveEnd()), liveEndNames(),
+                Arrays.asList(LiveEnd.MODES).indexOf(store.liveEnd()), i -> store.setLiveEnd(LiveEnd.MODES[i]));
         choose(label("liveCheck"), note("liveCheck"), Store.liveCheckLabel(Store.liveCheckSec()),
                 names(Store.LIVE_CHECK_SECS, Store::liveCheckLabel), at(Store.LIVE_CHECK_SECS, Store.liveCheckSec()),
                 i -> store.setLiveCheckSec(Store.LIVE_CHECK_SECS[i]));
@@ -584,6 +587,12 @@ public class SettingsActivity extends Activity {
         for (int k = 0; k < sorts.length; k++) sortNames[k] = liveSortLabel(sorts[k]);
         choose(label("liveSort"), note("liveSort"), liveSortLabel(store.liveSort()), sortNames,
                 Arrays.asList(sorts).indexOf(store.liveSort()), i -> store.setLiveSort(sorts[i]));
+    }
+
+    static String[] liveEndNames() {
+        String[] n = new String[LiveEnd.MODES.length];
+        for (int k = 0; k < n.length; k++) n[k] = LiveEnd.label(LiveEnd.MODES[k]);
+        return n;
     }
 
     private void chat() {
@@ -791,7 +800,7 @@ public class SettingsActivity extends Activity {
 
     private void backup() {
         title("Backup & sync", "Copy your follows, groups and settings to another TV, or save them to a file.");
-        link("Sync with another TV", "Find other TVs running Rewind on your Wi-Fi and transfer follows, groups, settings and keys directly",
+        link("Sync with another TV", "Find other TVs running Rewind on your network and transfer follows, groups, settings and keys directly",
                 () -> TvSync.openSheet(this, io, main));
         link("Save or restore a backup", "Opens the phone & computer page: choose Backup & sync there", () -> PhoneActivity.open(this));
     }
