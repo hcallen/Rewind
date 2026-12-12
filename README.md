@@ -131,53 +131,66 @@ Rewind appears in the TV's app row (on Fire TV, under **Your Apps & Games**). Ne
 | Multi-view | Back | Carry on with the picked stream full screen; if you opened the streams together (**Watch live together** or a saved line-up), go back to where you came from |
 | Options panel | ▲ ▼, OK | Move, choose; ◀ or Back closes |
 
-## Following channels & API keys
+## Following channels
 
-Kick, Odysee, Rumble, Vaughn Live and YouTube work right away, with no account and no setup; Twitch takes a one-time setup (below). Bring in the channels you follow by name or from a list, with no accounts involved.
+Kick, Odysee, Rumble, Vaughn Live and YouTube work right away, with no account or key. Twitch needs a [one-time setup](#twitch-setup) first.
 
-- **Add channels by name**: in **Settings → Add channels**, type names separated by commas in the box for each service (for example `channelname, anotherchannel`, or `@channelhandle` for YouTube and Odysee) and choose **Add**. The same boxes are on the phone & computer page, which is easier to type on. Twitch names can be added once Twitch is set up (your client ID, then sign in); until then the Twitch box says what's needed.
-- **Import from a computer or phone**: open `http://<tv-ip>:13390/rewind` in a browser on the same network while Rewind is open on the TV (the address is under **Phone & computer** in the side menu) and open **Add channels**:
-  - **Kick**: on a computer, open <a href="https://kick.com/following" target="_blank" rel="noopener noreferrer">kick.com/following</a> while signed in to Kick and choose **Channels**, scroll to the bottom until every channel has loaded, save the page (`Ctrl+S`), and choose that `.html` file.
-  - **Rumble**: open <a href="https://rumble.com/account/subscriptions" target="_blank" rel="noopener noreferrer">rumble.com/account/subscriptions</a> while signed in to Rumble, save the page (`Ctrl+S`), and choose that `.html` file.
-  - **Twitch**: once you've signed in to Twitch, choose **Import my Twitch follows** on the page's **Twitch** section (also in **Settings → Twitch → Import my follows**) to follow the same channels in Rewind. Or open <a href="https://www.twitch.tv/directory/following/channels" target="_blank" rel="noopener noreferrer">twitch.tv/directory/following/channels</a> while signed in, scroll to the bottom until every channel has loaded, save the page (`Ctrl+S`), and choose that `.html` file — or choose *Twitch usernames* and paste names one per line or separated by commas.
-  - **YouTube**: at <a href="https://takeout.google.com/takeout/custom/youtube" target="_blank" rel="noopener noreferrer">takeout.google.com</a>, choose *All YouTube data included*, keep only **subscriptions**, export, and choose `subscriptions.csv` from the download. A NewPipe, LibreTube or FreeTube subscriptions export works too.
-  - Or paste any list of Kick, Odysee, Rumble, Twitch, Vaughn Live or YouTube channel links.
-- **API keys**: enter them from a computer or phone, no rebuilding needed:
-  1. On the TV, open **Phone & computer** in the side menu (or **Settings → Keys & phone → Phone & computer page**). Note the address shown under the QR code, e.g. `192.168.1.50:13390/rewind`.
-  2. On a computer or phone on the same network, open `http://192.168.1.50:13390/rewind` (keep Rewind open on the TV).
-  3. Open **Keys**, paste the keys, and click **Save keys**. They're stored only on your TV, kept when Rewind updates, and can optionally be included in a backup to copy to another TV. Click the **eye icon** on the page (or enable **Show key values** in Settings → Keys & phone on the TV) to view a saved key, or **Remove saved key** to clear it.
+**By name**: in **Settings → Add channels**, type names separated by commas and choose **Add** (`@channelhandle` for YouTube and Odysee). The phone & computer page has the same boxes and is easier to type on.
 
-  If you build the APK yourself, your Twitch client ID can also go in `~/.config/rewind/keys.properties`, outside the repository, so it's compiled into the app (then nobody using that APK has to enter a client ID; they just sign in to Twitch):
+**From a list**: choose **Phone & computer** in the side menu, open the address it shows on a computer on the same network, and go to **Add channels**. Paste channel links or names, or choose a file:
 
-```properties
-TWITCH_CLIENT_ID=...
-```
+- **Kick**: on <a href="https://kick.com/following" target="_blank" rel="noopener noreferrer">kick.com/following</a>, choose **Channels**, scroll until every channel has loaded, and save the page (`Ctrl+S`).
+- **Rumble**: save <a href="https://rumble.com/account/subscriptions" target="_blank" rel="noopener noreferrer">rumble.com/account/subscriptions</a> (`Ctrl+S`).
+- **YouTube**: at <a href="https://takeout.google.com/takeout/custom/youtube" target="_blank" rel="noopener noreferrer">takeout.google.com</a>, choose *All YouTube data included*, keep only **subscriptions**, export, and use `subscriptions.csv`. A NewPipe, LibreTube or FreeTube export works too.
+- **Twitch** (after the setup below): no file needed, choose **Import my Twitch follows** on the **Twitch** tab. A saved <a href="https://www.twitch.tv/directory/following/channels" target="_blank" rel="noopener noreferrer">twitch.tv/directory/following/channels</a> page or a list of usernames works too.
 
-### Twitch setup
+## Twitch setup
 
-Twitch works through its official API with your own client ID and a quick sign-in.
+Twitch is the only service that needs a key: a free **Client ID** from your own Twitch account. You don't need a client secret. It takes about 5 minutes.
 
-1. Open <a href="https://dev.twitch.tv/console" target="_blank" rel="noopener noreferrer">dev.twitch.tv/console</a> on your computer and sign in with your Twitch account (Twitch requires 2FA on your account before registering an app).
-2. Click **Applications → Register Your Application**:
-   - **Name**: pick a **globally unique name**, not just `Rewind` (Twitch requires unique app names; use something like `MyRewindTV` or `<your-username>-rewind`).
-   - **OAuth Redirect URLs**: type `http://localhost` and click **Add**.
-   - **Category**: select **Application Integration**.
-   - **Client Type**: select **Public**.
-   - Complete the verification and click **Create**.
-3. Back under **Applications**, click **Manage** next to your app and copy the **Client ID**.
-4. Open `http://<tv-ip>:13390/rewind` in your computer's browser while Rewind is open on the TV, go to **Twitch**, paste the Client ID and click **Save**.
-5. Sign in, either on the page (**Sign in with Twitch**: it shows a code and a button to <a href="https://www.twitch.tv/activate" target="_blank" rel="noopener noreferrer">twitch.tv/activate</a> with the code filled in) or on the TV (**Settings → Twitch → Sign in to Twitch**: scan the QR code or visit twitch.tv/activate and enter the code shown).
-6. On Twitch, sign in if asked, check the code and choose **Authorize**. Within a few seconds Rewind says you're signed in, and it stays signed in.
+**1. Get a Client ID** (on a computer)
 
-The same steps are in the app: **Settings → Twitch → How to set up Twitch**, and on the page's Twitch section.
+1. Your Twitch account needs a verified email and <a href="https://www.twitch.tv/settings/security" target="_blank" rel="noopener noreferrer">two-factor authentication</a> turned on.
+2. Sign in at <a href="https://dev.twitch.tv/console" target="_blank" rel="noopener noreferrer">dev.twitch.tv/console</a>. If you've only just turned on two-factor authentication, refresh the page.
+3. Choose **Applications → Register Your Application** and fill in:
+   - **Name**: anything no one else has used, such as `<your-username>-rewind`
+   - **OAuth Redirect URLs**: `http://localhost`, then **Add**
+   - **Category**: Application Integration
+   - **Client Type**: Public
+4. Tick **I'm not a robot** and choose **Create**.
+5. Choose **Manage** next to your app and copy the **Client ID**.
 
-If you have **Twitch Turbo** or channel subscriptions, you can also optionally sign in to the TV's Twitch player under **Settings → Twitch → Sign in to Twitch player** (or from the website's Twitch tab) so your Turbo and channel subs play ad-free. You can type your username and password from the phone & computer page's **Home & remote** tab with *Hide what I type* checked; cookies stay only on your TV.
+**2. Add it to Rewind**
+
+1. On the TV, choose **Phone & computer** in the side menu and keep Rewind open.
+2. On the computer, open the address shown under the QR code, such as `http://192.168.1.50:13390/rewind`.
+3. Go to **Twitch**, paste the Client ID and choose **Save**.
+
+**3. Sign in**
+
+1. Choose **Sign in with Twitch** on the same page, or **Settings → Twitch → Sign in to Twitch** on the TV. You get a short code.
+2. Open <a href="https://www.twitch.tv/activate" target="_blank" rel="noopener noreferrer">twitch.tv/activate</a> with the page's button or the TV's QR code, check the code and choose **Authorize**.
+
+Rewind shows you're signed in within a few seconds. It renews the sign-in by itself, but Twitch may ask you to sign in again if you don't use Rewind for 30 days.
+
+**Good to know**
+
+- The Client ID and sign-in stay on your TV and are kept when Rewind updates.
+- To change or remove the Client ID, use the page's **Keys** tab.
+- With more than one TV, you can use the same Client ID on each, but sign in on each one.
+- **Ad-free with Turbo or channel subs** (optional): also choose **Settings → Twitch → Sign in to Twitch player**. You can type your password from the page's **Home & remote** tab.
 
 ## Building
 
 ```sh
 ./gradlew assembleRelease
 adb install -r app/build/outputs/apk/release/app-release.apk
+```
+
+To build your Twitch Client ID into the app, so people using that APK only have to sign in, put it in `~/.config/rewind/keys.properties` first:
+
+```properties
+TWITCH_CLIENT_ID=...
 ```
 
 ## Privacy
