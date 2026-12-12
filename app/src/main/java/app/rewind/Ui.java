@@ -93,6 +93,11 @@ final class Ui {
         t.setTag(SCROLLS);
     }
 
+    /** Keeps every line the same height: emoji and other scripts would otherwise make a tile taller than its neighbours. */
+    private static void evenLines(TextView t) {
+        if (android.os.Build.VERSION.SDK_INT >= 28) t.setFallbackLineSpacing(false);
+    }
+
     private static void scrollLines(View v, boolean on) {
         if (v.getTag() == SCROLLS && v instanceof TextView) {
             TextView t = (TextView) v;
@@ -184,7 +189,7 @@ final class Ui {
         return lp;
     }
 
-    /** 16:9 card: picture, optional badge, optional progress bar, two lines of text. */
+    /** 16:9 card: picture, optional badge, optional progress bar, a title and a line under it (each scrolls while focused if too long). */
     static LinearLayout wideCard(Context c, ImageLoader images, String imageUrl, String badge, int badgeColor,
                                  float progress, String title, String subtitle) {
         return wideCard(c, WIDE_W, images, imageUrl, badge, badgeColor, progress, title, subtitle);
@@ -231,13 +236,15 @@ final class Ui {
         }
 
         TextView t = text(c, title, 13, TEXT, true);
-        t.setMaxLines(2);
-        t.setEllipsize(TextUtils.TruncateAt.END);
+        // One line each, and always both on picture tiles, so every tile is the same size; long ones scroll.
+        scrollWhenFocused(t);
+        evenLines(t);
         t.setPadding(dp(c, 4), dp(c, 8), dp(c, 4), 0);
         card.addView(t, new LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT));
-        if (subtitle != null && !subtitle.isEmpty()) {
-            TextView s = text(c, subtitle, 11, MUTED, false);
+        if (imageUrl != null || (subtitle != null && !subtitle.isEmpty())) {
+            TextView s = text(c, subtitle == null ? "" : subtitle, 11, MUTED, false);
             scrollWhenFocused(s);
+            evenLines(s);
             s.setPadding(dp(c, 4), dp(c, 2), dp(c, 4), 0);
             card.addView(s, new LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
@@ -266,6 +273,7 @@ final class Ui {
         n.setGravity(Gravity.CENTER);
         n.setSingleLine(true);
         n.setEllipsize(TextUtils.TruncateAt.END);
+        evenLines(n);
         n.setPadding(0, dp(c, 10), 0, 0);
         card.addView(n, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView s = text(c, status, 11, live ? LIVE : MUTED, live);

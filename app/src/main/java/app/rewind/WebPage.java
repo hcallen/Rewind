@@ -448,13 +448,14 @@ function saveKeys(){var p=[],els=document.querySelectorAll('#kf input[data-key]'
  if(v==o)continue;p.push(encodeURIComponent(k)+'='+encodeURIComponent(v||'-'))}
  if(!p.length){say('Nothing changed');return false}
  fetch(K+'/keys',{method:'POST',body:p.join('&')}).then(function(){say('Keys saved on the TV');setTimeout(function(){location.reload()},900)}).catch(lost);return false}
-var F={follows:[],groups:[]},fsel={},fsvc='',fgrp='',fopen='';
+var F={follows:[],groups:[]},fsel={},fsvc='',fgrp='',fopen='',NOGRP=' none';
+function inGrp(f){var g=f.groups||[];return !fgrp||(fgrp==NOGRP?!g.length:g.indexOf(fgrp)>=0)}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function kOf(el){return el.closest('[data-k]').dataset.k}
 function loadF(){fetch(K+'/follows',{cache:'no-store'}).then(function(r){return r.json()}).then(function(o){F=o;F.groups=F.groups||[];renderF()}).catch(lost)}
 function editF(body,done){return fetch(K+'/follows/edit',{method:'POST',body:JSON.stringify(body)}).then(function(r){return r.text()}).then(function(t){
  return fetch(K+'/follows',{cache:'no-store'}).then(function(r){return r.json()}).then(function(o){F=o;F.groups=F.groups||[];
-  Object.keys(fsel).forEach(function(k){if(!F.follows.some(function(f){return f.key==k}))delete fsel[k]});renderF();if(done)done(t);else say(t)})}).catch(lost)}
+  Object.keys(fsel).forEach(function(k){if(!F.follows.some(function(f){return f.key==k&&(fgrp!=NOGRP||inGrp(f))}))delete fsel[k]});renderF();if(done)done(t);else say(t)})}).catch(lost)}
 function setGrp(g){fgrp=g||'';renderF()}
 function togOpen(el){var k=kOf(el);fopen=fopen==k?'':k;renderF()}
 function keyNewG(ev,inp){if(ev.key=='Enter'){ev.preventDefault();addNewG(kOf(inp),inp)}}
@@ -465,15 +466,17 @@ function renderF(){var q=($('fq').value||'').trim().toLowerCase(),n={};
  var ch=[['','All',F.follows.length]];[['KICK','Kick'],['RUMBLE','Rumble'],['TWITCH','Twitch'],['YOUTUBE','YouTube']].forEach(function(s){if(n[s[0]])ch.push([s[0],s[1],n[s[0]]])});
  $('fchips').innerHTML=ch.map(function(c){return "<button class='chip"+(fsvc==c[0]?" on":"")+"' data-s='"+c[0]+"' onclick='fsvc=this.dataset.s;renderF()'>"+c[1]+" <small>"+c[2]+"</small></button>"}).join('');
  var gc=$('fgchips');
- if(F.groups.length){gc.hidden=false;gc.innerHTML="<button class='chip"+(!fgrp?" on":"")+"' onclick='setGrp(this.dataset.g)' data-g=''>All groups</button>"
+ if(F.groups.length){gc.hidden=false;gc.innerHTML="<button class='chip"+(!fgrp?" on":"")+"' onclick='setGrp(this.dataset.g)' data-g=''>Everyone</button>"
+  +"<button class='chip"+(fgrp==NOGRP?" on":"")+"' onclick='setGrp(NOGRP)'>Not in a group <small>"+F.follows.filter(function(f){return !(f.groups||[]).length}).length+"</small></button>"
   +F.groups.map(function(g){return "<button class='chip"+(fgrp==g.name?" on":"")+"' data-g=\\""+esc(g.name)+"\\" onclick='setGrp(this.dataset.g)'>📁 "+esc(g.name)+" <small>"+g.count+"</small></button>"}).join('')}
  else{gc.hidden=true;fgrp=''}
- var list=F.follows.filter(function(f){return(!fsvc||f.service==fsvc)&&(!fgrp||(f.groups||[]).indexOf(fgrp)>=0)&&(!q||f.name.toLowerCase().indexOf(q)>=0||f.id.toLowerCase().indexOf(q)>=0)})
+ var list=F.follows.filter(function(f){return(!fsvc||f.service==fsvc)&&inGrp(f)&&(!q||f.name.toLowerCase().indexOf(q)>=0||f.id.toLowerCase().indexOf(q)>=0)})
   .sort(function(a,b){return a.name.toLowerCase()<b.name.toLowerCase()?-1:1});
  F.shown=list;
  $('fcount').textContent=list.length==F.follows.length?F.follows.length+(F.follows.length==1?' channel':' channels'):list.length+' of '+F.follows.length+' channels';
  var emptyMsg=!F.follows.length?"You're not following anyone yet. <a href='#channels'>Add channels</a>"
-  :fgrp?"No channels in &ldquo;"+esc(fgrp)+"&rdquo; yet. <button class=ghost style='margin:0 0 0 8px;padding:6px 12px;font-size:14px' onclick='setGrp(this.dataset.g)' data-g=''>Show all channels</button>"
+  :fgrp==NOGRP&&!q&&!fsvc?"Everyone you follow is in a group."
+  :fgrp&&fgrp!=NOGRP&&!q&&!fsvc?"No channels in &ldquo;"+esc(fgrp)+"&rdquo; yet. <button class=ghost style='margin:0 0 0 8px;padding:6px 12px;font-size:14px' onclick='setGrp(this.dataset.g)' data-g=''>Show all channels</button>"
   :"No channels match.";
  $('flist').innerHTML=list.map(rowF).join('')||"<div class=card><p class=sub style='margin:0'>"+emptyMsg+"</p></div>";
  var sel=Object.keys(fsel).length;$('fbulk').hidden=!sel;$('fbn').textContent=sel+' selected';
