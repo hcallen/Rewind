@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
 
 /**
  * Imports followed Kick and Rumble (plus YouTube/Twitch) channels pasted or uploaded from a
- * computer or phone browser: supports Kick's followed-page JSON, Rumble's saved subscriptions
+ * computer or phone browser: supports Kick's saved Following page, Rumble's saved subscriptions
  * HTML, channel URLs, or plain lists of usernames.
  */
 final class Importer {
@@ -35,6 +35,12 @@ final class Importer {
     private static final Pattern TWITCH_URL = Pattern.compile(
             "(?:https?://)?(?:www\\.)?twitch\\.tv/([\\w]{2,})(?:[/?#\\s\"']|$)", Pattern.CASE_INSENSITIVE);
 
+    /** Kick's Following page: every followed channel's card carries its name. */
+    private static final Pattern KICK_CARD = Pattern.compile("data-testid=[\"']channel-card-([\\w-]+)[\"']");
+    /** A whole link tag (its classes may contain ">"), and the channel it goes to. */
+    private static final Pattern LINK_TAG = Pattern.compile("<a\\b(?:[^>\"']|\"[^\"]*\"|'[^']*')*+>");
+    private static final Pattern KICK_HREF = Pattern.compile("\\shref=[\"'](?:https?://(?:www\\.)?kick\\.com)?/([\\w-]{2,})/?[\"']");
+
     private static final String[] KICK_IGNORE = {
             "following", "browse", "categories", "category", "api", "stream", "video", "videos",
             "terms", "privacy", "dmca", "about", "help", "support", "settings", "dashboard", "popout", "auth", "login"
@@ -54,6 +60,25 @@ final class Importer {
         // 1. Kick followed-page JSON (or any JSON array/object containing Kick channels)
         if ((text.startsWith("{") || text.startsWith("[")) && parseKickJson(text, found)) {
             return saveAll(store, found, false);
+        }
+
+        if (text.startsWith("{") && text.contains("Unauthenticated")) {
+            return "Kick only shows that list on its own site. Save your Following page instead: the steps are under Kick.";
+        }
+
+        // 1. Saved Kick "Following" page (kick.com/following, Channels)
+        List<String> kickFollows = parseKickFollowingHtml(text);
+        for (String slug : kickFollows) {
+            Channel c = new Channel();
+            c.service = Service.KICK;
+            c.id = slug;
+            c.login = slug;
+            c.name = slug;
+            found.putIfAbsent(c.key().toLowerCase(Locale.ROOT), c);
+        }
+        if (!found.isEmpty()) return saveAll(store, found, found.size() <= 20);
+        if (text.contains("<") && text.contains("kick.com") && text.contains("main-container")) {
+            return "No followed channels in that Kick page. Sign in to Kick, open Following → Channels, scroll to the bottom, then save the page again.";
         }
 
         // 2. YouTube subscriptions: Google Takeout's subscriptions.csv, or a NewPipe / LibreTube /
@@ -431,6 +456,30 @@ final class Importer {
     private static final Pattern TWITCH_CARD = Pattern.compile(
             "data-a-target=\"user-card-modal\".{0,600}?href=\"https://www\\.twitch\\.tv/([A-Za-z0-9_]{2,25})\"", Pattern.DOTALL);
 
+    /**
+     * Channel names from a saved kick.com/following page: the cards, the live channels above them (in Kick's newer
+     * design those have no card) and the "Following" list in the sidebar. Never the channels Kick recommends.
+     */
+    static List<String> parseKickFollowingHtml(String text) {
+        java.util.Set<String> out = new java.util.LinkedHashSet<>();
+        if (!text.contains("<") || !text.contains("kick.com")) return new ArrayList<>();
+        Matcher m = KICK_CARD.matcher(text);
+        while (m.find()) out.add(m.group(1).toLowerCase(Locale.ROOT));
+        Matcher sec = Pattern.compile("<section\\b[^>]*\\bid=[\"']channels[\"']").matcher(text);
+        int from = sec.find() ? sec.start() : -1, to = from < 0 ? -1 : text.indexOf("</section>", from);
+        if (from >= 0 && to < 0) to = text.length();
+        Matcher a = LINK_TAG.matcher(text);
+        while (a.find()) {
+            String tag = a.group();
+            if (!(a.start() > from && a.start() < to) && !tag.contains("sidebar-following-channel-")) continue;
+            Matcher h = KICK_HREF.matcher(tag);
+            if (!h.find()) continue;
+            String slug = h.group(1).toLowerCase(Locale.ROOT);
+            if (!isKickNav(slug)) out.add(slug);
+        }
+        return new ArrayList<>(out);
+    }
+
     private static List<String> parseTwitchFollowingHtml(String text) {
         List<String> out = new ArrayList<>();
         if (!text.contains("<") || !text.contains("twitch.tv") || !text.contains("user-card-modal")) return out;
@@ -527,6 +576,7 @@ final class Importer {
             }
             store.follow(c);
             if (c.service == Service.YOUTUBE && (c.avatar.isEmpty() || c.name.isEmpty() || c.name.equals(c.id) || YT_ID.matcher(c.name).matches())) pictures.add(c);
+            if (c.service == Service.KICK && c.avatar.isEmpty()) pictures.add(c);
             added++;
         }
         enrichLater(store, pictures);

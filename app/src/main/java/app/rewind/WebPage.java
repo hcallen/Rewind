@@ -341,13 +341,13 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 <div class=grp>Import</div>
 <div class=card><h2>Import from another app or site</h2><p class=sub>Bring over the channels you follow elsewhere. Pick a source for the steps:</p>
 <div class=svc>
-<details><summary>Kick</summary><p>Open <a href='https://kick.com/api/v2/channels/followed-page' target=_blank rel=noopener>kick.com/api/v2/channels/followed-page</a> while signed in, copy everything (Ctrl+A, Ctrl+C) and paste it below.</p></details>
+<details><summary>Kick</summary><p>On a computer, open <a href='https://kick.com/following' target=_blank rel=noopener>kick.com/following</a> while signed in and choose <b>Channels</b>. Scroll to the bottom until every channel has loaded, save the page (Ctrl+S) and choose the .html file below.</p></details>
 <details><summary>Rumble</summary><p>Open <a href='https://rumble.com/account/subscriptions' target=_blank rel=noopener>rumble.com/account/subscriptions</a> while signed in, save the page (Ctrl+S) and choose the .html file below.</p></details>
 <details><summary>Twitch</summary><p>Easiest: sign in on the <a href='#twitch'>Twitch tab</a> and import your follows. Or open <a href='https://www.twitch.tv/directory/following/channels' target=_blank rel=noopener>twitch.tv/directory/following/channels</a>, scroll to the bottom until every channel has loaded, save the page (Ctrl+S) and choose the .html file below. Twitch needs setting up first.</p></details>
 <details><summary>YouTube</summary><p>At <a href='https://takeout.google.com/takeout/custom/youtube' target=_blank rel=noopener>takeout.google.com</a> choose <i>All YouTube data included</i> → only <i>subscriptions</i>, export, and choose <i>subscriptions.csv</i> below. A NewPipe, LibreTube or FreeTube export works too.</p></details>
 </div>
 <label class=lbl>What's in it</label><select id=impSvc>{{IMPORT_OPTIONS}}</select>
-<label class=lbl>Paste links, names or Kick's page</label><textarea id=imp rows=4 placeholder='One per line…'></textarea>
+<label class=lbl>Paste links or names</label><textarea id=imp rows=4 placeholder='One per line…'></textarea>
 <label class=lbl>Or choose a file</label><input type=file id=impFile accept='.csv,.json,.db,.html,.htm,.txt'>
 <div class=btns><button class=go onclick='runImport()'>Import follows</button></div></div>
 </section>
