@@ -506,7 +506,7 @@ public class MainActivity extends Activity {
 
     private void fillContinue() {
         View focused = getCurrentFocus();
-        boolean hadFocus = focused != null && isInside(focused, continueRow);
+        boolean hadFocus = holdFocus(focused, continueRow);
         continueRow.removeAllViews();
         List<Store.Progress> list = store.continueWatching();
         list.removeIf(pr -> !Provider.shown(pr.video.service));
@@ -540,6 +540,7 @@ public class MainActivity extends Activity {
                 });
                 return true;
             });
+            card.setTag("v:" + v.key());
             continueRow.addView(card, Ui.cardParams(this, Ui.WIDE_W));
         }
         if (hadFocus) restoreFocus(continueRow, continueFilterBar);
@@ -551,20 +552,65 @@ public class MainActivity extends Activity {
     }
 
     /** When a focused row is rebuilt and may have become empty, move focus to its filter bar or the first visible card. */
-    private void restoreFocus(LinearLayout row, LinearLayout filterBar) {
-        if (row.getChildCount() > 0) row.getChildAt(0).requestFocus();
-        else if (filterBar != null && filterBar.getChildCount() > 0) filterBar.getChildAt(0).requestFocus();
-        else {
-            View first = firstIn(col);
-            if (first != null) first.requestFocus();
+    /** The tile with the highlight in a row about to be rebuilt: what it shows, and where it sits. */
+    private static final class Spot {
+        String tag;
+        final List<Integer> path = new ArrayList<>();
+    }
+
+    private final Map<View, Spot> spots = new HashMap<>();
+    /** The "Watch together" tile: opens several streams, so the highlight never lands on it by itself. */
+    private static final String TOGETHER = "together";
+
+    /** True when the highlight is in this row; remembers on which tile, for {@link #restoreFocus}. */
+    private boolean holdFocus(View focused, ViewGroup row) {
+        if (focused == null || !isInside(focused, row)) return false;
+        Spot sp = new Spot();
+        for (View v = focused; v != row; v = (View) v.getParent()) {
+            sp.path.add(0, ((ViewGroup) v.getParent()).indexOfChild(v));
+            if (sp.tag == null && v.getTag() instanceof String) sp.tag = (String) v.getTag();
         }
+        spots.put(row, sp);
+        return true;
+    }
+
+    /** After a rebuild: the same tile again wherever it is now, else the one in its place. */
+    private void restoreFocus(ViewGroup row, LinearLayout filterBar) {
+        Spot sp = spots.remove(row);
+        View v = null;
+        if (sp != null) {
+            if (sp.tag != null) {
+                // In the groups the same stream can be in several rows: its own row first.
+                if (sp.path.size() > 1 && sp.path.get(0) < row.getChildCount()) v = row.getChildAt(sp.path.get(0)).findViewWithTag(sp.tag);
+                if (v == null) v = row.findViewWithTag(sp.tag);
+            }
+            if (v == null) {
+                v = row;
+                for (int i : sp.path) {
+                    if (!(v instanceof ViewGroup) || ((ViewGroup) v).getChildCount() == 0) break;
+                    v = ((ViewGroup) v).getChildAt(Math.min(i, ((ViewGroup) v).getChildCount() - 1));
+                }
+                if (TOGETHER.equals(v.getTag())) v = firstTile(row);
+            }
+        }
+        if (v == null || v == row || !v.isFocusable() || !v.isShown()) v = firstTile(row);
+        if (v == null && filterBar != null && filterBar.getChildCount() > 0) v = filterBar.getChildAt(0);
+        if (v == null) v = firstIn(col);
+        if (v != null) v.requestFocus();
+    }
+
+    /** The first tile of a row that is a stream or channel. */
+    private static View firstTile(ViewGroup row) {
+        View v = firstIn(row);
+        if (v != null && TOGETHER.equals(v.getTag()) && row.getChildCount() > 1) return row.getChildAt(1);
+        return v;
     }
 
     // ---------------- Watch later ----------------
 
     private void fillWatchLater() {
         View focused = getCurrentFocus();
-        boolean hadFocus = focused != null && isInside(focused, watchLaterRow);
+        boolean hadFocus = holdFocus(focused, watchLaterRow);
         watchLaterRow.removeAllViews();
         List<Video> list = store.watchLater();
         list.removeIf(v -> !Provider.shown(v.service));
@@ -593,6 +639,7 @@ public class MainActivity extends Activity {
                 });
                 return true;
             });
+            card.setTag("v:" + v.key());
             watchLaterRow.addView(card, Ui.cardParams(this, Ui.WIDE_W));
         }
         if (hadFocus) restoreFocus(watchLaterRow, watchLaterFilterBar);
@@ -604,8 +651,8 @@ public class MainActivity extends Activity {
         List<Store.Followed> list = store.allFollowed();
         list.removeIf(f -> !Provider.shown(f.service));
         View focused = getCurrentFocus();
-        boolean hadLiveFocus = focused != null && isInside(focused, liveRow);
-        boolean hadFollowFocus = focused != null && isInside(focused, followRow);
+        boolean hadLiveFocus = holdFocus(focused, liveRow);
+        boolean hadFollowFocus = holdFocus(focused, followRow);
         liveRow.removeAllViews();
         followRow.removeAllViews();
         Ui.setRowVisible(followRow, true);
@@ -683,7 +730,7 @@ public class MainActivity extends Activity {
         else if (hadFollowFocus) restoreFocus(followRow, followFilterBar);
         else if (!firstFocusDone) {
             if (liveRow.getChildCount() > 0) {
-                liveRow.getChildAt(0).requestFocus();
+                firstTile(liveRow).requestFocus();
                 firstFocusDone = true;
             } else if (followRow.getChildCount() > 0) {
                 followRow.getChildAt(0).requestFocus();
@@ -704,6 +751,7 @@ public class MainActivity extends Activity {
         LinearLayout card = Ui.wideCard(this, images, pick.get(0).thumbUrl(), badge, Ui.ACCENT, 0,
                 "Watch " + n + " live together", names.toString());
         card.setOnClickListener(v -> MultiView.openChannels(this, pick, store.multiFocus()));
+        card.setTag(TOGETHER);
         row.addView(card, Ui.cardParams(this, Ui.WIDE_W));
     }
 
@@ -717,6 +765,7 @@ public class MainActivity extends Activity {
             followedOptions(c);
             return true;
         });
+        card.setTag("c:" + c.key());
         row.addView(card, Ui.cardParams(this, Ui.WIDE_W));
     }
 
@@ -729,6 +778,7 @@ public class MainActivity extends Activity {
             followedOptions(c);
             return true;
         });
+        card.setTag("c:" + c.key());
         row.addView(card, Ui.cardParams(this, Ui.CHANNEL_W));
     }
 
@@ -760,7 +810,7 @@ public class MainActivity extends Activity {
 
     private void fillGroups(List<Store.Followed> allFollowed) {
         View focused = getCurrentFocus();
-        boolean hadFocus = focused != null && isInside(focused, groupsCol);
+        boolean hadFocus = holdFocus(focused, groupsCol);
         groupsCol.removeAllViews();
         Map<String, Store.Followed> byKey = new HashMap<>();
         for (Store.Followed f : allFollowed) byKey.put(f.key().toLowerCase(java.util.Locale.ROOT), f);
@@ -856,9 +906,7 @@ public class MainActivity extends Activity {
             pillToFocus = null;
             groupPillFocus = null;
         } else if (hadFocus) {
-            View f = firstIn(groupsCol);
-            if (f == null) f = firstIn(col);
-            if (f != null) f.requestFocus();
+            restoreFocus(groupsCol, null);
         }
     }
 
@@ -929,7 +977,7 @@ public class MainActivity extends Activity {
 
     private void fillRecent() {
         View focused = getCurrentFocus();
-        boolean hadFocus = focused != null && isInside(focused, recentRow);
+        boolean hadFocus = holdFocus(focused, recentRow);
         recentRow.removeAllViews();
         List<Channel> list = store.recentChannels();
         list.removeIf(c -> !Provider.shown(c.service));
@@ -972,6 +1020,7 @@ public class MainActivity extends Activity {
                 });
                 return true;
             });
+            card.setTag("c:" + c.key());
             recentRow.addView(card, Ui.cardParams(this, Ui.CHANNEL_W));
         }
         if (hadFocus) restoreFocus(recentRow, recentFilterBar);
@@ -979,7 +1028,7 @@ public class MainActivity extends Activity {
 
     private void fillLineups() {
         View focused = getCurrentFocus();
-        boolean hadFocus = focused != null && isInside(focused, lineupsRow);
+        boolean hadFocus = holdFocus(focused, lineupsRow);
         lineupsRow.removeAllViews();
         List<Store.Lineup> list = store.lineups();
         Ui.setRowVisible(lineupsRow, !list.isEmpty());
@@ -1002,6 +1051,7 @@ public class MainActivity extends Activity {
                 });
                 return true;
             });
+            card.setTag("l:" + l.name);
             lineupsRow.addView(card, Ui.cardParams(this, Ui.WIDE_W));
         }
         if (hadFocus) restoreFocus(lineupsRow, null);
@@ -1080,7 +1130,7 @@ public class MainActivity extends Activity {
     private void fillPast(PastState st) {
         LinearLayout row = st.row;
         View focused = getCurrentFocus();
-        boolean hadFocus = focused != null && isInside(focused, row);
+        boolean hadFocus = holdFocus(focused, row);
         row.removeAllViews();
         List<Video> shown = new ArrayList<>();
         for (Video v : st.videos) if (Provider.shown(v.service)) shown.add(v);
@@ -1117,6 +1167,7 @@ public class MainActivity extends Activity {
             });
             return true;
         });
+        card.setTag("v:" + v.key());
         row.addView(card, Ui.cardParams(this, Ui.WIDE_W));
     }
 

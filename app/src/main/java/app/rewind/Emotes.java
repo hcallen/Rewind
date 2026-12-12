@@ -89,6 +89,8 @@ final class Emotes {
         final List<Part> parts;
         final Map<String, Pic> pictures;
         final boolean emoteOnly;
+        /** Shown before the name; may be null. */
+        List<Part> badges;
 
         Rendered(List<Part> parts, Map<String, Pic> pictures, boolean emoteOnly) {
             this.parts = parts;
@@ -674,17 +676,44 @@ final class Emotes {
 
     /** {@code fetch} false: only pictures already loaded (when chat is running behind). */
     static Rendered render(List<Part> parts, boolean fetch) {
+        return render(parts, fetch, null);
+    }
+
+    static Rendered render(List<Part> parts, boolean fetch, List<Part> badges) {
         Map<String, Pic> got = new HashMap<>();
+        load(parts, fetch, got);
+        if (badges != null) load(badges, fetch, got);
+        Rendered r = new Rendered(parts, got, emoteOnly(parts));
+        r.badges = badges;
+        return r;
+    }
+
+    private static void load(List<Part> parts, boolean fetch, Map<String, Pic> got) {
         for (Part p : parts) {
             if (!p.emote() || got.containsKey(p.url)) continue;
             Pic b = fetch ? picture(p.url) : inMemory(p.url);
             if (b != null) got.put(p.url, b);
         }
-        return new Rendered(parts, got, emoteOnly(parts));
+    }
+
+    /** A Kick channel's own subscriber badges: months → picture. */
+    static Map<String, String> kickSubBadges(String slug) {
+        if (slug == null || slug.isEmpty()) return Collections.emptyMap();
+        return cached("kickbadges:" + slug, () -> {
+            JSONArray a = Http.getJsonObject(KickProvider.SITE + "/api/v2/channels/" + Http.enc(slug)).optJSONArray("subscriber_badges");
+            Map<String, String> out = new HashMap<>();
+            for (int i = 0; a != null && i < a.length(); i++) {
+                JSONObject b = a.optJSONObject(i), pic = b == null ? null : b.optJSONObject("badge_image");
+                String src = pic == null ? "" : J.str(pic, "src");
+                if (src.startsWith("https://") && b.optInt("months") > 0) out.put(String.valueOf(b.optInt("months")), src);
+            }
+            return out;
+        });
     }
 
     private static Pic inMemory(String url) {
         Bitmap b = pictures.get(url);
+        if (b == null && Badges.isDrawn(url)) pictures.put(url, b = Badges.draw(url));
         if (b != null) return new Pic(b);
         Drawable d = moving.get(url);
         return d == null ? null : new Pic(d);
@@ -853,14 +882,28 @@ final class Emotes {
         return s;
     }
 
-    /** The line as shown: the name in its colour and bold, then the message with its emote pictures. */
-    static SpannableStringBuilder spannable(Context c, String user, int color, Rendered m, float textSp) {
+    /** The line as shown: badges (when on), the name in its colour and bold, then the message with its emote pictures. */
+    static SpannableStringBuilder spannable(Context c, String user, int color, Rendered m, Store store) {
         SpannableStringBuilder b = new SpannableStringBuilder();
+        float textPx = store.chatSize() * c.getResources().getDisplayMetrics().scaledDensity;
+        if (m.badges != null) for (Part p : m.badges) {
+            Pic pic = m.pictures.get(p.url);
+            if (pic == null) continue;
+            // A moving picture is shared with other lines at emote size, so a badge uses a copy of its own.
+            Drawable d = pic.moving == null ? new BitmapDrawable(c.getResources(), pic.still)
+                    : pic.moving.getConstantState() != null ? pic.moving.getConstantState().newDrawable() : null;
+            if (d == null) continue;
+            int size = Math.round(textPx * 1.1f);
+            d.setBounds(0, 0, Math.max(1, Math.round(size * (pic.w / (float) pic.h))), size);
+            b.append("\uFFFC");
+            b.setSpan(new Badges.Span(d, Math.round(textPx * 0.25f), store::chatBadges), b.length() - 1, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        int name = b.length();
         b.append(user);
-        b.setSpan(new ForegroundColorSpan(color), 0, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        b.setSpan(new StyleSpan(Typeface.BOLD), 0, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        b.setSpan(new ForegroundColorSpan(color), name, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        b.setSpan(new StyleSpan(Typeface.BOLD), name, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         b.append("  ");
-        int h = Math.round(textSp * c.getResources().getDisplayMetrics().scaledDensity * 1.6f);
+        int h = Math.round(textPx * 1.6f);
         for (Part p : m.parts) {
             Pic pic = p.emote() ? m.pictures.get(p.url) : null;
             if (pic == null) {

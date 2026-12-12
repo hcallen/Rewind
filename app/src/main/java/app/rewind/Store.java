@@ -346,6 +346,15 @@ final class Store {
         settings.edit().putBoolean("hideBots", on).apply();
     }
 
+    /** Badges before chatters' names (Kick and Twitch). */
+    boolean chatBadges() {
+        return settings.getBoolean("chatBadges", true);
+    }
+
+    void setChatBadges(boolean on) {
+        settings.edit().putBoolean("chatBadges", on).apply();
+    }
+
     boolean hideEmoteOnly() {
         return settings.getBoolean("hideEmoteOnly", false);
     }

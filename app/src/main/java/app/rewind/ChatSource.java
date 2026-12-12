@@ -15,6 +15,8 @@ interface ChatSource {
         boolean emoteOnly;
         /** The message in pieces (text and emote pictures); null: just {@link #text}. */
         java.util.List<Emotes.Part> parts;
+        /** Shown before the name (see {@link Badges}); null: none. */
+        java.util.List<Emotes.Part> badges;
         /** Filled in off the main thread before showing: pieces with their pictures loaded. */
         Emotes.Rendered rendered;
     }

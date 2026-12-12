@@ -29,6 +29,8 @@ final class LiveScrub {
     private Channel channel;
     private SeekBar bar;
     private long pending = -1; // from the stream's start
+    /** How far behind live the stream plays (it was paused): going back starts from there. */
+    java.util.function.LongSupplier behind = () -> 0;
 
     LiveScrub(Activity a, FrameLayout root, Store store, ExecutorService io, Handler main, Runnable onCommit) {
         this.a = a;
@@ -97,7 +99,7 @@ final class LiveScrub {
         v.live = true;
         bar = new SeekBar(a, v, "◀ ▶ move · OK watch from here · Back returns to live");
         root.addView(bar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
-        pending = liveEdge() - MIN_BEHIND_MS + 10_000; // the first step lands at MIN_BEHIND_MS
+        pending = liveEdge() - Math.max(MIN_BEHIND_MS, behind.getAsLong()) + 10_000; // the first step lands there
     }
 
     private void step(int dir, int repeat) {

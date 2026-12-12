@@ -45,6 +45,8 @@ import javax.net.ssl.SSLSocketFactory;
 final class LiveChat {
     static final int WIDTH_DP = 320;
     private static final int MAX_LINES = 45;
+    /** On joining, up to this many earlier messages (where the site gives them), so chat starts full. */
+    private static final int JOIN_LINES = 40;
     private static final int[] DEFAULT_COLORS = {
             0xFFFF6B6B, 0xFF5EE37A, 0xFF5EA8E3, 0xFFFFC34A,
             0xFFC792EA, 0xFF4DD0E1, 0xFFFF9E64, 0xFFF78C6C
@@ -55,7 +57,7 @@ final class LiveChat {
     private final Handler main;
     private final Store store;
     private WebView web;
-    private LinearLayout nativePanel;
+    private ChatLines nativePanel;
     private TextView nativeEmpty;
     private View video;
     private String loaded;
@@ -283,6 +285,10 @@ final class LiveChat {
         if (panel == null) return;
         for (int i = 0; i < panel.getChildCount(); i++) {
             View v = panel.getChildAt(i);
+            if (v instanceof TextView) { // badges switched on or off: the line is laid out again
+                CharSequence s = ((TextView) v).getText();
+                if (s instanceof android.text.Spanned && ((android.text.Spanned) s).getSpans(0, s.length(), Badges.Span.class).length > 0) ((TextView) v).setText(s);
+            }
             if (v.getTag() instanceof Integer) v.setVisibility(hidden((Integer) v.getTag(), store) ? View.GONE : View.VISIBLE);
         }
     }
@@ -373,7 +379,7 @@ final class LiveChat {
                 java.util.List<org.json.JSONObject> list = new java.util.ArrayList<>();
                 if (arr != null) for (int i = 0; i < arr.length(); i++) if (arr.optJSONObject(i) != null) list.add(arr.optJSONObject(i));
                 java.util.Collections.sort(list, (x, y) -> J.str(x, "created_at").compareTo(J.str(y, "created_at")));
-                int skip = first ? Math.max(0, list.size() - 15) : 0; // on joining, just the last few
+                int skip = first ? Math.max(0, list.size() - JOIN_LINES) : 0; // on joining, just the last few
                 // New lines are spread over the time until the next check, so chat flows instead of jumping in bursts.
                 int fresh = 0;
                 for (int i = skip; i < list.size(); i++) if (!seen.contains(J.str(list.get(i), "id"))) fresh++;
@@ -396,7 +402,7 @@ final class LiveChat {
                     if (user.isEmpty()) continue;
                     long due = base + spacing * n++;
                     kickDue = due;
-                    post(user, parseColor(color, user), Emotes.kickParts(J.str(m, "content")), Service.KICK, c0.id, myGen, due);
+                    post(user, parseColor(color, user), Emotes.kickParts(J.str(m, "content")), Badges.kick(idn), Service.KICK, c0.id, myGen, due);
                 }
                 while (seen.size() > 500) {
                     java.util.Iterator<String> it = seen.iterator();
@@ -433,7 +439,7 @@ final class LiveChat {
                     if (m != null && !m.optBoolean("is_hidden")) list.add(m);
                 }
                 java.util.Collections.sort(list, (x, y) -> Long.compare(x.optLong("timestamp"), y.optLong("timestamp")));
-                int skip = first ? Math.max(0, list.size() - 15) : 0;
+                int skip = first ? Math.max(0, list.size() - JOIN_LINES) : 0;
                 int fresh = 0;
                 for (int i = skip; i < list.size(); i++) if (!seen.contains(J.str(list.get(i), "comment_id"))) fresh++;
                 long now = android.os.SystemClock.uptimeMillis();
@@ -453,7 +459,7 @@ final class LiveChat {
                     due = base + spacing * n++;
                     java.util.List<Emotes.Part> parts = new java.util.ArrayList<>();
                     parts.add(new Emotes.Part(text, null));
-                    post(user, parseColor("", user), parts, Service.ODYSEE, c0.id, myGen, due);
+                    post(user, parseColor("", user), parts, null, Service.ODYSEE, c0.id, myGen, due);
                 }
                 while (seen.size() > 500) {
                     java.util.Iterator<String> it = seen.iterator();
@@ -530,7 +536,7 @@ final class LiveChat {
                     first = false;
                     continue;
                 }
-                int skip = first ? Math.max(0, arr.length() - 15) : 0; // on joining, just the last few
+                int skip = first ? Math.max(0, arr.length() - JOIN_LINES) : 0; // on joining, just the last few
                 long now = android.os.SystemClock.uptimeMillis();
                 long base = Math.max(now, due);
                 if (base - now > YOUTUBE_POLL_MS * 2) base = now + YOUTUBE_POLL_MS;
@@ -560,7 +566,7 @@ final class LiveChat {
                     int color = "owner".equals(type) ? 0xFFFFD600 : "moderator".equals(type) ? 0xFF5E84F1
                             : "member".equals(type) ? 0xFF2BA640 : parseColor("", user);
                     due = base + spacing * n++;
-                    post(user, color, parts, Service.YOUTUBE, c0.id, myGen, due);
+                    post(user, color, parts, null, Service.YOUTUBE, c0.id, myGen, due);
                 }
                 first = false;
             } catch (Exception ignored) {
@@ -595,7 +601,7 @@ final class LiveChat {
                             joined = true;
                         } else if (line.equals("MVN HISTORYEND")) {
                             // On joining, just the last few lines of what was said before.
-                            for (int i = Math.max(0, history.size() - 15); i < history.size(); i++) vaughnPost(history.get(i), c0, myGen);
+                            for (int i = Math.max(0, history.size() - JOIN_LINES); i < history.size(); i++) vaughnPost(history.get(i), c0, myGen);
                             history.clear();
                         } else {
                             String[] m = vaughnLine(line, chan);
@@ -666,11 +672,12 @@ final class LiveChat {
 
     /** Turns the channel's emote words into pictures (off the chat thread), then shows the line. */
     private void post(String user, int color, java.util.List<Emotes.Part> parts, Service service, String channelId, int myGen) {
-        post(user, color, parts, service, channelId, myGen, 0);
+        post(user, color, parts, null, service, channelId, myGen, 0);
     }
 
     /** {@code dueAt}: when to show it (uptime ms); 0 = right away. */
-    private void post(String user, int color, java.util.List<Emotes.Part> parts, Service service, String channelId, int myGen, long dueAt) {
+    private void post(String user, int color, java.util.List<Emotes.Part> parts, java.util.List<Emotes.Part> badges,
+                      Service service, String channelId, int myGen, long dueAt) {
         if (pending.get() > 200) return; // hopelessly behind: skip rather than grow forever
         pending.incrementAndGet();
         try {
@@ -684,7 +691,7 @@ final class LiveChat {
                     words = w;
                     wordsFor = key;
                 }
-                Emotes.Rendered r = Emotes.render(Emotes.withWords(parts, w), !behind); // behind: no waiting on new pictures
+                Emotes.Rendered r = Emotes.render(Emotes.withWords(parts, w), !behind, Badges.resolve(badges, channelId)); // behind: no waiting on new pictures
                 Runnable show = () -> {
                     if (myGen != gen || nativePanel == null || a.isFinishing() || a.isDestroyed()) return;
                     appendNative(user, color, r);
@@ -798,7 +805,7 @@ final class LiveChat {
         }
         String user = "";
         String colorHex = "";
-        String emotes = "";
+        String emotes = "", badges = "";
         for (String kv : tags.split(";")) {
             int eq = kv.indexOf('=');
             if (eq <= 0) continue;
@@ -806,6 +813,7 @@ final class LiveChat {
             if (k.equals("display-name")) user = v;
             else if (k.equals("color")) colorHex = v;
             else if (k.equals("emotes")) emotes = v;
+            else if (k.equals("badges")) badges = v;
         }
         if (user.isEmpty()) {
             int bang = line.indexOf('!', pos);
@@ -815,12 +823,12 @@ final class LiveChat {
         int color = parseColor(colorHex, user);
         Channel c = currentChannel;
         String channelId = c != null && c.service == Service.TWITCH && c.id.matches("\\d+") ? c.id : "";
-        post(user, color, Emotes.twitchParts(text, emotes), Service.TWITCH, channelId, myGen);
+        post(user, color, Emotes.twitchParts(text, emotes), Badges.twitch(badges), Service.TWITCH, channelId, myGen, 0);
     }
 
     private void appendNative(String user, int color, Emotes.Rendered r) {
         if (nativeEmpty.getParent() != null) nativePanel.removeView(nativeEmpty);
-        SpannableStringBuilder b = Emotes.spannable(a, user, readable(color), r, store.chatSize());
+        SpannableStringBuilder b = Emotes.spannable(a, user, readable(color), r, store);
         TextView t = new TextView(a);
         t.setText(b);
         t.setTextColor(Ui.TEXT);
@@ -830,16 +838,13 @@ final class LiveChat {
         // Filtered lines stay in the list, hidden, so switching a setting applies at once both ways.
         tag(t, user, r.emoteOnly, isBot(user, textOf(r.parts)), store);
         nativePanel.addView(t);
-        while (nativePanel.getChildCount() > MAX_LINES) nativePanel.removeViewAt(0);
+        nativePanel.trim(MAX_LINES, MAX_LINES * 4);
         if (t.getVisibility() == View.GONE) return;
         // Slide the lines up by the new line's height instead of jumping.
         int w = nativePanel.getWidth() - nativePanel.getPaddingLeft() - nativePanel.getPaddingRight();
         if (w > 0 && nativePanel.getVisibility() == View.VISIBLE) {
             t.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-            float from = Math.min(nativePanel.getTranslationY() + t.getMeasuredHeight(), Ui.dp(a, 120));
-            nativePanel.animate().cancel();
-            nativePanel.setTranslationY(from);
-            nativePanel.animate().translationY(0).setDuration(220).setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+            nativePanel.slideUp(t.getMeasuredHeight(), Ui.dp(a, 120));
         }
     }
 

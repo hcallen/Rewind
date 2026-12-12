@@ -66,6 +66,45 @@ final class ChatPanel extends ChatLines {
         Emotes.preload(service, emoteChannel);
     }
 
+    private boolean available;
+    private Runnable onAvailable;
+
+    /** Whether this stream has any recorded chat, as far as is known (see {@link #lookForChat}). */
+    boolean available() {
+        return available;
+    }
+
+    private void setAvailable() {
+        if (available) return;
+        available = true;
+        if (onAvailable != null) onAvailable.run();
+    }
+
+    /**
+     * Some past streams have no recorded chat at all. Looks for a message at moments spread over the stream and
+     * runs {@code found} on the main thread at the first one (or when the site can't be asked: better to offer
+     * chat than to hide it). Nothing happens when there's none.
+     */
+    void lookForChat(long startMs, long durMs, Runnable found) {
+        onAvailable = found;
+        final int points = 24;
+        io.execute(() -> {
+            int failed = 0;
+            boolean any = false;
+            for (int i = 0; i < points && !any && !Thread.currentThread().isInterrupted(); i++) {
+                long at = startMs + Math.round(durMs * ((0.1 + i * 0.618) % 1) * 0.98); // evenly spread, in a mixed order
+                try {
+                    any = !source.after(at).isEmpty();
+                } catch (Exception e) {
+                    if (++failed >= 3) any = true;
+                }
+            }
+            if (any) main.post(() -> {
+                if (!io.isShutdown()) setAvailable();
+            });
+        });
+    }
+
     /** Call about once a second with the moment being watched (epoch ms). */
     void update(long nowMs) {
         if (nowMs <= 0) return;
@@ -104,7 +143,7 @@ final class ChatPanel extends ChatLines {
                     if (Thread.currentThread().isInterrupted()) break;
                     List<Emotes.Part> parts = m.parts != null ? m.parts : java.util.Collections.singletonList(new Emotes.Part(m.text, null));
                     parts = Emotes.withWords(parts, words);
-                    m.rendered = Emotes.render(parts);
+                    m.rendered = Emotes.render(parts, true, Badges.resolve(m.badges, emoteChannel));
                     m.emoteOnly = m.rendered.emoteOnly;
                 }
             }
@@ -137,10 +176,11 @@ final class ChatPanel extends ChatLines {
     }
 
     private void show(ChatSource.Message m) {
+        setAvailable();
         if (empty.getParent() != null) removeView(empty);
         SpannableStringBuilder b;
         if (m.rendered != null) {
-            b = Emotes.spannable(getContext(), m.user, readable(m.color), m.rendered, store.chatSize());
+            b = Emotes.spannable(getContext(), m.user, readable(m.color), m.rendered, store);
         } else {
             b = new SpannableStringBuilder();
             b.append(m.user);
@@ -157,13 +197,13 @@ final class ChatPanel extends ChatLines {
         // Filtered lines stay in the list, hidden, so switching a setting applies at once both ways.
         LiveChat.tag(t, m.user, m.emoteOnly, LiveChat.isBot(m.user, m.text), store);
         addView(t);
-        while (getChildCount() > MAX_LINES) removeViewAt(0);
+        trim(MAX_LINES, MAX_LINES * 4);
     }
 
     private int shownFilters;
 
     private int filters() {
-        return (store.hideEmoteOnly() ? 1 : 0) | (store.hideBots() ? 2 : 0);
+        return (store.hideEmoteOnly() ? 1 : 0) | (store.hideBots() ? 2 : 0) | (store.chatBadges() ? 4 : 0);
     }
 
     /** Shows or hides the filtered lines already on screen (after a filter setting changes). */
