@@ -117,6 +117,9 @@ final class LiveChat {
             return;
         }
         final int g = ++gen;
+        removedIds.clear(); // another chat: its removals start over
+        removedUsers.clear();
+        clearedAt = 0;
         if (!on || c == null || !c.live || c.service == Service.BITCHUTE) { // BitChute streams have no chat
             stopIrc();
             setVisible(false);
@@ -739,6 +742,12 @@ final class LiveChat {
     /** {@code dueAt}: when to show it (uptime ms); 0 = right away. */
     private void post(String user, int color, java.util.List<Emotes.Part> parts, java.util.List<Emotes.Part> badges,
                       Service service, String channelId, int myGen, long dueAt) {
+        post(user, color, parts, badges, service, channelId, myGen, dueAt, null);
+    }
+
+    /** {@code twitch}: a Twitch line's {message id, lower-case login, send time}, or null. */
+    private void post(String user, int color, java.util.List<Emotes.Part> parts, java.util.List<Emotes.Part> badges,
+                      Service service, String channelId, int myGen, long dueAt, String[] twitch) {
         if (pending.get() > 200) return; // hopelessly behind: skip rather than grow forever
         pending.incrementAndGet();
         try {
@@ -755,7 +764,7 @@ final class LiveChat {
                 Emotes.Rendered r = Emotes.render(Emotes.withWords(parts, w), !behind, Badges.resolve(badges, channelId)); // behind: no waiting on new pictures
                 Runnable show = () -> {
                     if (myGen != gen || nativePanel == null || a.isFinishing() || a.isDestroyed()) return;
-                    appendNative(user, color, r);
+                    appendNative(user, color, r, twitch);
                 };
                 if (dueAt > android.os.SystemClock.uptimeMillis()) main.postAtTime(show, dueAt);
                 else main.post(show);
@@ -813,7 +822,7 @@ final class LiveChat {
                 ircSocket = sock;
                 BufferedWriter out = new BufferedWriter(new OutputStreamWriter(sock.getOutputStream(), StandardCharsets.UTF_8));
                 BufferedReader in = new BufferedReader(new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8));
-                out.write("CAP REQ :twitch.tv/tags\r\n");
+                out.write("CAP REQ :twitch.tv/tags twitch.tv/commands\r\n"); // commands: moderator removals (CLEARMSG, CLEARCHAT)
                 out.write("PASS SCHMOOPIIE\r\n");
                 out.write("NICK justinfan" + (10000 + rnd.nextInt(89999)) + "\r\n");
                 out.write("JOIN #" + login + "\r\n");
@@ -827,7 +836,12 @@ final class LiveChat {
                         out.flush();
                         continue;
                     }
-                    if (!line.contains(" PRIVMSG #")) continue;
+                    String cmd = ircCommand(line);
+                    if (cmd.equals("CLEARMSG") || cmd.equals("CLEARCHAT")) {
+                        parseRemoval(line, myGen);
+                        continue;
+                    }
+                    if (!cmd.equals("PRIVMSG")) continue;
                     parseAndPost(line, myGen);
                 }
             } catch (Exception ignored) {
@@ -870,28 +884,129 @@ final class LiveChat {
         }
         String user = "";
         String colorHex = "";
-        String emotes = "", badges = "";
+        String emotes = "", badges = "", msgId = "", sentAt = "";
         for (String kv : tags.split(";")) {
             int eq = kv.indexOf('=');
             if (eq <= 0) continue;
             String k = kv.substring(0, eq), v = kv.substring(eq + 1);
-            if (k.equals("display-name")) user = v;
+            if (k.equals("id")) msgId = v;
+            else if (k.equals("tmi-sent-ts")) sentAt = v;
+            else if (k.equals("display-name")) user = v;
             else if (k.equals("color")) colorHex = v;
             else if (k.equals("emotes")) emotes = v;
             else if (k.equals("badges")) badges = v;
         }
-        if (user.isEmpty()) {
-            int bang = line.indexOf('!', pos);
-            if (bang > pos + 1 && line.charAt(pos) == ':') user = line.substring(pos + 1, bang);
-        }
+        String login = "";
+        int bang = line.indexOf('!', pos);
+        if (bang > pos + 1 && line.charAt(pos) == ':') login = line.substring(pos + 1, bang).toLowerCase(Locale.ROOT);
+        if (user.isEmpty()) user = login;
         if (user.isEmpty()) return;
         int color = parseColor(colorHex, user);
         Channel c = currentChannel;
         String channelId = c != null && c.service == Service.TWITCH && c.id.matches("\\d+") ? c.id : "";
-        post(user, color, Emotes.twitchParts(text, emotes), Badges.twitch(badges), Service.TWITCH, channelId, myGen, 0);
+        post(user, color, Emotes.twitchParts(text, emotes), Badges.twitch(badges), Service.TWITCH, channelId, myGen, 0,
+                new String[]{msgId, login, sentAt});
     }
 
-    private void appendNative(String user, int color, Emotes.Rendered r) {
+    // ---------------- lines a Twitch moderator removed: kept, dimmed and labelled ----------------
+
+    /** Removed before their line was drawn (it's drawn marked): message ids, and logins → {time, label}. */
+    private final java.util.Set<String> removedIds = new java.util.LinkedHashSet<>();
+    private final java.util.Map<String, Object[]> removedUsers = new java.util.LinkedHashMap<String, Object[]>() {
+        @Override
+        protected boolean removeEldestEntry(Entry<String, Object[]> eldest) {
+            return size() > 1000; // a busy chat's timeouts over hours: their lines scrolled away long ago
+        }
+    };
+    /** The whole chat was cleared at this send time (lines sent before it are marked). */
+    private long clearedAt;
+
+    /** An IRC line's command (PRIVMSG, CLEARMSG …): the word after the tags and the sender, never the message text. */
+    static String ircCommand(String line) {
+        int p = 0;
+        if (line.startsWith("@")) {
+            p = line.indexOf(' ') + 1;
+            if (p <= 0) return "";
+        }
+        if (line.startsWith(":", p)) {
+            p = line.indexOf(' ', p) + 1;
+            if (p <= 0) return "";
+        }
+        int e = line.indexOf(' ', p);
+        return e < 0 ? line.substring(p) : line.substring(p, e);
+    }
+
+    /** CLEARMSG (one message deleted) or CLEARCHAT (someone timed out or banned, or the whole chat cleared). */
+    private void parseRemoval(String line, int myGen) {
+        if (!line.startsWith("@")) return;
+        int sp = line.indexOf(' ');
+        if (sp < 0) return;
+        String target = "", duration = null;
+        long at = System.currentTimeMillis();
+        for (String kv : line.substring(1, sp).split(";")) {
+            int eq = kv.indexOf('=');
+            if (eq <= 0) continue;
+            String k = kv.substring(0, eq), v = kv.substring(eq + 1);
+            if (k.equals("target-msg-id")) target = v;
+            else if (k.equals("ban-duration")) duration = v;
+            else if (k.equals("tmi-sent-ts") && J.parseLong(v) > 0) at = J.parseLong(v);
+        }
+        boolean one = ircCommand(line).equals("CLEARMSG");
+        int colon = line.indexOf(" :", line.indexOf(one ? " CLEARMSG #" : " CLEARCHAT #"));
+        String who = colon < 0 ? "" : line.substring(colon + 2).trim().toLowerCase(Locale.ROOT);
+        final String id = target;
+        final long when = at;
+        final String label = one ? "Deleted by a moderator" : who.isEmpty() ? "Chat cleared by a moderator"
+                : duration != null ? "Timed out" : "Banned";
+        main.post(() -> {
+            if (myGen != gen) return;
+            if (one) {
+                if (id.isEmpty()) return;
+                removedIds.add(id);
+                if (removedIds.size() > 500) {
+                    java.util.Iterator<String> it = removedIds.iterator();
+                    it.next();
+                    it.remove();
+                }
+            } else if (who.isEmpty()) clearedAt = when;
+            else removedUsers.put(who, new Object[]{when, label});
+            if (nativePanel == null) return;
+            for (int i = 0; i < nativePanel.getChildCount(); i++) {
+                View v = nativePanel.getChildAt(i);
+                if (!(v instanceof TextView) || !(v.getTag(R.id.chat_msg) instanceof String[])) continue;
+                String[] m = (String[]) v.getTag(R.id.chat_msg);
+                boolean hit = one ? id.equals(m[0]) : (who.isEmpty() || who.equals(m[1])) && J.parseLong(m[2]) <= when;
+                if (hit) markRemoved((TextView) v, label);
+            }
+        });
+    }
+
+    /** Why a line about to be drawn was already removed, or null. */
+    private String removedWhy(String[] m) {
+        if (removedIds.contains(m[0])) return "Deleted by a moderator";
+        long sent = J.parseLong(m[2]);
+        Object[] u = removedUsers.get(m[1]);
+        if (u != null && sent <= (Long) u[0]) return (String) u[1];
+        if (clearedAt > 0 && sent <= clearedAt) return "Chat cleared by a moderator";
+        return null;
+    }
+
+    /** Dims the line and adds why (once): it stays readable rather than vanishing. */
+    private void markRemoved(TextView t, String label) {
+        String[] m = (String[]) t.getTag(R.id.chat_msg);
+        if (m == null || m.length > 3) return; // already marked
+        t.setTag(R.id.chat_msg, new String[]{m[0], m[1], m[2], label});
+        SpannableStringBuilder b = new SpannableStringBuilder(t.getText());
+        int start = b.length();
+        b.append("  ").append(I18n.t(label));
+        b.setSpan(new ForegroundColorSpan(0xFFE57373), start, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        b.setSpan(new StyleSpan(Typeface.ITALIC), start, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        b.setSpan(new android.text.style.RelativeSizeSpan(0.8f), start, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        t.setText(b);
+        t.setAlpha(0.55f);
+    }
+
+    private void appendNative(String user, int color, Emotes.Rendered r, String[] twitch) {
         if (nativeEmpty.getParent() != null) nativePanel.removeView(nativeEmpty);
         SpannableStringBuilder b = Emotes.spannable(a, user, readable(color), r, store);
         TextView t = new TextView(a);
@@ -902,6 +1017,11 @@ final class LiveChat {
         applyShadow(t, ChatLayout.overVideo(store));
         // Filtered lines stay in the list, hidden, so switching a setting applies at once both ways.
         tag(t, user, r.emoteOnly, isBot(user, textOf(r.parts)), store);
+        if (twitch != null) {
+            t.setTag(R.id.chat_msg, twitch);
+            String why = removedWhy(twitch);
+            if (why != null) markRemoved(t, why);
+        }
         nativePanel.addView(t);
         nativePanel.trim(MAX_LINES, MAX_LINES * 4);
         if (t.getVisibility() == View.GONE) return;

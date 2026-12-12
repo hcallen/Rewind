@@ -136,6 +136,10 @@ public class MainActivity extends Activity {
             @Override public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
                 v.removeOnLayoutChangeListener(this);
                 startup.firstLayout();
+                if (topLeftAfterLayout) {
+                    topLeftAfterLayout = false;
+                    if (!touched) main.post(MainActivity.this::focusTopLeft);
+                }
             }
         });
         scroll.setFillViewport(true);
@@ -376,6 +380,7 @@ public class MainActivity extends Activity {
     private final Runnable liveTick = new Runnable() {
         @Override
         public void run() {
+            if (adoptShared()) return; // it schedules the next tick
             if (liveCheckDue()) loadFollowing();
             main.postDelayed(this, Math.max(1000L, Store.liveCheckSec() * 1000L - (System.currentTimeMillis() - lastFollowLoad)));
         }
@@ -420,11 +425,94 @@ public class MainActivity extends Activity {
         // Opening Rewind: check who's live, holding the remote until that's in (every row is still arriving).
         // Back from Settings, Stats or a stream: only when the last check is older than "Check who's live" says,
         // or the follows changed; otherwise the rows are redrawn from what's known.
+        if (!startFocusSet && openFromSaved()) return;
         if (!startFocusSet) holdKeysWhileLoading();
+        else if (adoptShared()) return;
         if (!startFocusSet || !followKeys().equals(lastFollowKeys) || liveCheckDue()) loadFollowing();
         else {
             fillFollowing();
             loadPast(false);
+        }
+    }
+
+    /** A saved check younger than this opens home straight away; an older one waits behind the loading screen. */
+    private static final long SAVED_MAX_MS = 2 * 60 * 60_000L;
+
+    /**
+     * Opening Rewind with a recent saved check of who's live: home shows it at once (the top-right note says how
+     * old it is) and the remote works right away, while a fresh check fills in each service as it answers.
+     */
+    private boolean openFromSaved() {
+        LiveState.Snapshot snap = LiveState.read();
+        if (snap == null || snap.age() < 0 || snap.age() > SAVED_MAX_MS) return false;
+        fresh = snap.live;
+        liveRefreshedAt = snap.at;
+        seenSavedAt = snap.at;
+        startFocusSet = true;
+        loadFollowing(); // draws the saved rows first, then checks
+        topLeftAfterLayout = true; // tiles count as on screen only once they're laid out
+        return true;
+    }
+
+    /**
+     * The live pop-ups checked more recently than home did (while a stream was on screen): use that check
+     * instead of asking every service again. True when it did.
+     */
+    private boolean adoptShared() {
+        LiveState.Snapshot snap = LiveState.read();
+        long interval = Store.liveCheckSec() * 1000L;
+        if (snap == null || snap.at <= seenSavedAt || snap.age() > interval - 10_000 || !followKeys().equals(lastFollowKeys)) return false;
+        seenSavedAt = snap.at;
+        Map<String, Channel> m = fresh == null ? new HashMap<>() : new HashMap<>(fresh);
+        for (Store.Followed f : store.allFollowed()) {
+            String k = f.key().toLowerCase(java.util.Locale.ROOT);
+            Channel c = snap.live.get(k);
+            if (c != null) m.put(k, c);
+            else if (m.get(k) != null && m.get(k).live) m.remove(k); // live then, not now
+        }
+        fresh = m;
+        lastFollowLoad = snap.at;
+        liveRefreshedAt = snap.at;
+        showLiveClock();
+        main.removeCallbacks(liveTick);
+        main.postDelayed(liveTick, Math.max(1000L, interval - snap.age()));
+        steadyOrTop(() -> {
+            fillFollowing();
+            loadPast(false);
+        });
+        return true;
+    }
+
+    private boolean topLeftAfterLayout;
+
+    /** The saved check home has already used (its own, or the live pop-ups'). */
+    private long seenSavedAt;
+
+    /** Before the first key press, updates keep the cursor on the top row's first tile; after it, where it is. */
+    private boolean touched;
+
+    private void steadyOrTop(Runnable fill) {
+        if (touched) {
+            steady(fill);
+            return;
+        }
+        fill.run();
+        focusTopLeft();
+    }
+
+    /** The first tile of the top row that has any, scrolled to the top. */
+    private void focusTopLeft() {
+        for (String id : store.homeRows()) {
+            LinearLayout l = sections.get(id);
+            if (l == null || l.getVisibility() != View.VISIBLE) continue;
+            List<String> n = new ArrayList<>();
+            List<Runnable> r = new ArrayList<>();
+            collectRows(l, n, r);
+            if (!r.isEmpty()) {
+                r.get(0).run();
+                scroll.post(() -> scroll.scrollTo(0, 0));
+                return;
+            }
         }
     }
 
@@ -508,18 +596,7 @@ public class MainActivity extends Activity {
         if (!startFocusSet) {
             // First time in: start at the top row's first tile, now that every row is in place.
             startFocusSet = true;
-            for (String id : store.homeRows()) {
-                LinearLayout l = sections.get(id);
-                if (l == null || l.getVisibility() != View.VISIBLE) continue;
-                List<String> n = new ArrayList<>();
-                List<Runnable> r = new ArrayList<>();
-                collectRows(l, n, r);
-                if (!r.isEmpty()) {
-                    r.get(0).run();
-                    scroll.post(() -> scroll.scrollTo(0, 0));
-                    break;
-                }
-            }
+            focusTopLeft();
         }
     }
 
@@ -1087,7 +1164,7 @@ public class MainActivity extends Activity {
             sortLive(live);
             addWatchTogetherCard(row, Store.dropHidden(live), fk);
             // Each group's newest streams: who's live first, then past streams newest first.
-            int total = store.groupTotal() <= 0 ? Integer.MAX_VALUE : store.groupTotal(), per = store.groupPerStreamer(), shownN = 0;
+            int total = store.groupTotal() <= 0 ? Integer.MAX_VALUE : store.groupTotal(), per = store.groupPerStreamer() <= 0 ? Integer.MAX_VALUE : store.groupPerStreamer(), shownN = 0;
             for (Channel c : live) {
                 if (shownN >= total) break;
                 addFollowedLiveCard(row, c);
@@ -1329,7 +1406,18 @@ public class MainActivity extends Activity {
             try {
                 List<Future<List<Channel>>> fs = new ArrayList<>();
                 for (Map.Entry<Service, List<Store.Followed>> e : byService.entrySet()) {
-                    fs.add(pool.submit(() -> Provider.of(e.getKey()).refresh(e.getValue())));
+                    fs.add(pool.submit(() -> {
+                        long t0 = android.os.SystemClock.uptimeMillis();
+                        try {
+                            List<Channel> got = Provider.of(e.getKey()).refresh(e.getValue());
+                            Diagnostics.serviceChecked(e.getKey(), android.os.SystemClock.uptimeMillis() - t0);
+                            main.post(() -> serviceAnswered(gen, got)); // each service shows as soon as it answers
+                            return got;
+                        } catch (Exception x) {
+                            Diagnostics.serviceChecked(e.getKey(), -1);
+                            throw x;
+                        }
+                    }));
                 }
                 for (Future<List<Channel>> f : fs) {
                     try {
@@ -1347,6 +1435,7 @@ public class MainActivity extends Activity {
                 liveRefreshedAt = System.currentTimeMillis();
                 showLiveClock();
                 store.refreshFollowedBatch(out);
+                seenSavedAt = LiveState.save(out);
                 fresh = out;
                 if (store.preload() && lastFollowKeys.equals(followKeys())) {
                     List<Channel> preload = new ArrayList<>();
@@ -1356,13 +1445,29 @@ public class MainActivity extends Activity {
                     }
                     MultiView.seedLiveCache(store, preload);
                 }
-                steady(() -> {
+                steadyOrTop(() -> {
                     fillFollowing();
                     loadPast(false);
                 });
                 releaseKeys();
             });
         });
+    }
+
+    /** One service's part of a check of who's live: its channels go in now, the rest stay as they were. */
+    private void serviceAnswered(int gen, List<Channel> got) {
+        if (gen != followGen || gone() || holdKeys || got.isEmpty()) return; // behind the loading screen: all at once
+        Map<String, Channel> m = fresh == null ? new HashMap<>() : new HashMap<>(fresh);
+        boolean changed = fresh == null;
+        for (Channel c : got) {
+            String k = c.key().toLowerCase(java.util.Locale.ROOT);
+            Channel was = m.put(k, c);
+            if ((was != null && was.live) != c.live) changed = true;
+        }
+        fresh = m;
+        // Redrawing every row is the slow part: only when someone went live or offline. Viewer counts and
+        // titles come with the last service.
+        if (changed) steadyOrTop(this::fillFollowing);
     }
 
     // ---------------- Past streams from followed channels ----------------
@@ -1516,8 +1621,8 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * What the row shows, newest first: up to cap streams per service, so the All pill always
-     * equals the exact sum of the service pills and every service's streams appear in All.
+     * What the row shows, newest first: "How many" streams in all, at most "Most from one service" from each.
+     * A service's pill shows its part of that, so the All pill always equals the exact sum of the service pills.
      */
     private List<Video> pastToShow(List<Video> newestFirst, Service only) {
         int limit = store.pastCount();
@@ -1525,12 +1630,14 @@ public class MainActivity extends Activity {
         int cap = perSvc > 0 ? Math.min(limit, perSvc) : limit;
         Map<Service, Integer> n = new EnumMap<>(Service.class);
         List<Video> out = new ArrayList<>();
+        int total = 0;
         for (Video v : newestFirst) {
-            if (only != null && v.service != only) continue;
+            if (total >= limit) break;
             int had = n.containsKey(v.service) ? n.get(v.service) : 0;
             if (had >= cap) continue;
             n.put(v.service, had + 1);
-            out.add(v);
+            total++;
+            if (only == null || v.service == only) out.add(v);
         }
         return out;
     }
@@ -1538,6 +1645,7 @@ public class MainActivity extends Activity {
     @Override
     public boolean dispatchKeyEvent(android.view.KeyEvent e) {
         ImageLoader.navigation(e);
+        if (!holdKeys && e.getAction() == android.view.KeyEvent.ACTION_DOWN && e.getKeyCode() != android.view.KeyEvent.KEYCODE_BACK) touched = true;
         if (holdKeys) {
             int k = e.getKeyCode();
             if (k == android.view.KeyEvent.KEYCODE_DPAD_UP || k == android.view.KeyEvent.KEYCODE_DPAD_DOWN

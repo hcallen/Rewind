@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- A Twitch chat line's message id, sender and send time (LiveChat), to mark it when a moderator removes it. -->
+    <item name="chat_msg" type="id" />
+</resources>

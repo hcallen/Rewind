@@ -1159,7 +1159,8 @@ final class Store {
     /** How many tiles a row shows: the same choices for every row (Continue watching, Recently watched, Past streams, groups). */
     static final int[] ROW_COUNTS = {5, 10, 15, 20, 25, 30, 50};
     static final int[] CONTINUE_COUNTS = ROW_COUNTS, RECENT_COUNTS = ROW_COUNTS, PAST_COUNTS = ROW_COUNTS, GROUP_TOTALS = ROW_COUNTS;
-    static final int[] GROUP_PER_STREAMER = {1, 2, 3, 5};
+    /** Most streams from one streamer in a group row (0 = no limit; 1 = each streamer's newest). */
+    static final int[] GROUP_PER_STREAMER = {0, 1, 5, 10, 15, 20};
 
     /** A saved row size from an older version (16, 24, "no limit"…) as the nearest choice there is now. */
     private static int rowCount(int v) {
@@ -1178,11 +1179,15 @@ final class Store {
     }
 
     int groupPerStreamer() {
-        return settings.getInt("groupPerStreamer", 1);
+        int v = settings.getInt("groupPerStreamer", 1);
+        if (v <= 0) return 0;
+        int best = 1; // an older version's 2 or 3: the nearest step
+        for (int c : GROUP_PER_STREAMER) if (c > 0 && Math.abs(c - v) < Math.abs(best - v)) best = c;
+        return best;
     }
 
     void setGroupPerStreamer(int n) {
-        settings.edit().putInt("groupPerStreamer", Math.max(1, n)).apply();
+        settings.edit().putInt("groupPerStreamer", Math.max(0, n)).apply();
     }
 
     /** How many streamers the Recently watched row shows. */
@@ -1207,7 +1212,8 @@ final class Store {
         }
     }
     static final int[] PAST_DAYS = {0, 1, 3, 7, 14, 30};
-    static final int[] PAST_PER_SERVICE = {0, 3, 6, 12};
+    /** Most past streams from one service within the row (0 = no limit): steps like the rows' own counts. */
+    static final int[] PAST_PER_SERVICE = {0, 5, 10, 15, 20, 25};
 
     /** How many unfinished streams the Continue watching row shows (resume points beyond it stay). */
     int continueLimit() {
@@ -1220,7 +1226,7 @@ final class Store {
         }
     }
 
-    /** How many past streams the home row shows. */
+    /** How many past streams the home row shows, from every service together, newest first. */
     int pastCount() {
         return rowCount(settings.getInt("pastCount", 20));
     }
@@ -1240,7 +1246,11 @@ final class Store {
 
     /** At most N from each service, so one doesn't crowd out the rest; 0 = no limit. */
     int pastPerService() {
-        return settings.getInt("pastPerService", 0);
+        int v = settings.getInt("pastPerService", 0);
+        if (v <= 0) return 0;
+        int best = PAST_PER_SERVICE[1]; // an older version's 3, 6 or 12: the nearest step
+        for (int c : PAST_PER_SERVICE) if (c > 0 && Math.abs(c - v) < Math.abs(best - v)) best = c;
+        return best;
     }
 
     void setPastPerService(int n) {

@@ -131,20 +131,27 @@ final class WebSettings {
         String[][] startOpts = new String[starts.size()][];
         for (int i = 0; i < starts.size(); i++) startOpts[i] = new String[]{starts.get(i), SettingsActivity.startLabel(starts.get(i))};
         // The same sub-headings and order as Settings → Home screen on the TV.
+        String[] sorts = {"viewers", "newest", "name"};
+        String[][] sortOpts = new String[sorts.length][];
+        for (int i = 0; i < sorts.length; i++) sortOpts[i] = new String[]{sorts[i], SettingsActivity.liveSortLabel(sorts[i])};
         Group home = new Group("home", "Home screen", "The rows on the home screen, in order. Show or hide them here; move them in Settings on the TV.")
                 .choice("startScreen", "When Rewind starts", "What opens first", startOpts, s::startScreen, s::setStartScreen)
                 .bool("watchTogether", SettingsActivity.label("watchTogether"), SettingsActivity.note("watchTogether"), s::watchTogetherCard, s::setWatchTogetherCard)
                 .heading("Continue watching row")
                 .ints("continueLimit", "How many", "Most recently watched first", Store.CONTINUE_COUNTS, limitName, s::continueLimit, s::setContinueLimit)
-                .heading("Recently watched row")
-                .ints("recentLimit", "How many", "Most recently watched first", Store.RECENT_COUNTS, I18n::channels, s::recentLimit, s::setRecentLimit)
+                .heading("Live now row")
+                .choice("liveSort", SettingsActivity.label("liveSort"), SettingsActivity.note("liveSort"), sortOpts, s::liveSort, s::setLiveSort)
+                .ints("liveCheck", SettingsActivity.label("liveCheck"), SettingsActivity.note("liveCheck"), Store.LIVE_CHECK_SECS, Store::liveCheckLabel, Store::liveCheckSec, s::setLiveCheckSec)
+                .bool("liveRefreshInfo", SettingsActivity.label("liveRefreshInfo"), SettingsActivity.note("liveRefreshInfo"), Store::liveRefreshInfo, s::setLiveRefreshInfo)
                 .heading("Past streams row")
-                .ints("pastCount", "How many", "Past streams per service on the home screen", Store.PAST_COUNTS, I18n::streams, s::pastCount, s::setPastCount)
+                .ints("pastCount", "How many", "Newest first, from every service together", Store.PAST_COUNTS, I18n::streams, s::pastCount, s::setPastCount)
                 .ints("pastDays", "How far back", "Leave out older streams", Store.PAST_DAYS, SettingsActivity::pastDaysLabel, s::pastDays, s::setPastDays)
                 .ints("pastPerService", "Most from one service", "So one service doesn't crowd out the others", Store.PAST_PER_SERVICE, limitName, s::pastPerService, s::setPastPerService)
                 .heading("Group rows")
                 .ints("groupTotal", "How many", "Each group's newest streams, live first", Store.GROUP_TOTALS, limitName, s::groupTotal, s::setGroupTotal)
-                .ints("groupPerStreamer", "Per streamer", "So one streamer doesn't fill the row", Store.GROUP_PER_STREAMER, I18n::streams, s::groupPerStreamer, s::setGroupPerStreamer)
+                .ints("groupPerStreamer", "Per streamer", "So one streamer doesn't fill the row", Store.GROUP_PER_STREAMER, limitName, s::groupPerStreamer, s::setGroupPerStreamer)
+                .heading("Recently watched row")
+                .ints("recentLimit", "How many", "Most recently watched first", Store.RECENT_COUNTS, I18n::channels, s::recentLimit, s::setRecentLimit)
                 .heading("Rows");
         List<String> rowOrder = s.homeRows();
         for (int i = 0; i < rowOrder.size(); i++) {
@@ -169,22 +176,16 @@ final class WebSettings {
         float[] catchUps = {1.25f, 1.5f, 1.75f, 2f};
         String[][] catchOpts = new String[catchUps.length][];
         for (int i = 0; i < catchUps.length; i++) catchOpts[i] = new String[]{String.valueOf(catchUps[i]), StreamView.speedLabel(catchUps[i])};
-        String[] sorts = {"viewers", "newest", "name"};
-        String[][] sortOpts = new String[sorts.length][];
-        for (int i = 0; i < sorts.length; i++) sortOpts[i] = new String[]{sorts[i], SettingsActivity.liveSortLabel(sorts[i])};
         String[][] endOpts = new String[LiveEnd.MODES.length][];
         for (int i = 0; i < endOpts.length; i++) endOpts[i] = new String[]{LiveEnd.MODES[i], LiveEnd.label(LiveEnd.MODES[i])};
-        out.add(new Group("live", "Live streams", "Joining, catching up and finding live streams.")
+        out.add(new Group("live", "Live streams", "Catching up, live pop-ups and what happens when a stream ends.")
                 .choice("catchUp", SettingsActivity.label("catchUp"), SettingsActivity.note("catchUp"), catchOpts, () -> {
                     float now = s.catchUpSpeed();
                     for (float f : catchUps) if (Math.abs(f - now) < 0.01f) return String.valueOf(f);
                     return String.valueOf(now);
                 }, v -> s.setCatchUpSpeed(Float.parseFloat(v)))
                 .bool("alerts", SettingsActivity.label("alerts"), SettingsActivity.note("alerts"), Alerts::enabled, Alerts::setEnabled)
-                .choice("liveEnd", SettingsActivity.label("liveEnd"), SettingsActivity.note("liveEnd"), endOpts, s::liveEnd, s::setLiveEnd)
-                .ints("liveCheck", SettingsActivity.label("liveCheck"), SettingsActivity.note("liveCheck"), Store.LIVE_CHECK_SECS, Store::liveCheckLabel, Store::liveCheckSec, s::setLiveCheckSec)
-                .bool("liveRefreshInfo", SettingsActivity.label("liveRefreshInfo"), SettingsActivity.note("liveRefreshInfo"), Store::liveRefreshInfo, s::setLiveRefreshInfo)
-                .choice("liveSort", SettingsActivity.label("liveSort"), SettingsActivity.note("liveSort"), sortOpts, s::liveSort, s::setLiveSort));
+                .choice("liveEnd", SettingsActivity.label("liveEnd"), SettingsActivity.note("liveEnd"), endOpts, s::liveEnd, s::setLiveEnd));
 
         String[] posLabels = ChatLayout.labels();
         String[][] posOpts = new String[ChatLayout.PLACES.length][];

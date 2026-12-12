@@ -47,6 +47,11 @@ final class ImageLoader {
     private final java.util.Map<String, Long> failed = Collections.synchronizedMap(new java.util.HashMap<>());
     private final java.util.Map<ImageView, String> targets = Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private final ExecutorService pool = Workers.IMAGES;
+    /** While a screen opens, pictures you can see come first; the rest wait this long from its opening. */
+    private static final long OPENING_MS = 4000;
+    private final long openedAt = android.os.SystemClock.uptimeMillis();
+    private final android.graphics.Rect seen = new android.graphics.Rect();
+
     /** The screen closed: nothing more is fetched for it. */
     private volatile boolean closed;
     /** Pictures being fetched: a second card wanting one waits for the same download. */
@@ -54,6 +59,10 @@ final class ImageLoader {
     private final Handler main = new Handler(Looper.getMainLooper());
 
     void load(final String url, final ImageView iv, final int requested) {
+        load(url, iv, requested, false);
+    }
+
+    private void load(final String url, final ImageView iv, final int requested, final boolean lookedAgain) {
         long now = android.os.SystemClock.uptimeMillis();
         boolean small = lowMemory || now < pressureUntil;
         int maxPx = small && requested > 0 ? Math.min(requested, 240) : requested;
@@ -72,9 +81,28 @@ final class ImageLoader {
         }
         iv.setImageDrawable(null);
         if (closed) return; // the screen is closing
+        if (now - openedAt < OPENING_MS && !(iv.getWidth() > 0 && iv.isShown() && iv.getGlobalVisibleRect(seen))) {
+            if (iv.getWidth() == 0 && !lookedAgain) {
+                // Not laid out yet: look again once the screen is (whether it's on screen isn't known before).
+                final android.view.ViewTreeObserver.OnGlobalLayoutListener[] once = {null};
+                once[0] = () -> {
+                    iv.getViewTreeObserver().removeOnGlobalLayoutListener(once[0]);
+                    main.post(() -> {
+                        if (!closed && key.equals(iv.getTag())) load(url, iv, requested, true);
+                    });
+                };
+                iv.getViewTreeObserver().addOnGlobalLayoutListener(once[0]);
+                return;
+            }
+            // Off screen (or in a hidden row): after the opening.
+            main.postDelayed(() -> {
+                if (!closed && key.equals(iv.getTag()) && iv.isAttachedToWindow()) load(url, iv, requested, true);
+            }, openedAt + OPENING_MS - now);
+            return;
+        }
         if (now < movingUntil) {
             main.postDelayed(() -> {
-                if (!closed && key.equals(iv.getTag()) && iv.isAttachedToWindow()) load(url, iv, requested);
+                if (!closed && key.equals(iv.getTag()) && iv.isAttachedToWindow()) load(url, iv, requested, true);
             }, movingUntil - now);
             return;
         }

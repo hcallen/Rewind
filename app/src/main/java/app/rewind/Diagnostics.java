@@ -37,6 +37,13 @@ final class Diagnostics {
         if (live < 0) live = SystemClock.uptimeMillis() - checkStart;
     }
 
+    /** How long each service took in the most recent check of who's live (-1: it didn't answer). */
+    private static final Map<Service, Long> SERVICE_MS = java.util.Collections.synchronizedMap(new java.util.EnumMap<>(Service.class));
+
+    static void serviceChecked(Service s, long ms) {
+        SERVICE_MS.put(s, ms);
+    }
+
     void ready() {
         if (ready < 0) ready = SystemClock.uptimeMillis() - start;
     }
@@ -49,6 +56,12 @@ final class Diagnostics {
             timing(rows, "First layout", d.layout);
             timing(rows, "Live check", d.live);
             timing(rows, "Remote ready", d.ready);
+        }
+        // Each service in the latest check of who's live (they run side by side).
+        synchronized (SERVICE_MS) {
+            for (Map.Entry<Service, Long> e : SERVICE_MS.entrySet()) {
+                rows.put(I18n.f("%s check", e.getKey().label), e.getValue() < 0 ? I18n.t("No answer") : e.getValue() + " ms");
+            }
         }
         return rows;
     }

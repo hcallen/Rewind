@@ -71,9 +71,24 @@ final class Alerts {
         Set<String> before = wasLive;
         Set<String> live = new HashSet<>();
         List<Channel> fresh = new ArrayList<>();
+        LiveState.Snapshot snap = LiveState.read();
+        if (snap != null && snap.age() >= 0 && snap.age() < Store.liveCheckSec() * 1000L - 10_000) {
+            // The home screen (or this) checked a moment ago: use that rather than asking every service again.
+            Set<String> mine = new HashSet<>();
+            for (List<Store.Followed> l : by.values()) for (Store.Followed f : l) mine.add(f.key().toLowerCase(java.util.Locale.ROOT));
+            for (Map.Entry<String, Channel> e : snap.live.entrySet()) {
+                if (mine.contains(e.getKey())) {
+                    live.add(e.getKey());
+                    fresh.add(e.getValue());
+                }
+            }
+            by.clear();
+        }
+        Map<String, Channel> checked = new java.util.HashMap<>();
         for (Map.Entry<Service, List<Store.Followed>> e : by.entrySet()) {
             try {
                 for (Channel c : Provider.of(e.getKey()).refresh(e.getValue())) {
+                    checked.put(c.key().toLowerCase(java.util.Locale.ROOT), c);
                     if (c.live) {
                         live.add(c.key().toLowerCase(java.util.Locale.ROOT));
                         fresh.add(c);
@@ -87,6 +102,7 @@ final class Alerts {
                 }
             }
         }
+        if (!checked.isEmpty()) LiveState.save(checked); // for the home screen
         wasLive = live;
         if (before == null) return;
         long now = System.currentTimeMillis();

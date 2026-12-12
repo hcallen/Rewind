@@ -41,7 +41,7 @@ final class Embed {
                 + "P.addEventListener(Twitch.Player.READY,function(){ready=true;applyMute();setQ();if(wantPlay)try{P.play();}catch(e){}});"
                 + "P.addEventListener(Twitch.Player.ONLINE,function(){applyMute();setQ();if(wantPlay)try{P.play();}catch(e){}});"
                 + "P.addEventListener(Twitch.Player.ENDED,function(){ended=true;});"
-                + "P.addEventListener(Twitch.Player.PLAYING,function(){ended=false;applyMute();setTimeout(applyMute,600);if(Q){setQ();setTimeout(setQ,1200);}});"
+                + "P.addEventListener(Twitch.Player.PLAYING,function(){ready=true;ended=false;applyMute();setTimeout(applyMute,600);if(Q){setQ();setTimeout(setQ,1200);}});"
                 + "setInterval(function(){try{if(!ready)return;"
                 + "if(M&&(!P.getMuted()||P.getVolume()>0))applyMute();"
                 + "if(Q)setQ();"
@@ -51,6 +51,8 @@ final class Embed {
                 + "return{health:h,f:true,t:P.getCurrentTime()||0,d:isFinite(d)?d:0,p:P.isPaused(),e:ended||(P.getEnded&&P.getEnded()),ad:false,r:4};},"
                 + "seek:function(s){if(ready)P.seek(s);},play:function(){wantPlay=true;if(ready){applyMute();P.play();}},pause:function(){wantPlay=false;if(ready)P.pause();},"
                 + "mute:function(b){M=b;if(ready)applyMute();},"
+                // Another channel in this player (it was kept from the last stream): "not ready" until it plays.
+                + "channel:function(c){ready=false;ended=false;wantPlay=true;t0=Date.now();P.setChannel(c);setTimeout(function(){ready=true;},10000);},"
                 + "quality:function(h){Q=h;if(ready)setQ();}};"
                 + "if(window.Twitch)start();else window.addEventListener('load',start);"
                 + "</script></body></html>";

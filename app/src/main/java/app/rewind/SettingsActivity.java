@@ -358,7 +358,7 @@ public class SettingsActivity extends Activity {
                 {"maxQuality", "Highest quality", "For a single stream; lower it on a slow connection"},
                 {"catchUp", "Catch-up speed", "How fast \"Catch up to live\" plays until you reach live"},
                 {"alerts", "Pop-up when a channel you follow goes live", "A small card in the corner that says who just went live. While you're watching, press OK to switch to them or hold OK to add them beside your stream."},
-                {"liveSort", "Live now order", "On the home screen"},
+                {"liveSort", "Order", "Which live streams come first"},
                 {"liveEnd", "When a live stream ends", "Follow a Twitch raid to where the streamer sent their viewers, or go to the live channel you follow with the most viewers, after a 10-second countdown"},
                 {"cacheMax", "Max cache size", "When it's full, the oldest saved files are deleted first"},
                 {"liveRefreshInfo", "Show when it checks who's live", "On the home screen: when it last checked (top right), and a pop-up at the bottom while it checks"},
@@ -494,11 +494,18 @@ public class SettingsActivity extends Activity {
         java.util.function.IntFunction<String> limitName = n -> n == 0 ? I18n.t("No limit") : I18n.streams(n);
         choose("How many", "Most recently watched first", limitName.apply(store.continueLimit()),
                 names(Store.CONTINUE_COUNTS, limitName), at(Store.CONTINUE_COUNTS, store.continueLimit()), i -> store.setContinueLimit(Store.CONTINUE_COUNTS[i]));
-        group("Recently watched row");
-        choose("How many", "Most recently watched first", I18n.channels(store.recentLimit()),
-                names(Store.RECENT_COUNTS, I18n::channels), at(Store.RECENT_COUNTS, store.recentLimit()), i -> store.setRecentLimit(Store.RECENT_COUNTS[i]));
+        group("Live now row");
+        String[] sorts = {"viewers", "newest", "name"};
+        String[] sortNames = new String[sorts.length];
+        for (int k = 0; k < sorts.length; k++) sortNames[k] = liveSortLabel(sorts[k]);
+        choose(label("liveSort"), note("liveSort"), liveSortLabel(store.liveSort()), sortNames,
+                Arrays.asList(sorts).indexOf(store.liveSort()), i -> store.setLiveSort(sorts[i]));
+        choose(label("liveCheck"), note("liveCheck"), Store.liveCheckLabel(Store.liveCheckSec()),
+                names(Store.LIVE_CHECK_SECS, Store::liveCheckLabel), at(Store.LIVE_CHECK_SECS, Store.liveCheckSec()),
+                i -> store.setLiveCheckSec(Store.LIVE_CHECK_SECS[i]));
+        toggle(label("liveRefreshInfo"), note("liveRefreshInfo"), Store.liveRefreshInfo(), store::setLiveRefreshInfo);
         group("Past streams row");
-        choose("How many", "Past streams per service on the home screen", I18n.streams(store.pastCount()),
+        choose("How many", "Newest first, from every service together", I18n.streams(store.pastCount()),
                 names(Store.PAST_COUNTS, I18n::streams), at(Store.PAST_COUNTS, store.pastCount()), i -> store.setPastCount(Store.PAST_COUNTS[i]));
         choose("How far back", "Leave out older streams", pastDaysLabel(store.pastDays()),
                 names(Store.PAST_DAYS, SettingsActivity::pastDaysLabel), at(Store.PAST_DAYS, store.pastDays()), i -> store.setPastDays(Store.PAST_DAYS[i]));
@@ -507,8 +514,11 @@ public class SettingsActivity extends Activity {
         group("Group rows");
         choose("How many", "Each group's newest streams, live first", limitName.apply(store.groupTotal()),
                 names(Store.GROUP_TOTALS, limitName), at(Store.GROUP_TOTALS, store.groupTotal()), i -> store.setGroupTotal(Store.GROUP_TOTALS[i]));
-        choose("Per streamer", "So one streamer doesn't fill the row", I18n.streams(store.groupPerStreamer()),
-                names(Store.GROUP_PER_STREAMER, I18n::streams), at(Store.GROUP_PER_STREAMER, store.groupPerStreamer()), i -> store.setGroupPerStreamer(Store.GROUP_PER_STREAMER[i]));
+        choose("Per streamer", "So one streamer doesn't fill the row", limitName.apply(store.groupPerStreamer()),
+                names(Store.GROUP_PER_STREAMER, limitName), at(Store.GROUP_PER_STREAMER, store.groupPerStreamer()), i -> store.setGroupPerStreamer(Store.GROUP_PER_STREAMER[i]));
+        group("Recently watched row");
+        choose("How many", "Most recently watched first", I18n.channels(store.recentLimit()),
+                names(Store.RECENT_COUNTS, I18n::channels), at(Store.RECENT_COUNTS, store.recentLimit()), i -> store.setRecentLimit(Store.RECENT_COUNTS[i]));
         group("Rows");
         List<String> order = store.homeRows();
         for (int i = 0; i < order.size(); i++) {
@@ -571,7 +581,7 @@ public class SettingsActivity extends Activity {
     }
 
     private void live() {
-        title("Live streams", "Joining, catching up and finding live streams.");
+        title("Live streams", "Catching up, live pop-ups and what happens when a stream ends.");
         float[] catchUps = {1.25f, 1.5f, 1.75f, 2f};
         String[] catchUpNames = new String[catchUps.length];
         int catchUpNow = 0;
@@ -584,15 +594,6 @@ public class SettingsActivity extends Activity {
         toggle(label("alerts"), note("alerts"), Alerts.enabled(), Alerts::setEnabled);
         choose(label("liveEnd"), note("liveEnd"), LiveEnd.label(store.liveEnd()), liveEndNames(),
                 Arrays.asList(LiveEnd.MODES).indexOf(store.liveEnd()), i -> store.setLiveEnd(LiveEnd.MODES[i]));
-        choose(label("liveCheck"), note("liveCheck"), Store.liveCheckLabel(Store.liveCheckSec()),
-                names(Store.LIVE_CHECK_SECS, Store::liveCheckLabel), at(Store.LIVE_CHECK_SECS, Store.liveCheckSec()),
-                i -> store.setLiveCheckSec(Store.LIVE_CHECK_SECS[i]));
-        toggle(label("liveRefreshInfo"), note("liveRefreshInfo"), Store.liveRefreshInfo(), store::setLiveRefreshInfo);
-        String[] sorts = {"viewers", "newest", "name"};
-        String[] sortNames = new String[sorts.length];
-        for (int k = 0; k < sorts.length; k++) sortNames[k] = liveSortLabel(sorts[k]);
-        choose(label("liveSort"), note("liveSort"), liveSortLabel(store.liveSort()), sortNames,
-                Arrays.asList(sorts).indexOf(store.liveSort()), i -> store.setLiveSort(sorts[i]));
     }
 
     static String[] liveEndNames() {

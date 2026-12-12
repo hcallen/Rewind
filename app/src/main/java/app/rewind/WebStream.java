@@ -292,6 +292,10 @@ final class WebStream extends StreamView {
     private FrameLayout dimOverlay;
     private boolean eatDimUp;
     private boolean webLoaded;
+    /** The player was taken over from the last Twitch stream: change its channel instead of loading a page. */
+    private boolean warm;
+    /** Twitch's player answered at least once (only then is it worth keeping for the next stream). */
+    private boolean embedUp;
     private float speed = 1f;
     private boolean catchUp;
 
@@ -456,7 +460,10 @@ final class WebStream extends StreamView {
         root = new FrameLayout(a);
         root.setBackgroundColor(0xFF000000);
 
-        web = new WebView(a);
+        // Twitch live: take over the last Twitch stream's player if it's still kept (it only needs the channel changed).
+        WebView kept = video == null && c.service == Service.TWITCH ? TwitchWarm.take(a) : null;
+        warm = kept != null;
+        web = kept != null ? kept : TwitchWarm.make(a);
         web.setBackgroundColor(0xFF000000);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -634,6 +641,7 @@ final class WebStream extends StreamView {
             return;
         }
         found = false;
+        warm = false; // stuck: a whole new page, not just another channel in the same player
         cover.setVisibility(View.VISIBLE);
         coverText.setText(I18n.t("Loading…"));
         openedAt = SystemClock.uptimeMillis();
@@ -707,6 +715,15 @@ final class WebStream extends StreamView {
         }
         String html;
         int maxQ = quality();
+        if (warm && video == null && channel.service == Service.TWITCH) {
+            String call = "r.channel(" + org.json.JSONObject.quote(J.first(channel.login, channel.name)) + ");r.mute(" + muted + ");r.quality(" + maxQ + ");";
+            web.evaluateJavascript("(function(){var r=window.__rw;if(!r||!r.channel)return false;" + call + "return true;})()", ok -> {
+                if (web == null || "true".equals(ok)) return;
+                warm = false; // not the player after all: load it the usual way
+                load(ms);
+            });
+            return;
+        }
         if (video == null) {
             html = channel.service == Service.TWITCH ? Embed.twitch(J.first(channel.login, channel.name), null, 0, muted, maxQ)
                     : Embed.youtube(channel.liveVideoId, 0, true, muted, maxQ);
@@ -921,6 +938,7 @@ final class WebStream extends StreamView {
         }
         double d = o.optDouble("d", 0);
         double t = o.optDouble("t", 0);
+        if (o.optBoolean("f")) embedUp = true;
         boolean isStream;
         if (video == null) isStream = o.optBoolean("f");
         // Twitch's full VOD page can play short pre-roll ads before the stream; only the stream itself counts.
@@ -1870,9 +1888,13 @@ final class WebStream extends StreamView {
         }
         if (liveChat != null) liveChat.release();
         if (web != null) {
-            if (web.getParent() instanceof ViewGroup) ((ViewGroup) web.getParent()).removeView(web);
-            web.loadUrl("about:blank");
-            web.destroy();
+            boolean kept = video == null && !twitchVodPage && channel != null && channel.service == Service.TWITCH && embedUp
+                    && TwitchWarm.keep(web, store.lowMemory());
+            if (!kept) {
+                if (web.getParent() instanceof ViewGroup) ((ViewGroup) web.getParent()).removeView(web);
+                web.loadUrl("about:blank");
+                web.destroy();
+            }
             web = null;
         }
         box.removeView(root);

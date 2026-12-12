@@ -27,9 +27,9 @@ A lightweight app for Android TV, Google TV and Fire TV that puts **BitChute, Ki
 - **Your layout**: reorder or hide rows, filter each by service, and set how many streams each shows. Streams from the last 24 hours are marked **NEW**.
 - **Side menu**: press ◀ at the left edge for search, stats, settings and a jump to any row.
 - **Hide a channel** from any home or Search & browse tile: hold **OK** and choose **Hide channel**. Show it again in **Settings → Watching**.
-- **Always up to date**: Live now checks who's live every 5 minutes while it's on screen (choose 30 seconds to 10 minutes in **Settings → Live streams**).
-- **Steady cursor**: when Rewind opens, a short loading screen checks who's live first, so the rows are all in place when you start; later refreshes keep the tile you're on where it is.
-- **Who's live, at a glance**: a small note in the top right says how long ago Rewind last checked who's live, and a pop-up at the bottom shows while it checks (can be turned off in **Settings → Live streams**).
+- **Always up to date**: Live now checks who's live every 5 minutes while it's on screen (choose 30 seconds to 10 minutes in **Settings → Home screen**).
+- **Opens straight away**: Rewind shows who was live at its last check right away and updates each service as it answers. The cursor stays on the first tile until you move it, and later refreshes keep the tile you're on where it is.
+- **Who's live, at a glance**: a small note in the top right says how long ago Rewind last checked who's live, and a pop-up at the bottom shows while it checks (can be turned off in **Settings → Home screen**).
 
 ### Live streams
 - **When a live stream ends**, Rewind can follow a Twitch raid while you’re signed in or switch to the live channel you follow with the most viewers. The 10-second countdown gives you time to pick another channel or stay put. In **Settings → Live streams**, you can also choose **Show the choices** or **Do nothing**.
@@ -37,7 +37,8 @@ A lightweight app for Android TV, Google TV and Fire TV that puts **BitChute, Ki
 - **Pause, rewind and catch up**: go back with ◀ (up to 12 hours on YouTube), then catch up to live at `1.25×`–`2×`.
 - **Live chat**: beside the video or over it with a fully transparent background and shadowed text, with emotes (including 7TV, BetterTTV and FrankerFaceZ) and badges on Kick, Twitch and Rumble.
 - **Chat filters**: hide bots, `!commands`, emote-only messages or chosen chatters. Scan a QR code to chat from your phone.
-- **Fast switching**: **CH+ / CH-** steps through your live follows, and **Change stream** searches everything.
+- **See what moderators removed** (Twitch): deleted messages stay in chat, dimmed and labelled **Deleted by a moderator**, **Timed out** or **Banned**.
+- **Fast switching**: **CH+ / CH-** steps through your live follows, and **Change stream** searches everything. After your first Twitch stream, the next one starts in about two seconds.
 - **Quality, captions (YouTube) and audio only**, which saves data.
 
 ### Past streams
@@ -67,7 +68,7 @@ A lightweight app for Android TV, Google TV and Fire TV that puts **BitChute, Ki
 - **Settings → Watching** includes **Low memory mode** for smaller pictures, a smaller image cache and shorter built-in player buffers. Rewind also adapts thumbnails to fast scrolling and memory pressure.
 - **Preload channels** keeps live channel details ready for switching. **Recover frozen streams** retries stalled playback up to three times. Both switches are in **Watching** on the TV and phone.
 - **History & storage** on the TV and **History** on the phone include a **Storage dashboard** for cached pictures, web pages, history, settings and free space.
-- **About & updates → Startup diagnostics** shows app setup, first layout, live check duration and time until the remote is ready on both the TV and phone page.
+- **About & updates → Startup diagnostics** shows app setup, first layout, live check duration, each service's check time and time until the remote is ready on both the TV and phone page.
 
 ### Phone & computer page
 Choose **Phone & computer** in the side menu and scan the QR code, or open `http://<tv-ip>:13390/rewind` on the same network.
