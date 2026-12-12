@@ -204,6 +204,7 @@ final class WebPage {
 <!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>
 <meta name=theme-color content='#0e1012'><link rel=icon type='image/png' href='{{K}}/icon.png'><link rel=apple-touch-icon href='{{K}}/icon.png'><title>Rewind · {{DEVICE}}</title><style>
 :root{--bg:#0e1012;--card:#1b1f22;--card2:#2a3035;--sel:#1e3224;--line:#262c31;--text:#f2f4f5;--muted:#9aa3a8;--acc:#5ee37a;--accd:#06210d;--warn:#f0b429;--tw:#9146ff;--bad:#ff6b6b}
+html{overflow-y:scroll;scrollbar-color:#3a4248 var(--bg)}
 *{box-sizing:border-box}[hidden]{display:none!important}
 input[type=file]{font-size:16px;color:#c9d1d9;padding:6px 0;max-width:100%}
 input[type=file]::file-selector-button,input[type=file]::-webkit-file-upload-button{font-family:inherit;font-weight:600;font-size:17px;padding:14px 26px;margin-right:14px;border:0;border-radius:10px;background:#5ee37a;color:#0e1012;cursor:pointer}
@@ -211,8 +212,8 @@ input[type=file]::file-selector-button:hover{filter:brightness(1.1)}
 body{margin:0;font:16px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:var(--text);background:var(--bg)}
 a{color:var(--acc)}
 .app{display:grid;grid-template-columns:270px minmax(0,1fr);max-width:1180px;margin:0 auto;min-height:100vh}
-aside{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;padding:26px 18px 20px 26px}
-.brand{display:flex;align-items:center;gap:12px}.brand b{font-size:24px}.brand small{display:block;color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:200px;font-size:12px}
+aside{position:sticky;top:0;align-self:start;height:100vh;overflow:hidden auto;scrollbar-width:thin;padding:26px 18px 20px 26px}
+.brand{display:flex;align-items:center;gap:12px}.brand>div{min-width:0}.brand b{font-size:24px}.brand small{display:block;color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px}.brand .mi{display:flex;gap:4px}.mi span{overflow:hidden;text-overflow:ellipsis}.mi i{flex:none;font-style:normal}
 .logo{width:44px;height:44px;border-radius:12px;flex:none;display:block}
 .hint{color:var(--muted);font-size:13px;margin:8px 0 16px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--acc);display:inline-block}
@@ -292,7 +293,7 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 </style></head><body>
 <div class=app><aside>
 <div class=brand><img class=logo src='{{K}}/icon.png' alt='' onerror="this.style.visibility='hidden'">
-<div><b>Rewind</b><small>📺 {{DEVICE}}</small><small>{{MODEL}} · {{IP}}</small></div></div>
+<div><b>Rewind</b><small>📺 {{DEVICE}}</small><small class=mi><span>{{MODEL}}</span><i>· {{IP}}</i></small></div></div>
 <div class=hint><span class=dot></span><span id=cs>Connected</span></div>
 <nav><a href='#home'><i>🏠</i>Home &amp; remote</a><a href='#settings'><i>⚙️</i>Settings</a><a href='#following'><i>👥</i>Following</a><a href='#channels'><i>＋</i>Add channels</a><a href='#twitch'><i>🟣</i>Twitch</a><a href='#keys'><i>🔑</i>Keys</a><a href='#backup'><i>💾</i>Backup &amp; sync</a><a href='#stats'><i>📊</i>Stats</a><a href='#about'><i>ℹ️</i>About &amp; updates</a></nav>
 </aside><main>
