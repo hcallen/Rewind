@@ -517,7 +517,7 @@ public class SettingsActivity extends Activity {
         }
         choose("Catch-up speed", "How fast \"Catch up to live\" plays until you reach live", StreamView.speedLabel(store.catchUpSpeed()),
                 catchUpNames, catchUpNow, i -> store.setCatchUpSpeed(catchUps[i]));
-        toggle("Pop-up when a channel you follow goes live", "While you watch: OK switches to it, hold OK adds it beside", Alerts.enabled(), Alerts::setEnabled);
+        toggle("Pop-up when a channel you follow goes live", "A small card in the corner that says who just went live. While you're watching, press OK to switch to them or hold OK to add them beside your stream.", Alerts.enabled(), Alerts::setEnabled);
         String[] sorts = {"viewers", "newest", "name"};
         String[] sortNames = new String[sorts.length];
         for (int k = 0; k < sorts.length; k++) sortNames[k] = liveSortLabel(sorts[k]);
@@ -541,6 +541,7 @@ public class SettingsActivity extends Activity {
         int[] textSteps = {11, 13, 16, 19};
         choose("Chat text size", "Kick, Odysee, Twitch, Vaughn and YouTube chat", chatSizeLabel(store.chatSize()),
                 names(textSteps, SettingsActivity::chatSizeLabel), at(textSteps, store.chatSize()), i -> store.setChatSize(textSteps[i]));
+        toggle("Chat badges", "Moderator, VIP, subscriber and other badges before names · Kick and Twitch chat, and YouTube chat replay", store.chatBadges(), store::setChatBadges);
         toggle("Hide emote-only messages", "Skip messages with only emotes or emoji · Kick, Odysee, Twitch, Vaughn and YouTube chat", store.hideEmoteOnly(), store::setHideEmoteOnly);
         toggle("Hide bots & !commands", "Skip chat bots like Nightbot and StreamElements, and messages starting with ! · Kick, Odysee, Twitch, Vaughn and YouTube chat", store.hideBots(), store::setHideBots);
         group("Hidden chatters");

@@ -300,6 +300,7 @@ final class KickProvider extends Provider {
                     x.user = J.str(s, "username");
                     JSONObject id = s.optJSONObject("identity");
                     if (id != null) x.color = J.color(J.str(id, "color"), x.color);
+                    x.badges = Badges.kick(id);
                 }
                 out.add(x);
             }

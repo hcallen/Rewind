@@ -13,6 +13,34 @@ class ChatLines extends LinearLayout {
     ChatLines(Context c) {
         super(c);
         setOrientation(VERTICAL);
+        setClipToPadding(false); // older lines run off the very top, not a margin below it
+    }
+
+    /**
+     * Drops the oldest lines past {@code shown} visible ones. Filtered lines (bots, emote-only…) are kept but don't
+     * count, so hiding them doesn't leave the top of the column empty; {@code all} limits the lot.
+     */
+    void trim(int shown, int all) {
+        int visible = 0, keep = 0;
+        for (int i = getChildCount() - 1; i >= 0 && keep < all && visible < shown; i--) {
+            keep++;
+            if (getChildAt(i).getVisibility() != GONE) visible++;
+        }
+        while (getChildCount() > keep) removeViewAt(0);
+    }
+
+    private android.animation.ValueAnimator slide;
+
+    /** Slides the lines up by {@code by} instead of jumping; the background stays where it is. */
+    void slideUp(int by, int most) {
+        int from = Math.min(-getScrollY() + by, most);
+        if (slide != null) slide.cancel();
+        setScrollY(-from);
+        slide = android.animation.ValueAnimator.ofInt(-from, 0);
+        slide.setDuration(220);
+        slide.setInterpolator(new android.view.animation.DecelerateInterpolator());
+        slide.addUpdateListener(v -> setScrollY((Integer) v.getAnimatedValue()));
+        slide.start();
     }
 
     @Override

@@ -36,6 +36,16 @@ final class YouTubeWeb {
         return Http.getString(SITE + path, headers());
     }
 
+    private static final Pattern CHAT_REPLAY = Pattern.compile(
+            "\"liveChatRenderer\":\\{\"continuations\":\\[\\{\"reloadContinuationData\":\\{\"continuation\":\"([^\"]+)\"");
+
+    /** Address of a past stream's chat replay page (the one beside the video on YouTube); null when it has none.
+     *  Only the desktop page names it. */
+    static String chatReplay(String videoId) throws IOException {
+        Matcher m = CHAT_REPLAY.matcher(Http.getString("https://www.youtube.com/watch?v=" + Http.enc(videoId) + "&app=desktop&persist_app=0", headers()));
+        return m.find() ? "https://www.youtube.com/live_chat_replay?continuation=" + m.group(1) + "&dark_theme=1" : null;
+    }
+
     /** The page's ytInitialData. */
     static JSONObject data(String html) throws IOException {
         int i = html.indexOf("ytInitialData = ");

@@ -39,6 +39,8 @@ import java.util.concurrent.Executors;
  */
 final class WebStream extends StreamView {
     private static final long POLL_MS = 1000;
+    /** A pause this short just plays on at live on Twitch; after a longer one its recording carries on from there. */
+    private static final long TWITCH_KEEPS_MS = 5_000;
     /** While playing (pausing, seeking and leaving save at once): each save rewrites the positions file. */
     private static final long SAVE_EVERY_MS = 15_000;
     private static final long OVERLAY_MS = 4000;
@@ -124,10 +126,12 @@ final class WebStream extends StreamView {
                     + "html.__tw_on.__tw_showchat .__tw_chat .video-chat__input,"
                     + "html.__tw_on.__tw_showchat .__tw_chat [data-test-selector='video-chat-input'],"
                     + "html.__tw_on.__tw_showchat .__tw_chat [data-a-target='right-column__toggle-collapse-btn'],"
-                    + "html.__tw_on.__tw_showchat .__tw_chat textarea{display:none!important}";
+                    + "html.__tw_on.__tw_showchat .__tw_chat textarea{display:none!important}"
+                    + "html.__tw_on.__tw_showchat .__tw_chat button[data-a-target='chat-badge']{display:inline!important}"
+                    + "html.__rw_nobadges .__tw_chat [data-a-target='chat-badge'],html.__rw_nobadges .__tw_chat .chat-badge{display:none!important}";
 
     private static final String TWITCH_VOD_POLL_JS =
-            "(function(on,showChat,vl,vw,cl,cr,ct,cb,cw,ch,co,crad,cbg,cfs,csh){var w=window,d=document,K=w.__ktv;if(!K){K=w.__ktv={mod:[]};}"
+            "(function(on,showChat,vl,vw,cl,cr,ct,cb,cw,ch,co,crad,cbg,cfs,csh,badges){var w=window,d=document,K=w.__ktv;if(!K){K=w.__ktv={mod:[]};}"
                     + "var R=d.documentElement;R.classList.add('tw-root--theme-dark');R.classList.remove('tw-root--theme-light');"
                     + "if(!d.getElementById('__tw_css')){var st=d.createElement('style');st.id='__tw_css';st.textContent=" + JSONObject.quote(TWITCH_VOD_CSS) + ";(d.head||R).appendChild(st);}"
                     + "var P=['transform','filter','perspective','contain','clip-path','backdrop-filter','will-change'];"
@@ -142,14 +146,14 @@ final class WebStream extends StreamView {
                     + "||d.querySelector('[data-test-selector=\"chat-scrollable-area__message-container\"]');"
                     + "var oldC=d.querySelector('.__tw_chat');if(oldC&&oldC!==c)oldC.classList.remove('__tw_chat');"
                     + "if(c)c.classList.add('__tw_chat');"
-                    + "var hasChat=!!(showChat&&c);"
+                    + "if(c&&c.querySelector('li .chat-author__display-name,li .video-chat__message'))K.hadChat=1;var hasChat=!!(showChat&&c&&K.hadChat);"
                     + "function hideTs(root){if(!root||!root.querySelectorAll)return;var ts=root.querySelectorAll('a,button,span,div');for(var k=0;k<ts.length;k++){var el=ts[k];"
                     + "if(!el.classList.contains('__tw_ts')&&el.children.length<=1&&/^\\d+:\\d{2}(:\\d{2})?$/.test((el.textContent||'').trim())){"
                     + "el.classList.add('__tw_ts');if(el.parentElement&&el.parentElement!==c&&el.parentElement.children.length===1)el.parentElement.classList.add('__tw_ts');}}}"
                     + "if(hasChat){hideTs(c);if(!c.__twObs&&w.MutationObserver){c.__twObs=new MutationObserver(function(ms){"
                     + "for(var j=0;j<ms.length;j++){var ns=ms[j].addedNodes;for(var q=0;q<ns.length;q++)hideTs(ns[q]);}"
                     + "if(c.scrollHeight>c.clientHeight)c.scrollTop=c.scrollHeight;});c.__twObs.observe(c,{childList:true,subtree:true});}}"
-                    + "R.classList.toggle('__tw_on',on);R.classList.toggle('__tw_showchat',on&&hasChat);"
+                    + "R.classList.toggle('__rw_nobadges',!badges);R.classList.toggle('__tw_on',on);R.classList.toggle('__tw_showchat',on&&hasChat);"
                     + "R.style.setProperty('--tw-vl',hasChat?vl:'0');R.style.setProperty('--tw-vw',hasChat?vw:'100vw');"
                     + "R.style.setProperty('--tw-cl',cl);R.style.setProperty('--tw-cr',cr);R.style.setProperty('--tw-ct',ct);R.style.setProperty('--tw-cb',cb);"
                     + "R.style.setProperty('--tw-cw',cw);R.style.setProperty('--tw-ch',ch);R.style.setProperty('--tw-co',co);R.style.setProperty('--tw-crad',crad);"
@@ -159,13 +163,15 @@ final class WebStream extends StreamView {
                     + "if(on){if(a)clearAnc(a);if(hasChat){clearAnc(c);if(c.scrollHeight>c.clientHeight)c.scrollTop=c.scrollHeight;}}"
                     + "if(!on&&K.mod.length){K.mod.forEach(function(e){for(var j=0;j<P.length;j++)e.style.removeProperty(P[j]);e.__ktvm=0;});K.mod=[];}"
                     + "return JSON.stringify({f:!!m,t:m?m.currentTime:0,d:m&&isFinite(m.duration)?m.duration:0,p:m?m.paused:true,"
-                    + "e:m?m.ended:false,ad:!!(a&&a!==m),r:m?m.readyState:0,ch:!!c});})";
+                    + "e:m?m.ended:false,ad:!!(a&&a!==m),r:m?m.readyState:0,ch:!!c,cm:!!(c&&c.querySelector('li .chat-author__display-name,li .video-chat__message'))});})";
 
     private ImageLoader images;
     private Video video;     // a video or recording; null when watching live
     private Channel channel; // live (Twitch, YouTube)
     private boolean twitchVodPage;
     private boolean twitchChatFound;
+    /** A message has been in it at some point: still true while the page reloads. */
+    private boolean twitchHadChat;
     /** Twitch's chat replay page: emote words (Twitch / 7TV) sent to the page once loaded. */
     private java.util.Map<String, String> twitchEmoteWords;
     /** The words the page has now (null after a reload). */
@@ -248,7 +254,8 @@ final class WebStream extends StreamView {
     private ChatPanel chat;
     /** YouTube's own chat replay page, kept in step with the video. */
     private WebView ytChat;
-    private boolean ytChatOk = true;
+    /** Whether YouTube's page turned out to have a chat replay (videos that were never live streams have none). */
+    private boolean ytChatOk;
     private LiveChat liveChat;
     private FrameLayout dimOverlay;
     private boolean eatDimUp;
@@ -314,7 +321,7 @@ final class WebStream extends StreamView {
         String cfs = Math.max(11, Math.min(22, store.chatSize() + 1)) + "px";
         String csh = clear ? "0 1px 3px rgba(0,0,0,0.9)" : "none";
         String args = on + "," + show + ",'" + vl + "','" + vw + "','" + cl + "','" + cr + "','" + ct + "','" + cb
-                + "','" + cw + "','" + ch + "','" + co + "','" + crad + "','" + cbg + "','" + cfs + "','" + csh + "'";
+                + "','" + cw + "','" + ch + "','" + co + "','" + crad + "','" + cbg + "','" + cfs + "','" + csh + "'," + store.chatBadges();
         return TWITCH_VOD_POLL_JS + "(" + args + ")";
     }
     private final Runnable hideOverlay = () -> {
@@ -386,6 +393,7 @@ final class WebStream extends StreamView {
             ChatSource src = Provider.of(video.service).chat(video);
             if (src != null && video.startedAt > 0) {
                 chat = new ChatPanel(a, src, store);
+                chat.lookForChat(video.startedAt, video.durationMs, this::applyChatLayout);
                 root.addView(chat, new FrameLayout.LayoutParams(Ui.dp(a, CHAT_W), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END));
             } else if (video.service == Service.YOUTUBE && !video.live) {
                 setupYtChat();
@@ -422,6 +430,7 @@ final class WebStream extends StreamView {
                 handedOff = true;
                 finish();
             });
+            scrub.behind = this::behindFromPause;
             chatQr = new ChatQr(a, root);
             chatQr.update(channel, store);
             liveBar.show(channel);
@@ -650,7 +659,7 @@ final class WebStream extends StreamView {
     // ---------------- chat ----------------
 
     private boolean chatOn() {
-        return (chat != null || (ytChat != null && ytChatOk) || (twitchVodPage && twitchChatFound)) && store.chatVisible() && !pageMode && chatHere();
+        return ((chat != null && chat.available()) || (ytChat != null && ytChatOk) || (twitchVodPage && twitchChatFound)) && store.chatVisible() && !pageMode && chatHere();
     }
 
     @android.annotation.SuppressLint("SetJavaScriptEnabled")
@@ -662,16 +671,57 @@ final class WebStream extends StreamView {
         ytChat.setWebViewClient(new WebViewClient());
         ytChat.setFocusable(false);
         ytChat.setVisibility(View.GONE);
-        ytChat.loadUrl("https://www.youtube.com/live_chat_replay?v=" + Http.enc(video.id) + "&dark_theme=1");
         root.addView(ytChat, new FrameLayout.LayoutParams(Ui.dp(a, CHAT_W), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END));
-        // Videos that were never live streams have no chat replay: drop the panel then.
-        main.postDelayed(() -> {
-            if (ytChat == null) return;
-            ytChat.evaluateJavascript("(function(){return document.querySelector('yt-live-chat-item-list-renderer')?'1':'0';})()", r -> {
-                ytChatOk = r != null && r.contains("1");
-                applyChatLayout();
+        final WebView page = ytChat;
+        final String id = video.id;
+        io.execute(() -> {
+            String url;
+            try {
+                url = YouTubeWeb.chatReplay(id);
+            } catch (Exception e) {
+                url = null;
+            }
+            final String u = url;
+            if (u != null) main.post(() -> {
+                if (ytChat != page) return;
+                page.loadUrl(u);
+                main.postDelayed(() -> lookForYtChat(20), 1000);
             });
-        }, 9000);
+        });
+    }
+
+    /** Shows the chat replay (and offers its options) once the page has one; videos that were never live have none. */
+    private void lookForYtChat(int tries) {
+        if (ytChat == null || ytChatOk || tries <= 0) return;
+        ytChat.evaluateJavascript("(function(){return document.querySelector('yt-live-chat-item-list-renderer')?'1':'0';})()", r -> {
+            if (ytChat == null) return;
+            if (r != null && r.contains("1")) {
+                ytChatOk = true;
+                applyChatLayout();
+            } else main.postDelayed(() -> lookForYtChat(tries - 1), 1000);
+        });
+    }
+
+    /** Fits YouTube's chat page to the panel: no cut-off lines, no menus a remote can't use, see-through over the video. */
+    private void styleYtChat(boolean clear) {
+        if (ytChat == null) return;
+        ytChat.setBackgroundColor(clear ? 0x00000000 : 0xFF0F0F0F);
+        String css = "html,body,yt-live-chat-app,yt-live-chat-renderer{min-width:0!important;width:100%!important}"
+                + "yt-live-chat-header-renderer,yt-live-chat-ticker-renderer,#ticker,#action-panel,#input-panel,#panel-pages,#reaction-control-panel-overlay{display:none!important}"
+                + "yt-live-chat-text-message-renderer{padding:4px 10px!important}"
+                + "#message,#author-name,yt-live-chat-text-message-renderer{overflow-wrap:anywhere!important}"
+                + (store.chatBadges() ? "" : "#chat-badges,#chip-badges{display:none!important}")
+                + (clear ? "html,body,yt-live-chat-app,yt-live-chat-renderer,yt-live-chat-item-list-renderer,#chat-messages,#contents,#item-list,#item-scroller,#items"
+                + "{background:transparent!important}body{background:rgba(0,0,0,.3)!important}"
+                + "yt-live-chat-text-message-renderer{text-shadow:0 1px 3px #000!important}#message{color:#fff!important}" : "");
+        ytChat.evaluateJavascript("(function(){var s=document.getElementById('__rw');if(!s){s=document.createElement('style');s.id='__rw';"
+                + "document.documentElement.appendChild(s);}s.textContent=" + JSONObject.quote(css) + ";})()", null);
+    }
+
+    /** Whether this past stream has chat to show. Twitch's player without chat can't tell, so there it's offered. */
+    private boolean replayChatThere() {
+        return (chat != null && chat.available()) || (ytChat != null && ytChatOk)
+                || (video != null && video.service == Service.TWITCH && (!twitchVodPage || twitchHadChat));
     }
 
     private void syncLiveBarMargin() {
@@ -700,8 +750,9 @@ final class WebStream extends StreamView {
         boolean on = chatOn();
         cv.setVisibility(on ? View.VISIBLE : View.GONE);
         boolean side = ChatLayout.isSide(store.chatPosition());
-        boolean clear = side ? store.chatClear() : chat != null; // YouTube's own chat page is see-through in a corner
+        boolean clear = side ? store.chatClear() : true;
         if (chat != null) chat.setClear(clear);
+        else styleYtChat(clear);
         ChatLayout.place(cv, web, on, clear, store);
         if (overlay != null) {
             FrameLayout.LayoutParams olp = (FrameLayout.LayoutParams) overlay.getLayoutParams();
@@ -786,8 +837,11 @@ final class WebStream extends StreamView {
                 if (twitchEmoteWords != null && twitchEmoteWords != sentEmoteWords) sendTwitchEmotes();
                 else if (sentEmoteWords != null) web.evaluateJavascript("window.__rwFix&&window.__rwFix()", null);
             }
-            if (chFound != twitchChatFound) {
-                twitchChatFound = chFound;
+            // The page has a (blank) chat box even for streams without chat: it counts once a message has been in it.
+            boolean there = chFound && (twitchChatFound || o.optBoolean("cm"));
+            if (there) twitchHadChat = true;
+            if (there != twitchChatFound) {
+                twitchChatFound = there;
                 applyChatLayout();
             }
         }
@@ -943,7 +997,7 @@ final class WebStream extends StreamView {
             dur = Math.max(posMs, durMs);
         } else if (liveRec.startedAt > 0) {
             dur = Math.max(0, System.currentTimeMillis() - liveRec.startedAt);
-            pos = Math.max(0, dur - 15_000L);
+            pos = livePaused && livePausedAt >= 0 ? livePausedAt : Math.max(0, dur - 15_000L - liveLagMs);
         } else {
             return;
         }
@@ -1013,6 +1067,7 @@ final class WebStream extends StreamView {
         main.removeCallbacks(hideOverlay);
         Sheet.show(a, channel.name, rows -> {
             topRows(rows);
+            if (channel.live && behindFromPause() > 8000) rows.add(new Sheet.Row("🔴  Jump to live", "The stream is still live: go to where it is now", this::playAtLive, false));
             if (channel.live && channel.service.liveRecordings()) rows.add(new Sheet.Row("⏮  Watch from the start", "The stream so far, saved as you go", this::watchFromStart, false));
             if (channel.service.pastStreams()) rows.add(new Sheet.Row("🎞  Past streams", null, () -> ChannelActivity.open(a, channel), false));
             if (qualityAdjustable()) rows.add(qualityRow());
@@ -1080,7 +1135,7 @@ final class WebStream extends StreamView {
     }
 
     private void replayChatRows(List<Sheet.Row> rows) {
-        if (chat != null || (ytChat != null && ytChatOk) || video.service == Service.TWITCH) {
+        if (replayChatThere()) {
             rows.add(new Sheet.Row("💬  Chat replay", store.chatVisible() ? "Shown" : "Hidden", () -> {
                 boolean next = !store.chatVisible();
                 store.setChatVisible(next);
@@ -1112,6 +1167,16 @@ final class WebStream extends StreamView {
             }
         }
         if ((chat != null || twitchVodPage) && store.chatVisible()) chatLookRows(rows, false, this::applyChatLayout);
+        else if (ytChat != null && ytChatOk && store.chatVisible()) rows.add(badgesRow());
+    }
+
+    private Sheet.Row badgesRow() {
+        return new Sheet.Row("🏷  Chat badges", store.chatBadges() ? "Shown" : "Hidden", () -> {
+            store.setChatBadges(!store.chatBadges());
+            applyChatLayout();
+            if (chat != null) chat.applyEmoteOnly();
+            if (liveChat != null) liveChat.applyEmoteOnly();
+        }, true);
     }
 
     private void chatLookRows(List<Sheet.Row> rows, boolean live, Runnable apply) {
@@ -1126,6 +1191,7 @@ final class WebStream extends StreamView {
             if (chat != null) chat.applyEmoteOnly();
             if (liveChat != null) liveChat.applyEmoteOnly();
         }, true));
+        if (hasBadges()) rows.add(badgesRow());
         rows.add(new Sheet.Row("🔠  Chat text size", SettingsActivity.chatSizeLabel(store.chatSize()), () -> {
 
             int[] steps = {11, 13, 16, 19};
@@ -1243,7 +1309,62 @@ final class WebStream extends StreamView {
         load(ms);
     }
 
+    private void toggleLive() {
+        if (livePaused) playLive();
+        else pauseLive();
+    }
+
+    private void pauseLive() {
+        if (livePaused || channel == null || !channel.live || !everPlayed || cover.getVisibility() == View.VISIBLE) {
+            showOverlay();
+            return;
+        }
+        long began = channel.liveStartedAt > 0 ? channel.liveStartedAt : liveRec != null ? liveRec.startedAt : 0;
+        livePausedWall = System.currentTimeMillis();
+        livePausedAt = began > 0 ? Math.max(0, livePausedWall - began - 15_000 - liveLagMs) : -1;
+        livePaused = true;
+        pauseVideo();
+        paused = true;
+        userPaused = true;
+        saveLive();
+        liveBar.setPaused(true);
+        showOverlay();
+    }
+
+    /** Carries on from the pause. YouTube's player does so itself; Twitch's goes to live, so its recording takes over. */
+    private void playLive() {
+        if (!livePaused || carryingOn) return;
+        long gone = System.currentTimeMillis() - livePausedWall;
+        if (channel.service == Service.TWITCH && gone > TWITCH_KEEPS_MS && livePausedAt >= 0) {
+            carryOnFromPause(channel, liveRec, this::playAtLive);
+            return;
+        }
+        liveLagMs = channel.service == Service.YOUTUBE ? behindFromPause() : 0;
+        endPause();
+        play();
+    }
+
+    private void endPause() {
+        livePaused = false;
+        userPaused = false;
+        paused = false;
+        liveBar.setPaused(false);
+        showOverlay();
+    }
+
+    private void playAtLive() {
+        liveLagMs = 0;
+        endPause();
+        Toast.makeText(a, I18n.t("Back to live"), Toast.LENGTH_SHORT).show();
+        if (channel.service == Service.YOUTUBE) recover(); // a fresh player starts at live
+        else play();
+    }
+
     private void togglePlay() {
+        if (video == null) {
+            toggleLive();
+            return;
+        }
         if (ended && video != null) {
             seekTo(0);
             play();
@@ -1254,10 +1375,6 @@ final class WebStream extends StreamView {
         else pauseVideo();
         paused = !paused;
         userPaused = paused;
-        if (video == null) {
-            showOverlay();
-            return;
-        }
         if (paused) {
             save();
             overlay.setVisibility(View.VISIBLE);
@@ -1338,7 +1455,7 @@ final class WebStream extends StreamView {
                 updateOverlay();
             }, () -> overlay.setBookmarks(store.bookmarks(video)), this::backToOptions), false));
             rows.add(audioOnlyRow(this::audioOnlyOn));
-            if (chat != null || (ytChat != null && ytChatOk) || video.service == Service.TWITCH) rows.add(new Sheet.Row("💬  Chat", "Manage chat settings", () -> chatMenu(false), false));
+            if (replayChatThere()) rows.add(new Sheet.Row("💬  Chat", "Manage chat settings", () -> chatMenu(false), false));
             rows.add(new Sheet.Row("✓  Mark as watched and close", null, () -> {
                 store.markWatched(video);
                 positionTrusted = false; // keep the watched mark
@@ -1488,8 +1605,8 @@ final class WebStream extends StreamView {
                     centerLongPressed = false;
                     return true;
                 }
-                if (visible && !liveBar.hasButtons()) {
-                    liveOptions();
+                if (channel != null && channel.live) {
+                    toggleLive();
                     return true;
                 }
                 if (!visible) {
@@ -1508,9 +1625,9 @@ final class WebStream extends StreamView {
         }
         if (k == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || k == KeyEvent.KEYCODE_MEDIA_PLAY || k == KeyEvent.KEYCODE_MEDIA_PAUSE) {
             if (e.getRepeatCount() == 0) {
-                if (k == KeyEvent.KEYCODE_MEDIA_PLAY && !paused) return true;
-                if (k == KeyEvent.KEYCODE_MEDIA_PAUSE && paused) return true;
-                togglePlay();
+                if (k == KeyEvent.KEYCODE_MEDIA_PLAY && !livePaused) return true;
+                if (k == KeyEvent.KEYCODE_MEDIA_PAUSE && livePaused) return true;
+                toggleLive();
             }
             return true;
         }
@@ -1595,6 +1712,10 @@ final class WebStream extends StreamView {
         main.removeCallbacks(poll);
         main.postDelayed(poll, POLL_MS);
         if (video == null) {
+            if (livePaused) {
+                showOverlay(); // still paused, where you left it
+                return;
+            }
             play();
             paused = false;
         } else if (startApplied) {

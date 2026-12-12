@@ -530,7 +530,8 @@ public class MultiView extends Activity implements StreamView.Host {
         store = new Store(this);
         root = new FrameLayout(this);
         root.setBackgroundColor(0xFF000000);
-        hint = Ui.text(this, "◀ ▲ ▼ ▶  pick stream      OK  pause / info      Hold OK  options      BACK  keep this one", 13, 0xFFD0D7DE, false);
+        openedTogether = getIntent().hasExtra(EXTRA_CHANNELS);
+        hint = Ui.text(this, openedTogether ? HINT_LEAVE : HINT_KEEP, 13, 0xFFD0D7DE, false);
         hint.setGravity(Gravity.CENTER);
         hint.setPadding(Ui.dp(this, 24), Ui.dp(this, 16), Ui.dp(this, 24), Ui.dp(this, 16));
         hint.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xE6000000, 0x00000000}));
@@ -559,6 +560,11 @@ public class MultiView extends Activity implements StreamView.Host {
         p.s.begin();
         if (getIntent().getBooleanExtra(EXTRA_PICK, false)) main.postDelayed(() -> pick(true), 300);
     }
+
+    /** Opened as a multi-view (Watch together, a line-up): Back leaves it. Streams added to one stream: Back keeps one. */
+    private boolean openedTogether;
+    private static final String HINT_KEEP = "◀ ▲ ▼ ▶  pick stream      OK  pause      Hold OK  options      BACK  keep this one";
+    private static final String HINT_LEAVE = "◀ ▲ ▼ ▶  pick stream      OK  pause      Hold OK  options      BACK  leave";
 
     // ---------------- panes ----------------
 
@@ -686,6 +692,8 @@ public class MultiView extends Activity implements StreamView.Host {
 
     /** Keeps one stream, full screen. */
     private void keepOnly(Pane keep) {
+        openedTogether = false;
+        hint.setText(I18n.t(HINT_KEEP));
         for (Pane p : new ArrayList<>(panes)) {
             if (p == keep) continue;
             p.s.release();
@@ -732,7 +740,7 @@ public class MultiView extends Activity implements StreamView.Host {
     @Override
     public void back(StreamView s) {
         Pane p = paneOf(s);
-        if (p != null && panes.size() > 1) keepOnly(p);
+        if (p != null && panes.size() > 1 && !openedTogether) keepOnly(p);
         else finish();
     }
 

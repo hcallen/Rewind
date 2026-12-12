@@ -135,6 +135,52 @@ abstract class StreamView {
     /** Reloads it where it was (it stopped moving). */
     abstract void recover();
 
+    // ---------------- pausing live ----------------
+
+    /** Paused by you while live; playing again carries on from there. */
+    boolean livePaused;
+    /** When it was paused (clock time), and where in the stream (ms from its start; -1 = not known). */
+    long livePausedWall, livePausedAt = -1;
+    /** How far behind its usual distance from live it plays, from earlier pauses. */
+    long liveLagMs;
+    /** The recording is being fetched, to carry on from the pause. */
+    boolean carryingOn;
+
+    /** How far behind live the picture is because of pausing. */
+    long behindFromPause() {
+        return liveLagMs + (livePaused ? Math.max(0, System.currentTimeMillis() - livePausedWall) : 0);
+    }
+
+    /**
+     * Paused for longer than the live player can go back: the stream's own recording carries on from there.
+     * {@code known} is the recording found earlier, for when the stream has ended meanwhile; {@code none} runs
+     * when there is no recording.
+     */
+    void carryOnFromPause(Channel c, Video known, Runnable none) {
+        if (carryingOn) return;
+        carryingOn = true;
+        final long at = Math.max(0, livePausedAt - 2000); // a moment earlier, so nothing is missed
+        android.widget.Toast.makeText(a, I18n.t("Carrying on from where you paused…"), android.widget.Toast.LENGTH_SHORT).show();
+        io.execute(() -> {
+            Video rec = null;
+            try {
+                rec = Provider.of(c.service).liveRecording(c);
+            } catch (Exception ignored) {
+            }
+            final Video v = rec != null ? rec : known;
+            main.post(() -> {
+                carryingOn = false;
+                if (isFinishing() || !livePaused || !host.isActive(this)) return; // still paused: OK tries again
+                if (v == null) {
+                    none.run();
+                    return;
+                }
+                handedOff = true;
+                Ui.startVideo(a, v, at);
+            });
+        });
+    }
+
     // ---------------- stall watchdog ----------------
 
     /** When the position last moved (uptime ms). */
@@ -181,6 +227,11 @@ abstract class StreamView {
     /** Chat shows for a single stream, or for the highlighted one of several. */
     boolean chatHere() {
         return host.count() <= 1 || host.isActive(this);
+    }
+
+    /** Whether this stream's chat has badges before names (see {@link Badges}). */
+    boolean hasBadges() {
+        return service() == Service.KICK || service() == Service.TWITCH;
     }
 
     Service service() {
