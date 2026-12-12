@@ -937,7 +937,7 @@ public class MainActivity extends Activity {
         if (targets.isEmpty() || !store.homeRowShown("groups") || fresh == null) return;
         groupsLoading = true;
         io.execute(() -> {
-            ExecutorService pool = Executors.newFixedThreadPool(3);
+            Workers.Batch pool = Workers.batch();
             List<Video> all = new ArrayList<>();
             try {
                 List<Future<List<Video>>> fs = new ArrayList<>();
@@ -1029,7 +1029,7 @@ public class MainActivity extends Activity {
                 if (names.length() > 0) names.append(", ");
                 names.append(c.name);
             }
-            String sub = (l.focus ? "Focus" : "Grid") + " · " + l.channels.size() + " streams · " + names;
+            String sub = MultiView.lineupLabel(l, l.channels.size()) + " · " + names;
             LinearLayout card = Ui.wideCard(this, images, null, null, 0, 0, l.name, sub);
             card.setOnClickListener(v -> MultiView.openLineup(this, l));
             card.setOnLongClickListener(v -> {
@@ -1085,7 +1085,7 @@ public class MainActivity extends Activity {
             l.add(f);
         }
         io.execute(() -> {
-            ExecutorService pool = Executors.newFixedThreadPool(4);
+            Workers.Batch pool = Workers.batch();
             Map<String, Channel> out = new HashMap<>();
             try {
                 List<Future<List<Channel>>> fs = new ArrayList<>();
@@ -1219,7 +1219,7 @@ public class MainActivity extends Activity {
         // Each service's channels already come back with their recent streams in one request: keep up to a row's worth.
         final int perChannel = store.pastCount();
         io.execute(() -> {
-            ExecutorService pool = Executors.newFixedThreadPool(3);
+            Workers.Batch pool = Workers.batch();
             List<Video> found = new ArrayList<>();
             try {
                 List<Future<List<Video>>> fs = new ArrayList<>();

@@ -40,6 +40,16 @@ final class Sheet extends FrameLayout {
             hold = r;
             return this;
         }
+
+        /** A section title between rows: not chosen, skipped by the arrows. */
+        boolean heading;
+
+        static Row heading(String title) {
+            Row r = new Row(title, null, () -> {
+            }, true);
+            r.heading = true;
+            return r;
+        }
     }
 
     /** Builds the rows; called again after a row that keeps the panel open, so values stay current. */
@@ -396,6 +406,13 @@ final class Sheet extends FrameLayout {
     }
 
     private View rowView(Row r) {
+        if (r.heading) {
+            TextView h = Ui.text(a, r.title.toUpperCase(java.util.Locale.getDefault()), 12, Ui.MUTED, true);
+            h.setLetterSpacing(0.08f);
+            h.setPadding(Ui.dp(a, 4), Ui.dp(a, 10), 0, Ui.dp(a, 2));
+            h.setFocusable(false);
+            return h;
+        }
         LinearLayout row = new LinearLayout(a);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setPadding(Ui.dp(a, 14), Ui.dp(a, 11), Ui.dp(a, 14), Ui.dp(a, 11));
@@ -425,13 +442,38 @@ final class Sheet extends FrameLayout {
     }
 
     private void setFocus(int i) {
+        if (i >= 0 && i < rows.size() && rows.get(i).heading) {
+            int j = i;
+            while (j < rows.size() && rows.get(j).heading) j++;
+            if (j >= rows.size()) {
+                j = i;
+                while (j >= 0 && rows.get(j).heading) j--;
+            }
+            if (j < 0) return;
+            i = j;
+        }
         focus = i;
         View v = list.getChildAt(i);
         if (v != null) v.requestFocus();
+        // The section title above the first row of a section scrolls into view with it.
+        if (i > 0 && rows.get(i - 1).heading) {
+            View h = list.getChildAt(i - 1);
+            if (h != null) scroll.post(() -> {
+                if (h.getTop() < scroll.getScrollY()) scroll.smoothScrollTo(0, h.getTop());
+            });
+        }
+    }
+
+    /** Up (-1) or down (+1) to the next row that can be chosen. */
+    private void step(int dir) {
+        int j = focus + dir;
+        while (j >= 0 && j < rows.size() && rows.get(j).heading) j += dir;
+        if (j >= 0 && j < rows.size()) setFocus(j);
+        else if (dir < 0) scroll.smoothScrollTo(0, 0);
     }
 
     private void choose(int i) {
-        if (i < 0 || i >= rows.size()) return;
+        if (i < 0 || i >= rows.size() || rows.get(i).heading) return;
         Row r = rows.get(i);
         if (r.keepOpen) {
             r.action.run();
@@ -532,10 +574,10 @@ final class Sheet extends FrameLayout {
                 if (down && e.getRepeatCount() == 0) s.dismiss();
                 return true;
             case KeyEvent.KEYCODE_DPAD_UP:
-                if (down && !s.scrollNote(-1)) s.setFocus(Math.max(0, s.focus - 1));
+                if (down && !s.scrollNote(-1)) s.step(-1);
                 return true;
             case KeyEvent.KEYCODE_DPAD_DOWN:
-                if (down && !s.scrollNote(1)) s.setFocus(Math.min(s.rows.size() - 1, s.focus + 1));
+                if (down && !s.scrollNote(1)) s.step(1);
                 return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:

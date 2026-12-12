@@ -19,6 +19,103 @@ final class ChatLayout {
     private ChatLayout() {
     }
 
+    // ---------------- multi-view: chat in a column of its own beside the streams ----------------
+
+    /** The column multi-view keeps for chat, or null when chat sits with its stream. */
+    private static FrameLayout column;
+    /** Each chat moved into the column, and the pane it came from. */
+    private static final java.util.Map<View, ViewGroup> homes = new java.util.WeakHashMap<>();
+    private static final java.util.Map<View, Integer> homeIndex = new java.util.WeakHashMap<>();
+
+    static void setColumn(FrameLayout c) {
+        column = c;
+        if (c != null) dropOrphans(c);
+    }
+
+    /** A stream that was replaced or closed leaves its chat behind in the column: it goes. */
+    private static void dropOrphans(FrameLayout col) {
+        for (int i = col.getChildCount() - 1; i >= 1; i--) { // child 0 is the placeholder
+            View chat = col.getChildAt(i);
+            ViewGroup home = homes.get(chat);
+            if (home == null || !home.isAttachedToWindow()) {
+                col.removeViewAt(i);
+                homes.remove(chat);
+                homeIndex.remove(chat);
+            }
+        }
+        showPlaceholder(col);
+    }
+
+    /** Only the screen that set the column takes it away (a new multi-view may already have its own). */
+    static void clearColumn(FrameLayout c) {
+        if (column == c) column = null;
+    }
+
+    static boolean columnOn() {
+        return column != null;
+    }
+
+    /** The places the stream menus offer: with a chat column, only which side of the streams it is on. */
+    private static final String[] COLUMN_PLACES = {"column-right", "column-left"};
+
+    static String[] menuPlaces() {
+        return columnOn() ? COLUMN_PLACES : PLACES;
+    }
+
+    static String menuPlace(Store store) {
+        return columnOn() ? "column-" + store.multiChatSide() : place(store);
+    }
+
+    static String[] menuLabels() {
+        String[] p = menuPlaces(), out = new String[p.length];
+        for (int i = 0; i < p.length; i++) out[i] = label(p[i]);
+        return out;
+    }
+
+    static int menuIndex(Store store) {
+        return Math.max(0, java.util.Arrays.asList(menuPlaces()).indexOf(menuPlace(store)));
+    }
+
+    static void menuSet(Store store, int i) {
+        String p = menuPlaces()[Math.max(0, Math.min(menuPlaces().length - 1, i))];
+        if (p.startsWith("column-")) store.setMultiChatSide(p.substring("column-".length()));
+        else setPlace(store, p);
+    }
+
+    /** The column's first child says where chat will show; it hides while a chat is there. */
+    private static void showPlaceholder(FrameLayout col) {
+        if (col.getChildCount() == 0) return;
+        col.getChildAt(0).setVisibility(col.getChildCount() > 1 ? View.GONE : View.VISIBLE);
+    }
+
+    /** Puts a chat in the column, or back in its own pane. */
+    private static boolean toColumn(View chat, boolean on) {
+        ViewGroup parent = chat.getParent() instanceof ViewGroup ? (ViewGroup) chat.getParent() : null;
+        boolean in = column != null && on && chat.getContext() == column.getContext();
+        if (in) {
+            if (parent != column) {
+                if (parent != null) {
+                    homes.put(chat, parent);
+                    homeIndex.put(chat, parent.indexOfChild(chat));
+                    parent.removeView(chat);
+                }
+                column.addView(chat, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            }
+            showPlaceholder(column);
+            return true;
+        }
+        ViewGroup home = homes.get(chat);
+        if (home != null && parent != home) {
+            if (parent != null) parent.removeView(chat);
+            homes.remove(chat);
+            if (parent instanceof FrameLayout) showPlaceholder((FrameLayout) parent);
+            Integer at = homeIndex.remove(chat);
+            home.addView(chat, Math.min(at == null ? 1 : Math.max(0, at), home.getChildCount()),
+                    new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        return false;
+    }
+
     /** The saved position and background as one of {@link #PLACES}. */
     static String place(Store store) {
         String pos = store.chatPosition();
@@ -35,6 +132,8 @@ final class ChatLayout {
 
     static String label(String place) {
         switch (place) {
+            case "column-right": return "Right of the streams";
+            case "column-left": return "Left of the streams";
             case "right-over": return "Right side, over the video";
             case "left": return "Left side, beside the video";
             case "left-over": return "Left side, over the video";
@@ -101,6 +200,15 @@ final class ChatLayout {
      * gets a margin on that side.
      */
     static void place(View chat, View video, boolean on, boolean overVideo, Store store) {
+        if (toColumn(chat, on)) {
+            chat.setAlpha(1f);
+            if (video != null) {
+                ViewGroup.MarginLayoutParams v = (ViewGroup.MarginLayoutParams) video.getLayoutParams();
+                v.leftMargin = v.rightMargin = 0;
+                video.setLayoutParams(v);
+            }
+            return;
+        }
         Context c = chat.getContext();
         String pos = store.chatPosition();
         View parent = chat.getParent() instanceof View ? (View) chat.getParent() : null;
@@ -130,7 +238,7 @@ final class ChatLayout {
 
     /** {left, right} margins for bars along the bottom, so they stay clear of the chat. */
     static int[] barMargins(View within, Store store, boolean on) {
-        if (!on) return new int[]{0, 0};
+        if (!on || columnOn()) return new int[]{0, 0};
         Context c = within.getContext();
         String pos = store.chatPosition();
         int w = widthIn(within, store) + (side(pos) ? 0 : Ui.dp(c, 18));

@@ -116,6 +116,24 @@ final class Store {
         settings.edit().putBoolean("mvFocus", on).apply();
     }
 
+    /** Multi-view: chat in a column of its own beside the streams, never over them. */
+    boolean multiChatColumn() {
+        return settings.getBoolean("mvChatColumn", false);
+    }
+
+    void setMultiChatColumn(boolean on) {
+        settings.edit().putBoolean("mvChatColumn", on).apply();
+    }
+
+    /** Which side of the streams that column is on: "right" or "left". */
+    String multiChatSide() {
+        return "left".equals(settings.getString("mvChatSide", "right")) ? "left" : "right";
+    }
+
+    void setMultiChatSide(String side) {
+        settings.edit().putString("mvChatSide", "left".equals(side) ? "left" : "right").apply();
+    }
+
     // ---------------- hidden channels: never suggested in Categories, live lists or zapping ----------------
 
     private static volatile java.util.Set<String> hiddenCache;
@@ -789,6 +807,9 @@ final class Store {
     static final class Lineup {
         String name = "";
         boolean focus;
+        /** Chat in its own column, and on which side; null for line-ups saved before there was one (they keep the current choice). */
+        Boolean chatColumn;
+        String chatSide = "right";
         List<Channel> channels = new ArrayList<>();
     }
 
@@ -801,6 +822,8 @@ final class Store {
                 Lineup l = new Lineup();
                 l.name = o.optString("name", "");
                 l.focus = o.optBoolean("focus", false);
+                if (o.has("chatColumn")) l.chatColumn = o.optBoolean("chatColumn");
+                l.chatSide = "left".equals(o.optString("chatSide")) ? "left" : "right";
                 JSONArray cs = o.optJSONArray("channels");
                 if (cs != null) {
                     for (int j = 0; j < cs.length(); j++) {
@@ -846,6 +869,10 @@ final class Store {
                 JSONObject o = new JSONObject();
                 o.put("name", l.name);
                 o.put("focus", l.focus);
+                if (l.chatColumn != null) {
+                    o.put("chatColumn", l.chatColumn.booleanValue());
+                    o.put("chatSide", l.chatSide);
+                }
                 JSONArray cs = new JSONArray();
                 for (Channel c : l.channels) {
                     JSONObject co = new JSONObject();

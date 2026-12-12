@@ -89,16 +89,68 @@ final class NativeStream extends StreamView {
     /** How busy chat was along the stream: a graph over the bar. Only a picture: the keys work the same with or without it. */
     private void loadHype() {
         if (chatSrc == null || !store.hypeMap()) return;
-        if (hypeLoaded != null) {
-            applyHype();
+        withHype(this::applyHype);
+    }
+
+    /** Waiting for the map to be worked out (one at a time, for the bar and the Hype moments list alike). */
+    private final List<Runnable> hypeWaiting = new java.util.ArrayList<>();
+
+    private void withHype(Runnable then) {
+        if (hypeLoaded != null || hypeNone || !Hype.possible(video, chatSrc)) {
+            if (hypeLoaded == null) hypeNone = true;
+            then.run();
             return;
         }
+        hypeWaiting.add(then);
+        if (hypeWaiting.size() > 1) return; // already being worked out
         Hype.load(a, video, chatSrc, m -> {
             if (released) return;
             hypeLoaded = m;
             hypeNone = m == null;
-            applyHype();
+            List<Runnable> run = new java.util.ArrayList<>(hypeWaiting);
+            hypeWaiting.clear();
+            for (Runnable r : run) r.run();
         });
+    }
+
+    /** Whether this stream can list hype moments: chat replay to read, and (once worked out) some moments. */
+    private boolean hypeMomentsPossible() {
+        if (hypeLoaded != null) return !hypeLoaded.moments(video.durationMs).isEmpty();
+        return !hypeNone && Hype.possible(video, chatSrc);
+    }
+
+    /** Chat's busiest moments, busiest first: choosing one jumps there. The bar's keys aren't involved. */
+    private void hypeMoments() {
+        Runnable back = backTo(false, "🔥  Hype moments");
+        if (hypeLoaded == null && !hypeNone) {
+            Sheet waiting = Sheet.show(a, "Hype moments", rows ->
+                    rows.add(new Sheet.Row("⏳  Finding chat's busiest moments…", "This takes a few seconds the first time", () -> { }, true))).onBack(back);
+            withHype(() -> {
+                applyHype();
+                if (Sheet.current(a) == waiting) hypeMoments();
+            });
+            return;
+        }
+        List<long[]> ms = hypeLoaded == null ? new java.util.ArrayList<>() : hypeLoaded.moments(video.durationMs);
+        if (ms.isEmpty()) {
+            Sheet.close(a);
+            Toast.makeText(a, I18n.t("Chat was too steady here to pick out hype moments"), Toast.LENGTH_LONG).show();
+            return;
+        }
+        long now = streamPos();
+        Sheet.show(a, "Hype moments", rows -> {
+            int k = 0;
+            for (long[] m : ms) {
+                long at = m[0];
+                String how = k++ == 0 ? I18n.t("Busiest") : I18n.f("%d%% as busy", m[1]);
+                boolean here = now >= at && now < at + video.durationMs / Math.max(1, hypeLoaded.levels.length);
+                rows.add(new Sheet.Row((here ? "▶  " : "🔥  ") + Ui.clock(at), here ? I18n.t("You're here") + " · " + how : how, () -> {
+                    seekStream(at);
+                    player.play();
+                    updateSeekBar();
+                }, false));
+            }
+        }).hint("OK  jump there  ·  ◀ or BACK  options").onBack(back);
     }
 
     private void applyHype() {
@@ -547,15 +599,15 @@ final class NativeStream extends StreamView {
                 statsView.setVisibility(showStats ? View.VISIBLE : View.GONE);
                 if (showStats) updateStats();
             }, true));
-            rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(true, "🌙")), false));
+            if (!several()) rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(true, "🌙")), false));
             boolean fol = store.isFollowed(channel);
             rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
                 if (store.isFollowed(channel)) store.unfollow(channel);
                 else store.follow(channel);
                 liveBar.show(channel);
             }, true));
-            bottomRows(rows);
             rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this channel", () -> QrActivity.open(a, channel.name, QrActivity.link(channel)), false));
+            bottomRows(rows);
         });
     }
 
@@ -584,9 +636,9 @@ final class NativeStream extends StreamView {
             relayout();
         }, true));
         if (channel.live && store.liveChat()) {
-            rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(ChatLayout.place(store)), () -> Ui.choiceSheet(a, "Chat position",
-                ChatLayout.labels(), ChatLayout.indexOf(ChatLayout.place(store)), i -> {
-                ChatLayout.setPlace(store, ChatLayout.PLACES[i]);
+            rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(ChatLayout.menuPlace(store)), () -> Ui.choiceSheet(a, "Chat position",
+                ChatLayout.menuLabels(), ChatLayout.menuIndex(store), i -> {
+                ChatLayout.menuSet(store, i);
                 liveChat.relayout();
             }, backToChat(true, "📍")), false));
             rows.add(new Sheet.Row("↔  Chat width", ChatLayout.sizeLabel(store.chatArea()), () -> Ui.choiceSheet(a, "Chat width",
@@ -607,9 +659,9 @@ final class NativeStream extends StreamView {
                 relayout();
             }, true));
             if (store.chatVisible()) {
-                rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(ChatLayout.place(store)), () -> Ui.choiceSheet(a, "Chat position",
-                    ChatLayout.labels(), ChatLayout.indexOf(ChatLayout.place(store)), i -> {
-                    ChatLayout.setPlace(store, ChatLayout.PLACES[i]);
+                rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(ChatLayout.menuPlace(store)), () -> Ui.choiceSheet(a, "Chat position",
+                    ChatLayout.menuLabels(), ChatLayout.menuIndex(store), i -> {
+                    ChatLayout.menuSet(store, i);
                     relayout();
                 }, backToChat(false, "📍")), false));
                 rows.add(new Sheet.Row("↔  Chat width", ChatLayout.sizeLabel(store.chatArea()), () -> Ui.choiceSheet(a, "Chat width",
@@ -979,12 +1031,15 @@ final class NativeStream extends StreamView {
                 setSpeed(catchUp ? store.catchUpSpeed() : 1f);
             }, true));
             if (chat != null && chat.available()) rows.add(new Sheet.Row("💬  Chat", "Manage chat settings", () -> chatMenu(false), false));
-            rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(false, "🌙")), false));
+            if (!several()) rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(false, "🌙")), false));
             List<Long> bms = store.bookmarks(video);
             rows.add(new Sheet.Row(bms.isEmpty() ? "📑  Bookmarks" : "📑  Bookmarks (" + bms.size() + ")", "Manage bookmarks", () -> Ui.bookmarksSheet(a, video, store, this::streamPos, ms -> {
                 seekStream(ms);
                 updateSeekBar();
             }, () -> seekBar.setBookmarks(store.bookmarks(video)), this::backToOptions), false));
+            if (hypeMomentsPossible()) rows.add(new Sheet.Row("🔥  Hype moments", hypeLoaded != null
+                    ? I18n.f("%d busy moments in chat", hypeLoaded.moments(video.durationMs).size())
+                    : I18n.t("Jump to chat's busiest moments"), this::hypeMoments, false));
             rows.add(audioOnlyRow(this::audioOnlyOn));
             rows.add(new Sheet.Row("📊  Stream info", showStats ? "Shown" : "Hidden", () -> {
                 showStats = !showStats;
@@ -997,8 +1052,8 @@ final class NativeStream extends StreamView {
                 finish();
             }, false));
             rows.add(new Sheet.Row("👤  " + video.channelName, "Open the channel", () -> ChannelActivity.open(a, Ui.channelOf(video)), false));
-            bottomRows(rows);
             rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this stream at this moment", () -> QrActivity.open(a, video.title, QrActivity.link(video, streamPos())), false));
+            bottomRows(rows);
         }).onClose(this::scheduleHide);
     }
 
@@ -1065,6 +1120,25 @@ final class NativeStream extends StreamView {
             vw = Math.round(h * ratio);
         }
         surface.setLayoutParams(new FrameLayout.LayoutParams(vw, vh, Gravity.CENTER));
+        placeStats((w - vw) / 2, (h - vh) / 2);
+    }
+
+    /**
+     * Stream info sits on the picture's top-left corner, not out on the black bars around it. In multi-view it is
+     * smaller and stays below the stream's name label.
+     */
+    private void placeStats(int videoLeft, int videoTop) {
+        if (statsView == null) return;
+        boolean small = several();
+        int pad = Ui.dp(a, small ? 8 : 20);
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) statsView.getLayoutParams();
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.leftMargin = videoLeft + pad;
+        lp.topMargin = Math.max(videoTop + pad, small ? Ui.dp(a, 54) : 0);
+        statsView.setLayoutParams(lp);
+        statsView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, small ? 10 : 12);
+        int p = Ui.dp(a, small ? 8 : 12), q = Ui.dp(a, small ? 5 : 8);
+        statsView.setPadding(p, q, p, q);
     }
 
     // ---------------- keys ----------------

@@ -11,7 +11,6 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /** Minimal logo loader: background download, downsampling, memory cache. */
 final class ImageLoader {
@@ -25,7 +24,9 @@ final class ImageLoader {
     };
     private final java.util.Map<String, Long> failed = Collections.synchronizedMap(new java.util.HashMap<>());
     private final java.util.Map<ImageView, String> targets = Collections.synchronizedMap(new java.util.WeakHashMap<>());
-    private final ExecutorService pool = Executors.newFixedThreadPool(4);
+    private final ExecutorService pool = Workers.IMAGES;
+    /** The screen closed: nothing more is fetched for it. */
+    private volatile boolean closed;
     /** Pictures being fetched: a second card wanting one waits for the same download. */
     private final Set<String> loading = Collections.synchronizedSet(new HashSet<>());
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -45,11 +46,11 @@ final class ImageLoader {
             return;
         }
         iv.setImageDrawable(null);
-        if (pool.isShutdown()) return; // the screen is closing
+        if (closed) return; // the screen is closing
         if (!loading.add(key)) return; // already on its way: shown on every card waiting for it
         try {
             pool.execute(() -> {
-                if (!targets.containsValue(key)) { // every card that wanted it was recycled before we started
+                if (closed || !targets.containsValue(key)) { // every card that wanted it was recycled before we started
                     loading.remove(key);
                     return;
                 }
@@ -63,8 +64,13 @@ final class ImageLoader {
                     if (maxPx > 0) {
                         while (o.outWidth / (sample * 2) >= maxPx && o.outHeight / (sample * 2) >= maxPx / 2) sample *= 2;
                     }
+                    boolean opaque = "image/jpeg".equals(o.outMimeType); // no see-through parts: half the memory
                     o = new BitmapFactory.Options();
                     o.inSampleSize = sample;
+                    if (opaque) {
+                        o.inPreferredConfig = Bitmap.Config.RGB_565;
+                        o.inDither = true;
+                    }
                     bmp = BitmapFactory.decodeByteArray(data, 0, data.length, o);
                 } catch (Exception | OutOfMemoryError ignored) {
                 }
@@ -88,7 +94,7 @@ final class ImageLoader {
     }
 
     void shutdown() {
+        closed = true;
         main.removeCallbacksAndMessages(null);
-        pool.shutdownNow();
     }
 }

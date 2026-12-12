@@ -322,7 +322,7 @@ final class LiveChat {
     private volatile long kickDue;
 
     private void runKick(Channel c0, int myGen) {
-        int failures = 0;
+        int failures = 0, quiet = 0;
         long numeric = c0.numericId;
         java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
         boolean first = true;
@@ -339,6 +339,7 @@ final class LiveChat {
                 // New lines are spread over the time until the next check, so chat flows instead of jumping in bursts.
                 int fresh = 0;
                 for (int i = skip; i < list.size(); i++) if (!seen.contains(J.str(list.get(i), "id"))) fresh++;
+                quiet = fresh == 0 ? quiet + 1 : 0;
                 long now = android.os.SystemClock.uptimeMillis();
                 long base = Math.max(now, kickDue);
                 if (base - now > KICK_POLL_MS * 2) base = now + KICK_POLL_MS; // fell behind: catch up
@@ -371,7 +372,9 @@ final class LiveChat {
                 failures++;
             }
             try {
-                Thread.sleep(failures == 0 ? KICK_POLL_MS : Math.min(15_000, KICK_POLL_MS * (1L << Math.min(3, failures))));
+                // A quiet chat is checked less often (up to every 2 s); the first new line brings it back to every half second.
+                Thread.sleep(failures == 0 ? KICK_POLL_MS * (quiet >= 8 ? 4 : quiet >= 3 ? 2 : 1)
+                        : Math.min(15_000, KICK_POLL_MS * (1L << Math.min(3, failures))));
             } catch (InterruptedException e) {
                 break;
             }
@@ -461,9 +464,11 @@ final class LiveChat {
         });
         boolean first = true;
         long due = 0;
+        int quiet = 0;
         while (ircActive && myGen == gen && !a.isFinishing() && !a.isDestroyed()) {
             try {
-                Thread.sleep(YOUTUBE_POLL_MS);
+                // A quiet chat is read less often (up to every 2 s); the first new line brings it back to every half second.
+                Thread.sleep(YOUTUBE_POLL_MS * (quiet >= 8 ? 4 : quiet >= 3 ? 2 : 1));
             } catch (InterruptedException e) {
                 break;
             }
@@ -490,8 +495,10 @@ final class LiveChat {
                 org.json.JSONArray arr = o.optJSONArray("o");
                 if (arr == null || arr.length() == 0) {
                     first = false;
+                    quiet++;
                     continue;
                 }
+                quiet = 0;
                 int skip = first ? Math.max(0, arr.length() - JOIN_LINES) : 0; // on joining, just the last few
                 long now = android.os.SystemClock.uptimeMillis();
                 long base = Math.max(now, due);

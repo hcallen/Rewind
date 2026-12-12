@@ -298,7 +298,8 @@ final class WebStream extends StreamView {
 
     private String twitchVodPollJs() {
         boolean on = !pageMode;
-        boolean show = store.chatVisible() && chatHere();
+        // Twitch's chat is part of its page: with multi-view's chat column it can't move there, so it stays hidden.
+        boolean show = store.chatVisible() && chatHere() && !ChatLayout.columnOn();
         String pos = store.chatPosition();
         int area = Math.max(0, Math.min(3, store.chatArea()));
         int wPct = box.getWidth() > 0 ? Math.round(ChatLayout.widthIn(box, store) * 100f / box.getWidth()) : Math.round(ChatLayout.WIDTH[area] * 100);
@@ -483,6 +484,11 @@ final class WebStream extends StreamView {
     void setMuted(boolean m) {
         muted = m;
         js("m.muted=" + m + ";if(!" + m + "&&m.volume<0.05)m.volume=1;", "r.mute&&r.mute(" + m + ");");
+    }
+
+    @Override
+    boolean chatInPage() {
+        return twitchVodPage && video != null;
     }
 
     @Override
@@ -769,7 +775,7 @@ final class WebStream extends StreamView {
                 : video.live && pendingSeekMs < 0 && !paused ? "LIVE · " + Ui.clock(liveEdgeMs() - posMs) + " behind"
                 : ended ? "FINISHED"
                 : pendingSeekMs >= 0 ? (pendingSeekMs > posMs ? "▶▶ " : "◀◀ ") + Ui.clock(Math.abs(pendingSeekMs - posMs))
-                : paused && found && readyState > 0 ? "PAUSED" : "";
+                : paused && found && readyState > 0 ? (!userPaused && readyState < 3 ? "LOADING…" : "PAUSED") : ""; // after a seek the page waits for the video, not you
         long total = video.live ? Math.max(durMs, liveEdgeMs()) : durMs;
         overlay.update(posMs, pendingSeekMs, total, state,
                 video.live ? I18n.f("%s so far", Ui.clock(liveEdgeMs())) : durMs > 0 ? Ui.clock(durMs) : "");
@@ -1071,15 +1077,15 @@ final class WebStream extends StreamView {
             if (channel.live) rows.add(new Sheet.Row("💬  Chat", "Manage chat settings", () -> chatMenu(true), false));
             rows.add(audioOnlyRow(this::audioOnlyOn));
             if (channel.service == Service.YOUTUBE) rows.add(captionsRow());
-            rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(true, "🌙")), false));
+            if (!several()) rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(true, "🌙")), false));
             boolean fol = store.isFollowed(channel);
             rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
                 if (store.isFollowed(channel)) store.unfollow(channel);
                 else store.follow(channel);
                 liveBar.show(channel);
             }, true));
-            bottomRows(rows);
             rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this channel", () -> QrActivity.open(a, channel.name, QrActivity.link(channel)), false));
+            bottomRows(rows);
         });
     }
 
@@ -1108,9 +1114,9 @@ final class WebStream extends StreamView {
             relayout();
         }, true));
         if (channel.live && store.liveChat()) {
-            rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(ChatLayout.place(store)), () -> Ui.choiceSheet(a, "Chat position",
-                ChatLayout.labels(), ChatLayout.indexOf(ChatLayout.place(store)), i -> {
-                ChatLayout.setPlace(store, ChatLayout.PLACES[i]);
+            rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(ChatLayout.menuPlace(store)), () -> Ui.choiceSheet(a, "Chat position",
+                ChatLayout.menuLabels(), ChatLayout.menuIndex(store), i -> {
+                ChatLayout.menuSet(store, i);
                 liveChat.relayout();
                 syncLiveBarMargin();
             }, backToChat(true, "📍")), false));
@@ -1149,9 +1155,9 @@ final class WebStream extends StreamView {
                 applyChatLayout();
             }, true));
             if (store.chatVisible()) {
-                rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(ChatLayout.place(store)), () -> Ui.choiceSheet(a, "Chat position",
-                    ChatLayout.labels(), ChatLayout.indexOf(ChatLayout.place(store)), i -> {
-                    ChatLayout.setPlace(store, ChatLayout.PLACES[i]);
+                rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(ChatLayout.menuPlace(store)), () -> Ui.choiceSheet(a, "Chat position",
+                    ChatLayout.menuLabels(), ChatLayout.menuIndex(store), i -> {
+                    ChatLayout.menuSet(store, i);
                     applyChatLayout();
                 }, backToChat(false, "📍")), false));
                 rows.add(new Sheet.Row("↔  Chat width", ChatLayout.sizeLabel(store.chatArea()), () -> Ui.choiceSheet(a, "Chat width",
@@ -1439,7 +1445,7 @@ final class WebStream extends StreamView {
                 setSpeed(catchUp ? store.catchUpSpeed() : 1f);
             }, true));
             if (video.service == Service.YOUTUBE) rows.add(captionsRow());
-            rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(false, "🌙")), false));
+            if (!several()) rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(false, "🌙")), false));
             List<Long> bms = store.bookmarks(video);
             rows.add(new Sheet.Row(bms.isEmpty() ? "📑  Bookmarks" : "📑  Bookmarks (" + bms.size() + ")", "Manage bookmarks", () -> Ui.bookmarksSheet(a, video, store, () -> posMs, ms -> {
                 seekTo(ms);
@@ -1456,8 +1462,8 @@ final class WebStream extends StreamView {
             }, false));
             rows.add(new Sheet.Row("👤  " + video.channelName, "Open the channel", () -> ChannelActivity.open(a, Ui.channelOf(video)), false));
             rows.add(new Sheet.Row("🖱  Show " + siteName(), "With a pointer, for anything the page asks", () -> setPageMode(true, false), false));
-            bottomRows(rows);
             rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this stream at this moment", () -> QrActivity.open(a, video.title, QrActivity.link(video, posMs)), false));
+            bottomRows(rows);
         }).onClose(this::scheduleHide);
     }
 

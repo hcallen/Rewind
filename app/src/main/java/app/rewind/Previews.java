@@ -234,6 +234,13 @@ final class Previews {
     }
 
     /** Frees everything; a later seek starts again. */
+    /** Lets go of the pictures (the list of where they are stays, so the next seek only fetches pictures). */
+    void trim() {
+        main.removeCallbacks(pump);
+        wanted = -1;
+        sheets.evictAll();
+    }
+
     void release() {
         generation++;
         main.removeCallbacksAndMessages(null);

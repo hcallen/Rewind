@@ -14,6 +14,17 @@ import java.util.regex.Pattern;
 
 /** Opens a Kick, Odysee, Rumble, Twitch, Vaughn or YouTube link sent from a phone: a channel, a video or a live stream. */
 final class Links {
+    // Built once: a link is matched against these every time one is opened.
+    private static final Pattern YT_VIDEO = Pattern.compile("^(?:youtube\\.com/(?:watch\\?(?:.*&)?v=|live/|shorts/)|youtu\\.be/)([\\w-]{11})");
+    private static final Pattern YT_CHANNEL = Pattern.compile("^youtube\\.com/((?:@|channel/|c/|user/)[^/?#]+)");
+    private static final Pattern KICK_VIDEO = Pattern.compile("^kick\\.com/([\\w-]+)/videos/([\\w-]+)");
+    private static final Pattern KICK_CHANNEL = Pattern.compile("^kick\\.com/([\\w-]+)/?$");
+    private static final Pattern RUMBLE_CHANNEL = Pattern.compile("^rumble\\.com/((?:c|user)/[^/?#]+)");
+    private static final Pattern RUMBLE_CHANNEL_HREF = Pattern.compile("href=\"/((?:c|user)/[^\"/?]+)\"");
+    private static final Pattern ODYSEE = Pattern.compile("^odysee\\.com/([^$?#][^?#]*)");
+    private static final Pattern VAUGHN = Pattern.compile("^(?:vaughn\\.live|vaughnlive\\.tv)/(\\w+)/?$");
+    private static final Pattern TWITCH_CHANNEL = Pattern.compile("^twitch\\.tv/([\\w]+)/?$");
+    private static final Pattern RUMBLE_VIDEO = Pattern.compile("^rumble\\.com/(v[\\w-]+)");
     private static final ExecutorService io = Executors.newSingleThreadExecutor();
     private static final Handler main = new Handler(Looper.getMainLooper());
 
@@ -36,7 +47,7 @@ final class Links {
     private static void resolveAndOpen(String u) throws Exception {
         Matcher m;
         // YouTube videos and live streams
-        if ((m = Pattern.compile("^(?:youtube\\.com/(?:watch\\?(?:.*&)?v=|live/|shorts/)|youtu\\.be/)([\\w-]{11})").matcher(u)).find()) {
+        if ((m = YT_VIDEO.matcher(u)).find()) {
             Video v = YouTubeWeb.video(m.group(1));
             if (v.live) {
                 Channel c = Ui.channelOf(v);
@@ -49,13 +60,13 @@ final class Links {
             }
             return;
         }
-        if ((m = Pattern.compile("^youtube\\.com/((?:@|channel/|c/|user/)[^/?#]+)").matcher(u)).find()) {
+        if ((m = YT_CHANNEL.matcher(u)).find()) {
             String id = ((YouTubeProvider) Provider.of(Service.YOUTUBE)).resolve(m.group(1));
             openChannel(Provider.of(Service.YOUTUBE).channel(id));
             return;
         }
         // Kick
-        if ((m = Pattern.compile("^kick\\.com/([\\w-]+)/videos/([\\w-]+)").matcher(u)).find()) {
+        if ((m = KICK_VIDEO.matcher(u)).find()) {
             Channel c = Provider.of(Service.KICK).channel(m.group(1));
             for (Video v : Provider.of(Service.KICK).videos(c)) {
                 if (v.id.equalsIgnoreCase(m.group(2))) {
@@ -66,27 +77,27 @@ final class Links {
             openChannel(c);
             return;
         }
-        if ((m = Pattern.compile("^kick\\.com/([\\w-]+)/?$").matcher(u)).find()) {
+        if ((m = KICK_CHANNEL.matcher(u)).find()) {
             Channel c = Provider.of(Service.KICK).channel(m.group(1));
             if (c.live) openLive(c);
             else openChannel(c);
             return;
         }
         // Rumble
-        if ((m = Pattern.compile("^rumble\\.com/((?:c|user)/[^/?#]+)").matcher(u)).find()) {
+        if ((m = RUMBLE_CHANNEL.matcher(u)).find()) {
             openChannel(Provider.of(Service.RUMBLE).channel(m.group(1)));
             return;
         }
         if (u.startsWith("rumble.com/")) {
             String html = Http.getString("https://" + u, null);
-            Matcher c = Pattern.compile("href=\"/((?:c|user)/[^\"/?]+)\"").matcher(html);
+            Matcher c = RUMBLE_CHANNEL_HREF.matcher(html);
             if (c.find()) {
                 openChannel(Provider.of(Service.RUMBLE).channel(c.group(1)));
                 return;
             }
         }
         // Odysee
-        if ((m = Pattern.compile("^odysee\\.com/([^$?#][^?#]*)").matcher(u)).find()) {
+        if ((m = ODYSEE.matcher(u)).find()) {
             Object o = ((OdyseeProvider) Provider.of(Service.ODYSEE)).open(m.group(1));
             if (o instanceof Video) {
                 openVideo((Video) o);
@@ -101,14 +112,14 @@ final class Links {
             throw new Exception("Odysee doesn't know that link");
         }
         // Vaughn
-        if ((m = Pattern.compile("^(?:vaughn\\.live|vaughnlive\\.tv)/(\\w+)/?$").matcher(u)).find()) {
+        if ((m = VAUGHN.matcher(u)).find()) {
             Channel c = Provider.of(Service.VAUGHN).channel(m.group(1));
             if (c.live) openLive(c);
             else openChannel(c);
             return;
         }
         // Twitch
-        if ((m = Pattern.compile("^twitch\\.tv/([\\w]+)/?$").matcher(u)).find()) {
+        if ((m = TWITCH_CHANNEL.matcher(u)).find()) {
             if (!Provider.of(Service.TWITCH).ready()) throw new Exception(Provider.of(Service.TWITCH).notReadyReason());
             for (Channel c : Provider.of(Service.TWITCH).search(m.group(1))) {
                 if (c.login.equalsIgnoreCase(m.group(1))) {
@@ -143,21 +154,21 @@ final class Links {
 
     private static Video resolveVideo(String u) throws Exception {
         Matcher m;
-        if ((m = Pattern.compile("^(?:youtube\\.com/(?:watch\\?(?:.*&)?v=|live/|shorts/)|youtu\\.be/)([\\w-]{11})").matcher(u)).find()) {
+        if ((m = YT_VIDEO.matcher(u)).find()) {
             Video v = YouTubeWeb.video(m.group(1));
             v.live = false;
             return v;
         }
-        if ((m = Pattern.compile("^kick\\.com/([\\w-]+)/videos/([\\w-]+)").matcher(u)).find()) {
+        if ((m = KICK_VIDEO.matcher(u)).find()) {
             Channel c = Provider.of(Service.KICK).channel(m.group(1));
             for (Video v : Provider.of(Service.KICK).videos(c)) {
                 if (v.id.equalsIgnoreCase(m.group(2))) return v;
             }
             throw new Exception("video not found on " + c.name);
         }
-        if ((m = Pattern.compile("^rumble\\.com/(v[\\w-]+)").matcher(u)).find()) {
+        if ((m = RUMBLE_VIDEO.matcher(u)).find()) {
             String html = Http.getString("https://" + u, null);
-            Matcher c = Pattern.compile("href=\"/((?:c|user)/[^\"/?]+)\"").matcher(html);
+            Matcher c = RUMBLE_CHANNEL_HREF.matcher(html);
             if (c.find()) {
                 Channel ch = Provider.of(Service.RUMBLE).channel(c.group(1));
                 for (Video v : Provider.of(Service.RUMBLE).videos(ch)) {
@@ -166,7 +177,7 @@ final class Links {
             }
             throw new Exception("couldn't read that Rumble video");
         }
-        if ((m = Pattern.compile("^odysee\\.com/([^$?#][^?#]*)").matcher(u)).find()) {
+        if ((m = ODYSEE.matcher(u)).find()) {
             Object o = ((OdyseeProvider) Provider.of(Service.ODYSEE)).open(m.group(1));
             if (o instanceof Video) return (Video) o;
             throw new Exception("that Odysee link isn't a video");

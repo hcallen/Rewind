@@ -32,6 +32,16 @@ final class Hype {
             this.levels = levels;
             this.peak = peak;
         }
+
+        /** The hype moments, busiest first: {start of its stretch in ms, how busy 0..100}. */
+        List<long[]> moments(long durMs) {
+            List<long[]> out = new ArrayList<>();
+            int n = levels.length;
+            if (n == 0 || durMs <= 0) return out;
+            for (int i = 0; i < n; i++) if (peak[i]) out.add(new long[]{durMs * i / n, Math.round(levels[i] * 100)});
+            Collections.sort(out, (x, y) -> Long.compare(y[1], x[1]));
+            return out;
+        }
     }
 
     private static final int MIN_SLICES = 40, MAX_SLICES = 160, MAX_MOMENTS = 10;

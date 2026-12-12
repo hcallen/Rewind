@@ -15,7 +15,7 @@ import java.util.List;
 
 /** The bottom overlay of a video: state, title, progress bar with seek marker, bookmark ticks, times. */
 final class SeekBar extends LinearLayout {
-    private static final int PREVIEW_W = 178, PREVIEW_H = 100;
+    private static final int PREVIEW_W = 178, PREVIEW_H = 100, PREVIEW_MIN_W = 96;
     private final LinearLayout top;
     private final TextView state, title, sub, left, right;
     private final HypeGraph graph;
@@ -92,8 +92,22 @@ final class SeekBar extends LinearLayout {
         };
     }
 
+    /** Pictures are let go a while after the bar hides (four streams' worth add up), kept for a quick second seek. */
+    private static final long TRIM_AFTER_MS = 30_000;
+    private final Runnable trimPreviews = () -> {
+        if (previews != null) previews.trim();
+    };
+
+    @Override
+    public void onVisibilityAggregated(boolean isVisible) {
+        super.onVisibilityAggregated(isVisible);
+        removeCallbacks(trimPreviews);
+        if (!isVisible) postDelayed(trimPreviews, TRIM_AFTER_MS);
+    }
+
     @Override
     protected void onDetachedFromWindow() {
+        removeCallbacks(trimPreviews);
         super.onDetachedFromWindow();
         if (previews != null) previews.release();
     }
@@ -102,8 +116,9 @@ final class SeekBar extends LinearLayout {
     private void showPreview(long at) {
         previewAt = at;
         if (previews != null && at >= 0) previews.at(at, previewSrc); // starts fetching it
-        int w = Ui.dp(getContext(), PREVIEW_W), h = Ui.dp(getContext(), PREVIEW_H), gap = Ui.dp(getContext(), 8);
-        boolean on = at >= 0 && previews != null && lastTotal > 0 && bar.getWidth() >= 2 * w && previews.covers(at);
+        // Full size on a wide bar; smaller on a narrow one (a multi-view pane with chat beside it).
+        int w = Math.min(Ui.dp(getContext(), PREVIEW_W), bar.getWidth() * 3 / 5), h = w * PREVIEW_H / PREVIEW_W, gap = Ui.dp(getContext(), 8);
+        boolean on = at >= 0 && previews != null && lastTotal > 0 && w >= Ui.dp(getContext(), PREVIEW_MIN_W) && previews.covers(at);
         title.setVisibility(on ? INVISIBLE : VISIBLE);
         sub.setVisibility(on ? INVISIBLE : VISIBLE);
         if (on) {

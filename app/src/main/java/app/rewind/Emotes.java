@@ -266,7 +266,28 @@ final class Emotes {
         if (got == null) got = have != null ? have : Collections.emptyMap();
         lists.put(key, got);
         listAt.put(key, now);
+        forgetOldChannels();
         return got;
+    }
+
+    /** Channel lists kept in memory; the longest-unused go first (each can hold a thousand emotes). */
+    private static final int MAX_CHANNEL_LISTS = 40;
+
+    private static void forgetOldChannels() {
+        if (lists.size() <= MAX_CHANNEL_LISTS + 8) return; // + the few global lists, which load through cachedDaily
+        String oldest = null;
+        long oldestAt = Long.MAX_VALUE;
+        for (Map.Entry<String, Long> e : listAt.entrySet()) {
+            if (e.getKey().contains("global")) continue;
+            if (e.getValue() < oldestAt) {
+                oldestAt = e.getValue();
+                oldest = e.getKey();
+            }
+        }
+        if (oldest != null) {
+            lists.remove(oldest);
+            listAt.remove(oldest);
+        }
     }
 
     /** A global list: from memory, else from disk while under a day old, else fetched (and saved). */

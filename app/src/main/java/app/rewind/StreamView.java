@@ -126,6 +126,11 @@ abstract class StreamView {
     /** Chat, layout or highlight changed: places chat again (only the highlighted stream shows chat when several show). */
     abstract void relayout();
 
+    /** Chat that is part of the stream's own page (Twitch past streams), so it can't sit in multi-view's chat column. */
+    boolean chatInPage() {
+        return false;
+    }
+
     /** Tells the phone page what's on. */
     abstract void reportNow();
 
@@ -222,6 +227,11 @@ abstract class StreamView {
     /** Closes this stream. */
     void finish() {
         host.closeStream(this);
+    }
+
+    /** In multi-view with other streams (some options then sit with the ones for all streams). */
+    boolean several() {
+        return host.count() > 1;
     }
 
     /** Chat shows for a single stream, or for the highlighted one of several. */

@@ -159,7 +159,7 @@ public class MultiView extends Activity implements StreamView.Host {
             for (Provider p : Provider.readyOnes()) if (f == null || p.service() == f) ps.add(p);
             pickerPool.execute(() -> {
                 List<Future<List<Channel>>> fs = new ArrayList<>();
-                ExecutorService pool = Executors.newFixedThreadPool(4);
+                Workers.Batch pool = Workers.batch();
                 List<List<Channel>> lists = new ArrayList<>();
                 try {
                     for (Provider p : ps) fs.add(pool.submit(() -> p.search(q)));
@@ -377,7 +377,7 @@ public class MultiView extends Activity implements StreamView.Host {
         }
         if (targets.isEmpty()) return new ArrayList<>();
         int perChannel = targets.size() <= 4 ? 6 : 3;
-        ExecutorService pool = Executors.newFixedThreadPool(4);
+        Workers.Batch pool = Workers.batch();
         List<Video> found = new ArrayList<>();
         try {
             List<Future<List<Video>>> fs = new ArrayList<>();
@@ -402,7 +402,7 @@ public class MultiView extends Activity implements StreamView.Host {
 
     /** Followed channels that are currently live, sorted by viewers across all usable services. */
     static List<Channel> loadFollowedLive(Store store) {
-        ExecutorService pool = Executors.newFixedThreadPool(4);
+        Workers.Batch pool = Workers.batch();
         Map<Service, List<Store.Followed>> byService = new LinkedHashMap<>();
         for (Store.Followed f : store.allFollowed()) {
             if (!Provider.usable(f.service)) continue;
@@ -453,6 +453,7 @@ public class MultiView extends Activity implements StreamView.Host {
 
     static void openLineup(Activity a, Store.Lineup l) {
         if (l == null || l.channels.isEmpty()) return;
+        applyChatColumn(new Store(a), l);
         openChannels(a, l.channels, l.focus);
     }
 
@@ -522,6 +523,72 @@ public class MultiView extends Activity implements StreamView.Host {
         for (Pane p : panes) p.badge.setVisibility(View.GONE);
     };
 
+    // ---------------- chat in a column of its own ----------------
+
+    /** With the chat column on, the highlighted stream's chat sits here, beside the streams and never over them. */
+    private FrameLayout chatColumn;
+    private TextView columnNote;
+    private static final String COLUMN_NOTE = "The highlighted stream's chat shows here";
+    private static final String COLUMN_NOTE_IN_PAGE = "Twitch shows this past stream's chat in its own player: watch it full screen to see the chat";
+    /** The column's side or width changed in a stream's chat options. */
+    private final android.content.SharedPreferences.OnSharedPreferenceChangeListener columnPrefs = (sp, key) -> {
+        if (("mvChatSide".equals(key) || "chatArea".equals(key)) && columnShown()) main.post(this::settle);
+    };
+
+    private boolean columnShown() {
+        return store.multiChatColumn() && panes.size() > 1;
+    }
+
+    private int columnWidth() {
+        if (!columnShown()) return 0;
+        int i = Math.max(0, Math.min(ChatLayout.WIDTH.length - 1, store.chatArea()));
+        return Math.round(Math.max(2, root.getWidth()) * ChatLayout.WIDTH[i]);
+    }
+
+    private static final String[] LAYOUTS = {"Grid · equal tiles", "Focus · one large, rest on side",
+            "Grid · chat in its own column", "Focus · chat in its own column"};
+
+    private int layoutIndex() {
+        return (focusLayout ? 1 : 0) + (store.multiChatColumn() ? 2 : 0);
+    }
+
+    // ---------------- the outline around the chosen stream ----------------
+
+    /** Shown only while moving between streams, then it fades; the streams otherwise touch with no lines between. */
+    private static final long OUTLINE_MS = 2500, FADE_MS = 700;
+    private GradientDrawable outline;
+    private Pane outlined;
+    private final Runnable fadeOutline = () -> {
+        if (outline != null) android.animation.ObjectAnimator.ofInt(outline, "alpha", outline.getAlpha(), 0).setDuration(FADE_MS).start();
+    };
+
+    /** Outlines the highlighted stream for a moment. */
+    private void flashOutline() {
+        Pane a = activePane();
+        if (a == null || panes.size() <= 1) return;
+        if (outline == null) {
+            outline = new GradientDrawable();
+            outline.setColor(0);
+            outline.setStroke(Ui.dp(this, 3), Ui.ACCENT);
+        }
+        if (outlined != null && outlined != a) outlined.box.setForeground(null);
+        outlined = a;
+        a.box.setForeground(outline);
+        outline.setAlpha(255);
+        main.removeCallbacks(fadeOutline);
+        main.postDelayed(fadeOutline, OUTLINE_MS);
+    }
+
+    private boolean outlineShowing() {
+        return outlined != null && outlined == activePane() && outline != null && outline.getAlpha() > 0;
+    }
+
+    private void dropOutline() {
+        main.removeCallbacks(fadeOutline);
+        if (outlined != null) outlined.box.setForeground(null);
+        outlined = null;
+    }
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -537,6 +604,15 @@ public class MultiView extends Activity implements StreamView.Host {
         hint.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xE6000000, 0x00000000}));
         hint.setVisibility(View.GONE);
         root.addView(hint, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+        chatColumn = new FrameLayout(this);
+        chatColumn.setBackgroundColor(0xFF0E0E10);
+        chatColumn.setVisibility(View.GONE);
+        TextView empty = columnNote = Ui.text(this, COLUMN_NOTE, 13, Ui.MUTED, false);
+        empty.setGravity(Gravity.CENTER);
+        empty.setPadding(Ui.dp(this, 16), 0, Ui.dp(this, 16), 0);
+        chatColumn.addView(empty, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(chatColumn, 0, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
+        getSharedPreferences("settings", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(columnPrefs);
         setContentView(root);
         root.addOnLayoutChangeListener((v, l, t, r, bt, ol, ot, or, ob) -> {
             if (r - l != or - ol || bt - t != ob - ot) layout();
@@ -747,20 +823,23 @@ public class MultiView extends Activity implements StreamView.Host {
     @Override
     public void topRows(StreamView s, List<Sheet.Row> rows) {
         int n = panes.size();
+        // With several streams the menu has three parts: the streams on screen, this stream, all streams.
+        if (n > 1) rows.add(Sheet.Row.heading(I18n.t("Streams")));
         if (n < MAX) rows.add(new Sheet.Row("➕  Add stream", n <= 1 ? "Watch up to 4 streams at once" : I18n.f("%d of %d streams", n, MAX), () -> pick(true), false));
         rows.add(new Sheet.Row("📺  Change stream", "Followed live & past streams, or search any streamer", () -> pick(false), false));
         if (n > 1) {
             Pane p = paneOf(s);
-            rows.add(new Sheet.Row("⛶  Watch this one full screen", s.name(), () -> {
-                if (p != null && panes.contains(p)) keepOnly(p);
-            }, false));
-            rows.add(new Sheet.Row("➖  Remove this stream", null, () -> closeStream(s), false));
             if (focusLayout && p != null && panes.indexOf(p) != mainPane) {
                 rows.add(new Sheet.Row("⭐  Put in main view", s.name(), () -> {
                     mainPane = panes.indexOf(p);
                     settle();
                 }, false));
             }
+            rows.add(new Sheet.Row("⛶  Watch this one full screen", s.name(), () -> {
+                if (p != null && panes.contains(p)) keepOnly(p);
+            }, false));
+            rows.add(new Sheet.Row("➖  Remove this stream", null, () -> closeStream(s), false));
+            rows.add(Sheet.Row.heading(I18n.t("This stream") + " · " + s.name()));
         }
     }
 
@@ -768,12 +847,15 @@ public class MultiView extends Activity implements StreamView.Host {
     public void bottomRows(StreamView s, List<Sheet.Row> rows) {
         int n = panes.size();
         if (n > 1) {
-            rows.add(new Sheet.Row("📐  Layout", focusLayout ? "Focus · one large, rest on side" : "Grid · equal tiles", () -> {
-                focusLayout = !focusLayout;
-                store.setMultiFocus(focusLayout);
-                mainPane = active;
+            rows.add(Sheet.Row.heading(I18n.t("All streams")));
+            rows.add(new Sheet.Row("📐  Layout", LAYOUTS[layoutIndex()], () -> Ui.choiceSheet(this, "Layout", LAYOUTS, layoutIndex(), i -> {
+                boolean focus = i == 1 || i == 3;
+                if (focus != focusLayout) mainPane = active;
+                focusLayout = focus;
+                store.setMultiFocus(focus);
+                store.setMultiChatColumn(i >= 2);
                 settle();
-            }, true));
+            }, () -> s.reopenMenu("📐")), false));
             int chosen = store.multiQuality();
             rows.add(new Sheet.Row("🎚  Quality, all streams", chosen < 0 ? I18n.t("Auto") : qualityName(chosen), () -> {
                 String[] names = new String[SHARED_QUALITIES.length + 1];
@@ -790,6 +872,8 @@ public class MultiView extends Activity implements StreamView.Host {
                 applySound();
                 showHud();
             }, true));
+            rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(this, "Sleep timer", SleepTimer.choices(),
+                    SleepTimer.choiceIndex(), SleepTimer::set, () -> s.reopenMenu("🌙")), false));
             rows.add(new Sheet.Row("💾  Save this line-up", "Reopen these streams together", this::saveLineupSheet, false));
         }
         List<Store.Lineup> saved = store.lineups();
@@ -832,7 +916,13 @@ public class MultiView extends Activity implements StreamView.Host {
     }
 
     private int[][] rects() {
-        int rw = Math.max(2, root.getWidth()), rh = Math.max(2, root.getHeight());
+        int col = columnWidth();
+        int[][] r = rectsIn(Math.max(2, root.getWidth() - col), Math.max(2, root.getHeight()));
+        if (col > 0 && "left".equals(store.multiChatSide())) for (int[] x : r) x[0] += col;
+        return r;
+    }
+
+    private int[][] rectsIn(int rw, int rh) {
         int n = panes.size();
         int[][] r = new int[n][];
         if (focusLayout && n >= 2) {
@@ -866,7 +956,15 @@ public class MultiView extends Activity implements StreamView.Host {
     private void layout() {
         int n = panes.size();
         int[][] r = rects();
-        int pad = Ui.dp(this, 3);
+        int col = columnWidth();
+        FrameLayout.LayoutParams clp = (FrameLayout.LayoutParams) chatColumn.getLayoutParams();
+        clp.width = Math.max(1, col);
+        clp.gravity = ("left".equals(store.multiChatSide()) ? Gravity.START : Gravity.END) | Gravity.TOP;
+        chatColumn.setLayoutParams(clp);
+        chatColumn.setVisibility(col > 0 ? View.VISIBLE : View.GONE);
+        ChatLayout.setColumn(col > 0 ? chatColumn : null);
+        Pane on = activePane();
+        columnNote.setText(I18n.t(on != null && on.s.chatInPage() ? COLUMN_NOTE_IN_PAGE : COLUMN_NOTE));
         for (int i = 0; i < n; i++) {
             Pane p = panes.get(i);
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) p.box.getLayoutParams();
@@ -881,11 +979,8 @@ public class MultiView extends Activity implements StreamView.Host {
                 lp.height = r[i][3];
             }
             p.box.setLayoutParams(lp);
-            GradientDrawable bg = Ui.rounded(0xFF000000, Ui.dp(this, 4));
-            bg.setStroke(i == active ? pad : Ui.dp(this, 1), i == active ? Ui.ACCENT : 0xFF243042);
-            p.box.setBackground(n > 1 ? bg : null);
-            p.box.setPadding(n > 1 ? pad : 0, n > 1 ? pad : 0, n > 1 ? pad : 0, n > 1 ? pad : 0);
         }
+        if (outlined != null && (n <= 1 || outlined != activePane())) dropOutline();
     }
 
     static int bitrateFor(int h) {
@@ -934,6 +1029,7 @@ public class MultiView extends Activity implements StreamView.Host {
         if (old != null) old.s.hideOverlays();
         active = i;
         settle();
+        flashOutline();
     }
 
     /** Moves to the nearest stream in a direction. dir: 0 up, 1 right, 2 down, 3 left. */
@@ -956,7 +1052,10 @@ public class MultiView extends Activity implements StreamView.Host {
             }
         }
         if (best >= 0) setActive(best);
-        else showHud();
+        else {
+            showHud();
+            flashOutline();
+        }
     }
 
     // ---------------- choosing streams ----------------
@@ -996,10 +1095,12 @@ public class MultiView extends Activity implements StreamView.Host {
         final String def = defaultLineupName();
         saveSheet = Sheet.show(this, "Save line-up", rows -> {
             String name = saveName.isEmpty() ? def : saveName;
-            rows.add(new Sheet.Row("💾  Save as \"" + name + "\"", I18n.t(focusLayout ? "Focus" : "Grid") + " · " + I18n.streams(panes.size()), () -> {
+            rows.add(new Sheet.Row("💾  Save as \"" + name + "\"", I18n.t(focusLayout ? "Focus" : "Grid") + (store.multiChatColumn() ? " · " + I18n.t("chat column") : "") + " · " + I18n.streams(panes.size()), () -> {
                 Store.Lineup l = new Store.Lineup();
                 l.name = name;
                 l.focus = focusLayout;
+                l.chatColumn = store.multiChatColumn();
+                l.chatSide = store.multiChatSide();
                 for (Pane x : panes) {
                     Channel c = x.s.channelForLineup();
                     if (c != null) l.channels.add(c);
@@ -1017,7 +1118,7 @@ public class MultiView extends Activity implements StreamView.Host {
         Sheet.show(this, "Saved line-ups", rows -> {
             List<Store.Lineup> all = store.lineups();
             for (Store.Lineup l : all) {
-                rows.add(new Sheet.Row("▶  " + l.name, I18n.t(l.focus ? "Focus" : "Grid") + " · " + I18n.streams(l.channels.size()), () -> loadLineup(l), false));
+                rows.add(new Sheet.Row("▶  " + l.name, lineupLabel(l, l.channels.size()), () -> loadLineup(l), false));
             }
             if (!all.isEmpty()) {
                 rows.add(new Sheet.Row("🗑  Delete a line-up", null, this::deleteLineupSheet, false));
@@ -1047,9 +1148,22 @@ public class MultiView extends Activity implements StreamView.Host {
         loadLineup(l);
     }
 
+    /** A line-up brings back its chat column (or none) and its side. */
+    private static void applyChatColumn(Store store, Store.Lineup l) {
+        if (l.chatColumn == null) return;
+        store.setMultiChatColumn(l.chatColumn);
+        store.setMultiChatSide(l.chatSide);
+    }
+
+    /** "Grid · chat column · 3 streams" */
+    static String lineupLabel(Store.Lineup l, int count) {
+        return I18n.t(l.focus ? "Focus" : "Grid") + (Boolean.TRUE.equals(l.chatColumn) ? " · " + I18n.t("chat column") : "") + " · " + I18n.streams(count);
+    }
+
     private void loadLineup(Store.Lineup l) {
         focusLayout = l.focus;
         store.setMultiFocus(focusLayout);
+        applyChatColumn(store, l);
         openAll(l.channels);
     }
 
@@ -1136,7 +1250,13 @@ public class MultiView extends Activity implements StreamView.Host {
                     || k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT;
             // Arrows move between streams, unless the stream's own bar is using them (seeking, buttons).
             if (arrow && (s == null || !s.usesArrow(k))) {
-                if (down) move(k == KeyEvent.KEYCODE_DPAD_UP ? 0 : k == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : k == KeyEvent.KEYCODE_DPAD_DOWN ? 2 : 3);
+                if (down) {
+                    // With no outline showing you can't see which stream is picked: the first press only shows it.
+                    if (!outlineShowing()) {
+                        showHud();
+                        flashOutline();
+                    } else move(k == KeyEvent.KEYCODE_DPAD_UP ? 0 : k == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : k == KeyEvent.KEYCODE_DPAD_DOWN ? 2 : 3);
+                }
                 return true;
             }
             if (k == KeyEvent.KEYCODE_VOLUME_MUTE) {
@@ -1167,6 +1287,7 @@ public class MultiView extends Activity implements StreamView.Host {
     protected void onStart() {
         super.onStart();
         started = true;
+        layout(); // the chat column again, if it's on
         for (Pane p : panes) {
             p.s.resume();
             p.s.resetProgress();
@@ -1181,6 +1302,7 @@ public class MultiView extends Activity implements StreamView.Host {
     protected void onStop() {
         super.onStop();
         started = false;
+        ChatLayout.clearColumn(chatColumn); // other screens place their chat as usual
         main.removeCallbacks(watchdog);
         PhoneLink.clearNow(this);
         for (Pane p : panes) p.s.pause();
@@ -1189,6 +1311,8 @@ public class MultiView extends Activity implements StreamView.Host {
     @Override
     protected void onDestroy() {
         main.removeCallbacksAndMessages(null);
+        getSharedPreferences("settings", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(columnPrefs);
+        ChatLayout.clearColumn(chatColumn);
         for (Pane p : panes) p.s.release();
         panes.clear();
         super.onDestroy();
