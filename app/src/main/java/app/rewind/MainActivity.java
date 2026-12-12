@@ -50,6 +50,65 @@ public class MainActivity extends Activity {
     }
     private TextView liveStatus;
     private boolean followLoading;
+    /** At the top of the page: when it last checked who's live. At the bottom, only while checking: a pop-up. */
+    private TextView liveClock, livePopup;
+    /** Covers home while it first checks who's live (the remote waits then), so it never looks stuck. */
+    private View loadingScreen;
+
+    private View buildLoadingScreen() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(android.view.Gravity.CENTER);
+        box.setBackgroundColor(0xFF0A0C0D);
+        box.setClickable(true); // nothing underneath can be reached
+        android.widget.ImageView logo = new android.widget.ImageView(this);
+        logo.setImageResource(R.mipmap.ic_launcher);
+        box.addView(logo, new LinearLayout.LayoutParams(Ui.dp(this, 72), Ui.dp(this, 72)));
+        TextView name = Ui.text(this, "Rewind", 28, Ui.ACCENT, true);
+        name.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 22));
+        name.setGravity(android.view.Gravity.CENTER);
+        box.addView(name, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        android.widget.ProgressBar spin = new android.widget.ProgressBar(this);
+        spin.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+        box.addView(spin, new LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)));
+        TextView msg = Ui.text(this, "Checking who's live…", 16, Ui.MUTED, false);
+        msg.setPadding(0, Ui.dp(this, 14), 0, 0);
+        msg.setGravity(android.view.Gravity.CENTER);
+        box.addView(msg, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.setVisibility(View.GONE);
+        return box;
+    }
+    private long liveRefreshedAt;
+    private final Runnable clockTick = new Runnable() {
+        @Override
+        public void run() {
+            showLiveClock();
+            main.postDelayed(this, 30_000);
+        }
+    };
+
+    private void showLiveClock() {
+        if (liveClock == null) return;
+        boolean on = Store.liveRefreshInfo();
+        // Not while the app is opening (the loading screen says so, and a slow first check stays quiet).
+        boolean pop = on && followLoading && !holdKeys && liveRefreshedAt != 0;
+        if (pop != (livePopup.getVisibility() == View.VISIBLE)) {
+            livePopup.animate().cancel();
+            if (pop) {
+                livePopup.setAlpha(0f);
+                livePopup.setVisibility(View.VISIBLE);
+                livePopup.animate().alpha(1f).setDuration(150).start();
+            } else {
+                livePopup.animate().alpha(0f).setDuration(250).withEndAction(() -> livePopup.setVisibility(View.GONE)).start();
+            }
+        }
+        if (!on || liveRefreshedAt == 0) {
+            liveClock.setVisibility(View.GONE);
+            return;
+        }
+        liveClock.setText(I18n.t("Live checked") + " " + since(liveRefreshedAt));
+        liveClock.setVisibility(View.VISIBLE);
+    }
     private int followGen;
     private boolean firstFocusDone;
     private long lastFollowLoad;
@@ -76,7 +135,17 @@ public class MainActivity extends Activity {
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(0, Ui.dp(this, 18), 0, Ui.dp(this, 40));
         col.setClipChildren(false);
-        scroll.addView(col);
+        // The page: the rows, with "Live checked …" in its top-right corner (it scrolls away with the page).
+        android.widget.FrameLayout page = new android.widget.FrameLayout(this);
+        page.addView(col, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        liveClock = Ui.rawText(this, "", 12, Ui.MUTED, false);
+        liveClock.setVisibility(View.GONE);
+        android.widget.FrameLayout.LayoutParams lcp = new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.TOP | android.view.Gravity.END);
+        lcp.topMargin = Ui.dp(this, 34);
+        lcp.rightMargin = Ui.dp(this, 28);
+        page.addView(liveClock, lcp);
+        scroll.addView(page);
 
         // Left menu (WorldTV-style): a slim rail of icons that opens with labels when focused.
         side = new SideBar(this);
@@ -88,7 +157,7 @@ public class MainActivity extends Activity {
         side.item(R.drawable.ic_refresh, "Refresh", () -> {
             pastAll.lastLoad = 0;
             loadFollowing();
-            Toast.makeText(this, I18n.t("Refreshing…"), Toast.LENGTH_SHORT).show();
+            if (!Store.liveRefreshInfo()) Toast.makeText(this, I18n.t("Refreshing…"), Toast.LENGTH_SHORT).show(); // else the top-right note shows it
         });
         this.scroll = scroll;
         side.onOpen = this::fillJump;
@@ -135,7 +204,19 @@ public class MainActivity extends Activity {
             }, 6000);
         }
 
-        setContentView(side.wrap(scroll));
+        android.widget.FrameLayout root = side.wrap(scroll);
+        // A little pop-up at the bottom, only while it's checking who's live.
+        livePopup = Ui.rawText(this, "↻  " + I18n.t("Checking who's live…"), 14, 0xFF0B0D0E, true);
+        livePopup.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
+        livePopup.setBackground(Ui.rounded(Ui.ACCENT, Ui.dp(this, 18)));
+        livePopup.setVisibility(View.GONE);
+        android.widget.FrameLayout.LayoutParams plp = new android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL);
+        plp.bottomMargin = Ui.dp(this, 24);
+        root.addView(livePopup, plp);
+        loadingScreen = buildLoadingScreen();
+        root.addView(loadingScreen, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(root);
         scroll.getViewTreeObserver().addOnGlobalFocusChangeListener((was, now) -> {
             side.focusChanged(now);
             if (now != null && !side.contains(now)) lastContent = now;
@@ -156,37 +237,44 @@ public class MainActivity extends Activity {
         return null;
     }
 
-    /** "Jump to" in the menu: the rows showing, in their order. */
+    /** "Jump to" in the menu: exactly the rows on the screen (each with a title and a card), named as shown, in order. */
     private void fillJump() {
         List<String> names = new ArrayList<>();
         List<Runnable> runs = new ArrayList<>();
         for (String id : store.homeRows()) {
             LinearLayout l = sections.get(id);
-            if (l == null || !store.homeRowShown(id) || l.getVisibility() != View.VISIBLE || firstIn(l) == null) continue;
-            if (id.equals("groups")) {
-                for (int i = 0; i + 1 < l.getChildCount(); i += 2) {
-                    View title = l.getChildAt(i);
-                    View row = l.getChildAt(i + 1);
-                    if (!(title instanceof TextView) || !(row instanceof ViewGroup)) continue;
-                    View first = firstIn((ViewGroup) row);
-                    if (first == null) continue;
-                    names.add(((TextView) title).getText().toString());
-                    runs.add(() -> {
-                        View f = firstIn((ViewGroup) row);
-                        if (f != null) f.requestFocus();
-                        else scroll.smoothScrollTo(0, l.getTop() + title.getTop());
-                    });
-                }
-                continue;
-            }
-            names.add(Store.homeRowLabel(id));
-            runs.add(() -> {
-                View first = firstIn(l);
-                if (first != null) first.requestFocus();
-                else scroll.smoothScrollTo(0, l.getTop());
-            });
+            if (l == null || l.getVisibility() != View.VISIBLE) continue;
+            collectRows(l, names, runs);
         }
         side.jumpTo(names, runs);
+    }
+
+    /** Finds the rows made by Ui.row (their card strip carries the title as its tag), however deep. */
+    private void collectRows(ViewGroup g, List<String> names, List<Runnable> runs) {
+        for (int i = 0; i < g.getChildCount(); i++) {
+            View v = g.getChildAt(i);
+            if (v.getVisibility() != View.VISIBLE) continue;
+            if (v instanceof android.widget.HorizontalScrollView && ((ViewGroup) v).getChildCount() > 0
+                    && ((ViewGroup) v).getChildAt(0).getTag() instanceof TextView) {
+                ViewGroup items = (ViewGroup) ((ViewGroup) v).getChildAt(0);
+                TextView title = (TextView) items.getTag();
+                if (title.getVisibility() != View.VISIBLE || firstIn(items) == null) continue;
+                names.add(title.getText().toString());
+                runs.add(() -> {
+                    View f = firstIn(items);
+                    if (f != null) f.requestFocus();
+                    // Show the row from its title down.
+                    scroll.post(() -> {
+                        android.graphics.Rect r = new android.graphics.Rect();
+                        title.getDrawingRect(r);
+                        col.offsetDescendantRectToMyCoords(title, r);
+                        scroll.smoothScrollTo(0, Math.max(0, r.top - Ui.dp(this, 8)));
+                    });
+                });
+            } else if (v instanceof ViewGroup && !(v instanceof android.widget.HorizontalScrollView)) {
+                collectRows((ViewGroup) v, names, runs);
+            }
+        }
     }
 
     private void sortLive(List<Channel> live) {
@@ -274,9 +362,31 @@ public class MainActivity extends Activity {
         if (side != null) fillJump();
     }
 
+    /** While home is on screen: look again for who's live, as often as Settings says. */
+    private final Runnable liveTick = new Runnable() {
+        @Override
+        public void run() {
+            if (liveCheckDue()) loadFollowing();
+            main.postDelayed(this, Math.max(1000L, Store.liveCheckSec() * 1000L - (System.currentTimeMillis() - lastFollowLoad)));
+        }
+    };
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        main.removeCallbacks(liveTick);
+        main.removeCallbacks(clockTick);
+        if (holdKeys) releaseKeys();
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        main.removeCallbacks(liveTick);
+        // The next check when it's due (counting from the last one), not a full interval from now.
+        main.postDelayed(liveTick, Math.max(1000L, Store.liveCheckSec() * 1000L - (System.currentTimeMillis() - lastFollowLoad)));
+        main.removeCallbacks(clockTick);
+        main.postDelayed(clockTick, 30_000);
         applyLayout();
         String shown = shownServices();
         if (lastShown != null && !lastShown.equals(shown)) {
@@ -297,12 +407,101 @@ public class MainActivity extends Activity {
         fillRecent();
         fillLineups();
         Importer.repairNames();
-        if (!followKeys().equals(lastFollowKeys) || System.currentTimeMillis() - lastFollowLoad > 60_000) loadFollowing();
+        // Opening Rewind: check who's live, holding the remote until that's in (every row is still arriving).
+        // Back from Settings, Stats or a stream: only when the last check is older than "Check who's live" says,
+        // or the follows changed; otherwise the rows are redrawn from what's known.
+        if (!startFocusSet) holdKeysWhileLoading();
+        if (!startFocusSet || !followKeys().equals(lastFollowKeys) || liveCheckDue()) loadFollowing();
         else {
             fillFollowing();
             loadPast(false);
         }
     }
+
+    private boolean liveCheckDue() {
+        return System.currentTimeMillis() - lastFollowLoad >= Store.liveCheckSec() * 1000L - 1000;
+    }
+
+    /**
+     * Runs a refresh without moving the cursor: the focused tile (found again by its tag if its row was rebuilt)
+     * stays at the same height on screen, however much the rows above it grew or shrank.
+     */
+    private void steady(Runnable fill) {
+        View f = getCurrentFocus();
+        if (f == null || holdKeys || !(f.getTag() instanceof String) || (side != null && side.contains(f))) {
+            fill.run();
+            return;
+        }
+        String tag = (String) f.getTag();
+        int before = yOnScreen(f);
+        int scrollBefore = scroll.getScrollY();
+        fill.run();
+        View now = getCurrentFocus();
+        if (now == null || !tag.equals(now.getTag())) {
+            View again = col.findViewWithTag(tag); // its row was rebuilt: the same tile, new view
+            if (again != null && again.isShown()) {
+                again.requestFocus();
+                now = again;
+            }
+        }
+        if (now == null || !tag.equals(now.getTag())) return;
+        final View keep = now;
+        scroll.scrollTo(0, scrollBefore); // undo any jump from focusing
+        scroll.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+            @Override
+            public boolean onPreDraw() {
+                scroll.getViewTreeObserver().removeOnPreDrawListener(this);
+                int dy = yOnScreen(keep) - before;
+                if (dy != 0) scroll.scrollBy(0, dy); // before the frame is drawn: no visible jump
+                return true;
+            }
+        });
+    }
+
+    private static int yOnScreen(View v) {
+        int[] xy = new int[2];
+        v.getLocationOnScreen(xy);
+        return xy[1];
+    }
+
+    /** True while home is checking who's live on opening: arrows and OK wait (Back still works). */
+    private boolean holdKeys;
+    private static final long HOLD_KEYS_MAX_MS = 15_000;
+    private final Runnable releaseKeys = this::releaseKeys;
+
+    private void holdKeysWhileLoading() {
+        holdKeys = true;
+        loadingScreen.animate().cancel();
+        loadingScreen.setAlpha(1f);
+        loadingScreen.setVisibility(View.VISIBLE);
+        main.removeCallbacks(releaseKeys);
+        main.postDelayed(releaseKeys, HOLD_KEYS_MAX_MS); // a slow service never locks the remote for long
+    }
+
+    private void releaseKeys() {
+        main.removeCallbacks(releaseKeys);
+        if (!holdKeys) return;
+        holdKeys = false;
+        loadingScreen.animate().alpha(0f).setDuration(250).withEndAction(() -> loadingScreen.setVisibility(View.GONE)).start();
+        if (!startFocusSet) {
+            // First time in: start at the top row's first tile, now that every row is in place.
+            startFocusSet = true;
+            for (String id : store.homeRows()) {
+                LinearLayout l = sections.get(id);
+                if (l == null || l.getVisibility() != View.VISIBLE) continue;
+                List<String> n = new ArrayList<>();
+                List<Runnable> r = new ArrayList<>();
+                collectRows(l, n, r);
+                if (!r.isEmpty()) {
+                    r.get(0).run();
+                    scroll.post(() -> scroll.scrollTo(0, 0));
+                    break;
+                }
+            }
+        }
+    }
+
+    private boolean startFocusSet;
 
     private String followKeys() {
         StringBuilder b = new StringBuilder();
@@ -528,6 +727,7 @@ public class MainActivity extends Activity {
                 Ui.videoOptions(this, v, store, () -> {
                     fillContinue();
                     fillWatchLater();
+                    refreshAfterHide();
                 });
                 return true;
             });
@@ -626,7 +826,7 @@ public class MainActivity extends Activity {
                 Ui.videoOptions(this, v, store, () -> {
                     fillContinue();
                     fillWatchLater();
-                    fillPast();
+                    refreshAfterHide();
                 });
                 return true;
             });
@@ -688,7 +888,7 @@ public class MainActivity extends Activity {
                 fillFollowing();
             });
             List<Channel> filteredLive = new ArrayList<>();
-            for (Channel c : live) if (effLive == null || c.service == effLive) filteredLive.add(c);
+            for (Channel c : live) if ((effLive == null || c.service == effLive) && !Store.hidden(c)) filteredLive.add(c);
             if (!filteredLive.isEmpty()) {
                 Ui.setRowVisible(liveRow, true);
                 liveStatus.setVisibility(View.GONE);
@@ -702,8 +902,10 @@ public class MainActivity extends Activity {
             } else {
                 Ui.setRowVisible(liveRow, false);
                 if (liveRow.getTag() instanceof View) ((View) liveRow.getTag()).setVisibility(View.VISIBLE);
-                liveStatus.setVisibility(View.VISIBLE);
-                liveStatus.setText(I18n.t(followLoading && fresh == null ? "Checking who's live…" : "None of your followed channels are live right now."));
+                boolean checking = followLoading && fresh == null;
+                // While it checks, the top-right note says so (one indicator); this line only when that's turned off.
+                liveStatus.setVisibility(checking && Store.liveRefreshInfo() ? View.GONE : View.VISIBLE);
+                liveStatus.setText(I18n.t(checking ? "Checking who's live…" : "None of your followed channels are live right now."));
             }
             // Following: all followed channels (live ones first with live ring), filterable by service.
             Service effFollow = fillFilterBar(followFilterBar, followCounts, followFilter, s -> {
@@ -778,6 +980,12 @@ public class MainActivity extends Activity {
         else addChannelCard(row, c);
     }
 
+    /** After hiding a channel: the rows that leave hidden channels out. */
+    void refreshAfterHide() {
+        fillFollowing();
+        fillPast();
+    }
+
     private void followedOptions(Channel c) {
         Sheet.show(this, c.name, rows -> {
             if (c.live) rows.add(new Sheet.Row("▶  Watch live", null, () -> Ui.openLive(this, c), false));
@@ -792,6 +1000,7 @@ public class MainActivity extends Activity {
                     fillFollowing();
                 }, false));
             }
+            rows.add(Ui.hideRow(this, store, c, this::refreshAfterHide));
         });
     }
 
@@ -1000,6 +1209,7 @@ public class MainActivity extends Activity {
                         else store.follow(c);
                         loadFollowing();
                     }, false));
+                    rows.add(Ui.hideRow(this, store, c, this::refreshAfterHide));
                     rows.add(new Sheet.Row("✕  Remove from recently watched", null, () -> {
                         store.removeRecentChannel(c);
                         fillRecent();
@@ -1071,9 +1281,11 @@ public class MainActivity extends Activity {
             pastAll.lastKeys = "";
             fillFollowing();
             fillPast();
+            releaseKeys();
             return;
         }
         followLoading = true;
+        showLiveClock();
         fillFollowing();
         Map<Service, List<Store.Followed>> byService = new EnumMap<>(Service.class);
         List<Store.Followed> all = new ArrayList<>(list);
@@ -1104,10 +1316,15 @@ public class MainActivity extends Activity {
             main.post(() -> {
                 if (gen != followGen || gone()) return;
                 followLoading = false;
+                liveRefreshedAt = System.currentTimeMillis();
+                showLiveClock();
                 for (Channel c : out.values()) store.refreshFollowed(c);
                 fresh = out;
-                fillFollowing();
-                loadPast(false);
+                steady(() -> {
+                    fillFollowing();
+                    loadPast(false);
+                });
+                releaseKeys();
             });
         });
     }
@@ -1124,7 +1341,7 @@ public class MainActivity extends Activity {
         boolean hadFocus = holdFocus(focused, row);
         row.removeAllViews();
         List<Video> shown = new ArrayList<>();
-        for (Video v : st.videos) if (Provider.shown(v.service)) shown.add(v);
+        for (Video v : st.videos) if (Provider.shown(v.service) && !Store.hidden(Ui.channelOf(v))) shown.add(v);
         Map<Service, Integer> counts = new EnumMap<>(Service.class);
         for (Service s : Service.values()) {
             int c = pastToShow(shown, s).size();
@@ -1153,7 +1370,7 @@ public class MainActivity extends Activity {
             Ui.videoOptions(this, v, store, () -> {
                 fillContinue();
                 fillWatchLater();
-                fillPast();
+                refreshAfterHide();
                 fillGroups(store.allFollowed());
             });
             return true;
@@ -1245,10 +1462,12 @@ public class MainActivity extends Activity {
             main.post(() -> {
                 if (gen != st.gen || gone()) return;
                 // Saved entries of streams that have ended since lose their LIVE mark (and learn their full length).
-                if (store.updateFrom(out)) fillContinue();
                 st.videos = out;
                 MultiView.seedPastCache(store, out);
-                fillPast(st);
+                steady(() -> {
+                    if (store.updateFrom(out)) fillContinue();
+                    fillPast(st);
+                });
             });
         });
     }
@@ -1285,6 +1504,13 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        if (holdKeys) {
+            int k = e.getKeyCode();
+            if (k == android.view.KeyEvent.KEYCODE_DPAD_UP || k == android.view.KeyEvent.KEYCODE_DPAD_DOWN
+                    || k == android.view.KeyEvent.KEYCODE_DPAD_LEFT || k == android.view.KeyEvent.KEYCODE_DPAD_RIGHT
+                    || k == android.view.KeyEvent.KEYCODE_DPAD_CENTER || k == android.view.KeyEvent.KEYCODE_ENTER
+                    || k == android.view.KeyEvent.KEYCODE_MENU) return true; // wait for who's live (a moment)
+        }
         if (Sheet.key(this, e)) return true;
         if (Ui.menuKey(this, e)) return true;
         if (side != null && sideKey(e)) return true;
@@ -1292,29 +1518,25 @@ public class MainActivity extends Activity {
     }
 
     /** Back just closed the menu: the next Back leaves Rewind (any other key and Back opens the menu again). */
-    private boolean backExits, eatBackUp;
+    private boolean eatBackUp;
 
     /**
-     * ← at the left edge (or Back) opens the menu; → goes back to where you were; Back in the menu closes it,
-     * and Back again leaves Rewind.
+     * ← at the left edge opens the menu; → or Back goes back to where you were. Back on the page leaves Rewind.
      */
     private boolean sideKey(android.view.KeyEvent e) {
         int k = e.getKeyCode();
         boolean down = e.getAction() == android.view.KeyEvent.ACTION_DOWN;
         View f = getCurrentFocus();
         boolean inSide = f != null && side.contains(f);
-        if (down && k != android.view.KeyEvent.KEYCODE_BACK) backExits = false;
         if (k == android.view.KeyEvent.KEYCODE_BACK && !down && eatBackUp) { // the rest of the press that closed the menu
             eatBackUp = false;
             return true;
         }
-        if (k == android.view.KeyEvent.KEYCODE_BACK && backExits && !inSide) return false; // leaves Rewind
         if (k == android.view.KeyEvent.KEYCODE_BACK && inSide) {
             View back = lastContent != null && lastContent.isShown() ? lastContent : firstIn(col);
             if (back == null) return false;
             if (down && e.getRepeatCount() == 0) {
                 back.requestFocus();
-                backExits = true;
                 eatBackUp = true;
             }
             return true;
@@ -1385,14 +1607,7 @@ public class MainActivity extends Activity {
             return true;
         }
         if (inSide && k == android.view.KeyEvent.KEYCODE_DPAD_LEFT) return true;
-        if (k == android.view.KeyEvent.KEYCODE_BACK && !inSide && f != null) {
-            if (down && e.getRepeatCount() == 0) {
-                lastContent = f;
-                side.focus();
-            }
-            return true;
-        }
-        return false;
+        return false; // Back on the page leaves Rewind
     }
 
     private static boolean isInside(View v, View parent) {

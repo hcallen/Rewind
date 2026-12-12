@@ -27,24 +27,38 @@ final class Hype {
     static final class Map {
         final float[] levels;
         final boolean[] peak;
+        /** For each hype moment: the slice its busy stretch started in (chat building up to it). */
+        final int[] from;
 
-        Map(float[] levels, boolean[] peak) {
+        Map(float[] levels, boolean[] peak, int[] from) {
             this.levels = levels;
             this.peak = peak;
+            this.from = from;
         }
 
-        /** The hype moments, busiest first: {start of its stretch in ms, how busy 0..100}. */
+        /**
+         * The hype moments, busiest first: {where to start watching in ms, how busy 0..100, end of the busiest
+         * slice in ms}. It starts where chat began to build up, a little before (chat reacts after the moment).
+         */
         List<long[]> moments(long durMs) {
             List<long[]> out = new ArrayList<>();
             int n = levels.length;
             if (n == 0 || durMs <= 0) return out;
-            for (int i = 0; i < n; i++) if (peak[i]) out.add(new long[]{durMs * i / n, Math.round(levels[i] * 100)});
+            for (int i = 0; i < n; i++) {
+                if (!peak[i]) continue;
+                long start = Math.max(0, durMs * from[i] / n - CHAT_LAG_MS);
+                out.add(new long[]{start, Math.round(levels[i] * 100), durMs * (i + 1) / n});
+            }
             Collections.sort(out, (x, y) -> Long.compare(y[1], x[1]));
             return out;
         }
     }
 
     private static final int MIN_SLICES = 40, MAX_SLICES = 160, MAX_MOMENTS = 10;
+    /** Chat answers what happened on stream a little later: moments start this much earlier. */
+    private static final long CHAT_LAG_MS = 15_000;
+    /** How far back a moment's build-up is followed, in slices. */
+    private static final int MAX_BUILD_UP = 3;
     private static final long SLICE_TARGET_MS = 60_000, MIN_STREAM_MS = 10 * 60_000L;
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static ExecutorService pool;
@@ -79,16 +93,21 @@ final class Hype {
         File f = new File(dir, (v.service.name() + "_" + v.id).replaceAll("[^A-Za-z0-9_-]", "_") + ".txt");
         final long dur = v.durationMs, start = v.startedAt;
         new Thread(() -> {
-            int[] counts = read(f);
-            if (counts == null) {
-                counts = sample(src, start, dur);
-                if (counts != null) {
-                    dir.mkdirs();
-                    write(f, counts);
+            Map m = null;
+            try {
+                int[] counts = read(f);
+                if (counts == null) {
+                    counts = sample(src, start, dur);
+                    if (counts != null) {
+                        dir.mkdirs();
+                        write(f, counts);
+                    }
                 }
+                m = counts == null ? null : build(counts);
+            } catch (RuntimeException ignored) { // no map this time; whoever waits still hears back
             }
-            Map m = counts == null ? null : build(counts);
-            main.post(() -> done.accept(m));
+            final Map out = m;
+            main.post(() -> done.accept(out));
         }, "hype-map").start();
     }
 
@@ -179,9 +198,20 @@ final class Hype {
             kept.add(i);
             peak[i] = true;
         }
+        // Where each moment began: back from its busiest slice while chat was still well above usual.
+        int[] from = new int[n];
+        for (int i = 0; i < n; i++) {
+            from[i] = i;
+            if (!peak[i]) continue;
+            float top = Math.max(c[i], Math.max(i > 0 ? c[i - 1] : 0, i + 1 < n ? c[i + 1] : 0));
+            float busy = median + (top - median) / 2;
+            int j = i;
+            while (j > 0 && i - j < MAX_BUILD_UP && c[j - 1] >= busy) j--;
+            from[i] = j;
+        }
         float[] levels = new float[n];
         for (int i = 0; i < n; i++) levels[i] = s[i] / max;
-        return new Map(levels, peak);
+        return new Map(levels, peak, from);
     }
 
     private static float median(float[] a) {

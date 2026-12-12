@@ -16,17 +16,21 @@ A lightweight app for Android TV, Google TV and Fire TV that puts **Kick, Odysee
 | **Add stream:** followed live channels first, or search any streamer | **Live options:** add or change a stream, watch from the start, past streams, quality and chat |
 | ![Search: chess channels from Kick, Rumble, Twitch and YouTube in one list](docs/screenshots/search.jpg) | ![A channel page: live now, follow, groups and hide, and past streams](docs/screenshots/channel.jpg) |
 | **Search:** channels from every service in one list | **Channel page:** live now, follow, groups and past streams |
-| ![Phone & computer: QR code and address for the companion page](docs/screenshots/phone.jpg) | ![The phone & computer page: send links, Watch later, a remote D-pad and the sleep timer](docs/screenshots/web.jpg) |
+| ![Phone & computer: QR code and address for the companion page](docs/screenshots/phone.jpg) | ![The phone & computer page: send links, Watch later, a remote D-pad and the sleep timer, with the TV's settings sections in the menu](docs/screenshots/web.jpg) |
 | **Phone & computer:** scan the code to open the companion page | **Companion page:** send links, Watch later, a remote and the sleep timer |
-| ![Settings: sections on the left, Chat's position, size and replay settings on the right](docs/screenshots/settings.jpg) | ![Your stats: watch time, streak, the last two weeks and services](docs/screenshots/stats.jpg) |
-| **Settings:** sections on the left, choices on the right | **Stats:** watch time, streaks, the last two weeks and services |
+| ![Settings: sections on the left; Chat on the right, in groups: when to show, then position and size](docs/screenshots/settings.jpg) | ![Your stats: watch time, sessions, streaks and the last two weeks by service](docs/screenshots/stats.jpg) |
+| **Settings:** sections on the left, choices on the right | **Stats:** watch time, streaks, the last two weeks, data used and services |
 
 ## Features
 
 ### Home screen
 - **All six services in one place**: Continue watching, Watch later, Live now, Past streams, Following, your follow groups, Recently watched and saved line-ups.
 - **Your layout**: reorder or hide rows, filter each by service, and set how many streams each shows. Streams from the last 24 hours are marked **NEW**.
-- **Side menu**: press ◀ at the left edge, or **Back**, for search, stats, settings and a jump to any row.
+- **Side menu**: press ◀ at the left edge for search, stats, settings and a jump to any row.
+- **Hide a channel** from any home or Search & browse tile: hold **OK** and choose **Hide channel**. Show it again in **Settings → Watching**.
+- **Always up to date**: Live now checks who's live every 5 minutes while it's on screen (choose 30 seconds to 10 minutes in **Settings → Live streams**).
+- **Steady cursor**: when Rewind opens, a short loading screen checks who's live first, so the rows are all in place when you start; later refreshes keep the tile you're on where it is.
+- **Who's live, at a glance**: a small note in the top right says how long ago Rewind last checked who's live, and a pop-up at the bottom shows while it checks (can be turned off in **Settings → Live streams**).
 
 ### Live streams
 - **Watch from the start**: join live, resume where you left off, or start from the beginning (Kick, Rumble, Twitch and YouTube).
@@ -40,13 +44,15 @@ A lightweight app for Android TV, Google TV and Fire TV that puts **Kick, Odysee
 - **Pick up where you left off** in every stream, even one you started while it was live.
 - **Seek previews**: a small picture above the bar shows where you'll land (Kick, Rumble, Twitch and YouTube).
 - **Chat replay** in step with the video (Kick, Twitch and YouTube).
-- **Hype map and hype moments** (Kick): the seek bar shows where chat got busiest, and **Hype moments** in the options lists those spots, busiest first, so you can jump straight there.
+- **Hype map and hype moments** (Kick): the seek bar shows where chat got busiest, and **Hype moments** in the options lists those spots, busiest first, so you can jump straight there; each starts just before the hype began.
 - **Bookmarks, Watch later, `1×`–`2×` speed, Up next and a sleep timer.**
 
 ### Multi-view
 - **Up to four streams at once**, live or past, from any mix of services. Show them in a **Grid**, or one large in **Focus**.
 - **Chat column**: the streams on one side and the picked stream's chat on the other, so chat never covers a stream.
 - **Each stream keeps its own** seek bar, chat, speed and quality. Only the picked one plays sound.
+- **Rewind & fast-forward** one stream from its options: `◀ ▶` move through it, **OK** when done. Live streams that are behind get **Jump to live**.
+- **Twitch past streams** show their chat replay here too, in the chat column or over the stream.
 - **Saved line-ups** open from Home or with **CH+ / CH-**.
 
 ### Following & search
@@ -58,13 +64,16 @@ A lightweight app for Android TV, Google TV and Fire TV that puts **Kick, Odysee
 ### Phone & computer page
 Choose **Phone & computer** in the side menu and scan the QR code, or open `http://<tv-ip>:13390/rewind` on the same network.
 - **Remote control**: send links, type on the TV, and control playback.
-- **Manage** follows, groups, settings, Twitch sign-in and API keys.
+- **Manage** follows, groups, settings, Twitch sign-in and API keys. Settings use the same sections, order and names as on the TV.
+- **Stats**: the same charts as on the TV, data used included.
 - **Copy everything to another TV**, or save and restore a backup.
 
 ### And also
 - **13 languages**, and you can turn each service on or off.
-- **Watch stats**: watch time, streaks and top channels, kept on your TV.
-- **History controls**: clear any list separately.
+- **Watch stats**: watch time, streaks, top channels and data used per day and per service, kept on your TV.
+- **History controls**: clear any list separately, or clear the cache to free up space, on the TV or in the **History & storage** tab of the phone & computer page.
+- **Cache size limit**: 500 MB by default (less on a TV that's short on space), or choose 100 MB to 1 GB in **Settings → History & storage**; when it's full, the oldest saved files go first.
+- **Crash reports**: if Rewind ever crashes, the report is kept on the TV (the newest 10) and can be read in **About** on the phone & computer page.
 - **In-app updates** that keep your follows, settings and keys.
 
 ## Installing
@@ -117,7 +126,7 @@ Rewind appears in the TV's app row (on Fire TV, under **Your Apps & Games**). Up
 | Where | Button | Does |
 |---|---|---|
 | Lists | OK | Open |
-| Home screen | Back | Open the side menu; press again to close it, and again to leave Rewind |
+| Home screen | Back | Leave Rewind (with the side menu open: close the menu) |
 | Any card | Menu | Same as holding OK |
 | Live card | Hold OK | Open the channel page |
 | Followed channel card | Hold OK | Options: watch live, multi-view, open channel, groups, unfollow |
@@ -138,7 +147,7 @@ Rewind appears in the TV's app row (on Fire TV, under **Your Apps & Games**). Up
 | Multi-view | OK | Pause or play the picked stream |
 | Multi-view | Mute | Mute or unmute all streams |
 | Multi-view | CH+ / CH- | Cycle through saved line-ups |
-| Multi-view | Hold OK / Menu | **Streams**: add, change, put in main view, watch full screen, remove. **This stream**: the picked stream's options. **All streams**: layout (grid or focus, with or without a chat column), quality, mute all, sleep timer, line-ups |
+| Multi-view | Hold OK / Menu | **Streams**: add, change, put in main view, watch full screen, remove. **This stream**: jump to live, rewind & fast-forward, and the picked stream's options. **All streams**: layout (grid or focus, with or without a chat column), quality, mute all, sleep timer, line-ups |
 | Multi-view | Back | Keep watching the picked stream full screen. If you opened a line-up or **Watch live together**, go back to where you came from |
 | Options panel | ▲ ▼, OK | Move, choose; ◀ or Back closes |
 
@@ -187,7 +196,7 @@ Rewind shows you're signed in within a few seconds. It renews the sign-in by its
 **Good to know**
 
 - The Client ID and sign-in stay on your TV and are kept when Rewind updates.
-- To change or remove the Client ID, go to **Settings → Twitch** on the TV, or the page's **Keys** tab.
+- To change or remove the Client ID, go to **Settings → Twitch** on the TV, or the **Twitch** tab on the phone & computer page.
 - With more than one TV, you can use the same Client ID on each, but sign in on each one.
 - **Ad-free with Turbo or channel subs** (optional): also choose **Settings → Twitch → Sign in to Twitch player**. You can type your password from the page's **Home & remote** tab.
 

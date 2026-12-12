@@ -528,7 +528,7 @@ public class MultiView extends Activity implements StreamView.Host {
     /** With the chat column on, the highlighted stream's chat sits here, beside the streams and never over them. */
     private FrameLayout chatColumn;
     private TextView columnNote;
-    private static final String COLUMN_NOTE = "The highlighted stream's chat shows here";
+    private static final String COLUMN_NOTE = "The picked stream's chat shows here";
     private static final String COLUMN_NOTE_IN_PAGE = "Twitch shows this past stream's chat in its own player: watch it full screen to see the chat";
     /** The column's side or width changed in a stream's chat options. */
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener columnPrefs = (sp, key) -> {
@@ -840,6 +840,85 @@ public class MultiView extends Activity implements StreamView.Host {
             }, false));
             rows.add(new Sheet.Row("➖  Remove this stream", null, () -> closeStream(s), false));
             rows.add(Sheet.Row.heading(I18n.t("This stream") + " · " + s.name()));
+            Runnable toLive = s.liveJump();
+            if (toLive != null) rows.add(new Sheet.Row("🔴  Jump to live", "The stream is still live: go to where it is now", toLive, false));
+            if (s.canSeek() && p != null) rows.add(new Sheet.Row("⏩  Rewind & fast-forward", "◀ ▶ move through this stream, OK when done", () -> startSeek(p), false));
+        }
+    }
+
+    // ---------------- rewind & fast-forward one stream, without the arrows leaving it ----------------
+
+    private static final long SEEK_IDLE_MS = 15_000;
+    /** The stream the arrows move through (from the menu), or null: arrows pick streams as usual. */
+    private Pane seekPane;
+    private TextView seekBanner;
+    /** OK ends seeking when it's let go, but only an OK pressed while seeking (not the one that chose it). */
+    private boolean seekOkDown;
+    private final Runnable endSeek = this::endSeek;
+
+    private void startSeek(Pane p) {
+        if (!panes.contains(p)) return;
+        if (panes.indexOf(p) != active) setActive(panes.indexOf(p));
+        seekPane = p;
+        seekOkDown = false;
+        if (seekBanner == null) {
+            seekBanner = Ui.text(this, "", 15, Ui.TEXT, true);
+            seekBanner.setBackground(Ui.rounded(0xE61E3A28, Ui.dp(this, 10)));
+            seekBanner.setPadding(Ui.dp(this, 18), Ui.dp(this, 10), Ui.dp(this, 18), Ui.dp(this, 10));
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            lp.topMargin = Ui.dp(this, 16);
+            root.addView(seekBanner, lp);
+        }
+        seekBanner.setText(I18n.f("⏪ ⏩  %s", p.s.name()) + "      " + I18n.t("◀ ▶  move") + "      " + I18n.t("OK  done"));
+        seekBanner.setVisibility(View.VISIBLE);
+        seekBanner.bringToFront();
+        hideHud.run();
+        flashOutline();
+        if (p.s.video() != null) p.s.showOverlay();
+        else p.s.hideOverlays(); // live: ◀ starts going back through the stream
+        main.removeCallbacks(endSeek);
+        main.postDelayed(endSeek, SEEK_IDLE_MS);
+    }
+
+    private void endSeek() {
+        main.removeCallbacks(endSeek);
+        if (seekBanner != null) seekBanner.setVisibility(View.GONE);
+        Pane p = seekPane;
+        seekPane = null;
+        if (p != null && panes.contains(p)) p.s.hideOverlays(); // a seek still on its way stays until it's done
+    }
+
+    /** While seeking one stream: ◀ ▶ (and ⏪ ⏩) move through it, ▲ ▼ show where it is, OK or Back finish. */
+    private boolean seekKey(KeyEvent e) {
+        if (seekPane == null) return false;
+        if (!panes.contains(seekPane) || seekPane != activePane()) {
+            endSeek();
+            return false;
+        }
+        int k = e.getKeyCode();
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        main.removeCallbacks(endSeek);
+        main.postDelayed(endSeek, SEEK_IDLE_MS);
+        switch (k) {
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+            case KeyEvent.KEYCODE_MEDIA_REWIND:
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                seekPane.s.key(e);
+                return true;
+            case KeyEvent.KEYCODE_DPAD_UP:
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+                if (down) seekPane.s.showOverlay();
+                return true;
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_BACK:
+                if (down) seekOkDown = true;
+                else if (seekOkDown) endSeek();
+                return true;
+            default:
+                endSeek();
+                return false;
         }
     }
 
@@ -1241,6 +1320,7 @@ public class MultiView extends Activity implements StreamView.Host {
     public boolean dispatchKeyEvent(KeyEvent e) {
         if (Sheet.key(this, e)) return true;
         if (alertKey(e)) return true;
+        if (seekKey(e)) return true;
         Pane p = activePane();
         StreamView s = p == null ? null : p.s;
         int k = e.getKeyCode();

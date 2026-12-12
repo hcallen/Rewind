@@ -146,7 +146,7 @@ final class VaughnProvider extends Provider {
         Matcher m = ENTITY.matcher(s);
         StringBuffer out = new StringBuffer();
         while (m.find()) {
-            int code = Integer.parseInt(m.group(1));
+            int code = m.group(1).length() > 6 ? -1 : Integer.parseInt(m.group(1));
             String ch = code >= 32 && code < 127 ? String.valueOf((char) code) : m.group();
             m.appendReplacement(out, Matcher.quoteReplacement(ch));
         }

@@ -67,6 +67,35 @@ final class WebSettings {
             return choice(id, label, note, o, () -> String.valueOf(get.get()), v -> set.accept(Integer.parseInt(v)));
         }
 
+        /** A sub-heading inside the section, like the TV's (e.g. "Position & size"). */
+        Group heading(String title) {
+            items.add(new Item("h_" + items.size(), title, null, "heading", () -> "", null, null));
+            return this;
+        }
+
+        /** Hidden channels, each with Show again (like Watching → Hidden channels on the TV). */
+        Group hidden(Store s) {
+            items.add(new Item("unhide", "Hidden channels", "Hide a channel from its page, or hold OK on its tile, to stop it being suggested", "hidden", () -> {
+                JSONArray a = new JSONArray();
+                for (Store.Followed f : s.hiddenChannels()) {
+                    try {
+                        a.put(new JSONObject().put("key", f.key()).put("name", f.name).put("service", f.service.label));
+                    } catch (JSONException ignored) {
+                    }
+                }
+                return a.toString();
+            }, key -> {
+                for (Store.Followed f : s.hiddenChannels()) {
+                    if (!f.key().equalsIgnoreCase(key)) continue;
+                    Channel c = new Channel();
+                    c.service = f.service;
+                    c.id = f.id;
+                    s.setHidden(c, false);
+                }
+            }, null));
+            return this;
+        }
+
         Group text(String id, String label, String note, Supplier<String> get, Consumer<String> set) {
             items.add(new Item(id, label, note, "text", get, set, null));
             return this;
@@ -86,7 +115,7 @@ final class WebSettings {
                     s.setLanguage(v);
                     I18n.set(Provider.app, v);
                 })
-                .choice("streamLang", "Live stream language", "For live lists in Search and multi-view. Kick and Twitch say what language a stream is in; streams on the other services always show.",
+                .choice("streamLang", SettingsActivity.label("streamLang"), SettingsActivity.note("streamLang"),
                         streamLangs, Provider::language, Provider::setLanguage));
 
         Group services = new Group("services", "Services", "Choose whose streams appear in Continue watching, Following, Live now, Search and multi-view.");
@@ -101,27 +130,38 @@ final class WebSettings {
         for (Store.Lineup l : s.lineups()) starts.add("lineup:" + l.name);
         String[][] startOpts = new String[starts.size()][];
         for (int i = 0; i < starts.size(); i++) startOpts[i] = new String[]{starts.get(i), SettingsActivity.startLabel(starts.get(i))};
-        Group home = new Group("home", "Home screen", "What the home screen shows. Move rows up or down in Settings on the TV.")
+        // The same sub-headings and order as Settings → Home screen on the TV.
+        Group home = new Group("home", "Home screen", "The rows on the home screen, in order. Show or hide them here; move them in Settings on the TV.")
                 .choice("startScreen", "When Rewind starts", "What opens first", startOpts, s::startScreen, s::setStartScreen)
-                .bool("watchTogether", "Watch together card in Live now", "A one-click multi-view card when 2+ followed channels are live", s::watchTogetherCard, s::setWatchTogetherCard)
-                .ints("continueLimit", "Continue watching: how many", "Most recently watched first", Store.CONTINUE_COUNTS, limitName, s::continueLimit, s::setContinueLimit)
-                .ints("recentLimit", "Recently watched: how many", "Most recently watched first", Store.RECENT_COUNTS, I18n::channels, s::recentLimit, s::setRecentLimit)
-                .ints("pastCount", "Past streams: how many", "Past streams per service on the home screen", Store.PAST_COUNTS, I18n::streams, s::pastCount, s::setPastCount)
-                .ints("pastDays", "Past streams: how far back", "Leave out older streams", Store.PAST_DAYS, SettingsActivity::pastDaysLabel, s::pastDays, s::setPastDays)
-                .ints("pastPerService", "Past streams: most from one service", "So one service doesn't crowd out the others", Store.PAST_PER_SERVICE, limitName, s::pastPerService, s::setPastPerService)
-                .ints("groupTotal", "Group rows: how many", "Each group's newest streams, live first", Store.GROUP_TOTALS, limitName, s::groupTotal, s::setGroupTotal)
-                .ints("groupPerStreamer", "Group rows: per streamer", "So one streamer doesn't fill the row", Store.GROUP_PER_STREAMER, I18n::streams, s::groupPerStreamer, s::setGroupPerStreamer);
-        for (String row : s.homeRows()) {
-            home.bool("row_" + row, "Show " + Store.homeRowLabel(row), null, () -> s.homeRowShown(row), on -> s.setHomeRowShown(row, on));
+                .bool("watchTogether", SettingsActivity.label("watchTogether"), SettingsActivity.note("watchTogether"), s::watchTogetherCard, s::setWatchTogetherCard)
+                .heading("Continue watching row")
+                .ints("continueLimit", "How many", "Most recently watched first", Store.CONTINUE_COUNTS, limitName, s::continueLimit, s::setContinueLimit)
+                .heading("Recently watched row")
+                .ints("recentLimit", "How many", "Most recently watched first", Store.RECENT_COUNTS, I18n::channels, s::recentLimit, s::setRecentLimit)
+                .heading("Past streams row")
+                .ints("pastCount", "How many", "Past streams per service on the home screen", Store.PAST_COUNTS, I18n::streams, s::pastCount, s::setPastCount)
+                .ints("pastDays", "How far back", "Leave out older streams", Store.PAST_DAYS, SettingsActivity::pastDaysLabel, s::pastDays, s::setPastDays)
+                .ints("pastPerService", "Most from one service", "So one service doesn't crowd out the others", Store.PAST_PER_SERVICE, limitName, s::pastPerService, s::setPastPerService)
+                .heading("Group rows")
+                .ints("groupTotal", "How many", "Each group's newest streams, live first", Store.GROUP_TOTALS, limitName, s::groupTotal, s::setGroupTotal)
+                .ints("groupPerStreamer", "Per streamer", "So one streamer doesn't fill the row", Store.GROUP_PER_STREAMER, I18n::streams, s::groupPerStreamer, s::setGroupPerStreamer)
+                .heading("Rows");
+        List<String> rowOrder = s.homeRows();
+        for (int i = 0; i < rowOrder.size(); i++) {
+            String row = rowOrder.get(i);
+            home.bool("row_" + row, (i + 1) + ".  " + I18n.t(Store.homeRowLabel(row)), null, () -> s.homeRowShown(row), on -> s.setHomeRowShown(row, on));
         }
         out.add(home);
 
         out.add(new Group("watching", "Watching", "Playing past streams and how video looks.")
-                .bool("autoNext", "Play the next past stream", "When one ends", s::autoNext, s::setAutoNext)
-                .bool("captions", "Closed captions", "Subtitles on YouTube videos and streams, in your TV's language when there are some", s::captions, s::setCaptions)
-                .ints("seekStep", "Seek step", "How far each tap of ◀ or ▶ jumps in a past stream", new int[]{10, 15, 30}, n -> n + " s", s::seekStepSec, s::setSeekStepSec)
-                .ints("maxQuality", "Highest quality", "For a single stream; lower it on a slow connection", new int[]{0, 1080, 720, 480, 360},
-                        q -> q == 0 ? "Best available" : q + "p", s::maxQuality, s::setMaxQuality));
+                .bool("autoNext", SettingsActivity.label("autoNext"), SettingsActivity.note("autoNext"), s::autoNext, s::setAutoNext)
+                .bool("captions", SettingsActivity.label("captions"), SettingsActivity.note("captions"), s::captions, s::setCaptions)
+                .ints("seekStep", SettingsActivity.label("seekStep"), SettingsActivity.note("seekStep"), new int[]{10, 15, 30}, n -> n + " s", s::seekStepSec, s::setSeekStepSec)
+                .ints("maxQuality", SettingsActivity.label("maxQuality"), SettingsActivity.note("maxQuality"), new int[]{0, 1080, 720, 480, 360},
+                        q -> q == 0 ? "Best available" : q + "p", s::maxQuality, s::setMaxQuality)
+                .ints("reminder", SettingsActivity.label("reminder"), SettingsActivity.note("reminder"), new int[]{0, 1, 2, 3, 4},
+                        h -> h == 0 ? "Off" : "After " + h + (h == 1 ? " hour" : " hours"), Stats::reminderHours, Stats::setReminderHours)
+                .hidden(s));
 
         float[] catchUps = {1.25f, 1.5f, 1.75f, 2f};
         String[][] catchOpts = new String[catchUps.length][];
@@ -130,13 +170,15 @@ final class WebSettings {
         String[][] sortOpts = new String[sorts.length][];
         for (int i = 0; i < sorts.length; i++) sortOpts[i] = new String[]{sorts[i], SettingsActivity.liveSortLabel(sorts[i])};
         out.add(new Group("live", "Live streams", "Joining, catching up and finding live streams.")
-                .choice("catchUp", "Catch-up speed", "How fast \"Catch up to live\" plays until you reach live", catchOpts, () -> {
+                .choice("catchUp", SettingsActivity.label("catchUp"), SettingsActivity.note("catchUp"), catchOpts, () -> {
                     float now = s.catchUpSpeed();
                     for (float f : catchUps) if (Math.abs(f - now) < 0.01f) return String.valueOf(f);
                     return String.valueOf(now);
                 }, v -> s.setCatchUpSpeed(Float.parseFloat(v)))
-                .bool("alerts", "Pop-up when a channel you follow goes live", "A small card in the corner that says who just went live. While you're watching, press OK to switch to them or hold OK to add them beside your stream.", Alerts::enabled, Alerts::setEnabled)
-                .choice("liveSort", "Live now order", "On the home screen", sortOpts, s::liveSort, s::setLiveSort));
+                .bool("alerts", SettingsActivity.label("alerts"), SettingsActivity.note("alerts"), Alerts::enabled, Alerts::setEnabled)
+                .ints("liveCheck", SettingsActivity.label("liveCheck"), SettingsActivity.note("liveCheck"), Store.LIVE_CHECK_SECS, Store::liveCheckLabel, Store::liveCheckSec, s::setLiveCheckSec)
+                .bool("liveRefreshInfo", SettingsActivity.label("liveRefreshInfo"), SettingsActivity.note("liveRefreshInfo"), Store::liveRefreshInfo, s::setLiveRefreshInfo)
+                .choice("liveSort", SettingsActivity.label("liveSort"), SettingsActivity.note("liveSort"), sortOpts, s::liveSort, s::setLiveSort));
 
         String[] posLabels = ChatLayout.labels();
         String[][] posOpts = new String[ChatLayout.PLACES.length][];
@@ -144,23 +186,26 @@ final class WebSettings {
         String[] sizeLabels = ChatLayout.sizeLabels();
         String[][] sizeOpts = new String[sizeLabels.length][];
         for (int i = 0; i < sizeOpts.length; i++) sizeOpts[i] = new String[]{String.valueOf(i), sizeLabels[i]};
-        Group chat = new Group("chat", "Chat", "Live chat and past-stream chat replay.")
-                .bool("liveChat", "Live chat", "Show chat on live streams", s::liveChat, s::setLiveChat)
-                .bool("chatReplay", "Chat replay on past streams", "Synchronized chat replay on past streams (Kick, Twitch and YouTube)", s::chatVisible, s::setChatVisible);
-        if (Provider.shown(Service.KICK)) chat.bool("hypeMap", "Hype map", "Kick past streams: how busy chat was, drawn over the seek bar", s::hypeMap, s::setHypeMap);
+        Group chat = new Group("chat", "Chat", "Configure live chat and past-stream chat replay. Hold OK while watching to change these for the stream you're on.")
+                .heading("When to show")
+                .bool("liveChat", SettingsActivity.label("liveChat"), SettingsActivity.note("liveChat"), s::liveChat, s::setLiveChat)
+                .bool("chatReplay", SettingsActivity.label("chatReplay"), SettingsActivity.note("chatReplay"), s::chatVisible, s::setChatVisible);
+        if (Provider.shown(Service.KICK)) chat.bool("hypeMap", SettingsActivity.label("hypeMap"), SettingsActivity.note("hypeMap"), s::hypeMap, s::setHypeMap);
         out.add(chat
-                .choice("chatPosition", "Chat position", "At a side, beside or over the video; or floating in a corner", posOpts, () -> ChatLayout.place(s), v -> ChatLayout.setPlace(s, v))
-                .choice("chatWidth", "Chat width", "How wide the chat panel is", sizeOpts, () -> String.valueOf(s.chatArea()), v -> s.setChatArea(Integer.parseInt(v)))
-                .ints("chatSize", "Chat text size", "Chat drawn by Rewind", new int[]{11, 13, 16, 19}, SettingsActivity::chatSizeLabel, s::chatSize, s::setChatSize)
-                .bool("chatBadges", "Chat badges", "Moderator, VIP, subscriber and other badges before names (Kick, Twitch and Rumble chat, and YouTube chat replay)", s::chatBadges, s::setChatBadges)
-                .bool("hideEmoteOnly", "Hide emote-only messages", "Messages with only emotes or emoji", s::hideEmoteOnly, s::setHideEmoteOnly)
-                .bool("hideBots", "Hide bots & !commands", "Nightbot, StreamElements and others, and messages starting with !", s::hideBots, s::setHideBots)
-                .text("hiddenChatters", "Hidden chatters", "Messages from these usernames never show. Separate names with commas.", s::hiddenChattersText, s::setHiddenChatters));
+                .heading("Position & size")
+                .choice("chatPosition", SettingsActivity.label("chatPosition"), SettingsActivity.note("chatPosition"), posOpts, () -> ChatLayout.place(s), v -> ChatLayout.setPlace(s, v))
+                .choice("chatWidth", SettingsActivity.label("chatWidth"), SettingsActivity.note("chatWidth"), sizeOpts, () -> String.valueOf(s.chatArea()), v -> s.setChatArea(Integer.parseInt(v)))
+                .ints("chatSize", SettingsActivity.label("chatSize"), SettingsActivity.note("chatSize"), new int[]{11, 13, 16, 19}, SettingsActivity::chatSizeLabel, s::chatSize, s::setChatSize)
+                .heading("Appearance")
+                .bool("chatBadges", SettingsActivity.label("chatBadges"), SettingsActivity.note("chatBadges"), s::chatBadges, s::setChatBadges)
+                .bool("emoteOnly", SettingsActivity.label("emoteOnly"), SettingsActivity.note("emoteOnly"), () -> !s.hideEmoteOnly(), on -> s.setHideEmoteOnly(!on))
+                .bool("bots", SettingsActivity.label("bots"), SettingsActivity.note("bots"), () -> !s.hideBots(), on -> s.setHideBots(!on))
+                .heading("Hidden chatters")
+                .text("hiddenChatters", "Usernames", "Messages from these usernames never show. Type names separated by commas, then Save.", s::hiddenChattersText, s::setHiddenChatters));
 
-        out.add(new Group("more", "Stats & updates", null)
-                .ints("reminder", "Watch-time reminder", "A pop-up once a day when you've watched that long", new int[]{0, 1, 2, 3, 4},
-                        h -> h == 0 ? "Off" : "After " + h + (h == 1 ? " hour" : " hours"), Stats::reminderHours, Stats::setReminderHours)
-                .bool("autoUpdate", "Check for updates automatically", "Once a day when Rewind opens", Updater::autoCheck, Updater::setAutoCheck));
+        // Shown in the About tab, like About & updates on the TV.
+        out.add(new Group("about", "About & updates", null)
+                .bool("autoUpdate", SettingsActivity.label("autoUpdate"), SettingsActivity.note("autoUpdate"), Updater::autoCheck, Updater::setAutoCheck));
         return out;
     }
 
@@ -216,12 +261,13 @@ final class WebSettings {
                 if (g.id.equals("language") || g.id.equals("services") || g.id.equals("home")) restart = true;
             }
         }
-        final boolean redraw = restart;
+        final boolean redraw = restart, unhid = in.has("unhide");
         PhoneLink.onMain(() -> {
             // Settings, and the home screen and Search when what they show changed, redraw now; a playing stream isn't interrupted.
             Activity a = App.current();
             if (a == null || a.isFinishing()) return;
             if (a instanceof SettingsActivity || (redraw && (a instanceof MainActivity || a instanceof SearchActivity))) a.recreate();
+            else if (unhid && a instanceof MainActivity) ((MainActivity) a).refreshAfterHide(); // shown in its rows again
         });
         return null;
     }

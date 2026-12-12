@@ -93,13 +93,17 @@ final class YouTubeWeb {
             char n = s.charAt(++i);
             switch (n) {
                 case 'x':
-                    b.append((char) Integer.parseInt(s.substring(i + 1, i + 3), 16));
-                    i += 2;
+                case 'u': { // hex escapes (x: 2 digits, u: 4); a cut-off or odd one is kept as it is
+                    int len = n == 'x' ? 2 : 4;
+                    int code = i + len < s.length() ? hex(s, i + 1, i + 1 + len) : -1;
+                    if (code < 0) {
+                        b.append('\\').append(n);
+                    } else {
+                        b.append((char) code);
+                        i += len;
+                    }
                     break;
-                case 'u':
-                    b.append((char) Integer.parseInt(s.substring(i + 1, i + 5), 16));
-                    i += 4;
-                    break;
+                }
                 case 'n':
                     b.append('\n');
                     break;
@@ -114,6 +118,17 @@ final class YouTubeWeb {
             }
         }
         return b.toString();
+    }
+
+    /** s[from, to) as hex, or -1. */
+    private static int hex(String s, int from, int to) {
+        int v = 0;
+        for (int k = from; k < to; k++) {
+            int d = Character.digit(s.charAt(k), 16);
+            if (d < 0) return -1;
+            v = v * 16 + d;
+        }
+        return v;
     }
 
     /** Every object stored under `key`, anywhere in o. */
@@ -190,7 +205,7 @@ final class YouTubeWeb {
     /** "Streamed 3 days ago" → roughly when. */
     private static long ago(String s) {
         Matcher m = Pattern.compile("(\\d+)\\s+(second|minute|hour|day|week|month|year)").matcher(s.toLowerCase(Locale.ROOT));
-        if (!m.find()) return 0;
+        if (!m.find() || m.group(1).length() > 6) return 0;
         long n = Long.parseLong(m.group(1));
         long unit;
         switch (m.group(2)) {

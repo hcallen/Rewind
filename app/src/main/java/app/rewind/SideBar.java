@@ -123,6 +123,8 @@ final class SideBar {
         });
         row.setOnFocusChangeListener((v, has) -> {
             if (has) current = v;
+            // The first entry: back to the very top, so the logo and name show again.
+            if (has && col.indexOfChild(v) == 1) view.post(() -> view.smoothScrollTo(0, 0));
         });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = Ui.dp(a, 4);

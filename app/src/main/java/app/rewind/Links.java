@@ -20,7 +20,7 @@ final class Links {
     private static final Pattern KICK_VIDEO = Pattern.compile("^kick\\.com/([\\w-]+)/videos/([\\w-]+)");
     private static final Pattern KICK_CHANNEL = Pattern.compile("^kick\\.com/([\\w-]+)/?$");
     private static final Pattern RUMBLE_CHANNEL = Pattern.compile("^rumble\\.com/((?:c|user)/[^/?#]+)");
-    private static final Pattern RUMBLE_CHANNEL_HREF = Pattern.compile("href=\"/((?:c|user)/[^\"/?]+)\"");
+    private static final Pattern RUMBLE_CHANNEL_HREF = Pattern.compile("href=\"/((?:c|user)/[^\"/?#]+)[\"?#]"); // Rumble adds "?e9s=…" to it
     private static final Pattern ODYSEE = Pattern.compile("^odysee\\.com/([^$?#][^?#]*)");
     private static final Pattern VAUGHN = Pattern.compile("^(?:vaughn\\.live|vaughnlive\\.tv)/(\\w+)/?$");
     private static final Pattern TWITCH_CHANNEL = Pattern.compile("^twitch\\.tv/([\\w]+)/?$");
@@ -92,7 +92,17 @@ final class Links {
             String html = Http.getString("https://" + u, null);
             Matcher c = RUMBLE_CHANNEL_HREF.matcher(html);
             if (c.find()) {
-                openChannel(Provider.of(Service.RUMBLE).channel(c.group(1)));
+                Channel ch = Provider.of(Service.RUMBLE).channel(c.group(1));
+                // A video plays; one that isn't among the channel's recent videos opens the channel instead.
+                if ((m = RUMBLE_VIDEO.matcher(u)).find()) {
+                    for (Video v : Provider.of(Service.RUMBLE).videos(ch)) {
+                        if (sameRumbleVideo(v.id, m.group(1))) {
+                            openVideo(v);
+                            return;
+                        }
+                    }
+                }
+                openChannel(ch);
                 return;
             }
         }
@@ -152,6 +162,12 @@ final class Links {
         }
     }
 
+    /** A link's "v7izxio-the-title" against a video's id, with or without its "v" and title. */
+    private static boolean sameRumbleVideo(String id, String slug) {
+        String a = id.replaceFirst("-.*", "").replaceFirst("^v", ""), b = slug.replaceFirst("-.*", "").replaceFirst("^v", "");
+        return !a.isEmpty() && a.equalsIgnoreCase(b);
+    }
+
     private static Video resolveVideo(String u) throws Exception {
         Matcher m;
         if ((m = YT_VIDEO.matcher(u)).find()) {
@@ -172,7 +188,7 @@ final class Links {
             if (c.find()) {
                 Channel ch = Provider.of(Service.RUMBLE).channel(c.group(1));
                 for (Video v : Provider.of(Service.RUMBLE).videos(ch)) {
-                    if (v.id.startsWith(m.group(1))) return v;
+                    if (sameRumbleVideo(v.id, m.group(1))) return v;
                 }
             }
             throw new Exception("couldn't read that Rumble video");

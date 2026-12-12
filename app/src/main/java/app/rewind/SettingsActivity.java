@@ -33,8 +33,9 @@ public class SettingsActivity extends Activity {
     static final String EXTRA_SECTION = "section";
 
     static final String LANGUAGE = "language", SERVICES = "services", HOME = "home", WATCHING = "watching", LIVE = "live", CHAT = "chat",
-            CHANNELS = "channels", TWITCH = "twitch", BACKUP = "backup", HISTORY = "history", STATS = "stats", ABOUT = "about";
-    private static final String[][] SECTIONS = {
+            CHANNELS = "channels", TWITCH = "twitch", BACKUP = "backup", HISTORY = "history", ABOUT = "about";
+    /** {id, icon, name}: the TV's Settings list, in order (the phone & computer page lists the same). */
+    static final String[][] SECTIONS = {
             {LANGUAGE, "🌐", "Language"},
             {SERVICES, "📺", "Services"},
             {HOME, "🏠", "Home screen"},
@@ -44,8 +45,7 @@ public class SettingsActivity extends Activity {
             {CHANNELS, "➕", "Add channels"},
             {TWITCH, "🟣", "Twitch"},
             {BACKUP, "💾", "Backup & sync"},
-            {HISTORY, "🧹", "History"},
-            {STATS, "📊", "Stats"},
+            {HISTORY, "🧹", "History & storage"},
             {ABOUT, "ℹ️", "About & updates"},
     };
 
@@ -247,7 +247,6 @@ public class SettingsActivity extends Activity {
                 case TWITCH: twitch(); break;
                 case BACKUP: backup(); break;
                 case HISTORY: history(); break;
-                case STATS: stats(); break;
                 case ABOUT: about(); break;
             }
             styleNav();
@@ -339,6 +338,60 @@ public class SettingsActivity extends Activity {
         void set(boolean on);
     }
 
+    /**
+     * Each setting's name and description, shared by this screen and the phone & computer page so both say the same.
+     * Switches read "on = it shows".
+     */
+    static final java.util.Map<String, String[]> TEXT = new java.util.HashMap<>();
+
+    static {
+        String chatAll = "Kick, Odysee, Twitch, Vaughn and YouTube chat";
+        String[][] t = {
+                {"streamLang", "Live stream language", "For live lists in Search and multi-view (Kick and Twitch say a stream's language)"},
+                {"watchTogether", "Watch together card in Live now", "Show a one-click multi-view card when 2+ followed channels are live"},
+                {"autoNext", "Play the next past stream", "When one ends"},
+                {"captions", "Closed captions", "Subtitles on YouTube videos and streams, in your TV's language when there are some"},
+                {"seekStep", "Seek step", "How far each tap of ◀ or ▶ jumps in a past stream"},
+                {"maxQuality", "Highest quality", "For a single stream; lower it on a slow connection"},
+                {"catchUp", "Catch-up speed", "How fast \"Catch up to live\" plays until you reach live"},
+                {"alerts", "Pop-up when a channel you follow goes live", "A small card in the corner that says who just went live. While you're watching, press OK to switch to them or hold OK to add them beside your stream."},
+                {"liveSort", "Live now order", "On the home screen"},
+                {"cacheMax", "Max cache size", "When it's full, the oldest saved files are deleted first"},
+                {"liveRefreshInfo", "Show when it checks who's live", "On the home screen: when it last checked (top right), and a pop-up at the bottom while it checks"},
+                {"liveCheck", "Check who's live", "How often Live now and live pop-ups look for channels going live"},
+                {"liveChat", "Live chat", "Show chat on live streams"},
+                {"chatReplay", "Chat replay on past streams", "Show synchronized chat replay on past streams (Kick, Twitch and YouTube)"},
+                {"hypeMap", "Hype map", "Kick past streams: how busy chat was, drawn over the seek bar"},
+                {"chatPosition", "Chat position", "At a side, beside or over the video; or floating in a corner (half height)"},
+                {"chatWidth", "Chat width", "How wide the chat panel is (all services)"},
+                {"chatSize", "Chat text size", chatAll},
+                {"chatBadges", "Show chat badges", "Moderator, VIP, subscriber and other badges before names · Kick, Twitch and Rumble chat, and YouTube chat replay"},
+                {"emoteOnly", "Show emote-only messages", "Messages with only emotes or emoji · " + chatAll},
+                {"bots", "Show bots & !commands", "Chat bots like Nightbot and StreamElements, and messages starting with ! · " + chatAll},
+                {"reminder", "Watch-time reminder", "A pop-up once a day when you've watched that long"},
+                {"autoUpdate", "Check for updates automatically", "Once a day when Rewind opens"},
+        };
+        for (String[] r : t) TEXT.put(r[0], new String[]{r[1], r[2]});
+    }
+
+    /** The privacy notice, a point per line: here and on the phone & computer page. */
+    static final String[] PRIVACY = {
+            "Nothing is tracked. No ads, no analytics, no Rewind servers.",
+            "Ads you see come from the streaming services, inside their streams.",
+            "Your follows, history, stats, settings and keys stay on this TV.",
+            "The phone & computer page only works on your home network.",
+            "Rewind only connects to Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube; to 7TV, BetterTTV and FrankerFaceZ for emotes; and to GitHub for updates.",
+            "Those services may keep their own records, like your IP address and what you watch.",
+    };
+
+    static String label(String id) {
+        return TEXT.get(id)[0];
+    }
+
+    static String note(String id) {
+        return TEXT.get(id)[1];
+    }
+
     private void toggle(String label, String note, boolean value, Setter setter) {
         final int my = idx;
         row(label, note, value ? "On ›" : "Off ›", () -> {
@@ -397,7 +450,7 @@ public class SettingsActivity extends Activity {
             recreate();
         });
         final int liveLangIdx = idx;
-        row("Live stream language", "For live lists in Search and multi-view (Kick and Twitch say a stream's language)",
+        row(label("streamLang"), note("streamLang"),
                 Provider.languageName(Provider.language()) + " ›", () -> SearchActivity.languageSheet(this, () -> rebuild(liveLangIdx)));
     }
 
@@ -432,7 +485,7 @@ public class SettingsActivity extends Activity {
             int i = starts.indexOf(store.startScreen());
             store.setStartScreen(starts.get((i + 1) % starts.size()));
         });
-        toggle("Watch together card in Live now", "Show a one-click multi-view card when 2+ followed channels are live", store.watchTogetherCard(), store::setWatchTogetherCard);
+        toggle(label("watchTogether"), note("watchTogether"), store.watchTogetherCard(), store::setWatchTogetherCard);
         group("Continue watching row");
         java.util.function.IntFunction<String> limitName = n -> n == 0 ? I18n.t("No limit") : I18n.streams(n);
         choose("How many", "Most recently watched first", limitName.apply(store.continueLimit()),
@@ -479,18 +532,22 @@ public class SettingsActivity extends Activity {
 
     private void watching() {
         title("Watching", "Playing past streams and how video looks.");
-        toggle("Play the next past stream", "When one ends", store.autoNext(), store::setAutoNext);
-        toggle("Closed captions", "Subtitles on YouTube videos and streams, in your TV's language when there are some", store.captions(), store::setCaptions);
+        toggle(label("autoNext"), note("autoNext"), store.autoNext(), store::setAutoNext);
+        toggle(label("captions"), note("captions"), store.captions(), store::setCaptions);
         int[] seekSteps = {10, 15, 30};
-        choose("Seek step", "How far each tap of ◀ or ▶ jumps in a past stream", store.seekStepSec() + " s",
+        choose(label("seekStep"), note("seekStep"), store.seekStepSec() + " s",
                 names(seekSteps, n -> n + " s"), at(seekSteps, store.seekStepSec()), i -> store.setSeekStepSec(seekSteps[i]));
         int[] qualitySteps = {0, 1080, 720, 480, 360};
         java.util.function.IntFunction<String> qualityName = q -> q == 0 ? "Best available" : q + "p";
-        choose("Highest quality", "For a single stream; lower it on a slow connection", qualityName.apply(store.maxQuality()),
+        choose(label("maxQuality"), note("maxQuality"), qualityName.apply(store.maxQuality()),
                 names(qualitySteps, qualityName), at(qualitySteps, store.maxQuality()), i -> store.setMaxQuality(qualitySteps[i]));
+        int rh = Stats.reminderHours();
+        java.util.function.IntFunction<String> remindName = h -> h == 0 ? "Off" : "After " + h + (h == 1 ? " hour" : " hours");
+        choose(label("reminder"), note("reminder"), remindName.apply(rh),
+                names(new int[]{0, 1, 2, 3, 4}, remindName), rh, Stats::setReminderHours);
         List<Store.Followed> hidden = store.hiddenChannels();
         final int hiddenIdx = idx;
-        link(I18n.f("Hidden channels (%d)", hidden.size()), hidden.isEmpty() ? "Hide a channel from its page to stop it being suggested" : "Choose one to show it again", () -> {
+        link(I18n.f("Hidden channels (%d)", hidden.size()), hidden.isEmpty() ? "Hide a channel from its page, or hold OK on its tile, to stop it being suggested" : "Choose one to show it again", () -> {
             if (store.hiddenChannels().isEmpty()) return;
             Sheet.show(this, "Hidden channels", rows -> {
                 for (Store.Followed f : store.hiddenChannels()) {
@@ -515,34 +572,38 @@ public class SettingsActivity extends Activity {
             catchUpNames[k] = StreamView.speedLabel(catchUps[k]);
             if (Math.abs(catchUps[k] - store.catchUpSpeed()) < 0.01f) catchUpNow = k;
         }
-        choose("Catch-up speed", "How fast \"Catch up to live\" plays until you reach live", StreamView.speedLabel(store.catchUpSpeed()),
+        choose(label("catchUp"), note("catchUp"), StreamView.speedLabel(store.catchUpSpeed()),
                 catchUpNames, catchUpNow, i -> store.setCatchUpSpeed(catchUps[i]));
-        toggle("Pop-up when a channel you follow goes live", "A small card in the corner that says who just went live. While you're watching, press OK to switch to them or hold OK to add them beside your stream.", Alerts.enabled(), Alerts::setEnabled);
+        toggle(label("alerts"), note("alerts"), Alerts.enabled(), Alerts::setEnabled);
+        choose(label("liveCheck"), note("liveCheck"), Store.liveCheckLabel(Store.liveCheckSec()),
+                names(Store.LIVE_CHECK_SECS, Store::liveCheckLabel), at(Store.LIVE_CHECK_SECS, Store.liveCheckSec()),
+                i -> store.setLiveCheckSec(Store.LIVE_CHECK_SECS[i]));
+        toggle(label("liveRefreshInfo"), note("liveRefreshInfo"), Store.liveRefreshInfo(), store::setLiveRefreshInfo);
         String[] sorts = {"viewers", "newest", "name"};
         String[] sortNames = new String[sorts.length];
         for (int k = 0; k < sorts.length; k++) sortNames[k] = liveSortLabel(sorts[k]);
-        choose("Live now order", "On the home screen", liveSortLabel(store.liveSort()), sortNames,
+        choose(label("liveSort"), note("liveSort"), liveSortLabel(store.liveSort()), sortNames,
                 Arrays.asList(sorts).indexOf(store.liveSort()), i -> store.setLiveSort(sorts[i]));
     }
 
     private void chat() {
         title("Chat", "Configure live chat and past-stream chat replay. Hold OK while watching to change these for the stream you're on.");
         group("When to show");
-        toggle("Live chat", "Show chat on live streams", store.liveChat(), store::setLiveChat);
-        toggle("Chat replay on past streams", "Show synchronized chat replay on past streams (Kick, Twitch and YouTube)", store.chatVisible(), store::setChatVisible);
-        if (Provider.shown(Service.KICK)) toggle("Hype map", "Kick past streams: how busy chat was, drawn over the seek bar", store.hypeMap(), store::setHypeMap);
+        toggle(label("liveChat"), note("liveChat"), store.liveChat(), store::setLiveChat);
+        toggle(label("chatReplay"), note("chatReplay"), store.chatVisible(), store::setChatVisible);
+        if (Provider.shown(Service.KICK)) toggle(label("hypeMap"), note("hypeMap"), store.hypeMap(), store::setHypeMap);
         group("Position & size");
-        choose("Chat position", "At a side, beside or over the video; or floating in a corner (half height)", ChatLayout.label(ChatLayout.place(store)),
+        choose(label("chatPosition"), note("chatPosition"), ChatLayout.label(ChatLayout.place(store)),
                 ChatLayout.labels(), ChatLayout.indexOf(ChatLayout.place(store)), i -> ChatLayout.setPlace(store, ChatLayout.PLACES[i]));
-        choose("Chat width", "How wide the chat panel is (all services)", ChatLayout.sizeLabel(store.chatArea()),
+        choose(label("chatWidth"), note("chatWidth"), ChatLayout.sizeLabel(store.chatArea()),
                 ChatLayout.sizeLabels(), store.chatArea(), store::setChatArea);
         int[] textSteps = {11, 13, 16, 19};
-        choose("Chat text size", "Kick, Odysee, Twitch, Vaughn and YouTube chat", chatSizeLabel(store.chatSize()),
+        choose(label("chatSize"), note("chatSize"), chatSizeLabel(store.chatSize()),
                 names(textSteps, SettingsActivity::chatSizeLabel), at(textSteps, store.chatSize()), i -> store.setChatSize(textSteps[i]));
         group("Appearance");
-        toggle("Chat badges", "Moderator, VIP, subscriber and other badges before names · Kick, Twitch and Rumble chat, and YouTube chat replay", store.chatBadges(), store::setChatBadges);
-        toggle("Hide emote-only messages", "Skip messages with only emotes or emoji · Kick, Odysee, Twitch, Vaughn and YouTube chat", store.hideEmoteOnly(), store::setHideEmoteOnly);
-        toggle("Hide bots & !commands", "Skip chat bots like Nightbot and StreamElements, and messages starting with ! · Kick, Odysee, Twitch, Vaughn and YouTube chat", store.hideBots(), store::setHideBots);
+        toggle(label("chatBadges"), note("chatBadges"), store.chatBadges(), store::setChatBadges);
+        toggle(label("emoteOnly"), note("emoteOnly"), !store.hideEmoteOnly(), on -> store.setHideEmoteOnly(!on));
+        toggle(label("bots"), note("bots"), !store.hideBots(), on -> store.setHideBots(!on));
         group("Hidden chatters");
         hiddenChattersRow();
     }
@@ -736,22 +797,40 @@ public class SettingsActivity extends Activity {
     }
 
     private void history() {
-        title("History", "What Rewind remembers about your watching, kept only on this TV. Clear any of it here.");
-        int cont = store.continueWatching().size(), later = store.watchLater().size(),
-                recent = store.recentChannels().size(), searches = store.recentSearches().size();
-        clearRow("Clear Continue watching", I18n.streams(cont) + " · " + I18n.t("past streams start from the beginning again"),
-                cont > 0, store::clearContinueWatching);
-        clearRow("Clear Recently watched", I18n.channels(recent), recent > 0, store::clearRecentChannels);
-        clearRow("Clear Watch later", I18n.streams(later), later > 0, store::clearWatchLater);
-        clearRow("Clear recent searches", I18n.searches(searches), searches > 0, store::clearSearches);
-        group("Everything");
-        clearRow("Clear all watch history", "Continue watching, resume points, \"watched\" marks and Recently watched", true, () -> {
-            store.clearWatchHistory();
-            store.clearRecentChannels();
+        title("History & storage", "What Rewind remembers about your watching, and the space its saved files take, kept only on this TV. Clear any of it here.");
+        String lastGroup = null;
+        for (HistoryActions.Item it : HistoryActions.items(store)) { // the phone page shows the same list
+            if (it.group != null && !it.group.equals(lastGroup)) group(it.group);
+            lastGroup = it.group;
+            clearRow(it.label, it.note, it.any, it.run);
+        }
+        group("Storage");
+        final int my = idx;
+        View cache = row("Clear cache", "Saved pictures, emotes, hype maps and web pages · they download again when needed", "…", () ->
+                Sheet.show(this, I18n.t("Clear cache") + "?", rows -> {
+                    rows.add(new Sheet.Row("🗑  Yes, clear it", null, () -> {
+                        CacheLimit.clearAll(() -> {
+                            if (isDestroyed()) return;
+                            Toast.makeText(this, I18n.t("Cleared"), Toast.LENGTH_SHORT).show();
+                            rebuild(my);
+                        });
+                    }, false));
+                    rows.add(new Sheet.Row("✕  Keep it", null, () -> {
+                    }, false));
+                }));
+        io.execute(() -> {
+            String size = Stats.bytes(CacheLimit.bytesIn(getCacheDir()));
+            main.post(() -> {
+                View v = cache instanceof ViewGroup ? ((ViewGroup) cache).getChildAt(1) : null;
+                if (v instanceof TextView) ((TextView) v).setText(size + " ›");
+            });
         });
-        clearRow("Reset stats", "Watch time, streaks, top channels and categories", true, Stats::reset);
+        choose(label("cacheMax"), note("cacheMax"), CacheLimit.label(CacheLimit.maxMb()),
+                names(CacheLimit.SIZES_MB, CacheLimit::label), at(CacheLimit.SIZES_MB, CacheLimit.maxMb()), i -> CacheLimit.setMaxMb(CacheLimit.SIZES_MB[i]));
     }
 
+    /** The web pages' own cache (Twitch, YouTube and Rumble players), through WebView so it isn't pulled from under it. */
+    /** Everything else in the cache folder: saved pictures (closed and opened again), emotes and hype maps. */
     /** A row that asks first, then clears and shows the section again. */
     private void clearRow(String label, String note, boolean any, Runnable clear) {
         final int my = idx;
@@ -767,15 +846,6 @@ public class SettingsActivity extends Activity {
                 }, false));
             });
         });
-    }
-
-    private void stats() {
-        title("Stats", "Watch time, streaks, top channels and more. Kept on this TV.");
-        link("Your stats", "Today, this week, all time, streaks, channels and categories", () -> startActivity(new Intent(this, StatsActivity.class)));
-        int rh = Stats.reminderHours();
-        java.util.function.IntFunction<String> remindName = h -> h == 0 ? "Off" : "After " + h + (h == 1 ? " hour" : " hours");
-        choose("Watch-time reminder", "A pop-up once a day when you've watched that long", remindName.apply(rh),
-                names(new int[]{0, 1, 2, 3, 4}, remindName), rh, Stats::setReminderHours);
     }
 
     private void about() {
@@ -798,18 +868,18 @@ public class SettingsActivity extends Activity {
                 }
             });
         });
-        toggle("Check for updates automatically", "Once a day when Rewind opens", Updater.autoCheck(), Updater::setAutoCheck);
+        toggle(label("autoUpdate"), note("autoUpdate"), Updater.autoCheck(), Updater::setAutoCheck);
         group("Privacy");
-        // Translated a sentence at a time (that's how the translations are kept).
-        TextView priv = Ui.rawText(this,
-                I18n.t("Nothing is tracked or sent anywhere. Rewind has no ads, no analytics and no Rewind servers.") + " "
-                        + I18n.t("Any ads you see come from the streaming services themselves, inside their streams, not from Rewind.") + " "
-                        + I18n.t("Your follows, groups, watch history, resume positions, stats, settings and API keys stay on this TV.") + " "
-                        + I18n.t("The phone & computer page runs only on your home Wi-Fi, and Rewind connects directly only to Kick, Rumble, Twitch and YouTube, to 7TV, BetterTTV and FrankerFaceZ for chat emotes, and to GitHub when checking for updates.") + " "
-                        + I18n.t("Those services may keep their own records of what they're asked for, such as your IP address and what you watch, under their own privacy policies."),
-                15, Ui.MUTED, false);
+        // Short points, one per line (each translated on its own); the phone & computer page shows the same.
+        LinearLayout priv = new LinearLayout(this);
+        priv.setOrientation(LinearLayout.VERTICAL);
         priv.setBackground(Ui.rounded(Ui.CARD, Ui.dp(this, 12)));
-        priv.setPadding(Ui.dp(this, 18), Ui.dp(this, 14), Ui.dp(this, 18), Ui.dp(this, 14));
+        priv.setPadding(Ui.dp(this, 18), Ui.dp(this, 12), Ui.dp(this, 18), Ui.dp(this, 12));
+        for (String line : PRIVACY) {
+            TextView t = Ui.rawText(this, "•  " + I18n.t(line), 15, Ui.MUTED, false);
+            t.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+            priv.addView(t);
+        }
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         plp.topMargin = Ui.dp(this, 6);
         pane.addView(priv, plp);

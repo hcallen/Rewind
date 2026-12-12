@@ -563,6 +563,7 @@ final class LiveChat {
                 try (BufferedReader in = new BufferedReader(new InputStreamReader(feed.getInputStream(), StandardCharsets.UTF_8))) {
                     String line;
                     while (ircActive && myGen == gen && (line = in.readLine()) != null) {
+                        Stats.chatBytes(line.length() + 1);
                         if (!line.startsWith("data:")) continue;
                         rumbleLines(new org.json.JSONObject(line.substring(5)), chatId, badges, myGen);
                         backoffMs = 2000;
@@ -818,6 +819,7 @@ final class LiveChat {
                 backoffMs = 2000;
                 String line;
                 while (ircActive && myGen == gen && (line = in.readLine()) != null) {
+                    Stats.chatBytes(line.length() + 2);
                     if (line.startsWith("PING")) {
                         out.write("PONG" + line.substring(4) + "\r\n");
                         out.flush();

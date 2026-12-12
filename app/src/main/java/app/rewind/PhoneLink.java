@@ -339,6 +339,22 @@ final class PhoneLink {
                 }
                 send(out, "200 OK", "application/json", o.toString());
                 return;
+            case "/stats":
+                send(out, "200 OK", "text/html; charset=utf-8", Stats.pageHtml());
+                return;
+            case "/history": {
+                String err = post ? WebHistory.apply(text) : null;
+                if (err != null) {
+                    send(out, "400 Bad Request", "text/plain; charset=utf-8", err);
+                    return;
+                }
+                send(out, "200 OK", "text/html; charset=utf-8", WebHistory.pageHtml());
+                return;
+            }
+            case "/crashes":
+                if (post) Crashes.clear();
+                send(out, "200 OK", "text/html; charset=utf-8", Crashes.pageHtml());
+                return;
             case "/settings": {
                 String err = post ? WebSettings.apply(text) : null;
                 if (err != null) {

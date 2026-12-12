@@ -606,6 +606,16 @@ public class SearchActivity extends Activity {
         });
     }
 
+    /** Hold OK on a tile: watch, open the channel, or hide it (the tile goes). */
+    private void tileOptions(Channel c, Runnable gone) {
+        Sheet.show(this, c.name, rows -> {
+            if (c.live) rows.add(new Sheet.Row("▶  Watch live", null, () -> Ui.openLive(this, c, store), false));
+            if (c.live) rows.add(new Sheet.Row("➕  Multi-view", "Watch with other live streams", () -> MultiView.open(this, c), false));
+            rows.add(new Sheet.Row("👤  Open channel", "Past streams and info", () -> ChannelActivity.open(this, c), false));
+            rows.add(Ui.hideRow(this, store, c, gone));
+        });
+    }
+
     private void showChannels(String q, List<Channel> res, String title) {
         channelTitle.setText(title);
         channelGrid.removeAllViews();
@@ -618,6 +628,13 @@ public class SearchActivity extends Activity {
             card.setOnClickListener(v -> {
                 store.addSearch(q);
                 ChannelActivity.open(this, c);
+            });
+            card.setOnLongClickListener(v -> {
+                tileOptions(c, () -> {
+                    channelGrid.removeView(card);
+                    if (channelGrid.getChildCount() > 0) channelGrid.getChildAt(0).requestFocus();
+                });
+                return true;
             });
             GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
             lp.width = Ui.dp(this, w);
@@ -727,7 +744,10 @@ public class SearchActivity extends Activity {
                     c.liveTitle.isEmpty() ? c.name : c.liveTitle, sub), c.service), store.liveProgressFor(c) != null);
             card.setOnClickListener(v -> Ui.openLive(this, c, store));
             card.setOnLongClickListener(v -> {
-                ChannelActivity.open(this, c);
+                tileOptions(c, () -> {
+                    liveGrid.removeView(card);
+                    if (liveGrid.getChildCount() > 0) liveGrid.getChildAt(0).requestFocus();
+                });
                 return true;
             });
             GridLayout.LayoutParams lp = new GridLayout.LayoutParams();

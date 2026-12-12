@@ -29,7 +29,18 @@ public class TwitchPlayerLogin extends Activity {
     private static final String LOGIN_URL = "https://www.twitch.tv/login";
     private final Handler main = new Handler(Looper.getMainLooper());
     private WebView web;
-    private PagePointer pointer;
+    /**
+     * Moves a highlight through the page's fields, buttons and links ({@code d} -1 / +1), or uses the highlighted
+     * one ({@code d} 0: a field gets the typing, anything else is clicked). No pointer to steer.
+     */
+    private static final String NAV_JS = "(function(d){var D=document,w=window;"
+            + "var els=[].slice.call(D.querySelectorAll('input:not([type=hidden]),button,a[href],[role=button],select,textarea')).filter(function(e){"
+            + "var r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden'&&!e.disabled;});"
+            + "if(!els.length)return;var c=w.__rwEl,i=els.indexOf(c);"
+            + "if(d===0){if(c&&i>=0){if(c.tagName==='INPUT'||c.tagName==='TEXTAREA')c.focus();else c.click();}return;}"
+            + "i=i<0?0:(i+d+els.length)%els.length;if(c){c.style.outline=c.__rwO||'';}"
+            + "var e=els[i];e.__rwO=e.style.outline;e.style.outline='3px solid #53fc18';e.style.outlineOffset='2px';"
+            + "e.scrollIntoView({block:'center'});w.__rwEl=e;if(e.tagName==='INPUT'||e.tagName==='TEXTAREA')e.focus();else if(D.activeElement)D.activeElement.blur();})";
     private boolean done;
 
     static void open(Context c) {
@@ -130,17 +141,16 @@ public class TwitchPlayerLogin extends Activity {
             public void onPageFinished(WebView view, String url) {
                 main.removeCallbacks(check);
                 main.post(check);
+                // The first field is ready to type in (a page that loads again keeps its highlight).
+                view.evaluateJavascript("(window.__rwEl&&document.contains(window.__rwEl))||" + NAV_JS + "(1)", null);
             }
         });
         root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        pointer = new PagePointer(this, web);
-        root.addView(pointer, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
         String addr = PhoneLink.address().replaceFirst("^http://", "");
         String tip = addr.isEmpty()
-                ? "Sign in for Twitch Turbo / ad-free · Arrows move pointer · OK clicks · Back closes"
-                : "Sign in for Twitch Turbo · Type from " + addr + " (Home & remote tab) · Arrows move · OK clicks · Back closes";
+                ? "Sign in for Twitch Turbo / ad-free · ▲ ▼ move · OK choose · Back closes"
+                : "Sign in for Twitch Turbo · Type from " + addr + " (Home & remote tab) · ▲ ▼ move · OK choose · Back closes";
         TextView hint = Ui.text(this, tip, 14, 0xFFFFFFFF, false);
         hint.setBackgroundColor(0xDD11161D);
         hint.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 10));
@@ -149,7 +159,6 @@ public class TwitchPlayerLogin extends Activity {
 
         setContentView(root);
         web.loadUrl(LOGIN_URL);
-        root.post(() -> pointer.centre());
         main.postDelayed(check, 2000);
     }
 
@@ -190,7 +199,14 @@ public class TwitchPlayerLogin extends Activity {
             }
             return true;
         }
-        if (pointer != null && pointer.handleKey(e)) return true;
+        int k = e.getKeyCode();
+        int dir = k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_LEFT ? -1
+                : k == KeyEvent.KEYCODE_DPAD_DOWN || k == KeyEvent.KEYCODE_DPAD_RIGHT ? 1
+                : k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER ? 0 : 2;
+        if (dir != 2 && web != null) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN) web.evaluateJavascript(NAV_JS + "(" + dir + ")", null);
+            return true;
+        }
         return super.dispatchKeyEvent(e);
     }
 

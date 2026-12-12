@@ -200,6 +200,38 @@ final class ChatPanel extends ChatLines {
         trim(MAX_LINES, MAX_LINES * 4);
     }
 
+    /**
+     * Messages read off a page that plays its own chat replay in step (Twitch past streams in multi-view):
+     * shown as they come, in this panel's look, with emotes as pictures and the chat filters applied.
+     */
+    void push(List<ChatSource.Message> list) {
+        if (list.isEmpty() || io.isShutdown()) return;
+        final int gen = generation;
+        try {
+            io.execute(() -> {
+                java.util.Map<String, String> words = emoteWords;
+                if (words == null && emoteService != null) emoteWords = words = Emotes.words(emoteService, emoteChannel);
+                for (ChatSource.Message m : list) {
+                    if (Thread.currentThread().isInterrupted()) return;
+                    List<Emotes.Part> parts = m.parts != null ? m.parts : java.util.Collections.singletonList(new Emotes.Part(m.text, null));
+                    m.rendered = Emotes.render(Emotes.withWords(parts, words), true, Badges.resolve(m.badges, emoteChannel));
+                    m.emoteOnly = m.rendered.emoteOnly;
+                }
+                main.post(() -> {
+                    if (gen != generation) return;
+                    if (filters() != shownFilters) applyEmoteOnly();
+                    for (ChatSource.Message m : list) show(m);
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+        }
+    }
+
+    /** After a seek: the page starts its chat over, so this does too. */
+    void clearLines() {
+        reset(0);
+    }
+
     private int shownFilters;
 
     private int filters() {

@@ -20,7 +20,6 @@ import java.util.concurrent.TimeUnit;
 
 /** While Rewind is on screen: a short pop-up when a channel you follow goes live. */
 final class Alerts {
-    private static final long EVERY_MIN = 3;
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static ScheduledExecutorService timer;
     /** null until the first check, so channels already live don't pop up when Rewind opens. */
@@ -44,7 +43,14 @@ final class Alerts {
     static synchronized void start() {
         if (timer != null) return;
         timer = Executors.newSingleThreadScheduledExecutor();
-        timer.scheduleWithFixedDelay(Alerts::check, 20, EVERY_MIN * 60, TimeUnit.SECONDS);
+        timer.scheduleWithFixedDelay(Alerts::check, 20, Store.liveCheckSec(), TimeUnit.SECONDS);
+    }
+
+    /** After the check interval changes. */
+    static synchronized void restart() {
+        if (timer == null) return;
+        stop();
+        start();
     }
 
     static synchronized void stop() {
@@ -88,7 +94,7 @@ final class Alerts {
             String k = c.key().toLowerCase(java.util.Locale.ROOT);
             if (before.contains(k)) continue;
             // Went live a while ago (we just couldn't see it, e.g. a failed check): not news.
-            if (c.liveStartedAt > 0 && now - c.liveStartedAt > (EVERY_MIN + 5) * 60_000L) continue;
+            if (c.liveStartedAt > 0 && now - c.liveStartedAt > Store.liveCheckSec() * 1000L + 5 * 60_000L) continue;
             Long last = alertedAt.get(k);
             if (last != null && now - last < AGAIN_AFTER_MS) continue;
             alertedAt.put(k, now);

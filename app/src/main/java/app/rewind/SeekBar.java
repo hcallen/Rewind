@@ -72,13 +72,20 @@ final class SeekBar extends LinearLayout {
 
         LinearLayout times = new LinearLayout(c);
         times.setPadding(0, Ui.dp(c, 8), 0, 0);
+        // The times always fit on one line; the key hint gets what's left (cut short in a narrow multi-view tile).
         left = Ui.text(c, "", 15, Ui.TEXT, true);
-        times.addView(left, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        left.setSingleLine(true);
+        times.addView(left, new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView hint = Ui.text(c, hintText, 13, Ui.MUTED, false);
-        times.addView(hint);
+        hint.setSingleLine(true);
+        hint.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(Ui.dp(c, 12), 0, Ui.dp(c, 12), 0);
+        times.addView(hint, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         right = Ui.text(c, "", 15, Ui.TEXT, true);
+        right.setSingleLine(true);
         right.setGravity(Gravity.END);
-        times.addView(right, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        times.addView(right, new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         addView(times);
         setPreviews(Previews.of(v));
     }

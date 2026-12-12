@@ -126,6 +126,16 @@ abstract class StreamView {
     /** Chat, layout or highlight changed: places chat again (only the highlighted stream shows chat when several show). */
     abstract void relayout();
 
+    /** It has a timeline to move through: a past stream, a recording, or a live stream that can be rewound. */
+    boolean canSeek() {
+        return video() != null;
+    }
+
+    /** Goes to where the stream is now, for a live stream that's behind; null when it's at live or not live. */
+    Runnable liveJump() {
+        return null;
+    }
+
     /** Chat that is part of the stream's own page (Twitch past streams), so it can't sit in multi-view's chat column. */
     boolean chatInPage() {
         return false;

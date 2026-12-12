@@ -89,6 +89,7 @@ final class Backup {
     private static JSONObject dump(SharedPreferences p) throws Exception {
         JSONObject o = new JSONObject();
         for (Map.Entry<String, ?> e : p.getAll().entrySet()) {
+            if (e.getKey().equals("net:last") || e.getKey().equals("net:boot")) continue; // this TV's traffic counter
             Object v = e.getValue();
             JSONObject x = new JSONObject();
             if (v instanceof Boolean) x.put("t", "b");

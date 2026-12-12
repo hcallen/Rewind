@@ -115,8 +115,11 @@ final class Sheet extends FrameLayout {
     }
 
     static Sheet show(Activity a, String title, Rows rows) {
+        Sheet open = current(a);
+        View from = open != null ? open.from : a.getCurrentFocus(); // a menu opened from a menu goes back to the same place
         close(a);
         Sheet s = new Sheet(a, title, rows);
+        s.from = from;
         ViewGroup content = a.findViewById(android.R.id.content);
         content.addView(s, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         s.refill(0, false, true);
@@ -129,9 +132,12 @@ final class Sheet extends FrameLayout {
 
     /** A box in the middle with a QR code to scan; OK or Back closes it and runs {@code back} (the menu it came from). */
     static void qr(Activity a, String title, String what, String url, Runnable back) {
+        Sheet open = current(a);
+        View from = open != null ? open.from : a.getCurrentFocus();
         close(a);
         Sheet s = new Sheet(a, title, rows -> {
         });
+        s.from = from;
         s.popup = true;
         s.onBack = back;
         s.panel.removeView(s.scroll);
@@ -373,9 +379,14 @@ final class Sheet extends FrameLayout {
         if (s != null) s.dismiss();
     }
 
+    /** What had focus when the menu opened: focus goes back there when it closes (if it's still on screen). */
+    private View from;
+
     void dismiss() {
         if (getParent() == null) return;
+        boolean hadFocus = hasFocus();
         ((ViewGroup) getParent()).removeView(this);
+        if (hadFocus && from != null && from.isAttachedToWindow() && from.isShown()) from.requestFocus();
         if (onClose != null) onClose.run();
     }
 

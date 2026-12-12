@@ -73,6 +73,7 @@ abstract class Provider {
     static synchronized void init(Context c) {
         if (app != null) return;
         app = c.getApplicationContext();
+        Crashes.install(app);
         if (app instanceof android.app.Application) App.register((android.app.Application) app);
         final java.io.File httpCache = new java.io.File(app.getCacheDir(), "http");
         new Thread(() -> Http.installCache(httpCache), "http-cache").start();

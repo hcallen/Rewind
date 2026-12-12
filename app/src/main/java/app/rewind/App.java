@@ -19,6 +19,8 @@ final class App implements Application.ActivityLifecycleCallbacks {
         if (visible()) return; // back on screen meanwhile
         PhoneLink.stopGlobal();
         Alerts.stop();
+        Stats.sampleData(); // what was used up to now goes on today's data
+        Stats.flush();
     };
 
     /** Some Rewind screen is showing. */
@@ -83,6 +85,8 @@ final class App implements Application.ActivityLifecycleCallbacks {
     public void onActivityResumed(Activity a) {
         current = new WeakReference<>(a);
         show(a); // also counts a screen whose start was missed
+        Stats.startDataSampling();
+        CacheLimit.trim(false, a instanceof MainActivity); // now and then; the web pages' cache only from home
         // A screen drawn before the menu language changed redraws itself in the new language.
         Integer drawnIn = language.get(a);
         if (drawnIn == null) language.put(a, I18n.generation()); // the first screen opens before this tracker starts

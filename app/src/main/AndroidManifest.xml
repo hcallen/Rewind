@@ -21,6 +21,7 @@
         <activity
             android:name=".MainActivity"
             android:banner="@drawable/banner"
+            android:theme="@style/Home"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|uiMode"
             android:exported="true"
             android:launchMode="singleTask">

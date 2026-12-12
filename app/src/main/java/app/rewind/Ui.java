@@ -624,7 +624,17 @@ final class Ui {
                 changed.run();
             }, false));
             rows.add(new Sheet.Row("👤  " + v.channelName, "Open the channel", () -> ChannelActivity.open(a, channelOf(v)), false));
+            rows.add(hideRow(a, store, channelOf(v), changed));
         });
+    }
+
+    /** "Hide channel" for a tile's hold-OK menu: it's no longer suggested or shown in live lists and past streams. */
+    static Sheet.Row hideRow(Activity a, Store store, Channel c, Runnable changed) {
+        return new Sheet.Row("🚫  " + I18n.t("Hide channel"), I18n.t("Not shown in live lists, past streams or zapping · Settings → Watching to show again"), () -> {
+            store.setHidden(c, true);
+            android.widget.Toast.makeText(a, I18n.f("%s is hidden", c.name == null || c.name.isEmpty() ? c.id : c.name), android.widget.Toast.LENGTH_LONG).show();
+            if (changed != null) changed.run();
+        }, false);
     }
 
     /** Pure-black OLED-friendly dim screen overlay for audio-only listening; any key wakes it. */

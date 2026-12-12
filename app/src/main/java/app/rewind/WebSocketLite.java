@@ -106,6 +106,7 @@ final class WebSocketLite implements AutoCloseable {
             }
             byte[] p = new byte[(int) len];
             in.readFully(p);
+            Stats.chatBytes(p.length + 2); // only chat uses this socket
             if (mask != null) for (int k = 0; k < p.length; k++) p[k] ^= mask[k & 3];
             if (opcode == 0x8) throw new IOException("Closed by server");
             if (opcode == 0x9) {

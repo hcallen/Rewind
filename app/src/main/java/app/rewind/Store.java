@@ -27,9 +27,15 @@ final class Store {
         progress = c.getSharedPreferences("progress", Context.MODE_PRIVATE);
         follows = c.getSharedPreferences("follows", Context.MODE_PRIVATE);
         settings = c.getSharedPreferences("settings", Context.MODE_PRIVATE);
-        keepAccountFollows(c);
-        keepEndedLive();
+        if (!migrated) { // one-off moves of old data: looked at once per run, not every time a Store is made
+            migrated = true;
+            keepAccountFollows(c);
+            keepEndedLive();
+            trimRecent(); // lists from before they were kept to their row's size
+        }
     }
+
+    private static volatile boolean migrated;
 
     /**
      * Streams watched while live and ended since were dropped from Continue watching as if finished (a live
@@ -137,10 +143,14 @@ final class Store {
     // ---------------- hidden channels: never suggested in Categories, live lists or zapping ----------------
 
     private static volatile java.util.Set<String> hiddenCache;
+    /** Goes up with every change, so a list worked out while one happened isn't kept. */
+    private static final java.util.concurrent.atomic.AtomicInteger hiddenGen = new java.util.concurrent.atomic.AtomicInteger();
     static final Object WRITE_LOCK = new Object();
 
     /** Clears in-memory caches after a backup restore or sync. */
     static void invalidateCaches() {
+        migrated = false; // an old backup may bring old-style data back
+        hiddenGen.incrementAndGet();
         hiddenCache = null;
     }
 
@@ -159,18 +169,31 @@ final class Store {
             for (int i = list.size() - 1; i >= 0; i--) if (list.get(i).key().equalsIgnoreCase(c.key())) list.remove(i);
             if (hide) list.add(Followed.of(c));
             settings.edit().putString("hidden", toJson(list)).apply();
+            hiddenGen.incrementAndGet();
             hiddenCache = null;
         }
     }
 
-    /** The list without hidden channels (safe from any thread). */
-    static List<Channel> dropHidden(List<Channel> list) {
+    /** Hidden channels' keys, lower case (cached; safe from any thread). */
+    private static java.util.Set<String> hiddenKeys() {
         java.util.Set<String> h = hiddenCache;
         if (h == null) {
+            int gen = hiddenGen.get();
             h = new java.util.HashSet<>();
             for (Followed f : new Store(Provider.app).hiddenChannels()) h.add(f.key().toLowerCase(java.util.Locale.ROOT));
-            hiddenCache = h;
+            if (gen == hiddenGen.get()) hiddenCache = h;
         }
+        return h;
+    }
+
+    /** Is this channel hidden? Cheap enough for every card. */
+    static boolean hidden(Channel c) {
+        return c != null && hiddenKeys().contains(c.key().toLowerCase(java.util.Locale.ROOT));
+    }
+
+    /** The list without hidden channels (safe from any thread). */
+    static List<Channel> dropHidden(List<Channel> list) {
+        java.util.Set<String> h = hiddenKeys();
         if (h.isEmpty() || list == null) return list;
         List<Channel> out = new ArrayList<>();
         for (Channel c : list) if (!h.contains(c.key().toLowerCase(java.util.Locale.ROOT))) out.add(c);
@@ -236,6 +259,31 @@ final class Store {
     }
 
     /** How fast "Catch up to live" plays (1.25× to 2×). */
+    /** How often to check who's live (home Live now and live pop-ups). */
+    static final int[] LIVE_CHECK_SECS = {30, 60, 120, 300, 600};
+
+    static int liveCheckSec() {
+        return Provider.app.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE).getInt("liveCheckSec", 300);
+    }
+
+    void setLiveCheckSec(int sec) {
+        settings.edit().putInt("liveCheckSec", sec).apply();
+        Alerts.restart();
+    }
+
+    /** The home screen's corner note: "Checking who's live…", then when it last checked. */
+    static boolean liveRefreshInfo() {
+        return Provider.app.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE).getBoolean("liveRefreshInfo", true);
+    }
+
+    void setLiveRefreshInfo(boolean on) {
+        settings.edit().putBoolean("liveRefreshInfo", on).apply();
+    }
+
+    static String liveCheckLabel(int sec) {
+        return sec < 60 ? I18n.f("Every %d s", sec) : sec == 60 ? I18n.t("Every minute") : I18n.f("Every %d min", sec / 60);
+    }
+
     float catchUpSpeed() {
         return settings.getFloat("catchUpSpeed", 1.5f);
     }
@@ -1056,17 +1104,27 @@ final class Store {
     /** Show a one-click "Watch N live together" multi-view card in Live now (off by default). */
     // ---------------- Past streams row on home ----------------
 
-    static final int[] CONTINUE_COUNTS = {5, 10, 15, 20, 30, 50, 0};
-    static final int[] RECENT_COUNTS = {5, 10, 16, 25, 50};
-    /** Group rows: streams in all (0 = no limit) and per streamer. */
-    static final int[] GROUP_TOTALS = {5, 10, 16, 25, 0}, GROUP_PER_STREAMER = {1, 2, 3, 5};
+    // Defaults: a row shows 4–5 tiles at a time, so 10–20 fill a couple of screens without loading lots of pictures
+    // (Recently watched also checks each channel for live, so it stays small).
+    /** How many tiles a row shows: the same choices for every row (Continue watching, Recently watched, Past streams, groups). */
+    static final int[] ROW_COUNTS = {5, 10, 15, 20, 25, 30, 50};
+    static final int[] CONTINUE_COUNTS = ROW_COUNTS, RECENT_COUNTS = ROW_COUNTS, PAST_COUNTS = ROW_COUNTS, GROUP_TOTALS = ROW_COUNTS;
+    static final int[] GROUP_PER_STREAMER = {1, 2, 3, 5};
+
+    /** A saved row size from an older version (16, 24, "no limit"…) as the nearest choice there is now. */
+    private static int rowCount(int v) {
+        if (v <= 0) return ROW_COUNTS[ROW_COUNTS.length - 1];
+        int best = ROW_COUNTS[0];
+        for (int c : ROW_COUNTS) if (Math.abs(c - v) < Math.abs(best - v)) best = c;
+        return best;
+    }
 
     int groupTotal() {
-        return settings.getInt("groupTotal", 16);
+        return rowCount(settings.getInt("groupTotal", 15));
     }
 
     void setGroupTotal(int n) {
-        settings.edit().putInt("groupTotal", Math.max(0, n)).apply();
+        settings.edit().putInt("groupTotal", rowCount(n)).apply();
     }
 
     int groupPerStreamer() {
@@ -1076,39 +1134,49 @@ final class Store {
     void setGroupPerStreamer(int n) {
         settings.edit().putInt("groupPerStreamer", Math.max(1, n)).apply();
     }
-    /** Streamers remembered for Recently watched (the row shows {@link #recentLimit()} of them). */
-    private static final int RECENT_KEPT = 50;
 
     /** How many streamers the Recently watched row shows. */
     int recentLimit() {
-        return settings.getInt("recentLimit", 16);
+        return rowCount(settings.getInt("recentLimit", 10));
     }
 
     void setRecentLimit(int n) {
-        settings.edit().putInt("recentLimit", Math.max(1, n)).apply();
+        synchronized (WRITE_LOCK) {
+            settings.edit().putInt("recentLimit", rowCount(n)).apply();
+            trimRecent(); // the list holds what the row shows, no more
+        }
     }
-    static final int[] PAST_COUNTS = {12, 24, 36, 48};
+
+    /** Recently watched keeps only as many streamers as its row shows, so History and the row agree. */
+    private void trimRecent() {
+        synchronized (WRITE_LOCK) {
+            List<Channel> all = recentChannels();
+            int max = recentLimit();
+            if (all.size() <= max) return;
+            writeRecentChannels(new ArrayList<>(all.subList(0, max)));
+        }
+    }
     static final int[] PAST_DAYS = {0, 1, 3, 7, 14, 30};
     static final int[] PAST_PER_SERVICE = {0, 3, 6, 12};
 
-    /** Maximum unfinished streams saved in Continue watching before the oldest drop off; 0 = no limit. */
+    /** How many unfinished streams the Continue watching row shows (resume points beyond it stay). */
     int continueLimit() {
-        return settings.getInt("continueLimit", 0); // 0: no limit
+        return rowCount(settings.getInt("continueLimit", 10));
     }
 
     void setContinueLimit(int n) {
         synchronized (WRITE_LOCK) {
-            settings.edit().putInt("continueLimit", Math.max(0, n)).apply(); // only how many the row shows; resume points stay
+            settings.edit().putInt("continueLimit", rowCount(n)).apply(); // only how many the row shows; resume points stay
         }
     }
 
     /** How many past streams the home row shows. */
     int pastCount() {
-        return settings.getInt("pastCount", 24);
+        return rowCount(settings.getInt("pastCount", 20));
     }
 
     void setPastCount(int n) {
-        settings.edit().putInt("pastCount", n).apply();
+        settings.edit().putInt("pastCount", rowCount(n)).apply();
     }
 
     /** Only streams from the last N days; 0 = any age. */
@@ -1158,7 +1226,36 @@ final class Store {
 
 
 
-    // ---------------- clearing history (Settings → History) ----------------
+    // ---------------- clearing history (Settings → History & storage) ----------------
+
+    /** Sizes on the TV, for History & storage (roughly: the saved text, in bytes). */
+    static long textBytes(String s) {
+        return s == null ? 0 : s.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+    }
+
+    long continueBytes() {
+        long n = 0;
+        for (Progress p : continueWatching()) n += textBytes(p.video.key()) + textBytes(progress.getString(p.video.key(), ""));
+        return n;
+    }
+
+    long historyBytes() {
+        long n = 0;
+        for (Map.Entry<String, ?> e : progress.getAll().entrySet()) n += textBytes(e.getKey()) + textBytes(String.valueOf(e.getValue()));
+        return n + recentBytes();
+    }
+
+    long recentBytes() {
+        return textBytes(settings.getString("recentChannels", ""));
+    }
+
+    long watchLaterBytes() {
+        return textBytes(settings.getString("watchLater", ""));
+    }
+
+    long searchesBytes() {
+        return textBytes(settings.getString("recentSearches", ""));
+    }
 
     /** Empties Continue watching: unfinished past streams and live streams you left. "Watched" marks stay. */
     int clearContinueWatching() {
@@ -1269,7 +1366,8 @@ final class Store {
             copy.name = c.name.isEmpty() ? (existingName.isEmpty() ? c.id : existingName) : c.name;
             copy.avatar = c.avatar.isEmpty() ? existingAvatar : c.avatar;
             all.add(0, copy);
-            while (all.size() > RECENT_KEPT) all.remove(all.size() - 1);
+            int max = recentLimit();
+            while (all.size() > max) all.remove(all.size() - 1);
             writeRecentChannels(all);
         }
     }

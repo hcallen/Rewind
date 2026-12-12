@@ -113,10 +113,26 @@ final class Http {
         try (InputStream in = c.getInputStream()) {
             byte[] b = readAll(in, maxBytes, c.getContentLength());
             ok = true;
+            countChat(c, b.length);
             return b;
         } finally {
             if (!ok) c.disconnect();
         }
+    }
+
+    /** Chat messages, emotes and badges, by where they come from (for "Data used"). */
+    private static final java.util.regex.Pattern CHAT_URL = java.util.regex.Pattern.compile(
+            "^https?://(?:[^/]*\\.)?(?:7tv\\.io|7tv\\.app|betterttv\\.net|frankerfacez\\.com)/"
+                    + "|^https?://comments\\.odysee\\.tv/|static-cdn\\.jtvnw\\.net/(?:emoticons|badges)/|files\\.kick\\.com/(?:emotes|badges)/"
+                    + "|kick\\.com/api/v1/chat/|kick\\.com/api/v2/channels/[^/]+/messages|rumble\\.com/chat/"
+                    + "|youtube\\.com/(?:live_chat|youtubei/v1/live_chat)|vaughnsoft\\.net/(?:img/emoticons|klipy)/");
+
+    /** A chat download that came over the network (not from the picture cache) counts as chat. */
+    private static void countChat(HttpURLConnection c, int n) {
+        if (n <= 0) return;
+        String src = c.getHeaderField("X-Android-Response-Source");
+        if (src != null && src.startsWith("CACHE")) return;
+        if (CHAT_URL.matcher(c.getURL().toString()).find()) Stats.chatBytes(n);
     }
 
     private static byte[] readAll(InputStream in, int maxBytes) throws IOException {
@@ -152,7 +168,7 @@ final class Http {
     static void installCache(java.io.File dir) {
         try {
             if (android.net.http.HttpResponseCache.getInstalled() == null)
-                android.net.http.HttpResponseCache.install(dir, 24L << 20);
+                android.net.http.HttpResponseCache.install(dir, CacheLimit.httpBytes());
         } catch (IOException ignored) {
         }
     }

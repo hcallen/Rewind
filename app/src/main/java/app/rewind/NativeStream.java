@@ -71,7 +71,19 @@ final class NativeStream extends StreamView {
         public boolean playing() {
             return player != null && player.isPlaying() && host.isActive(NativeStream.this);
         }
+
+        @Override
+        public long dataWeight() {
+            return 0; // counts its own downloads
+        }
+
+        @Override
+        public long takeBytes() {
+            return downloaded.getAndSet(0);
+        }
     });
+    /** Bytes the player downloaded since the stats ticker last asked. */
+    private final java.util.concurrent.atomic.AtomicLong downloaded = new java.util.concurrent.atomic.AtomicLong();
     private SeekBar seekBar;
     private LiveChat liveChat;
     /** Kick past streams: synchronized chat replay. */
@@ -143,7 +155,7 @@ final class NativeStream extends StreamView {
             for (long[] m : ms) {
                 long at = m[0];
                 String how = k++ == 0 ? I18n.t("Busiest") : I18n.f("%d%% as busy", m[1]);
-                boolean here = now >= at && now < at + video.durationMs / Math.max(1, hypeLoaded.levels.length);
+                boolean here = now >= at && now < m[2];
                 rows.add(new Sheet.Row((here ? "▶  " : "🔥  ") + Ui.clock(at), here ? I18n.t("You're here") + " · " + how : how, () -> {
                     seekStream(at);
                     player.play();
@@ -275,6 +287,7 @@ final class NativeStream extends StreamView {
         statsView.setBackground(Ui.rounded(0xCC0D1117, Ui.dp(a, 8)));
         statsView.setPadding(Ui.dp(a, 12), Ui.dp(a, 8), Ui.dp(a, 12), Ui.dp(a, 8));
         statsView.setVisibility(View.GONE);
+        statsView.setHorizontallyScrolling(true); // each line stays whole; new lines only where the text has one
         FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
         slp.setMargins(Ui.dp(a, 20), Ui.dp(a, 20), 0, 0);
         root.addView(statsView, slp);
@@ -284,6 +297,26 @@ final class NativeStream extends StreamView {
         box.addView(outer, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         ExoPlayer.Builder pb = new ExoPlayer.Builder(a);
+        // Data used: the player counts what it downloads as it arrives (the stats ticker collects it).
+        pb.setMediaSourceFactory(new androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
+                new androidx.media3.datasource.DefaultDataSource.Factory(a).setTransferListener(new androidx.media3.datasource.TransferListener() {
+                    @Override
+                    public void onTransferInitializing(androidx.media3.datasource.DataSource s, androidx.media3.datasource.DataSpec d, boolean net) {
+                    }
+
+                    @Override
+                    public void onTransferStart(androidx.media3.datasource.DataSource s, androidx.media3.datasource.DataSpec d, boolean net) {
+                    }
+
+                    @Override
+                    public void onBytesTransferred(androidx.media3.datasource.DataSource s, androidx.media3.datasource.DataSpec d, boolean net, int n) {
+                        if (net) downloaded.addAndGet(n);
+                    }
+
+                    @Override
+                    public void onTransferEnd(androidx.media3.datasource.DataSource s, androidx.media3.datasource.DataSpec d, boolean net) {
+                    }
+                })));
         // Smaller buffers when it joins other streams: several players share a TV with little memory.
         if (host.count() > 1) pb.setLoadControl(new androidx.media3.exoplayer.DefaultLoadControl.Builder()
                 .setBufferDurationsMs(4000, 15000, 1500, 2500).build());
@@ -349,6 +382,15 @@ final class NativeStream extends StreamView {
             @Override
             public void onPlayerError(PlaybackException error) {
                 if (livePaused) return; // playing again takes care of it
+                // Odysee makes HLS only for some videos; the others are a plain MP4 at the same address.
+                if (video != null && video.service == Service.ODYSEE && video.playUrl.endsWith("/master.m3u8")
+                        && error.getCause() instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
+                        && ((androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) error.getCause()).responseCode == 404) {
+                    video.playUrl = video.playUrl.substring(0, video.playUrl.length() - "/master.m3u8".length()) + ".mp4";
+                    main.removeCallbacks(retryLoad);
+                    main.post(retryLoad);
+                    return;
+                }
                 // Live playlists sometimes fall behind; reload a few times before giving up.
                 if (retries++ < 3) {
                     main.removeCallbacks(retryLoad);
@@ -443,6 +485,17 @@ final class NativeStream extends StreamView {
         retries = 0;
         main.removeCallbacks(retryLoad);
         retryLoad.run();
+    }
+
+    @Override
+    Runnable liveJump() {
+        if (video != null) return video.live ? this::jumpToLive : null;
+        return channel != null && channel.live && behindFromPause() > 8000 ? this::playAtLive : null;
+    }
+
+    @Override
+    boolean canSeek() {
+        return video != null || (channel != null && channel.live && channel.service.liveRecordings() && channel.liveStartedAt > 0);
     }
 
     @Override
@@ -588,7 +641,7 @@ final class NativeStream extends StreamView {
         main.removeCallbacks(hideOverlay);
         Sheet.show(a, channel.name, rows -> {
             topRows(rows);
-            if (channel.live && behindFromPause() > 8000) rows.add(new Sheet.Row("🔴  Jump to live", "The stream is still live: go to where it is now", this::playAtLive, false));
+            if (!several() && channel.live && behindFromPause() > 8000) rows.add(new Sheet.Row("🔴  Jump to live", "The stream is still live: go to where it is now", this::playAtLive, false));
             if (channel.live && channel.service.liveRecordings()) rows.add(new Sheet.Row("⏮  Watch from the start", "The stream so far, saved as you go", this::watchFromStart, false));
             if (channel.service.pastStreams()) rows.add(new Sheet.Row("🎞  Past streams", null, () -> ChannelActivity.open(a, channel), false));
             if (qualityAdjustable()) rows.add(qualityRow());
@@ -1016,7 +1069,7 @@ final class NativeStream extends StreamView {
         main.removeCallbacks(hideOverlay);
         Sheet.show(a, video.title.isEmpty() ? "Past stream" : video.title, rows -> {
             topRows(rows);
-            if (video.live) rows.add(new Sheet.Row("🔴  Jump to live", "The stream is still live: go to where it is now", this::jumpToLive, false));
+            if (!several() && video.live) rows.add(new Sheet.Row("🔴  Jump to live", "The stream is still live: go to where it is now", this::jumpToLive, false));
             rows.add(new Sheet.Row("⏮  Start from the beginning", null, () -> {
                 seekStream(0);
                 player.play();
@@ -1327,6 +1380,10 @@ final class NativeStream extends StreamView {
             showOverlay(); // still paused, where you left it
             return;
         }
+        if (player != null && video != null && playOnResume && android.os.SystemClock.uptimeMillis() - pausedAt < RESUME_WITHIN_MS) {
+            playOnResume = false;
+            player.play();
+        }
         if (player != null && video == null && channel != null && channel.live) {
             liveLagMs = 0;
             player.seekToDefaultPosition();
@@ -1346,8 +1403,15 @@ final class NativeStream extends StreamView {
             applySeek.run();
         }
         save();
+        playOnResume = video != null && player.getPlayWhenReady();
+        pausedAt = android.os.SystemClock.uptimeMillis();
         player.pause();
     }
+
+    /** A past stream that was playing when the screen went away (a QR code, the phone page) carries on when it's back. */
+    private boolean playOnResume;
+    private long pausedAt;
+    private static final long RESUME_WITHIN_MS = 30 * 60_000L;
 
     @Override
     void release() {
