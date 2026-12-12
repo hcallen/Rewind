@@ -33,7 +33,7 @@ public class SettingsActivity extends Activity {
     static final String EXTRA_SECTION = "section";
 
     static final String LANGUAGE = "language", SERVICES = "services", HOME = "home", WATCHING = "watching", LIVE = "live", CHAT = "chat",
-            CHANNELS = "channels", TWITCH = "twitch", KEYS = "keys", HISTORY = "history", STATS = "stats", ABOUT = "about";
+            CHANNELS = "channels", TWITCH = "twitch", BACKUP = "backup", HISTORY = "history", STATS = "stats", ABOUT = "about";
     private static final String[][] SECTIONS = {
             {LANGUAGE, "🌐", "Language"},
             {SERVICES, "📺", "Services"},
@@ -43,7 +43,7 @@ public class SettingsActivity extends Activity {
             {CHAT, "💬", "Chat"},
             {CHANNELS, "➕", "Add channels"},
             {TWITCH, "🟣", "Twitch"},
-            {KEYS, "🔑", "Keys & phone"},
+            {BACKUP, "💾", "Backup & sync"},
             {HISTORY, "🧹", "History"},
             {STATS, "📊", "Stats"},
             {ABOUT, "ℹ️", "About & updates"},
@@ -71,8 +71,8 @@ public class SettingsActivity extends Activity {
     private boolean inNav = true;
     /** True while rebuilding the right pane so removing its focused row never switches sections on the left. */
     private boolean building;
-    /** Keys & phone: show the keys themselves (off each time Settings opens). */
-    private boolean showKeys;
+    /** Twitch: show the client ID itself (off each time Settings opens). */
+    private boolean showId;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -245,7 +245,7 @@ public class SettingsActivity extends Activity {
                 case CHAT: chat(); break;
                 case CHANNELS: channels(); break;
                 case TWITCH: twitch(); break;
-                case KEYS: keys(); break;
+                case BACKUP: backup(); break;
                 case HISTORY: history(); break;
                 case STATS: stats(); break;
                 case ABOUT: about(); break;
@@ -530,7 +530,7 @@ public class SettingsActivity extends Activity {
         group("When to show");
         toggle("Live chat", "Show chat on live streams", store.liveChat(), store::setLiveChat);
         toggle("Chat replay on past streams", "Show synchronized chat replay on past streams (Kick, Twitch and YouTube)", store.chatVisible(), store::setChatVisible);
-        toggle("Hype map", "Kick past streams: how busy chat was, drawn over the seek bar", store.hypeMap(), store::setHypeMap);
+        if (Provider.shown(Service.KICK)) toggle("Hype map", "Kick past streams: how busy chat was, drawn over the seek bar", store.hypeMap(), store::setHypeMap);
         group("Position & size");
         choose("Chat position", "At a side, beside or over the video; or floating in a corner (half height)", ChatLayout.label(ChatLayout.place(store)),
                 ChatLayout.labels(), ChatLayout.indexOf(ChatLayout.place(store)), i -> ChatLayout.setPlace(store, ChatLayout.PLACES[i]));
@@ -690,7 +690,7 @@ public class SettingsActivity extends Activity {
         }
         group("Set up");
         link("How to set up Twitch", "Step by step: get a client ID, then link Rewind at twitch.tv/activate", () -> TwitchGuide.show(this));
-        link(hasId ? "Change your Twitch client ID" : "Add your Twitch client ID", "Opens the phone & computer page to paste it in", () -> PhoneActivity.open(this));
+        if (!hasId) link("Add your Twitch client ID", "Opens the phone & computer page to paste it in", () -> PhoneActivity.open(this));
         if (hasId && !p.signedIn()) {
             link(p.hasSecret() ? "Sign in to import your follows" : "Sign in to Twitch", "Shows a code to enter at twitch.tv/activate", () -> CodeLogin.open(this, Service.TWITCH));
         }
@@ -710,36 +710,29 @@ public class SettingsActivity extends Activity {
             link("Sign in to Twitch player", "Optional: sign in so your Twitch Turbo and channel subs play ad-free",
                     () -> TwitchPlayerLogin.open(this));
         }
-    }
-
-    private void keys() {
-        title("Keys & phone", "The phone & computer page types on the TV, opens links, searches, adds channels, takes your API keys and backs up Rewind, from any browser on your network.");
-        link("Phone & computer page", "Shows the QR code and address (http://<tv-ip>:13390/rewind)", () -> PhoneActivity.open(this));
-        link("Sync with another TV", "Find other TVs running Rewind on your Wi-Fi and transfer follows, groups, settings and keys directly",
-                () -> TvSync.openSheet(this, io, main));
-        group("Your API keys");
-        boolean anyEntered = false;
-        for (String k : Keys.ALL) {
-            if (Keys.entered(k)) anyEntered = true;
-            // The secret isn't needed (Twitch uses the client ID and a sign-in): listed only when shown and set.
-            if (k.equals(Keys.TWITCH_CLIENT_SECRET) && (!showKeys || Keys.get(k).isEmpty())) continue;
-            String state = I18n.t(Keys.get(k).isEmpty() ? "Not set" : Keys.entered(k) ? "Entered on this TV" : "Built into the app");
-            if (showKeys && !Keys.get(k).isEmpty()) state += " · " + Keys.get(k);
-            link(Keys.label(k), state, () -> PhoneActivity.open(this));
-        }
-        toggle("Show key values", "Shows the keys themselves, such as your Twitch client ID", showKeys, on -> showKeys = on);
-        if (anyEntered) {
-            group("Remove");
+        if (!hasId) return;
+        group("Twitch client ID");
+        toggle("Show your Twitch client ID", showId ? Keys.get(Keys.TWITCH_CLIENT_ID)
+                : Keys.entered(Keys.TWITCH_CLIENT_ID) ? "Entered on this TV" : "Built into the app", showId, on -> showId = on);
+        link("Change your Twitch client ID", "Opens the phone & computer page to paste it in", () -> PhoneActivity.open(this));
+        if (Keys.entered(Keys.TWITCH_CLIENT_ID)) {
             final int my = idx;
-            link("Remove the keys entered on this TV", "Keys built into the app stay", () -> Sheet.show(this, "Remove the keys entered on this TV?", rows -> {
-                rows.add(new Sheet.Row("🗑  Yes, remove them", null, () -> {
+            link("Remove your Twitch client ID", "Twitch stops working until you add one again", () -> Sheet.show(this, "Remove your Twitch client ID?", rows -> {
+                rows.add(new Sheet.Row("🗑  Yes, remove it", null, () -> {
                     for (String k : Keys.ALL) Keys.set(k, "");
                     rebuild(my);
                 }, false));
-                rows.add(new Sheet.Row("✕  Keep them", null, () -> {
+                rows.add(new Sheet.Row("✕  Keep it", null, () -> {
                 }, false));
             }));
         }
+    }
+
+    private void backup() {
+        title("Backup & sync", "Copy your follows, groups and settings to another TV, or save them to a file.");
+        link("Sync with another TV", "Find other TVs running Rewind on your Wi-Fi and transfer follows, groups, settings and keys directly",
+                () -> TvSync.openSheet(this, io, main));
+        link("Save or restore a backup", "Opens the phone & computer page: choose Backup & sync there", () -> PhoneActivity.open(this));
     }
 
     private void history() {

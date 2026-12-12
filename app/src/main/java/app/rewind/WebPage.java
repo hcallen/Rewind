@@ -139,7 +139,7 @@ final class WebPage {
         // 2. sign in
         b.append("<li class='").append(signed ? "done" : hasId ? "now" : "later").append("'><div class=sn>").append(signed ? "✓" : "2").append("</div><div class=sb><b>Sign in to Twitch</b>");
         if (signed) {
-            b.append("<p>Signed in").append(user.isEmpty() ? "" : " as <b>" + esc(user) + "</b>").append(". Rewind stays signed in.</p>")
+            b.append("<p>Signed in").append(user.isEmpty() ? "" : " as <b>" + esc(user) + "</b>").append(".</p>")
                     .append("<button class=ghost onclick=\"if(confirm('Sign out of Twitch on this TV?'))go('twitch/signout','','Signed out').then(function(){location.reload()})\">Sign out</button>");
         } else {
             b.append("<p>").append(secret ? "Twitch already works. Sign in too, to import the channels you follow."

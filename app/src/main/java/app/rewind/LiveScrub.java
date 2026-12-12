@@ -31,6 +31,8 @@ final class LiveScrub {
     private long pending = -1; // from the stream's start
     /** How far behind live the stream plays (it was paused): going back starts from there. */
     java.util.function.LongSupplier behind = () -> 0;
+    /** The stream's channel bar, which keeps clear of chat: this bar takes the same place. */
+    android.view.View channelBar;
 
     LiveScrub(Activity a, FrameLayout root, Store store, ExecutorService io, Handler main, Runnable onCommit) {
         this.a = a;
@@ -98,7 +100,14 @@ final class LiveScrub {
         v.startedAt = c.liveStartedAt;
         v.live = true;
         bar = new SeekBar(a, v, "◀ ▶ move · OK watch from here · Back returns to live");
-        root.addView(bar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+        bar.setPreviews(Previews.ofLive(c));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        if (channelBar != null) {
+            ViewGroup.MarginLayoutParams beside = (ViewGroup.MarginLayoutParams) channelBar.getLayoutParams();
+            lp.leftMargin = beside.leftMargin;
+            lp.rightMargin = beside.rightMargin;
+        }
+        root.addView(bar, lp);
         pending = liveEdge() - Math.max(MIN_BEHIND_MS, behind.getAsLong()) + 10_000; // the first step lands there
     }
 

@@ -83,7 +83,7 @@ final class TwitchProvider extends Provider {
             tokenUntil = System.currentTimeMillis() + Math.max(60, o.optLong("expires_in", 3600) - 300) * 1000L;
             return token;
         } catch (Http.HttpError e) {
-            throw new IOException("Twitch didn't accept the client ID and secret. Check them in Your API keys.");
+            throw new IOException("Twitch didn't accept the client ID and secret. Check them in Settings → Twitch.");
         }
     }
 

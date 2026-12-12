@@ -430,6 +430,7 @@ final class WebStream extends StreamView {
                 finish();
             });
             scrub.behind = this::behindFromPause;
+            scrub.channelBar = liveBar;
             liveBar.show(channel);
             liveBar.setVisibility(View.GONE);
             root.addView(liveBar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));

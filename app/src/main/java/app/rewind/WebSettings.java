@@ -144,10 +144,11 @@ final class WebSettings {
         String[] sizeLabels = ChatLayout.sizeLabels();
         String[][] sizeOpts = new String[sizeLabels.length][];
         for (int i = 0; i < sizeOpts.length; i++) sizeOpts[i] = new String[]{String.valueOf(i), sizeLabels[i]};
-        out.add(new Group("chat", "Chat", "Live chat and past-stream chat replay.")
+        Group chat = new Group("chat", "Chat", "Live chat and past-stream chat replay.")
                 .bool("liveChat", "Live chat", "Show chat on live streams", s::liveChat, s::setLiveChat)
-                .bool("chatReplay", "Chat replay on past streams", "Synchronized chat replay on past streams (Kick, Twitch and YouTube)", s::chatVisible, s::setChatVisible)
-                .bool("hypeMap", "Hype map", "Kick past streams: how busy chat was, drawn over the seek bar", s::hypeMap, s::setHypeMap)
+                .bool("chatReplay", "Chat replay on past streams", "Synchronized chat replay on past streams (Kick, Twitch and YouTube)", s::chatVisible, s::setChatVisible);
+        if (Provider.shown(Service.KICK)) chat.bool("hypeMap", "Hype map", "Kick past streams: how busy chat was, drawn over the seek bar", s::hypeMap, s::setHypeMap);
+        out.add(chat
                 .choice("chatPosition", "Chat position", "At a side, beside or over the video; or floating in a corner", posOpts, () -> ChatLayout.place(s), v -> ChatLayout.setPlace(s, v))
                 .choice("chatWidth", "Chat width", "How wide the chat panel is", sizeOpts, () -> String.valueOf(s.chatArea()), v -> s.setChatArea(Integer.parseInt(v)))
                 .ints("chatSize", "Chat text size", "Chat drawn by Rewind", new int[]{11, 13, 16, 19}, SettingsActivity::chatSizeLabel, s::chatSize, s::setChatSize)

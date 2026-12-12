@@ -30,6 +30,7 @@ A lightweight Android TV / Google TV / Fire TV app for watching **Kick, Odysee, 
 
 ### Past streams
 - **Pick up where you left off** in every stream, even a live one that has since ended.
+- **Previews** while you seek: a small picture above the bar (past Kick, Rumble, Twitch and YouTube streams, and live Kick).
 - **Chat replay** in step with the video (Kick, Twitch and YouTube), and a **Hype map** of chat's busiest moments on Kick.
 - **Bookmarks, Watch later, `1×`–`2×` speed, Up next and a sleep timer**.
 
@@ -176,7 +177,7 @@ Rewind shows you're signed in within a few seconds. It renews the sign-in by its
 **Good to know**
 
 - The Client ID and sign-in stay on your TV and are kept when Rewind updates.
-- To change or remove the Client ID, use the page's **Keys** tab.
+- To change or remove the Client ID, go to **Settings → Twitch** on the TV, or the page's **Keys** tab.
 - With more than one TV, you can use the same Client ID on each, but sign in on each one.
 - **Ad-free with Turbo or channel subs** (optional): also choose **Settings → Twitch → Sign in to Twitch player**. You can type your password from the page's **Home & remote** tab.
 

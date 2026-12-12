@@ -46,6 +46,14 @@ final class YouTubeWeb {
         return m.find() ? "https://www.youtube.com/live_chat_replay?continuation=" + m.group(1) + "&dark_theme=1" : null;
     }
 
+    private static final Pattern STORYBOARD = Pattern.compile("\"playerStoryboardSpecRenderer\":\\{\"spec\":\"([^\"]+)\"");
+
+    /** Where a video's seek bar pictures are (see Previews); "" when it has none. Only the desktop page names them. */
+    static String storyboard(String videoId) throws IOException {
+        Matcher m = STORYBOARD.matcher(Http.getString("https://www.youtube.com/watch?v=" + Http.enc(videoId) + "&app=desktop&persist_app=0", headers()));
+        return m.find() ? m.group(1).replace("\\u0026", "&").replace("\\/", "/") : "";
+    }
+
     /** The page's ytInitialData. */
     static JSONObject data(String html) throws IOException {
         int i = html.indexOf("ytInitialData = ");

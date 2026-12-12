@@ -81,6 +81,8 @@ final class NativeStream extends StreamView {
     private FrameLayout dimOverlay;
     /** Kick past streams: chat activity along the stream (null until worked out). */
     private Hype.Map hypeLoaded;
+    /** This stream turned out to have nothing to draw / the map was just switched on from the menu. */
+    private boolean hypeNone, hypeAsked;
     private ChatSource chatSrc;
     private static final String SEEK_HINT = "OK pause · ◀ ▶ seek · hold OK for options";
 
@@ -94,6 +96,7 @@ final class NativeStream extends StreamView {
         Hype.load(a, video, chatSrc, m -> {
             if (released) return;
             hypeLoaded = m;
+            hypeNone = m == null;
             applyHype();
         });
     }
@@ -196,6 +199,7 @@ final class NativeStream extends StreamView {
                 finish();
             });
             scrub.behind = this::behindFromPause;
+            scrub.channelBar = liveBar;
             liveBar.show(channel);
             liveBar.setVisibility(View.GONE);
             root.addView(liveBar, bottom);
@@ -616,8 +620,10 @@ final class NativeStream extends StreamView {
                 chatLookRows(rows, false, this::relayout);
             }
         }
-        if (chatSrc != null && video.durationMs >= 10 * 60_000L) rows.add(new Sheet.Row("🔥  Hype map", store.hypeMap() ? "Shown" : "Hidden", () -> {
+        // Only when there is a map to show. Switched off it isn't worked out, so then whenever there could be one.
+        if (hypeLoaded != null || (Hype.possible(video, chatSrc) && !hypeNone && (!store.hypeMap() || hypeAsked))) rows.add(new Sheet.Row("🔥  Hype map", store.hypeMap() ? "Shown" : "Hidden", () -> {
             store.setHypeMap(!store.hypeMap());
+            hypeAsked = true;
             if (store.hypeMap()) loadHype();
             else applyHype();
         }, true));

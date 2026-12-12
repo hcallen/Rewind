@@ -15,6 +15,8 @@ import java.util.List;
 
 /** The bottom overlay of a video: state, title, progress bar with seek marker, bookmark ticks, times. */
 final class SeekBar extends LinearLayout {
+    private static final int PREVIEW_W = 178, PREVIEW_H = 100;
+    private final LinearLayout top;
     private final TextView state, title, sub, left, right;
     private final HypeGraph graph;
     private final FrameLayout bar;
@@ -22,14 +24,20 @@ final class SeekBar extends LinearLayout {
     private final List<View> markViews = new ArrayList<>();
     private List<Long> marks = new ArrayList<>();
     private long lastTotal;
+    private Previews previews;
+    private long previewAt = -1; // where the seek marker is; -1 when there is nothing to show
+    private final android.graphics.Rect previewSrc = new android.graphics.Rect();
+    private final android.graphics.RectF previewBox = new android.graphics.RectF();
+    private final android.graphics.Paint previewPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG | android.graphics.Paint.FILTER_BITMAP_FLAG);
 
     SeekBar(Context c, Video v, String hintText) {
         super(c);
         setOrientation(VERTICAL);
+        setClipToPadding(false); // the top row moves up for the preview
         setPadding(Ui.dp(c, 48), Ui.dp(c, 48), Ui.dp(c, 48), Ui.dp(c, 28));
         setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xF0000000, 0x00000000}));
 
-        LinearLayout top = new LinearLayout(c);
+        top = new LinearLayout(c);
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.addView(Ui.serviceChip(c, v.service, 11));
         state = Ui.text(c, "", 14, Ui.ACCENT, true);
@@ -72,6 +80,56 @@ final class SeekBar extends LinearLayout {
         right.setGravity(Gravity.END);
         times.addView(right, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         addView(times);
+        setPreviews(Previews.of(v));
+    }
+
+    /** Small pictures of the stream above the seek marker; null for none. */
+    void setPreviews(Previews p) {
+        if (previews != null) previews.release();
+        previews = p;
+        if (p != null) p.onReady = () -> {
+            if (previewAt >= 0) showPreview(previewAt);
+        };
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        if (previews != null) previews.release();
+    }
+
+    /** The picture takes the title's place while you seek. */
+    private void showPreview(long at) {
+        previewAt = at;
+        if (previews != null && at >= 0) previews.at(at, previewSrc); // starts fetching it
+        int w = Ui.dp(getContext(), PREVIEW_W), h = Ui.dp(getContext(), PREVIEW_H), gap = Ui.dp(getContext(), 8);
+        boolean on = at >= 0 && previews != null && lastTotal > 0 && bar.getWidth() >= 2 * w && previews.covers(at);
+        title.setVisibility(on ? INVISIBLE : VISIBLE);
+        sub.setVisibility(on ? INVISIBLE : VISIBLE);
+        if (on) {
+            float x = bar.getLeft() + bar.getWidth() * Math.min(1f, at / (float) lastTotal) - w / 2f;
+            x = Math.max(bar.getLeft(), Math.min(bar.getRight() - w, x));
+            float y = (graph.getVisibility() == VISIBLE ? graph.getTop() : bar.getTop()) - gap - h;
+            previewBox.set(x, y, x + w, y + h);
+            top.setTranslationY(Math.min(0, y - gap - top.getBottom()));
+        } else {
+            previewBox.setEmpty();
+            top.setTranslationY(0);
+        }
+        invalidate();
+    }
+
+    @Override
+    protected void dispatchDraw(android.graphics.Canvas cv) {
+        super.dispatchDraw(cv);
+        if (previewBox.isEmpty()) return;
+        int line = Ui.dp(getContext(), 2);
+        previewPaint.setColor(0xFFFFFFFF);
+        cv.drawRect(previewBox.left - line, previewBox.top - line, previewBox.right + line, previewBox.bottom + line, previewPaint);
+        previewPaint.setColor(0xFF14181B);
+        cv.drawRect(previewBox, previewPaint);
+        android.graphics.Bitmap b = previews.at(previewAt, previewSrc);
+        if (b != null) cv.drawBitmap(b, previewSrc, previewBox, previewPaint);
     }
 
     /** How busy chat was along the stream, drawn just above the bar (hype moments in orange). */
@@ -150,5 +208,6 @@ final class SeekBar extends LinearLayout {
         } else {
             seek.setVisibility(GONE);
         }
+        if (pending >= 0 || previewAt >= 0) showPreview(pending);
     }
 }

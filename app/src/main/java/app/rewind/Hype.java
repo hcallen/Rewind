@@ -54,9 +54,17 @@ final class Hype {
         return pool;
     }
 
-    /** Works out (or reads back) the stream's map off the main thread; {@code done} runs on the main thread. */
+    /** Whether a map can be worked out at all: a stream that has ended, is long enough and has chat replay. */
+    static boolean possible(Video v, ChatSource src) {
+        return v != null && src != null && !v.live && v.startedAt > 0 && v.durationMs >= MIN_STREAM_MS;
+    }
+
+    /**
+     * Works out (or reads back) the stream's map off the main thread; {@code done} runs on the main thread,
+     * with null when there's nothing to draw (chat was too quiet, or couldn't be read).
+     */
     static void load(Context c, Video v, ChatSource src, Consumer<Map> done) {
-        if (v == null || src == null || v.live || v.startedAt <= 0 || v.durationMs < MIN_STREAM_MS) return;
+        if (!possible(v, src)) return;
         File dir = new File(c.getCacheDir(), "hype");
         File f = new File(dir, (v.service.name() + "_" + v.id).replaceAll("[^A-Za-z0-9_-]", "_") + ".txt");
         final long dur = v.durationMs, start = v.startedAt;
@@ -64,12 +72,13 @@ final class Hype {
             int[] counts = read(f);
             if (counts == null) {
                 counts = sample(src, start, dur);
-                if (counts == null) return;
-                dir.mkdirs();
-                write(f, counts);
+                if (counts != null) {
+                    dir.mkdirs();
+                    write(f, counts);
+                }
             }
-            Map m = build(counts);
-            if (m != null) main.post(() -> done.accept(m));
+            Map m = counts == null ? null : build(counts);
+            main.post(() -> done.accept(m));
         }, "hype-map").start();
     }
 
