@@ -440,9 +440,6 @@ public class MainActivity extends Activity {
         return I18n.f("%d days ago", m / 1440);
     }
 
-    /** Saved-while-live entries whose stream has ended but whose recording's length isn't known. */
-    private static final java.util.Set<String> endedLive = java.util.concurrent.ConcurrentHashMap.newKeySet();
-
     /** When each channel was last asked whether it's still live (for Continue watching's LIVE marks). */
     private static final Map<String, Long> liveCheckedAt = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -495,9 +492,7 @@ public class MainActivity extends Activity {
                 if (gone()) return;
                 for (Channel c : stillLive) store.liveProgressFor(c); // the same stream, still on: live again
                 for (Map.Entry<Store.Progress, Long> e : ended.entrySet()) {
-                    Store.Progress p = e.getValue() > e.getKey().positionMs ? e.getKey() : null;
-                    if (p != null) store.markEnded(p.video, e.getValue()); // now a past stream, with its full length
-                    else endedLive.add(e.getKey().video.key()); // length unknown: only the LIVE mark goes
+                    store.markEnded(e.getKey().video, e.getValue()); // now a past stream, with its full length when that's known
                 }
                 fillContinue();
             });
@@ -525,14 +520,10 @@ public class MainActivity extends Activity {
             // Round-the-clock streams have run for days: an hour count like 892:34:55 means nothing there.
             String sub = p.live || p.endedLive ? Ui.join(v.channelName, p.positionMs < 24 * 3_600_000L ? I18n.f("left off at %s", Ui.clock(p.positionMs)) : I18n.f("watched %s", since(p.updatedAt)))
                     : Ui.join(v.channelName, I18n.f("%s left", Ui.clock(p.durationMs - p.positionMs)));
-            boolean liveNow = p.live && !endedLive.contains(v.key());
-            LinearLayout card = Ui.tag(Ui.wideCard(this, images, v.thumb, liveNow ? "LIVE" : p.live ? null : Ui.clock(p.durationMs),
-                    liveNow ? Ui.LIVE : 0xCC000000, p.fraction(), v.title, sub), v.service);
-            // Still live: Watch live, Resume or Watch from the start. Otherwise straight back to your place.
-            card.setOnClickListener(x -> {
-                if (liveNow) Ui.openVideo(this, v, store);
-                else Ui.startVideo(this, v, p.positionMs);
-            });
+            LinearLayout card = Ui.tag(Ui.wideCard(this, images, v.thumb, p.live ? "LIVE" : Ui.clock(p.durationMs),
+                    p.live ? Ui.LIVE : 0xCC000000, p.fraction(), v.title, sub), v.service);
+            // Still live: Watch live, Resume or Watch from the start. Otherwise Resume or Start from the beginning.
+            card.setOnClickListener(x -> Ui.openVideo(this, v, store));
             card.setOnLongClickListener(x -> {
                 Ui.videoOptions(this, v, store, () -> {
                     fillContinue();
