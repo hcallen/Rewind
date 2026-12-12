@@ -574,7 +574,7 @@ final class NativeStream extends StreamView {
                 store.setChatArea(i);
                 liveChat.relayout();
             }, backToChat(true, "↔")), false));
-            if (liveChat.isNative()) chatLookRows(rows, true, () -> liveChat.relayout());
+            chatLookRows(rows, true, () -> liveChat.relayout());
         }
         rows.add(new Sheet.Row("💬  Chat on your phone", "A QR code to open the channel and chat there",
                 () -> Sheet.qr(a, "Chat on your phone", channel.name, QrActivity.link(channel), backToChat(true, "💬  Chat on your phone")), false));

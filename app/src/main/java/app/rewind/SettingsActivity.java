@@ -540,7 +540,7 @@ public class SettingsActivity extends Activity {
         choose("Chat text size", "Kick, Odysee, Twitch, Vaughn and YouTube chat", chatSizeLabel(store.chatSize()),
                 names(textSteps, SettingsActivity::chatSizeLabel), at(textSteps, store.chatSize()), i -> store.setChatSize(textSteps[i]));
         group("Appearance");
-        toggle("Chat badges", "Moderator, VIP, subscriber and other badges before names · Kick and Twitch chat, and YouTube chat replay", store.chatBadges(), store::setChatBadges);
+        toggle("Chat badges", "Moderator, VIP, subscriber and other badges before names · Kick, Twitch and Rumble chat, and YouTube chat replay", store.chatBadges(), store::setChatBadges);
         toggle("Hide emote-only messages", "Skip messages with only emotes or emoji · Kick, Odysee, Twitch, Vaughn and YouTube chat", store.hideEmoteOnly(), store::setHideEmoteOnly);
         toggle("Hide bots & !commands", "Skip chat bots like Nightbot and StreamElements, and messages starting with ! · Kick, Odysee, Twitch, Vaughn and YouTube chat", store.hideBots(), store::setHideBots);
         group("Hidden chatters");

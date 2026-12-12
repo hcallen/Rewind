@@ -231,7 +231,7 @@ abstract class StreamView {
 
     /** Whether this stream's chat has badges before names (see {@link Badges}). */
     boolean hasBadges() {
-        return service() == Service.KICK || service() == Service.TWITCH;
+        return service() == Service.KICK || service() == Service.TWITCH || service() == Service.RUMBLE;
     }
 
     Service service() {

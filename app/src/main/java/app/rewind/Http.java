@@ -175,6 +175,25 @@ final class Http {
         return body(c, maxBytes);
     }
 
+    /** A feed that stays open and sends lines as things happen (server-sent events); the caller reads and disconnects it. */
+    static HttpURLConnection openFeed(String url, int silenceMs) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setUseCaches(false);
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(silenceMs);
+            c.setRequestProperty("User-Agent", UA);
+            c.setRequestProperty("Accept", "text/event-stream");
+            c.setRequestProperty("Accept-Encoding", "identity"); // packed, lines would wait for each other
+            int code = c.getResponseCode();
+            if (code != 200) throw new HttpError(code, "");
+            return c;
+        } catch (IOException e) {
+            c.disconnect();
+            throw e;
+        }
+    }
+
     /** Where url redirects to, or null when it answers directly. */
     static String redirectOf(String url, Map<String, String> headers) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();

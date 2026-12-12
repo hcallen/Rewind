@@ -151,7 +151,7 @@ final class WebSettings {
                 .choice("chatPosition", "Chat position", "At a side, beside or over the video; or floating in a corner", posOpts, () -> ChatLayout.place(s), v -> ChatLayout.setPlace(s, v))
                 .choice("chatWidth", "Chat width", "How wide the chat panel is", sizeOpts, () -> String.valueOf(s.chatArea()), v -> s.setChatArea(Integer.parseInt(v)))
                 .ints("chatSize", "Chat text size", "Chat drawn by Rewind", new int[]{11, 13, 16, 19}, SettingsActivity::chatSizeLabel, s::chatSize, s::setChatSize)
-                .bool("chatBadges", "Chat badges", "Moderator, VIP, subscriber and other badges before names (Kick and Twitch chat, and YouTube chat replay)", s::chatBadges, s::setChatBadges)
+                .bool("chatBadges", "Chat badges", "Moderator, VIP, subscriber and other badges before names (Kick, Twitch and Rumble chat, and YouTube chat replay)", s::chatBadges, s::setChatBadges)
                 .bool("hideEmoteOnly", "Hide emote-only messages", "Messages with only emotes or emoji", s::hideEmoteOnly, s::setHideEmoteOnly)
                 .bool("hideBots", "Hide bots & !commands", "Nightbot, StreamElements and others, and messages starting with !", s::hideBots, s::setHideBots)
                 .text("hiddenChatters", "Hidden chatters", "Messages from these usernames never show. Separate names with commas.", s::hiddenChattersText, s::setHiddenChatters));

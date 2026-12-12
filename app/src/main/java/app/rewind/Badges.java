@@ -64,6 +64,16 @@ final class Badges {
         return out.isEmpty() ? null : out;
     }
 
+    /** From a Rumble chatter's badge names, with the pictures Rumble has for them (name → address); null when there are none. */
+    static List<Emotes.Part> rumble(JSONArray names, Map<String, String> pictures) {
+        List<Emotes.Part> out = new ArrayList<>();
+        for (int i = 0; names != null && i < names.length(); i++) {
+            String url = pictures.get(names.optString(i));
+            if (url != null) out.add(new Emotes.Part("", url));
+        }
+        return out.isEmpty() ? null : out;
+    }
+
     /**
      * The pictures to show (may load the channel's lists: not on the main thread). Kick subscriber badges become the
      * channel's own picture for that many months, Twitch's the ones Twitch has for them; without those, a drawn icon.
