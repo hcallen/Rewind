@@ -198,15 +198,17 @@ final class WebSettings {
                 .bool("liveChat", SettingsActivity.label("liveChat"), SettingsActivity.note("liveChat"), s::liveChat, s::setLiveChat)
                 .bool("chatReplay", SettingsActivity.label("chatReplay"), SettingsActivity.note("chatReplay"), s::chatVisible, s::setChatVisible);
         if (Provider.shown(Service.KICK)) chat.bool("hypeMap", SettingsActivity.label("hypeMap"), SettingsActivity.note("hypeMap"), s::hypeMap, s::setHypeMap);
-        out.add(chat
-                .heading("Position & size")
+        chat.heading("Position & size")
                 .choice("chatPosition", SettingsActivity.label("chatPosition"), SettingsActivity.note("chatPosition"), posOpts, () -> ChatLayout.place(s), v -> ChatLayout.setPlace(s, v))
                 .choice("chatWidth", SettingsActivity.label("chatWidth"), SettingsActivity.note("chatWidth"), sizeOpts, () -> String.valueOf(s.chatArea()), v -> s.setChatArea(Integer.parseInt(v)))
                 .ints("chatSize", SettingsActivity.label("chatSize"), SettingsActivity.note("chatSize"), new int[]{11, 13, 16, 19}, SettingsActivity::chatSizeLabel, s::chatSize, s::setChatSize)
                 .heading("Appearance")
                 .bool("chatBadges", SettingsActivity.label("chatBadges"), SettingsActivity.note("chatBadges"), s::chatBadges, s::setChatBadges)
                 .bool("emoteOnly", SettingsActivity.label("emoteOnly"), SettingsActivity.note("emoteOnly"), () -> !s.hideEmoteOnly(), on -> s.setHideEmoteOnly(!on))
-                .bool("bots", SettingsActivity.label("bots"), SettingsActivity.note("bots"), () -> !s.hideBots(), on -> s.setHideBots(!on))
+                .bool("bots", SettingsActivity.label("bots"), SettingsActivity.note("bots"), () -> !s.hideBots(), on -> s.setHideBots(!on));
+        // Only Twitch says when a moderator removes a message.
+        if (Provider.shown(Service.TWITCH)) chat.bool("showRemoved", SettingsActivity.label("showRemoved"), SettingsActivity.note("showRemoved"), s::showRemoved, s::setShowRemoved);
+        out.add(chat
                 .heading("Hidden chatters")
                 .text("hiddenChatters", "Usernames", "Messages from these usernames never show. Type names separated by commas, then Save.", s::hiddenChattersText, s::setHiddenChatters));
 

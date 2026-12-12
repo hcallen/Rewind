@@ -372,6 +372,7 @@ public class SettingsActivity extends Activity {
                 {"chatBadges", "Show chat badges", "Moderator, VIP, subscriber and other badges before names · Kick, Twitch and Rumble chat, and YouTube chat replay"},
                 {"emoteOnly", "Show emote-only messages", "Messages with only emotes or emoji · " + chatAll},
                 {"bots", "Show bots & !commands", "Chat bots like Nightbot and StreamElements, and messages starting with ! · " + chatAll},
+                {"showRemoved", "Show messages moderators remove", "Twitch chat: kept, dimmed and labelled Deleted, Timed out or Banned; off: they disappear"},
                 {"reminder", "Watch-time reminder", "A pop-up once a day when you've watched that long"},
                 {"autoUpdate", "Check for updates automatically", "Once a day when Rewind opens"},
         };
@@ -620,6 +621,7 @@ public class SettingsActivity extends Activity {
         toggle(label("chatBadges"), note("chatBadges"), store.chatBadges(), store::setChatBadges);
         toggle(label("emoteOnly"), note("emoteOnly"), !store.hideEmoteOnly(), on -> store.setHideEmoteOnly(!on));
         toggle(label("bots"), note("bots"), !store.hideBots(), on -> store.setHideBots(!on));
+        if (Provider.shown(Service.TWITCH)) toggle(label("showRemoved"), note("showRemoved"), store.showRemoved(), store::setShowRemoved);
         group("Hidden chatters");
         hiddenChattersRow();
     }

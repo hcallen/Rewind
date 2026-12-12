@@ -436,6 +436,15 @@ final class Store {
         return chatters.contains(user.trim().replaceFirst("^@", "").toLowerCase(java.util.Locale.ROOT));
     }
 
+    /** Twitch chat: keep messages a moderator removes, dimmed and labelled (off: they go, as on Twitch). */
+    boolean showRemoved() {
+        return settings.getBoolean("showRemoved", true);
+    }
+
+    void setShowRemoved(boolean on) {
+        settings.edit().putBoolean("showRemoved", on).apply();
+    }
+
     /** Hide chat bots (Nightbot, StreamElements…) and !commands. */
     boolean hideBots() {
         return settings.getBoolean("hideBots", false);

@@ -183,7 +183,7 @@ final class LiveChat {
     // ---------------- native Twitch live chat (official TLS IRC) ----------------
 
     /** A chat line's tag (flags): only emotes, and/or from a bot or a !command. */
-    static final int EMOTE_ONLY = 1, BOT = 2, HIDDEN_USER = 4;
+    static final int EMOTE_ONLY = 1, BOT = 2, HIDDEN_USER = 4, REMOVED = 8;
 
     /** Well-known chat bots on Twitch and Kick (lower case). */
     private static final java.util.Set<String> BOTS = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -232,7 +232,8 @@ final class LiveChat {
     }
 
     private static boolean hidden(int f, Store store) {
-        return (f & HIDDEN_USER) != 0 || ((f & EMOTE_ONLY) != 0 && store.hideEmoteOnly()) || ((f & BOT) != 0 && store.hideBots());
+        return (f & HIDDEN_USER) != 0 || ((f & EMOTE_ONLY) != 0 && store.hideEmoteOnly()) || ((f & BOT) != 0 && store.hideBots())
+                || ((f & REMOVED) != 0 && !store.showRemoved());
     }
 
     /** Shows or hides the lines already on screen (after a filter setting changes). */
@@ -991,7 +992,10 @@ final class LiveChat {
         return null;
     }
 
-    /** Dims the line and adds why (once): it stays readable rather than vanishing. */
+    /**
+     * Dims the line and adds why (once): it stays readable rather than vanishing; or, with "Show messages
+     * moderators remove" off, it goes, as on Twitch.
+     */
     private void markRemoved(TextView t, String label) {
         String[] m = (String[]) t.getTag(R.id.chat_msg);
         if (m == null || m.length > 3) return; // already marked
@@ -1004,6 +1008,9 @@ final class LiveChat {
         b.setSpan(new android.text.style.RelativeSizeSpan(0.8f), start, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         t.setText(b);
         t.setAlpha(0.55f);
+        int f = (t.getTag() instanceof Integer ? (Integer) t.getTag() : 0) | REMOVED;
+        t.setTag(f);
+        if (hidden(f, store)) t.setVisibility(View.GONE);
     }
 
     private void appendNative(String user, int color, Emotes.Rendered r, String[] twitch) {

@@ -1343,6 +1343,12 @@ final class WebStream extends StreamView {
             if (chat != null) chat.applyEmoteOnly();
             if (liveChat != null) liveChat.applyEmoteOnly();
         }, true));
+        if (live && liveChat != null && channel != null && channel.service == Service.TWITCH) {
+            rows.add(new Sheet.Row("🛡  Messages moderators remove", store.showRemoved() ? "Shown" : "Hidden", () -> {
+                store.setShowRemoved(!store.showRemoved());
+                liveChat.applyEmoteOnly();
+            }, true));
+        }
         if (hasBadges()) rows.add(badgesRow());
     }
 

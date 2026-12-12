@@ -37,7 +37,7 @@ A lightweight app for Android TV, Google TV and Fire TV that puts **BitChute, Ki
 - **Pause, rewind and catch up**: go back with ◀ (up to 12 hours on YouTube), then catch up to live at `1.25×`–`2×`.
 - **Live chat**: beside the video or over it with a fully transparent background and shadowed text, with emotes (including 7TV, BetterTTV and FrankerFaceZ) and badges on Kick, Twitch and Rumble.
 - **Chat filters**: hide bots, `!commands`, emote-only messages or chosen chatters. Scan a QR code to chat from your phone.
-- **See what moderators removed** (Twitch): deleted messages stay in chat, dimmed and labelled **Deleted by a moderator**, **Timed out** or **Banned**.
+- **See what moderators removed** (Twitch): deleted messages stay in chat, dimmed and labelled **Deleted by a moderator**, **Timed out** or **Banned**. Prefer them gone? Turn off **Show messages moderators remove** in **Settings → Chat** or the stream's chat options.
 - **Fast switching**: **CH+ / CH-** steps through your live follows, and **Change stream** searches everything. After your first Twitch stream, the next one starts in about two seconds.
 - **Quality, captions (YouTube) and audio only**, which saves data.
 
