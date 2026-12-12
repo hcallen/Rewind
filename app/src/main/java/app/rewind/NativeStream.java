@@ -249,9 +249,11 @@ final class NativeStream extends StreamView {
                     }
                     if (video != null && !startApplied) {
                         startApplied = true;
-                        if (growing()) seekStream(startMs);
                         long d = player.getDuration();
-                        if (snapshot && d != C.TIME_UNSET && startMs > d - 10_000) player.seekTo(Math.max(0, d - 10_000));
+                        // It was live when it was saved and has ended since: not past its end.
+                        long at = NativeStream.this.startMs; // where it was, when this is another try after an error
+                        if (startAfterLoad) seekStream(video.live || d == C.TIME_UNSET ? at : Math.min(at, Math.max(0, windowOffset() + d - 10_000)));
+                        if (snapshot && d != C.TIME_UNSET && at > d - 10_000) player.seekTo(Math.max(0, d - 10_000));
                         if (!growing() && speed != 1f) setSpeed(speed);
                         showOverlay();
                     }
@@ -262,6 +264,20 @@ final class NativeStream extends StreamView {
                     else if (snapshot && video.live) caughtUpOrEnded();
                     else finished();
                 }
+            }
+
+            @Override
+            public void onTimelineChanged(Timeline timeline, int reason) {
+                // Rumble closes the playlist when a stream ends: from then on it's a past stream, with no live to jump to.
+                if (video == null || !growing() || timeline.isEmpty()) return;
+                Timeline.Window w = timeline.getWindow(player.getCurrentMediaItemIndex(), new Timeline.Window());
+                if (w.isPlaceholder || w.isDynamic) return;
+                video.live = false;
+                if (catchUp) {
+                    catchUp = false;
+                    setSpeed(1f);
+                }
+                updateSeekBar();
             }
 
             @Override
@@ -709,12 +725,16 @@ final class NativeStream extends StreamView {
     }
 
     private void start(String url) {
-        if (growing()) player.setMediaItem(mediaItem(url));
+        startAfterLoad = growing();
+        if (startAfterLoad) player.setMediaItem(mediaItem(url));
         else player.setMediaItem(mediaItem(url), startMs);
         player.setPlaybackSpeed(speed);
         player.prepare();
         player.play();
     }
+
+    /** The start is set once the playlist is in: only then is it known which part of the stream it holds. */
+    private boolean startAfterLoad;
 
     /** A live stream whose playlist grows as it goes (Rumble); Kick's snapshot plays like a finished recording. */
     private boolean growing() {
@@ -777,11 +797,12 @@ final class NativeStream extends StreamView {
         if (player != null) player.setPlaybackSpeed(s);
     }
 
-    /** For a stream in progress: where the player's window starts, measured from the start of the stream. */
+    /** For a stream in progress, or one that has just ended: where the player's window starts, measured from the start of the stream. */
     private long windowOffset() {
-        if (!growing() || player.getCurrentTimeline().isEmpty()) return 0;
+        if ((!growing() && !startAfterLoad) || player.getCurrentTimeline().isEmpty()) return 0;
         Timeline.Window w = player.getCurrentTimeline().getWindow(player.getCurrentMediaItemIndex(), new Timeline.Window());
         if (w.windowStartTimeMs != C.TIME_UNSET && video.startedAt > 0) return Math.max(0, w.windowStartTimeMs - video.startedAt);
+        if (!growing()) return 0;
         long winDur = w.getDurationMs();
         return winDur == C.TIME_UNSET ? 0 : Math.max(0, liveEdgeMs() - winDur);
     }
@@ -800,17 +821,13 @@ final class NativeStream extends StreamView {
     private long streamDur() {
         if (growing()) return Math.max(liveEdgeMs(), streamPos());
         long d = player.getDuration();
-        return d == C.TIME_UNSET ? video.durationMs : d;
+        return d == C.TIME_UNSET ? video.durationMs : windowOffset() + d;
     }
 
     private void seekStream(long ms) {
-        if (!growing()) {
-            player.seekTo(Math.max(0, ms));
-            return;
-        }
         long off = windowOffset();
         if (ms < off) {
-            Toast.makeText(a, I18n.t("Rumble keeps the last " + Ui.clock(liveEdgeMs() - off) + " of a live stream; starting at the earliest point."), Toast.LENGTH_LONG).show();
+            Toast.makeText(a, I18n.t("Rumble keeps the last " + Ui.clock(streamDur() - off) + " of a live stream; starting at the earliest point."), Toast.LENGTH_LONG).show();
         }
         player.seekTo(Math.max(0, ms - off));
     }
@@ -885,14 +902,14 @@ final class NativeStream extends StreamView {
         String state = pendingSeekMs >= 0 ? (pendingSeekMs > pos ? "▶▶ " : "◀◀ ") + Ui.clock(Math.abs(pendingSeekMs - pos))
                 : atLiveEdge() ? "LIVE" : video.live && playing ? "LIVE · " + Ui.clock(Math.max(0, liveEdgeMs() - pos)) + " behind"
                 : player.getPlaybackState() == Player.STATE_ENDED ? "FINISHED" : !playing && startApplied ? "PAUSED" : "";
-        seekBar.update(pos, pendingSeekMs, dur, state, video.live ? I18n.f("%s so far", Ui.clock(growing() ? liveEdgeMs() : dur)) : Ui.clock(dur));
+        seekBar.update(pos, pendingSeekMs, dur, state, video.live ? I18n.f("%s so far", Ui.clock(dur)) : Ui.clock(dur));
     }
 
     private void nudge(long delta) {
         if (!startApplied) return;
         long base = pendingSeekMs >= 0 ? pendingSeekMs : streamPos();
         long max = growing() ? liveEdgeMs() - 10_000 : streamDur() - 1000;
-        pendingSeekMs = Math.max(growing() ? windowOffset() : 0, Math.min(max, base + delta));
+        pendingSeekMs = Math.max(windowOffset(), Math.min(max, base + delta));
         seekBar.setVisibility(View.VISIBLE);
         main.removeCallbacks(hideOverlay);
         updateSeekBar();
