@@ -8,10 +8,16 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInstaller;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.BulletSpan;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.StyleSpan;
 import android.widget.Toast;
 
 import org.json.JSONArray;
@@ -138,16 +144,50 @@ final class Updater {
 
     /** "Rewind X is available": install now or later. */
     static void offer(Activity a, Release r, java.util.concurrent.ExecutorService io) {
-        String notes = r.notes.replaceAll("\\s+", " ").trim();
-        if (notes.length() > 160) notes = notes.substring(0, 157) + "…";
-        final String sub = notes.isEmpty() ? null : notes;
-        Sheet.show(a, "Rewind " + r.version + " is available", rows -> {
+        CharSequence notes = readable(a, r.notes);
+        Sheet s = Sheet.show(a, "Rewind " + r.version + " is available", rows -> {
             rows.add(new Sheet.Row("⬇  Install now", "You have " + BuildConfig.VERSION_NAME + (r.size > 0 ? " · " + (r.size / 1024) + " KB" : "") + " · your follows, settings and keys stay", () -> install(a, r, io), false));
-            if (sub != null) rows.add(new Sheet.Row("📝  What's new", sub, () -> {
-            }, true));
             rows.add(new Sheet.Row("✕  Not now", null, () -> {
             }, false));
         });
+        if (notes.length() > 0) s.note("What's new", notes);
+    }
+
+    /** GitHub's release notes as text for the TV: bold and bullets shown, without the title and how to install. */
+    private static CharSequence readable(Context c, String md) {
+        SpannableStringBuilder out = new SpannableStringBuilder();
+        boolean first = true;
+        for (String raw : md.split("\\r?\\n")) {
+            String line = raw.trim();
+            if (line.isEmpty()) continue;
+            if (line.matches("(?i)(#+\\s*|\\*\\*)?install\\b.*")) break;
+            boolean heading = line.startsWith("#") || line.matches("\\*\\*[^*]+\\*\\*:?");
+            if (first && heading) { // "New in 0.9.8": the panel says so already
+                first = false;
+                continue;
+            }
+            first = false;
+            boolean bullet = line.matches("[-*+]\\s+.*");
+            line = line.replaceFirst(bullet ? "^[-*+]\\s+" : "^#+\\s*", "")
+                    .replaceAll("\\[([^\\]]+)\\]\\([^)]+\\)", "$1").replace("`", "")
+                    .replaceAll("(?<!\\*)\\*([^*]+)\\*(?!\\*)", "$1");
+            if (line.isEmpty()) continue;
+            if (out.length() > 0) { // a small gap between points
+                out.append("\n");
+                int gap = out.length();
+                out.append("\n");
+                out.setSpan(new RelativeSizeSpan(0.45f), gap, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            int start = out.length();
+            String[] parts = line.split("\\*\\*", -1);
+            for (int i = 0; i < parts.length; i++) {
+                int at = out.length();
+                out.append(parts[i]);
+                if (heading || i % 2 == 1) out.setSpan(new StyleSpan(Typeface.BOLD), at, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            if (bullet) out.setSpan(new BulletSpan(Ui.dp(c, 9), Ui.ACCENT), start, out.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return out;
     }
 
     /** Downloads the APK and asks Android to install it. */

@@ -66,6 +66,8 @@ final class Sheet extends FrameLayout {
     private Runnable onBack;
     private final TextView hint;
     private boolean customHint;
+    /** Text to read under the rows; ▼ from the last row scrolls it. */
+    private ScrollView note;
     private int focus;
 
     private Sheet(Activity a, String title, Rows source) {
@@ -131,6 +133,42 @@ final class Sheet extends FrameLayout {
         customHint = true;
         hint.setText(I18n.t(text));
         return this;
+    }
+
+    /** A wider panel with text to read under the rows: ▼ on the last row scrolls it, ▲ scrolls back. */
+    Sheet note(String heading, CharSequence body) {
+        ViewGroup.LayoutParams pp = panel.getLayoutParams();
+        pp.width = Ui.dp(a, 480);
+        panel.setLayoutParams(pp);
+        GradientDrawable bg = Ui.rounded(0xFF121619, Ui.dp(a, 12)); // solid: nothing shows through the text
+        bg.setStroke(Ui.dp(a, 1), 0x445EE37A);
+        panel.setBackground(bg);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView h = Ui.text(a, heading, 16, Ui.ACCENT, true);
+        h.setPadding(Ui.dp(a, 4), Ui.dp(a, 10), 0, Ui.dp(a, 8));
+        panel.addView(h);
+        TextView t = Ui.rawText(a, "", 15, Ui.TEXT, false);
+        t.setText(body);
+        t.setLineSpacing(0, 1.15f);
+        t.setPadding(Ui.dp(a, 4), 0, Ui.dp(a, 4), Ui.dp(a, 4));
+        note = new ScrollView(a);
+        note.setFocusable(false);
+        note.setVerticalScrollBarEnabled(false);
+        note.setVerticalFadingEdgeEnabled(true);
+        note.setFadingEdgeLength(Ui.dp(a, 28));
+        note.addView(t);
+        panel.addView(note, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        note.post(() -> {
+            if (note.canScrollVertically(1)) h.setText(I18n.t(heading + " ▾")); // there's more below
+        });
+        return this;
+    }
+
+    /** ▲ ▼ on the last row move through the note first; false when there's nothing more that way. */
+    private boolean scrollNote(int dir) {
+        if (note == null || focus < rows.size() - 1 || !note.canScrollVertically(dir)) return false;
+        note.smoothScrollBy(0, dir * note.getHeight() / 2);
+        return true;
     }
 
     /** Puts the focus on the first row whose title starts with this. */
@@ -455,10 +493,10 @@ final class Sheet extends FrameLayout {
                 if (down && e.getRepeatCount() == 0) s.dismiss();
                 return true;
             case KeyEvent.KEYCODE_DPAD_UP:
-                if (down) s.setFocus(Math.max(0, s.focus - 1));
+                if (down && !s.scrollNote(-1)) s.setFocus(Math.max(0, s.focus - 1));
                 return true;
             case KeyEvent.KEYCODE_DPAD_DOWN:
-                if (down) s.setFocus(Math.min(s.rows.size() - 1, s.focus + 1));
+                if (down && !s.scrollNote(1)) s.setFocus(Math.min(s.rows.size() - 1, s.focus + 1));
                 return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
