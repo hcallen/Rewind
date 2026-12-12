@@ -35,7 +35,8 @@ final class WebFollows {
         for (Store.Followed h : s.hiddenChannels()) hidden.add(h.key().toLowerCase(Locale.ROOT));
         List<Store.Group> groups = s.groups();
         JSONArray out = new JSONArray();
-        for (Store.Followed f : s.followed()) {
+        List<Store.Followed> all = s.followed();
+        for (Store.Followed f : all) {
             String k = f.key().toLowerCase(Locale.ROOT);
             JSONArray gs = new JSONArray();
             for (Store.Group g : groups) if (g.keys.contains(k)) gs.put(g.name);
@@ -45,7 +46,7 @@ final class WebFollows {
                     .put("hidden", hidden.contains(k)).put("groups", gs));
         }
         JSONArray ga = new JSONArray();
-        for (Store.Group g : groups) ga.put(new JSONObject().put("name", g.name).put("count", g.keys.size()));
+        for (Store.Group g : groups) ga.put(new JSONObject().put("name", g.name).put("count", Store.countIn(g, all)));
         return new JSONObject().put("follows", out).put("groups", ga);
     }
 

@@ -727,6 +727,7 @@ final class Ui {
         ref[0] = Sheet.show(a, "Groups · " + c.name, rows -> {
             String q = typed[0].trim();
             java.util.List<Store.Group> all = store.groups();
+            java.util.List<Store.Followed> followed = store.allFollowed();
             boolean exists = false;
             for (Store.Group g : all) if (g.name.equalsIgnoreCase(q)) exists = true;
             if (!q.isEmpty() && !exists) {
@@ -739,7 +740,7 @@ final class Ui {
             }
             for (Store.Group g : all) {
                 boolean in = store.inGroup(g.name, c);
-                rows.add(new Sheet.Row((in ? "☑  " : "☐  ") + g.name, I18n.channels(g.keys.size()), () -> {
+                rows.add(new Sheet.Row((in ? "☑  " : "☐  ") + g.name, I18n.channels(Store.countIn(g, followed)), () -> {
                     store.toggleGroup(g.name, c);
                     if (onChange != null) onChange.run();
                 }, true));
@@ -758,8 +759,9 @@ final class Ui {
 
     private static void deleteGroupSheet(Activity a, Store store, Runnable onChange) {
         Sheet.show(a, "Delete group", rows -> {
+            java.util.List<Store.Followed> followed = store.allFollowed();
             for (Store.Group g : store.groups()) {
-                rows.add(new Sheet.Row("🗑  " + g.name, I18n.channels(g.keys.size()), () -> {
+                rows.add(new Sheet.Row("🗑  " + g.name, I18n.channels(Store.countIn(g, followed)), () -> {
                     store.deleteGroup(g.name);
                     if (onChange != null) onChange.run();
                 }, true));
