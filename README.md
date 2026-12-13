@@ -4,21 +4,22 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 
 [Download Rewind.apk](https://github.com/hcallen/rewind/releases/latest/download/Rewind.apk) · [Install](#installing) · [Remote controls](#remote-controls) · [Twitch setup](#twitch-setup)
 
-![Rumble, Twitch, YouTube and Kick in multi-view](docs/screenshots/multiview-services.jpg)
-
-<details>
-<summary>More screenshots</summary>
+![Multi-view: all four services live at once — Rumble, Twitch, YouTube and Kick side by side](docs/screenshots/multiview-services.jpg)
 
 | | |
 |---|---|
-| ![Watch together on Home](docs/screenshots/home.jpg) | ![Multi-view options](docs/screenshots/multiview-options.jpg) |
-| ![Four streams in Grid view](docs/screenshots/multiview.jpg) | ![One large stream and three smaller streams in Focus view](docs/screenshots/multiview-focus.jpg) |
-| ![Add a stream during playback](docs/screenshots/add-stream.jpg) | ![Live playback options](docs/screenshots/live-options.jpg) |
-| ![Chess search results across services](docs/screenshots/search.jpg) | ![Channel page with live and past streams](docs/screenshots/channel.jpg) |
-| ![Options for when a stream ends](docs/screenshots/live-streams.jpg) | ![Companion page with remote controls](docs/screenshots/web.jpg) |
-| ![Chat stats settings for Kick](docs/screenshots/settings.jpg) | ![Watch time and streaks by service](docs/screenshots/stats.jpg) |
-
-</details>
+| ![Watch together in Live now and the Relax follow group](docs/screenshots/home.jpg) | ![Options over two streams, in sections: Streams (add, change, full screen, remove), then This stream](docs/screenshots/multiview-options.jpg) |
+| **Home:** Continue watching, Live now, follow groups and line-ups from every service | **Multi-view options (`Hold OK` / `Menu`):** grouped into Streams, This stream and All streams |
+| ![Multi-view grid: four live streams at once](docs/screenshots/multiview.jpg) | ![Multi-view focus layout: one large stream with three beside it](docs/screenshots/multiview-focus.jpg) |
+| **Multi-view:** up to four streams at once; steer the sound with `◀ ▲ ▼ ▶` | **Focus layout:** one large stream with the rest beside it |
+| ![Adding a stream right over a full-screen live stream: followed live channels first, search and service filters](docs/screenshots/add-stream.jpg) | ![Live stream options: add stream, change stream, watch from the start, past streams, quality and chat](docs/screenshots/live-options.jpg) |
+| **Add stream:** followed live channels first, or search any streamer | **Live options:** add or change a stream, watch from the start, past streams, quality and chat |
+| ![Search: chess channels from BitChute, Kick, Odysee, Rumble, Twitch, Vaughn and YouTube in one list](docs/screenshots/search.jpg) | ![A channel page: live now, follow, groups and hide, and past streams](docs/screenshots/channel.jpg) |
+| **Search:** channels from every service in one list | **Channel page:** live now, follow, groups and past streams |
+| ![Live streams settings with When a live stream ends selected](docs/screenshots/live-streams.jpg) | ![The phone & computer page: send links, Watch later, a remote D-pad and the sleep timer, with the TV's settings sections in the menu](docs/screenshots/web.jpg) |
+| **Live streams** lets you choose what happens when a stream ends. | **Companion page:** send links, Watch later, a remote and the sleep timer |
+| ![Chat settings with history and per-service controls for Kick chat stats](docs/screenshots/settings.jpg) | ![Your stats: watch time, sessions, streaks and the last two weeks by service](docs/screenshots/stats.jpg) |
+| **Settings:** sections on the left, choices on the right | **Stats:** watch time, streaks, the last two weeks, data used and services |
 
 ## Features
 
