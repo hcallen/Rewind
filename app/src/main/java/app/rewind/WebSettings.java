@@ -102,6 +102,13 @@ final class WebSettings {
         }
     }
 
+    /** The corners Stream health and Chat stats can sit in. */
+    private static String[][] cornerOpts() {
+        String[][] o = new String[StreamHealth.CORNERS.length][];
+        for (int i = 0; i < o.length; i++) o[i] = new String[]{StreamHealth.CORNERS[i], StreamHealth.CORNER_NAMES[i]};
+        return o;
+    }
+
     private static List<Group> groups(Store s) {
         List<Group> out = new ArrayList<>();
 
@@ -171,7 +178,12 @@ final class WebSettings {
                         q -> q == 0 ? "Best available" : q + "p", s::maxQuality, s::setMaxQuality)
                 .ints("reminder", SettingsActivity.label("reminder"), SettingsActivity.note("reminder"), new int[]{0, 1, 2, 3, 4},
                         h -> h == 0 ? "Off" : "After " + h + (h == 1 ? " hour" : " hours"), Stats::reminderHours, Stats::setReminderHours)
-                .hidden(s));
+                .hidden(s)
+                .heading("Stream health")
+                .bool("healthShown", SettingsActivity.label("healthShown"), SettingsActivity.note("healthShown"), s::healthShown, s::setHealthShown));
+        // Like the TV: where it sits only while it's shown.
+        if (s.healthShown()) out.get(out.size() - 1).choice("healthPosition", SettingsActivity.label("healthPosition"), SettingsActivity.note("healthPosition"),
+                cornerOpts(), s::healthPosition, s::setHealthPosition);
 
         float[] catchUps = {1.25f, 1.5f, 1.75f, 2f};
         String[][] catchOpts = new String[catchUps.length][];
@@ -208,9 +220,35 @@ final class WebSettings {
                 .bool("bots", SettingsActivity.label("bots"), SettingsActivity.note("bots"), () -> !s.hideBots(), on -> s.setHideBots(!on));
         // Only Twitch says when a moderator removes a message.
         if (Provider.shown(Service.TWITCH)) chat.bool("showRemoved", SettingsActivity.label("showRemoved"), SettingsActivity.note("showRemoved"), s::showRemoved, s::setShowRemoved);
-        out.add(chat
-                .heading("Hidden chatters")
-                .text("hiddenChatters", "Usernames", "Messages from these usernames never show. Type names separated by commas, then Save.", s::hiddenChattersText, s::setHiddenChatters));
+        chat.heading("Chat stats")
+                .bool("chatStats", SettingsActivity.label("chatStats"), SettingsActivity.note("chatStats"), s::chatStats, s::setChatStats);
+        // Like the TV: its other option only while collecting is on.
+        if (s.chatStats()) chat.bool("chatStatsShown", SettingsActivity.label("chatStatsShown"), SettingsActivity.note("chatStatsShown"), s::chatStatsShown, s::setChatStatsShown);
+        if (s.chatStats() && s.chatStatsShown()) chat.choice("chatStatsPosition", SettingsActivity.label("chatStatsPosition"), SettingsActivity.note("chatStatsPosition"),
+                cornerOpts(), s::chatStatsPosition, s::setChatStatsPosition);
+        if (s.chatStats()) chat.ints("chatStatsKeep", SettingsActivity.label("chatStatsKeep"), SettingsActivity.note("chatStatsKeep"), ChatStatsHistory.KEEP,
+                ChatStatsHistory::keepLabel, s::chatStatsKeep, s::setChatStatsKeep);
+        if (s.chatStats()) {
+            List<Service> chatServices = ChatMetric.services();
+            if (!chatServices.isEmpty()) {
+                Service selected = s.chatStatsEditor(chatServices);
+                String[][] opts = new String[chatServices.size()][];
+                for (int i = 0; i < opts.length; i++) opts[i] = new String[]{chatServices.get(i).name(), chatServices.get(i).label};
+                chat.heading("Stats to display")
+                        .choice("chatStatsEditor", "Chat service", "Choose which stats to show for this service.",
+                                opts, selected::name, v -> s.setChatStatsEditor(Service.of(v)));
+                for (ChatMetric metric : ChatMetric.values()) if (metric.supported(selected))
+                    chat.bool(metric.key(selected), metric.settingLabel(selected), null,
+                            () -> s.chatMetricShown(selected, metric), on -> s.setChatMetricShown(selected, metric, on));
+            }
+        }
+        chat.heading("Hidden chatters")
+                .text(Store.hiddenChattersKey(null), "All services", "Messages from these usernames never show. Type names separated by commas, then Save.",
+                        () -> s.hiddenChattersText(null), v -> s.setHiddenChatters(null, v));
+        for (Service service : ChatMetric.services())
+            chat.text(Store.hiddenChattersKey(service), service.label, null,
+                    () -> s.hiddenChattersText(service), v -> s.setHiddenChatters(service, v));
+        out.add(chat);
 
         // Shown in the About tab, like About & updates on the TV.
         out.add(new Group("about", "About & updates", null)
@@ -258,7 +296,8 @@ final class WebSettings {
         }
         if (on == 0) return "Keep at least one service";
         boolean restart = false;
-        for (Group g : groups(s)) {
+        // Twice: an item listed only once another is on (Chat stats position, once Show chat stats is) can come in the same change.
+        for (int pass = 0; pass < 2; pass++) for (Group g : groups(s)) {
             for (Item it : g.items) {
                 if (!in.has(it.id)) continue;
                 String v = String.valueOf(in.opt(it.id));

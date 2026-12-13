@@ -72,6 +72,7 @@ final class WebHistory {
                     .append(esc(I18n.t(it.id.equals("stats") ? "Reset" : "Clear"))).append("</button></div>");
         }
         if (open) b.append("</div>");
+        savedChatStats(b);
         Diagnostics.Storage storage = new Diagnostics.Storage();
         long size = storage.cache;
         b.append(WebPage.diagnostics("Storage dashboard", storage.rows));
@@ -88,6 +89,36 @@ final class WebHistory {
         }
         b.append("</select></div></div>");
         return b.toString();
+    }
+
+    /** Each saved stream's chat stats, opened one at a time, with downloads as JSON (all, or one). */
+    private static void savedChatStats(StringBuilder b) {
+        org.json.JSONArray all = ChatStatsHistory.all();
+        if (all.length() == 0) return;
+        String base = "/" + PhoneLink.key() + "/chatstats.json";
+        b.append("<div class=card><div class=hrow><div><b>").append(esc(I18n.t("Saved chat stats"))).append("</b><p class=sub>")
+                .append(esc(I18n.streams(all.length()))).append("</p></div><button class=ghost onclick=\"location.href='").append(base).append("'\">")
+                .append(esc(I18n.t("Download JSON"))).append("</button></div>");
+        for (int i = 0; i < all.length(); i++) {
+            org.json.JSONObject e = all.optJSONObject(i);
+            if (e == null) continue;
+            b.append("<details><summary>").append(esc(ChatStatsHistory.heading(e))).append(" — ").append(esc(J.str(e, "title")))
+                    .append("</summary><p class=sub>").append(esc(ChatStatsHistory.summary(e))).append("</p>");
+            org.json.JSONArray rows = e.optJSONArray("rows");
+            for (int k = 0; rows != null && k < rows.length(); k++) {
+                org.json.JSONObject r = rows.optJSONObject(k);
+                if (r == null) continue;
+                if (r.has("section")) b.append("<div class=grp>").append(esc(J.str(r, "section"))).append(" <span class=sub>")
+                        .append(esc(J.str(r, "note"))).append("</span></div>");
+                else if (r.has("line")) b.append("<p class=sub>").append(esc(J.str(r, "line"))).append("</p>");
+                else b.append("<div class=hrow><b>").append(esc(J.str(r, "label"))).append("</b><span>").append(esc(J.str(r, "value"))).append("</span></div>");
+            }
+            String url = J.str(e, "url");
+            b.append("<div class=hrow><span class=sub>").append(esc(I18n.f("Saved %s", ChatStatsHistory.saved(e)))).append("</span><span>");
+            if (url.startsWith("https://")) b.append("<a href=\"").append(esc(url)).append("\" target=_blank rel=noopener>").append(esc(I18n.t("Open the stream"))).append("</a>");
+            b.append("</span></div></details>");
+        }
+        b.append("</div>");
     }
 
     private static String jsq(String s) {

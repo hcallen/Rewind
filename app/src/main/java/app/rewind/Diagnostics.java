@@ -48,6 +48,14 @@ final class Diagnostics {
         if (ready < 0) ready = SystemClock.uptimeMillis() - start;
     }
 
+    // Elapsed time to the first poll that observes Twitch PLAYING. No stream identifiers.
+    private static volatile String twitchPlayback;
+
+    static void twitchPlayed(long ms, boolean reused, boolean retry) {
+        String mode = retry ? "Fresh retry" : reused ? "Reused player" : "Fresh player";
+        twitchPlayback = I18n.t(mode) + " · " + ms + " ms";
+    }
+
     static Map<String, String> startup() {
         Map<String, String> rows = new LinkedHashMap<>();
         Diagnostics d = latest;
@@ -57,6 +65,8 @@ final class Diagnostics {
             timing(rows, "Live check", d.live);
             timing(rows, "Remote ready", d.ready);
         }
+        String playback = twitchPlayback;
+        if (playback != null) rows.put(I18n.t("Twitch playback"), playback);
         // Each service in the latest check of who's live (they run side by side).
         synchronized (SERVICE_MS) {
             for (Map.Entry<Service, Long> e : SERVICE_MS.entrySet()) {

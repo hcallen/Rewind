@@ -8,8 +8,9 @@ import android.util.LruCache;
 import android.widget.ImageView;
 
 import java.util.Collections;
-import java.util.HashSet;
-import java.util.Set;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.ExecutorService;
 
 /** Minimal logo loader: background download, downsampling, memory cache. */
@@ -44,18 +45,18 @@ final class ImageLoader {
         lastArrow = now;
     }
 
-    private final java.util.Map<String, Long> failed = Collections.synchronizedMap(new java.util.HashMap<>());
-    private final java.util.Map<ImageView, String> targets = Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private final LruCache<String, Long> failed = new LruCache<>(256);
+    // Main thread owns the registry. Workers only check their own set before downloading.
+    private final Map<String, Map<ImageView, Boolean>> loading = new HashMap<>();
     private final ExecutorService pool = Workers.IMAGES;
     /** While a screen opens, pictures you can see come first; the rest wait this long from its opening. */
     private static final long OPENING_MS = 4000;
     private final long openedAt = android.os.SystemClock.uptimeMillis();
+    private long nextBackgroundLoad;
     private final android.graphics.Rect seen = new android.graphics.Rect();
 
     /** The screen closed: nothing more is fetched for it. */
     private volatile boolean closed;
-    /** Pictures being fetched: a second card wanting one waits for the same download. */
-    private final Set<String> loading = Collections.synchronizedSet(new HashSet<>());
     private final Handler main = new Handler(Looper.getMainLooper());
 
     void load(final String url, final ImageView iv, final int requested) {
@@ -67,10 +68,14 @@ final class ImageLoader {
         boolean small = lowMemory || now < pressureUntil;
         int maxPx = small && requested > 0 ? Math.min(requested, 240) : requested;
         final String key = url + "@" + maxPx + (small ? "s" : "");
+        Object previous = iv.getTag();
+        if (previous instanceof String && !key.equals(previous)) {
+            Map<ImageView, Boolean> old = loading.get(previous);
+            if (old != null) old.remove(iv);
+        }
         iv.setTag(key);
-        targets.put(iv, key);
         Long failedAt = url == null ? null : failed.get(url);
-        if (url == null || url.isEmpty() || (failedAt != null && System.currentTimeMillis() - failedAt < 60_000)) {
+        if (url == null || url.isEmpty() || (failedAt != null && now - failedAt < 60_000)) {
             iv.setImageDrawable(null);
             return;
         }
@@ -94,10 +99,13 @@ final class ImageLoader {
                 iv.getViewTreeObserver().addOnGlobalLayoutListener(once[0]);
                 return;
             }
-            // Off screen (or in a hidden row): after the opening.
+            // Spread background downloads across frames instead of submitting the entire
+            // list on the first frame after opening. Newly visible cards can still load first.
+            long due = Math.max(openedAt + OPENING_MS, nextBackgroundLoad);
+            nextBackgroundLoad = Math.min(openedAt + OPENING_MS + 2000, due + 24);
             main.postDelayed(() -> {
                 if (!closed && key.equals(iv.getTag()) && iv.isAttachedToWindow()) load(url, iv, requested, true);
-            }, openedAt + OPENING_MS - now);
+            }, due - now);
             return;
         }
         if (now < movingUntil) {
@@ -106,11 +114,27 @@ final class ImageLoader {
             }, movingUntil - now);
             return;
         }
-        if (!loading.add(key)) return; // already on its way: shown on every card waiting for it
+        Map<ImageView, Boolean> existing = loading.get(key);
+        if (existing != null) {
+            existing.put(iv, true);
+            return;
+        }
+        boolean prepare = !small && iv.isShown() && iv.getGlobalVisibleRect(seen);
+        Map<ImageView, Boolean> waiting = Collections.synchronizedMap(new WeakHashMap<>());
+        waiting.put(iv, true);
+        loading.put(key, waiting);
         try {
             pool.execute(() -> {
-                if (closed || !targets.containsValue(key)) { // every card that wanted it was recycled before we started
-                    loading.remove(key);
+                if (closed) return;
+                if (waiting.isEmpty()) {
+                    // A new card may have joined between the worker check and this callback.
+                    main.post(() -> {
+                        if (closed) return;
+                        loading.remove(key);
+                        for (ImageView v : waiting.keySet()) {
+                            if (key.equals(v.getTag())) load(url, v, requested, true);
+                        }
+                    });
                     return;
                 }
                 Bitmap bmp = null;
@@ -133,22 +157,19 @@ final class ImageLoader {
                         o.inDither = true;
                     }
                     bmp = BitmapFactory.decodeByteArray(data, 0, data.length, o);
+                    // Queue the texture upload before the UI thread needs the first frame.
+                    if (prepare && bmp != null && !closed) bmp.prepareToDraw();
                 } catch (OutOfMemoryError exhausted) {
                     trim(true);
                 } catch (Exception ignored) {
                 }
                 final Bitmap result = bmp;
-                if (result == null) failed.put(url, System.currentTimeMillis());
+                if (result == null) failed.put(url, android.os.SystemClock.uptimeMillis());
                 else cache.put(key, result);
                 main.post(() -> {
                     loading.remove(key);
-                    if (result == null) return;
-                    java.util.List<ImageView> waiting = new java.util.ArrayList<>();
-                    synchronized (targets) {
-                        for (java.util.Map.Entry<ImageView, String> e : targets.entrySet())
-                            if (key.equals(e.getValue())) waiting.add(e.getKey());
-                    }
-                    for (ImageView v : waiting) if (key.equals(v.getTag())) {
+                    if (closed || result == null) return;
+                    for (ImageView v : waiting.keySet()) if (key.equals(v.getTag())) {
                         long wait = movingUntil - android.os.SystemClock.uptimeMillis();
                         if (wait <= 0) v.setImageBitmap(result);
                         else main.postDelayed(() -> {
@@ -164,6 +185,7 @@ final class ImageLoader {
 
     void shutdown() {
         closed = true;
+        loading.clear();
         main.removeCallbacksAndMessages(null);
     }
 }

@@ -565,6 +565,9 @@ public class MultiView extends Activity implements StreamView.Host {
     private static final String COLUMN_NOTE_IN_PAGE = "Twitch shows this past stream's chat in its own player: watch it full screen to see the chat";
     /** The column's side or width changed in a stream's chat options. */
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener columnPrefs = (sp, key) -> {
+        if (key != null && key.startsWith("hiddenChatters")) main.post(() -> {
+            for (Pane pane : panes) if (pane.s != null && !pane.s.released) pane.s.refreshChatFilters();
+        });
         if (("mvChatSide".equals(key) || "chatArea".equals(key)) && columnShown()) main.post(this::settle);
     };
 

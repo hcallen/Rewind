@@ -21,6 +21,8 @@ final class Video implements Serializable {
     boolean live;
     /** Rumble: HLS URL for the app's own player (a DVR playlist while live). */
     String playUrl = "";
+    /** How many times it was watched, where the service says (0: unknown). */
+    long views;
 
     String key() {
         return service.name() + ":" + id;

@@ -138,6 +138,7 @@ final class TwitchProvider extends Provider {
         c.language = J.str(s, "language");
         c.viewers = s.optLong("viewer_count");
         c.liveStartedAt = J.utc(J.str(s, "started_at"));
+        c.twitchCheckedAt = android.os.SystemClock.elapsedRealtime();
         String rawThumb = size(J.str(s, "thumbnail_url"), 480, 270);
         c.liveThumb = rawThumb.isEmpty() ? "" : rawThumb + "?t=" + (System.currentTimeMillis() / 300_000);
         c.liveVideoId = J.str(s, "id"); // stream id, matched against the archive video's stream_id
@@ -294,6 +295,20 @@ final class TwitchProvider extends Provider {
         return out;
     }
 
+    /** Resolve a live phone link in one request. Fetch profile artwork after playback starts. */
+    Channel liveByLogin(String login) throws IOException {
+        JSONArray a = helix("streams?user_login=" + Http.enc(login)).optJSONArray("data");
+        JSONObject stream = a == null ? null : a.optJSONObject(0);
+        return stream == null ? null : fromStream(stream);
+    }
+
+    Channel playbackChannel(Channel c) throws IOException {
+        if (!c.recentTwitchLive()) return channel(c.id);
+        Channel fresh = c.copy();
+        if (fresh.avatar.isEmpty()) addUsers(java.util.Collections.singletonList(fresh));
+        return fresh;
+    }
+
     @Override
     Channel channel(String id) throws IOException {
         JSONArray s = helix("streams?user_id=" + Http.enc(id)).optJSONArray("data");
@@ -328,6 +343,7 @@ final class TwitchProvider extends Provider {
             v.title = J.str(o, "title");
             v.startedAt = J.utc(J.str(o, "created_at"));
             v.durationMs = J.duration(J.str(o, "duration"));
+            v.views = o.optLong("view_count");
             String thumb = J.str(o, "thumbnail_url");
             v.thumb = vodThumb(thumb, v.id, ch);
             v.live = ch.live && !ch.liveVideoId.isEmpty() && ch.liveVideoId.equals(J.str(o, "stream_id"));

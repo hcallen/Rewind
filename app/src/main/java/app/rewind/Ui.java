@@ -77,9 +77,16 @@ final class Ui {
         v.setFocusable(true);
         v.setFocusableInTouchMode(false);
         v.setClickable(true);
+        // Focus often moves several times during layout or a held arrow. Only start the
+        // marquee after it settles, and avoid measuring short lines a second time.
+        Runnable marquee = () -> {
+            if (v.isFocused() && v.isShown()) scrollLines(v, true);
+        };
         v.setOnFocusChangeListener((view, has) -> {
             view.animate().scaleX(has ? 1.06f : 1f).scaleY(has ? 1.06f : 1f).setDuration(120).start();
-            scrollLines(view, has);
+            view.removeCallbacks(marquee);
+            if (has) view.postDelayed(marquee, 500);
+            else scrollLines(view, false);
         });
     }
 
@@ -101,6 +108,9 @@ final class Ui {
     private static void scrollLines(View v, boolean on) {
         if (v.getTag() == SCROLLS && v instanceof TextView) {
             TextView t = (TextView) v;
+            android.text.Layout layout = t.getLayout();
+            if (on && layout != null && layout.getLineCount() == 1 && layout.getEllipsisCount(0) == 0
+                    && layout.getLineWidth(0) <= t.getWidth() - t.getCompoundPaddingLeft() - t.getCompoundPaddingRight()) return;
             t.setEllipsize(on ? TextUtils.TruncateAt.MARQUEE : TextUtils.TruncateAt.END);
             t.setSelected(on); // a marquee runs while selected
         } else if (v instanceof ViewGroup) {
@@ -511,8 +521,9 @@ final class Ui {
 
     /** A stream that's still live, from its newest point (the player's options can go back to the start). */
     static void startVideoAtLive(Activity a, Video v) {
-        if (v.service == Service.KICK) {
-            // Kick's recording is a snapshot that ends short of live: the live stream itself is "now".
+        if (v.service == Service.KICK || v.service == Service.TWITCH) {
+            // Kick's recording is a snapshot that ends short of live, and Twitch's plays its chat replay, not live
+            // chat: the live stream itself is "now" (with live chat).
             Channel c = channelOf(v);
             c.live = true;
             openLive(a, c);

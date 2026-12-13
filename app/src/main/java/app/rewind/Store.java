@@ -406,34 +406,54 @@ final class Store {
         settings.edit().putBoolean("hypeMap", on).apply();
     }
 
-    private String chattersText;
+    private String commonNames, scopedNames;
     private java.util.Set<String> chatters = Collections.emptySet();
 
-    /** Chat users whose messages are never shown, as typed ("name, name"). */
-    String hiddenChattersText() {
-        return settings.getString("hiddenChatters", "");
+    static String hiddenChattersKey(Service service) {
+        return service == null ? "hiddenChatters" : "hiddenChatters_" + service.name();
     }
 
-    void setHiddenChatters(String text) {
+    String hiddenChattersText(Service service) {
+        return settings.getString(hiddenChattersKey(service), "");
+    }
+
+    static String chatterName(String name) {
+        String n = name.trim();
+        return (n.startsWith("@") ? n.substring(1) : n).trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /** Keep display names containing spaces. Existing lists already use comma separators. */
+    static java.util.Set<String> chatterNames(String text) {
         java.util.Set<String> set = new java.util.LinkedHashSet<>();
-        for (String n : text.split("[,\\s]+")) {
-            n = n.trim().replaceFirst("^@", "");
-            if (!n.isEmpty()) set.add(n);
+        for (String name : text.split("[,\\r\\n]+")) {
+            String key = chatterName(name);
+            if (!key.isEmpty()) set.add(key);
         }
-        settings.edit().putString("hiddenChatters", String.join(", ", set)).apply();
+        return set;
     }
 
-    /** True when this chat user is on the hidden list. */
-    boolean chatterHidden(String user) {
-        if (user == null || user.isEmpty()) return false;
-        String text = hiddenChattersText();
-        if (!text.equals(chattersText)) {
-            java.util.Set<String> set = new java.util.HashSet<>();
-            for (String n : text.split("[,\\s]+")) if (!n.isEmpty()) set.add(n.toLowerCase(java.util.Locale.ROOT));
-            chatters = set;
-            chattersText = text;
+    void setHiddenChatters(Service service, String text) {
+        settings.edit().putString(hiddenChattersKey(service), String.join(", ", chatterNames(text))).apply();
+    }
+
+    /** Cache the union by its input strings, so preference changes apply to already open streams. */
+    synchronized java.util.Set<String> hiddenChatters(Service service) {
+        String common = hiddenChattersText(null);
+        String scoped = service == null ? "" : hiddenChattersText(service);
+        if (!common.equals(commonNames) || !scoped.equals(scopedNames)) {
+            java.util.Set<String> set = chatterNames(common);
+            set.addAll(chatterNames(scoped));
+            chatters = Collections.unmodifiableSet(set);
+            commonNames = common;
+            scopedNames = scoped;
         }
-        return chatters.contains(user.trim().replaceFirst("^@", "").toLowerCase(java.util.Locale.ROOT));
+        return chatters;
+    }
+
+    boolean chatterHidden(Service service, String user) {
+        if (user == null || user.isEmpty()) return false;
+        java.util.Set<String> hidden = hiddenChatters(service);
+        return !hidden.isEmpty() && hidden.contains(chatterName(user));
     }
 
     /** Twitch chat: keep messages a moderator removes, dimmed and labelled (off: they go, as on Twitch). */
@@ -443,6 +463,78 @@ final class Store {
 
     void setShowRemoved(boolean on) {
         settings.edit().putBoolean("showRemoved", on).apply();
+    }
+
+    /** Count chat in the background while it runs, for Chat stats (off: no counting, and no Chat stats options). */
+    boolean chatStats() {
+        return settings.getBoolean("chatStats", true);
+    }
+
+    void setChatStats(boolean on) {
+        settings.edit().putBoolean("chatStats", on).apply();
+    }
+
+    /** The Chat stats panel over the video. */
+    boolean chatStatsShown() {
+        return settings.getBoolean("chatStatsShown", false);
+    }
+
+    void setChatStatsShown(boolean on) {
+        settings.edit().putBoolean("chatStatsShown", on).apply();
+    }
+
+    /** The settings editor's service is independent of what is playing in each pane. */
+    Service chatStatsEditor(java.util.List<Service> services) {
+        Service selected = Service.tryOf(settings.getString("chatStatsEditor", ""));
+        return services.contains(selected) ? selected : services.get(0);
+    }
+
+    void setChatStatsEditor(Service service) {
+        settings.edit().putString("chatStatsEditor", service.name()).apply();
+    }
+
+    boolean chatMetricShown(Service service, ChatMetric metric) {
+        return metric.supported(service) && settings.getBoolean(metric.key(service), true);
+    }
+
+    void setChatMetricShown(Service service, ChatMetric metric, boolean visible) {
+        if (metric.supported(service)) settings.edit().putBoolean(metric.key(service), visible).apply();
+    }
+
+    /** How many streams' chat stats are kept in the history (0: none). */
+    int chatStatsKeep() {
+        return settings.getInt("chatStatsKeep", 10);
+    }
+
+    void setChatStatsKeep(int n) {
+        settings.edit().putInt("chatStatsKeep", Math.max(0, Math.min(50, n))).apply();
+        ChatStatsHistory.worker.execute(() -> ChatStatsHistory.trim(Math.max(0, n))); // file work off the main thread
+    }
+
+    /** Where the Chat stats panel sits: one of {@link StreamHealth#CORNERS}. */
+    String chatStatsPosition() {
+        return StreamHealth.corner(settings.getString("chatStatsPosition", "top-left"));
+    }
+
+    void setChatStatsPosition(String corner) {
+        settings.edit().putString("chatStatsPosition", StreamHealth.corner(corner)).apply();
+    }
+
+    /** The Stream health panel over the video. */
+    boolean healthShown() {
+        return settings.getBoolean("healthShown", false);
+    }
+
+    void setHealthShown(boolean on) {
+        settings.edit().putBoolean("healthShown", on).apply();
+    }
+
+    String healthPosition() {
+        return StreamHealth.corner(settings.getString("healthPosition", "top-left"));
+    }
+
+    void setHealthPosition(String corner) {
+        settings.edit().putString("healthPosition", StreamHealth.corner(corner)).apply();
     }
 
     /** Hide chat bots (Nightbot, StreamElements…) and !commands. */

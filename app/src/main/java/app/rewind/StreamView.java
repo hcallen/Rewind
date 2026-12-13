@@ -188,6 +188,8 @@ abstract class StreamView {
     abstract void setMuted(boolean m);
 
     /** Applies {@link #quality()} to the player. */
+    abstract void refreshChatFilters();
+
     abstract void applyQuality();
 
     /** Opens this stream's options menu again (the one last shown: live or past), focused on a row. */

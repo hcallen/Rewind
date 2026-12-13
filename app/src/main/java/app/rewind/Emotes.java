@@ -781,6 +781,20 @@ final class Emotes {
         });
     }
 
+    /** An emote picture for elsewhere on screen (Chat stats): from memory, or null. */
+    static Pic cached(String url) {
+        return url == null || url.isEmpty() ? null : inMemory(url);
+    }
+
+    /** Loads an emote picture (memory, disk or download): off the main thread. Null when it can't. */
+    static Pic fetch(String url) {
+        try {
+            return url == null || url.isEmpty() ? null : picture(url);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private static Pic inMemory(String url) {
         Bitmap b = pictures.get(url);
         if (b == null && Badges.isDrawn(url)) pictures.put(url, b = Badges.draw(url));

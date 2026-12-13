@@ -373,6 +373,12 @@ public class SettingsActivity extends Activity {
                 {"emoteOnly", "Show emote-only messages", "Messages with only emotes or emoji · " + chatAll},
                 {"bots", "Show bots & !commands", "Chat bots like Nightbot and StreamElements, and messages starting with ! · " + chatAll},
                 {"showRemoved", "Show messages moderators remove", "Twitch chat: kept, dimmed and labelled Deleted, Timed out or Banned; off: they disappear"},
+                {"chatStats", "Collect chat stats", "Counts chat in the background while it runs: messages, chatters, top emotes, moderator actions and more"},
+                {"chatStatsShown", "Show chat stats", "A panel over the video, like Stream health; also in the chat menu (Hold OK)"},
+                {"chatStatsPosition", "Chat stats position", "The corner of the video it sits in; it moves aside to keep clear of the chat"},
+                {"chatStatsKeep", "Keep chat stats history", "Saves each stream's chat stats when you leave it, to look at again in History & storage (or download as JSON from your phone)"},
+                {"healthShown", "Show stream health", "A panel over the video: playing or buffering, the video's size and bitrate, buffer, delay and dropped frames; also in the options (Hold OK)"},
+                {"healthPosition", "Stream health position", "The corner of the video it sits in; with Chat stats in the same corner, it sits above it"},
                 {"reminder", "Watch-time reminder", "A pop-up once a day when you've watched that long"},
                 {"autoUpdate", "Check for updates automatically", "Once a day when Rewind opens"},
         };
@@ -579,6 +585,49 @@ public class SettingsActivity extends Activity {
                 }
             });
         });
+        group("Stream health");
+        toggle(label("healthShown"), note("healthShown"), store.healthShown(), store::setHealthShown);
+        if (store.healthShown()) cornerRow("healthPosition", store.healthPosition(), store::setHealthPosition);
+    }
+
+    /** A choice of corner (Stream health, Chat stats). */
+    private void cornerRow(String key, String now, java.util.function.Consumer<String> set) {
+        choose(label(key), note(key), StreamHealth.cornerName(now), StreamHealth.CORNER_NAMES,
+                java.util.Arrays.asList(StreamHealth.CORNERS).indexOf(now), i -> set.accept(StreamHealth.CORNERS[i]));
+    }
+
+    /** The saved chat stats, newest first; each opens on its own page. */
+    private void savedChatStats() {
+        org.json.JSONArray all = ChatStatsHistory.all();
+        if (all.length() == 0) return;
+        Sheet.show(this, "Saved chat stats", rows -> {
+            for (int i = 0; i < all.length(); i++) {
+                org.json.JSONObject e = all.optJSONObject(i);
+                if (e == null) continue;
+                rows.add(new Sheet.Row("📈  " + ChatStatsHistory.heading(e), Ui.join(J.str(e, "title"), ChatStatsHistory.summary(e)),
+                        () -> savedChatStats(e), false));
+            }
+            String page = PhoneLink.address();
+            if (!page.isEmpty()) rows.add(new Sheet.Row("⬇  Download as JSON", "On your phone or computer: scan the code, or open History there",
+                    () -> Sheet.qr(this, "Download as JSON", "Saved chat stats", page + "/chatstats.json", this::savedChatStats), false));
+        });
+    }
+
+    private void savedChatStats(org.json.JSONObject e) {
+        Sheet.show(this, ChatStatsHistory.heading(e), rows -> {
+            rows.add(new Sheet.Row(J.first(J.str(e, "title"), ChatStatsHistory.heading(e)), ChatStatsHistory.summary(e), () -> {
+            }, true));
+            org.json.JSONArray list = e.optJSONArray("rows");
+            for (int k = 0; list != null && k < list.length(); k++) {
+                org.json.JSONObject r = list.optJSONObject(k);
+                if (r == null) continue;
+                if (r.has("section")) rows.add(Sheet.Row.heading(Ui.join(J.str(r, "section"), J.str(r, "note"))));
+                else rows.add(new Sheet.Row(r.has("line") ? J.str(r, "line") : J.str(r, "label"), r.has("line") ? null : J.str(r, "value"), () -> {
+                }, true));
+            }
+            rows.add(new Sheet.Row(I18n.f("Saved %s", ChatStatsHistory.saved(e)), J.str(e, "url"), () -> {
+            }, true));
+        }).onBack(this::savedChatStats);
     }
 
     private void live() {
@@ -622,20 +671,46 @@ public class SettingsActivity extends Activity {
         toggle(label("emoteOnly"), note("emoteOnly"), !store.hideEmoteOnly(), on -> store.setHideEmoteOnly(!on));
         toggle(label("bots"), note("bots"), !store.hideBots(), on -> store.setHideBots(!on));
         if (Provider.shown(Service.TWITCH)) toggle(label("showRemoved"), note("showRemoved"), store.showRemoved(), store::setShowRemoved);
+        group("Chat stats");
+        toggle(label("chatStats"), note("chatStats"), store.chatStats(), store::setChatStats);
+        if (store.chatStats()) toggle(label("chatStatsShown"), note("chatStatsShown"), store.chatStatsShown(), store::setChatStatsShown);
+        if (store.chatStats() && store.chatStatsShown()) cornerRow("chatStatsPosition", store.chatStatsPosition(), store::setChatStatsPosition);
+        if (store.chatStats()) choose(label("chatStatsKeep"), note("chatStatsKeep"), ChatStatsHistory.keepLabel(store.chatStatsKeep()),
+                names(ChatStatsHistory.KEEP, ChatStatsHistory::keepLabel), at(ChatStatsHistory.KEEP, store.chatStatsKeep()), i -> store.setChatStatsKeep(ChatStatsHistory.KEEP[i]));
+        if (store.chatStats()) {
+            java.util.List<Service> services = ChatMetric.services();
+            if (!services.isEmpty()) {
+                group("Stats to display");
+                Service selected = store.chatStatsEditor(services);
+                String[] labels = new String[services.size()];
+                for (int i = 0; i < labels.length; i++) labels[i] = services.get(i).label;
+                choose("Chat service", "Choose which stats to show for this service.", selected.label,
+                        labels, services.indexOf(selected), i -> store.setChatStatsEditor(services.get(i)));
+                for (ChatMetric metric : ChatMetric.values()) if (metric.supported(selected))
+                    toggle(metric.settingLabel(selected), null, store.chatMetricShown(selected, metric),
+                            on -> store.setChatMetricShown(selected, metric, on));
+            }
+        }
         group("Hidden chatters");
-        hiddenChattersRow();
+        hiddenChattersRow(null);
+        for (Service service : ChatMetric.services()) hiddenChattersRow(service);
     }
 
     /** A box of chat usernames whose messages never show, with Save. */
-    private void hiddenChattersRow() {
-        TextView note = Ui.text(this, "Messages from these usernames never show. Type names separated by commas, then Save.", 13, Ui.MUTED, false);
-        note.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 6));
-        pane.addView(note);
+    private void hiddenChattersRow(Service service) {
+        if (service == null) {
+            TextView note = Ui.text(this, "Messages from these usernames never show. Type names separated by commas, then Save.", 13, Ui.MUTED, false);
+            note.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 6));
+            pane.addView(note);
+        }
+        TextView label = Ui.text(this, service == null ? "All services" : service.label, 14, Ui.TEXT, true);
+        label.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), 0, 0);
+        pane.addView(label);
         LinearLayout r = new LinearLayout(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
         EditText field = new EditText(this);
-        field.setText(store.hiddenChattersText());
+        field.setText(store.hiddenChattersText(service));
         field.setHint(I18n.t("username, username"));
         field.setHintTextColor(Ui.MUTED);
         field.setTextColor(Ui.TEXT);
@@ -654,9 +729,9 @@ public class SettingsActivity extends Activity {
         r.addView(field, flp);
         TextView save = Ui.button(this, "Save");
         save.setOnClickListener(v -> {
-            store.setHiddenChatters(field.getText().toString());
-            field.setText(store.hiddenChattersText());
-            Toast.makeText(this, I18n.t(store.hiddenChattersText().isEmpty() ? "No hidden chatters" : "Saved"), Toast.LENGTH_SHORT).show();
+            store.setHiddenChatters(service, field.getText().toString());
+            field.setText(store.hiddenChattersText(service));
+            Toast.makeText(this, I18n.t(store.hiddenChattersText(service).isEmpty() ? "No hidden chatters" : "Saved"), Toast.LENGTH_SHORT).show();
         });
         field.setOnEditorActionListener((v, id, e) -> {
             save.requestFocus();
@@ -829,6 +904,9 @@ public class SettingsActivity extends Activity {
             lastGroup = it.group;
             clearRow(it.label, it.note, it.any, it.run);
         }
+        int saved = ChatStatsHistory.all().length();
+        link(I18n.f("Saved chat stats (%d)", saved), saved == 0 ? "Each stream's chat stats are saved when you leave it (Settings → Chat → Chat stats)"
+                : "Choose one to see its stats", this::savedChatStats);
         group("Storage");
         link("Storage dashboard", null, () -> {
             Sheet sheet = Sheet.show(this, "Storage dashboard", rows ->

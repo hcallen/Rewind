@@ -15,7 +15,7 @@ final class LiveBar extends LinearLayout {
     private final Store store;
     private final Runnable fromStart, touched, multi;
     private TextView first;
-    private Channel shown;
+    private TextView pauseBadge, hint;
     private boolean paused;
 
     LiveBar(Activity a, ImageLoader images, Store store, Runnable fromStart, Runnable multi, Runnable touched) {
@@ -35,11 +35,12 @@ final class LiveBar extends LinearLayout {
     void setPaused(boolean on) {
         if (paused == on) return;
         paused = on;
-        if (shown != null) show(shown);
+        if (pauseBadge != null) pauseBadge.setVisibility(on ? VISIBLE : GONE);
+        if (hint != null) hint.setText(I18n.t(on ? "OK play · hold OK for options" : "OK pause · hold OK for options"));
     }
 
     void show(Channel c) {
-        shown = c;
+        pauseBadge = hint = null;
         removeAllViews();
         LinearLayout top = new LinearLayout(a);
         top.setOrientation(HORIZONTAL);
@@ -56,19 +57,20 @@ final class LiveBar extends LinearLayout {
             protected void onMeasure(int widthSpec, int heightSpec) {
                 int room = MeasureSpec.getSize(widthSpec), free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
                 if (MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED) {
-                    int[] w = new int[getChildCount()];
-                    for (int i = 1; i < w.length; i++) {
+                    int rest = room, chipWidth = 0;
+                    for (int i = 1; i < getChildCount(); i++) {
                         android.view.View v = getChildAt(i);
+                        if (i > 1 && v.getVisibility() == GONE) continue;
                         v.measure(free, free);
                         LayoutParams lp = (LayoutParams) v.getLayoutParams();
-                        w[i] = v.getMeasuredWidth() + lp.leftMargin + lp.rightMargin;
+                        int width = v.getMeasuredWidth() + lp.leftMargin + lp.rightMargin;
+                        rest -= width;
+                        if (i == 1) chipWidth = width;
                     }
-                    int rest = room;
-                    for (int x : w) rest -= x;
-                    if (w.length > 2) {
-                        boolean tight = rest < Ui.dp(a, 90);
+                    if (getChildCount() > 2) {
+                        boolean tight = paused && rest < Ui.dp(a, 90);
                         getChildAt(1).setVisibility(tight ? GONE : VISIBLE);
-                        if (tight) rest += w[1];
+                        if (tight) rest += chipWidth;
                     }
                     nm.setMaxWidth(Math.max(Ui.dp(a, 40), rest));
                 }
@@ -80,7 +82,11 @@ final class LiveBar extends LinearLayout {
         nm.setEllipsize(TextUtils.TruncateAt.END);
         name.addView(nm);
         name.addView(Ui.serviceChip(a, c.service, 11), Ui.gap(a));
-        if (paused && c.live) name.addView(Ui.text(a, "Paused", 14, Ui.ACCENT, true), Ui.gap(a));
+        if (c.live) {
+            pauseBadge = Ui.text(a, "Paused", 14, Ui.ACCENT, true);
+            pauseBadge.setVisibility(paused ? VISIBLE : GONE);
+            name.addView(pauseBadge, Ui.gap(a));
+        }
         info.addView(name);
         if (!c.liveTitle.isEmpty()) {
             TextView t = Ui.rawText(a, c.liveTitle, 15, Ui.TEXT, false);
@@ -95,7 +101,7 @@ final class LiveBar extends LinearLayout {
         first = null;
         // While a stream plays, hold OK / Menu has all of these (and more), so the bar only says what's on.
         if (c.live) {
-            TextView hint = Ui.text(a, paused ? "OK play · hold OK for options" : "OK pause · hold OK for options", 13, Ui.MUTED, false);
+            hint = Ui.text(a, paused ? "OK play · hold OK for options" : "OK pause · hold OK for options", 13, Ui.MUTED, false);
             hint.setPadding(0, Ui.dp(a, 10), 0, 0);
             addView(hint);
             return;

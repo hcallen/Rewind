@@ -146,7 +146,13 @@ final class Links {
         // Twitch
         if ((m = TWITCH_CHANNEL.matcher(u)).find()) {
             if (!Provider.of(Service.TWITCH).ready()) throw new Exception(Provider.of(Service.TWITCH).notReadyReason());
-            for (Channel c : Provider.of(Service.TWITCH).search(m.group(1))) {
+            TwitchProvider twitch = (TwitchProvider) Provider.of(Service.TWITCH);
+            Channel live = twitch.liveByLogin(m.group(1));
+            if (live != null) {
+                openLive(live);
+                return;
+            }
+            for (Channel c : twitch.search(m.group(1))) {
                 if (c.login.equalsIgnoreCase(m.group(1))) {
                     Channel full = Provider.of(Service.TWITCH).channel(c.id);
                     if (full.live) openLive(full);

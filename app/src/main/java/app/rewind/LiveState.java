@@ -41,8 +41,13 @@ final class LiveState {
 
     /** A copy of the last check, or null when there hasn't been one. */
     static synchronized Snapshot read() {
+        return newerThan(0);
+    }
+
+    /** Skip copying every live channel when the caller already has this snapshot. */
+    static synchronized Snapshot newerThan(long seen) {
         load();
-        if (at <= 0) return null;
+        if (at <= seen || at > System.currentTimeMillis()) return null;
         Map<String, Channel> copy = new HashMap<>();
         for (Map.Entry<String, Channel> e : live.entrySet()) copy.put(e.getKey(), e.getValue().copy());
         return new Snapshot(copy, at);

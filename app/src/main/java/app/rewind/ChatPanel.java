@@ -175,7 +175,15 @@ final class ChatPanel extends ChatLines {
         });
     }
 
+    /** Counts the replay for Chat stats as it plays (set by the stream view; may be null). */
+    ChatStats stats;
+
     private void show(ChatSource.Message m) {
+        ChatStats cs = stats;
+        if (cs != null) {
+            cs.message(m.user, m.roles, m.at);
+            if (m.rendered != null) cs.emotes(m.rendered.parts);
+        }
         setAvailable();
         if (empty.getParent() != null) removeView(empty);
         SpannableStringBuilder b;
@@ -195,7 +203,7 @@ final class ChatPanel extends ChatLines {
         t.setPadding(0, Ui.dp(getContext(), 3), 0, Ui.dp(getContext(), 3));
         shadow(t);
         // Filtered lines stay in the list, hidden, so switching a setting applies at once both ways.
-        LiveChat.tag(t, m.user, m.emoteOnly, LiveChat.isBot(m.user, m.text), store);
+        LiveChat.tag(t, m.user, m.emoteOnly, LiveChat.isBot(m.user, m.text), store, emoteService);
         addView(t);
         trim(MAX_LINES, MAX_LINES * 4);
     }
@@ -241,7 +249,7 @@ final class ChatPanel extends ChatLines {
     /** Shows or hides the filtered lines already on screen (after a filter setting changes). */
     void applyEmoteOnly() {
         shownFilters = filters();
-        LiveChat.applyFilters(this, store);
+        LiveChat.applyFilters(this, store, emoteService);
     }
 
     /** After the text size changes: resize the lines already shown. */

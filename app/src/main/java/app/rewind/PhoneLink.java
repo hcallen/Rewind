@@ -342,6 +342,14 @@ final class PhoneLink {
             case "/stats":
                 send(out, "200 OK", "text/html; charset=utf-8", Stats.pageHtml());
                 return;
+            case "/chatstats.json": { // every saved stream's chat stats, as a file to keep or analyse
+                byte[] json = ChatStatsHistory.export().toString(2).getBytes(StandardCharsets.UTF_8);
+                out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Disposition: attachment; filename=\"rewind-chat-stats.json\""
+                        + "\r\nContent-Length: " + json.length + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                out.write(json);
+                out.flush();
+                return;
+            }
             case "/history": {
                 String err = post ? WebHistory.apply(text) : null;
                 if (err != null) {
@@ -623,6 +631,11 @@ final class PhoneLink {
     /** This page's port, e.g. 13390. */
     static synchronized int port() {
         return server != null && !server.isClosed() ? server.getLocalPort() : 13390;
+    }
+
+    /** The page's path name (/rewind). */
+    static String key() {
+        return KEY;
     }
 
     /** This page's address, e.g. http://192.168.1.20:13390/rewind. */

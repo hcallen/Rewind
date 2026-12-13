@@ -187,6 +187,7 @@ final class KickProvider extends Provider {
             x.durationMs = s.optLong("duration") * 1000;
             x.startedAt = J.utc(J.str(s, "start_time"));
             x.live = s.optBoolean("is_live");
+            x.views = s.optLong("viewer_count", s.optLong("views"));
             if (x.live) x.durationMs = Math.max(0, System.currentTimeMillis() - x.startedAt);
             JSONObject cat = s.optJSONObject("category");
             if (cat != null) x.category = J.str(cat, "name");
@@ -301,6 +302,7 @@ final class KickProvider extends Provider {
                     JSONObject id = s.optJSONObject("identity");
                     if (id != null) x.color = J.color(J.str(id, "color"), x.color);
                     x.badges = Badges.kick(id);
+                    x.roles = ChatStats.kickRoles(id);
                 }
                 out.add(x);
             }

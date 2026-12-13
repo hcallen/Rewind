@@ -37,6 +37,7 @@ import java.util.concurrent.Executors;
  * progress plays from its recording window, so it can be watched from the start, saved, and followed
  * right up to live; a Kick recording still in progress plays as a snapshot of the stream so far.
  */
+@androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 final class NativeStream extends StreamView {
     private static final long LIVE_OVERLAY_MS = 6000;
     private static final long OVERLAY_MS = 4000;
@@ -89,6 +90,7 @@ final class NativeStream extends StreamView {
     /** Kick past streams: synchronized chat replay. */
     private ChatPanel chat;
     private final StreamHealth health;
+    private ChatStats chatStats;
     private FrameLayout dimOverlay;
     /** Kick past streams: chat activity along the stream (null until worked out). */
     private Hype.Map hypeLoaded;
@@ -282,7 +284,18 @@ final class NativeStream extends StreamView {
                 loadHype();
             }
         }
-        health = new StreamHealth(root);
+        health = new StreamHealth(root, store);
+        if (liveBar != null) health.bottomBars.add(liveBar);
+        if (seekBar != null) health.bottomBars.add(seekBar);
+        health.chatShown = () -> (liveChat != null && liveChat.visible()) || (chat != null && chat.getVisibility() == View.VISIBLE);
+        chatStats = new ChatStats(a, store, io, health);
+        if (liveChat != null) liveChat.stats = chatStats;
+        if (chat != null && video != null) {
+            chat.stats = chatStats;
+            chatStats.reset(video.service, true);
+            chatStats.active(true);
+            chatStats.past(video, chatSrc);
+        }
 
         dimOverlay = Ui.dimOverlay(a, video != null ? video.title : channel.name);
         outer.addView(dimOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -650,7 +663,7 @@ final class NativeStream extends StreamView {
             if (qualityAdjustable()) rows.add(qualityRow());
             if (channel.live && channel.service.liveChat()) rows.add(new Sheet.Row("💬  Chat", "Manage chat settings", () -> chatMenu(true), false));
             rows.add(audioOnlyRow(this::audioOnlyOn));
-            rows.add(health.row());
+            rows.add(health.row(a, backTo(true, "📊")));
             if (!several()) rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(true, "🌙")), false));
             boolean fol = store.isFollowed(channel);
             rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
@@ -700,6 +713,8 @@ final class NativeStream extends StreamView {
             }, backToChat(true, "↔")), false));
             chatLookRows(rows, true, () -> liveChat.relayout());
         }
+        if (liveChat != null && channel.live && channel.service.liveChat()) rows.add(chatStats.row(channel.service, false,
+                backToChat(true, "📈"), () -> chatStats.live(channel)));
         rows.add(new Sheet.Row("💬  Chat on your phone", "A QR code to open the channel and chat there",
                 () -> Sheet.qr(a, "Chat on your phone", channel.name, QrActivity.link(channel), backToChat(true, "💬  Chat on your phone")), false));
     }
@@ -723,6 +738,8 @@ final class NativeStream extends StreamView {
                 }, backToChat(false, "↔")), false));
                 chatLookRows(rows, false, this::relayout);
             }
+            rows.add(chatStats.row(video.service, true, backToChat(false, "📈"),
+                    () -> chatStats.past(video, chatSrc)));
         }
         // Only when there is a map to show. Switched off it isn't worked out, so then whenever there could be one.
         if (hypeLoaded != null || (Hype.possible(video, chatSrc) && !hypeNone && (!store.hypeMap() || hypeAsked))) rows.add(new Sheet.Row("🔥  Hype map", store.hypeMap() ? "Shown" : "Hidden", () -> {
@@ -769,6 +786,7 @@ final class NativeStream extends StreamView {
             if (chat != null) chat.applyEmoteOnly();
             if (liveChat != null) liveChat.applyEmoteOnly();
         }, true));
+
     }
 
     private void updateHealth() {
@@ -779,24 +797,14 @@ final class NativeStream extends StreamView {
                 : player.isPlaying() ? StreamHealth.State.PLAYING : StreamHealth.State.LOADING;
         androidx.media3.common.Format vf = player.getVideoFormat();
         androidx.media3.common.Format af = player.getAudioFormat();
-        StringBuilder b = new StringBuilder();
-        if (vf != null) {
-            b.append(StreamHealth.format(vf.width > 0 && vf.height > 0 ? vf.width + "×" + vf.height : "",
-                    vf.frameRate, vf.bitrate / 1000.0));
-            if (vf.codecs != null && !vf.codecs.isEmpty()) {
-                if (b.length() > 0) b.append('\n');
-                b.append(I18n.t("Video")).append("  ").append(vf.codecs);
-            }
-        }
-        if (af != null && af.sampleRate > 0) {
-            if (b.length() > 0) b.append('\n');
-            b.append(I18n.t("Audio")).append("  ").append(af.sampleRate / 1000).append(" kHz");
-            if (af.bitrate > 0) b.append(" · ").append(af.bitrate / 1000).append(" kbps");
-        }
+        String[][] info = {
+                {"Video", vf == null ? "" : StreamHealth.format(vf.width > 0 && vf.height > 0 ? vf.width + "×" + vf.height : "", vf.frameRate, vf.bitrate / 1000.0)},
+                {"Codec", vf == null || vf.codecs == null ? "" : vf.codecs},
+                {"Audio", af == null || af.sampleRate <= 0 ? "" : af.sampleRate / 1000 + " kHz" + (af.bitrate > 0 ? " · " + af.bitrate / 1000 + " kbps" : "")}};
         long offset = video == null ? player.getCurrentLiveOffset() : C.TIME_UNSET;
         androidx.media3.exoplayer.DecoderCounters counters = player.getVideoDecoderCounters();
         if (counters != null) counters.ensureUpdated();
-        health.render(state, b.toString(), player.getTotalBufferedDuration() / 1000.0,
+        health.render(state, info, player.getTotalBufferedDuration() / 1000.0,
                 offset < 0 ? -1 : offset / 1000.0, counters == null ? -1 : counters.droppedBufferCount);
     }
 
@@ -1119,7 +1127,7 @@ final class NativeStream extends StreamView {
                     ? I18n.f("%d busy moments in chat", hypeLoaded.moments(video.durationMs).size())
                     : I18n.t("Jump to chat's busiest moments"), this::hypeMoments, false));
             rows.add(audioOnlyRow(this::audioOnlyOn));
-            rows.add(health.row());
+            rows.add(health.row(a, backTo(false, "📊")));
             rows.add(new Sheet.Row("✓  Mark as watched and close", null, () -> {
                 store.markWatched(video);
                 startApplied = false; // keep the watched mark
@@ -1142,6 +1150,12 @@ final class NativeStream extends StreamView {
             return;
         }
         Ui.openLive(a, c);
+    }
+
+    @Override
+    void refreshChatFilters() {
+        if (chat != null) chat.applyEmoteOnly();
+        if (liveChat != null) liveChat.applyEmoteOnly();
     }
 
     @Override
@@ -1426,6 +1440,8 @@ final class NativeStream extends StreamView {
         main.removeCallbacksAndMessages(null);
         io.shutdownNow();
         if (images != null) images.shutdown();
+        chatStats.stop();
+        health.release();
         if (liveChat != null) liveChat.release();
         if (chat != null) chat.release();
         if (player != null) player.release();

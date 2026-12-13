@@ -52,7 +52,8 @@ public class MainActivity extends Activity {
     private TextView liveStatus;
     private boolean followLoading;
     /** At the top of the page: when it last checked who's live. At the bottom, only while checking: a pop-up. */
-    private TextView liveClock, livePopup;
+    private TextView liveClock;
+    private View livePopup;
     /** Covers home while it first checks who's live (the remote waits then), so it never looks stuck. */
     private View loadingScreen;
 
@@ -219,10 +220,18 @@ public class MainActivity extends Activity {
 
         android.widget.FrameLayout root = side.wrap(scroll);
         // A little pop-up at the bottom, only while it's checking who's live.
-        livePopup = Ui.rawText(this, "↻  " + I18n.t("Checking who's live…"), 14, 0xFF0B0D0E, true);
-        livePopup.setPadding(Ui.dp(this, 16), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
-        livePopup.setBackground(Ui.rounded(Ui.ACCENT, Ui.dp(this, 18)));
-        livePopup.setVisibility(View.GONE);
+        LinearLayout pill = new LinearLayout(this);
+        pill.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        pill.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
+        pill.setBackground(Ui.rounded(Ui.ACCENT, Ui.dp(this, 18)));
+        android.widget.ProgressBar popSpin = new android.widget.ProgressBar(this);
+        popSpin.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xFF0B0D0E));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(Ui.dp(this, 16), Ui.dp(this, 16));
+        slp.rightMargin = Ui.dp(this, 10);
+        pill.addView(popSpin, slp);
+        pill.addView(Ui.rawText(this, I18n.t("Checking who's live…"), 14, 0xFF0B0D0E, true));
+        pill.setVisibility(View.GONE);
+        livePopup = pill;
         android.widget.FrameLayout.LayoutParams plp = new android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL);
         plp.bottomMargin = Ui.dp(this, 24);
@@ -380,9 +389,15 @@ public class MainActivity extends Activity {
     private final Runnable liveTick = new Runnable() {
         @Override
         public void run() {
+            // A slow service can outlast the interval. Let it finish instead of invalidating
+            // its generation and starting the same requests again.
+            if (followLoading) {
+                main.postDelayed(this, 5000L);
+                return;
+            }
             if (adoptShared()) return; // it schedules the next tick
             if (liveCheckDue()) loadFollowing();
-            main.postDelayed(this, Math.max(1000L, Store.liveCheckSec() * 1000L - (System.currentTimeMillis() - lastFollowLoad)));
+            main.postDelayed(this, nextLiveCheck());
         }
     };
 
@@ -390,6 +405,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         main.removeCallbacks(liveTick);
+        main.removeCallbacks(partialLive);
         main.removeCallbacks(clockTick);
         if (holdKeys) releaseKeys(false);
     }
@@ -399,7 +415,7 @@ public class MainActivity extends Activity {
         super.onResume();
         main.removeCallbacks(liveTick);
         // The next check when it's due (counting from the last one), not a full interval from now.
-        main.postDelayed(liveTick, Math.max(1000L, Store.liveCheckSec() * 1000L - (System.currentTimeMillis() - lastFollowLoad)));
+        main.postDelayed(liveTick, nextLiveCheck());
         main.removeCallbacks(clockTick);
         main.postDelayed(clockTick, 30_000);
         applyLayout();
@@ -410,7 +426,6 @@ public class MainActivity extends Activity {
             fillContinue();
             fillWatchLater();
             fillPast();
-            fillRecent();
             fillLineups();
             loadFollowing();
             return;
@@ -419,7 +434,6 @@ public class MainActivity extends Activity {
         fillContinue();
         fillWatchLater();
         fillPast();
-        fillRecent();
         fillLineups();
         Importer.repairNames();
         // Opening Rewind: check who's live, holding the remote until that's in (every row is still arriving).
@@ -428,7 +442,7 @@ public class MainActivity extends Activity {
         if (!startFocusSet && openFromSaved()) return;
         if (!startFocusSet) holdKeysWhileLoading();
         else if (adoptShared()) return;
-        if (!startFocusSet || !followKeys().equals(lastFollowKeys) || liveCheckDue()) loadFollowing();
+        if (!followKeys().equals(lastFollowKeys) || (!followLoading && (!startFocusSet || liveCheckDue()))) loadFollowing();
         else {
             fillFollowing();
             loadPast(false);
@@ -459,9 +473,10 @@ public class MainActivity extends Activity {
      * instead of asking every service again. True when it did.
      */
     private boolean adoptShared() {
-        LiveState.Snapshot snap = LiveState.read();
+        if (followLoading) return false;
+        LiveState.Snapshot snap = LiveState.newerThan(seenSavedAt);
         long interval = Store.liveCheckSec() * 1000L;
-        if (snap == null || snap.at <= seenSavedAt || snap.age() > interval - 10_000 || !followKeys().equals(lastFollowKeys)) return false;
+        if (snap == null || snap.age() > interval - 10_000 || !followKeys().equals(lastFollowKeys)) return false;
         seenSavedAt = snap.at;
         Map<String, Channel> m = fresh == null ? new HashMap<>() : new HashMap<>(fresh);
         for (Store.Followed f : store.allFollowed()) {
@@ -516,8 +531,13 @@ public class MainActivity extends Activity {
         }
     }
 
+    private long nextLiveCheck() {
+        long age = System.currentTimeMillis() - lastFollowLoad;
+        return age < 0 ? 1000L : Math.max(1000L, Store.liveCheckSec() * 1000L - age);
+    }
+
     private boolean liveCheckDue() {
-        return System.currentTimeMillis() - lastFollowLoad >= Store.liveCheckSec() * 1000L - 1000;
+        return nextLiveCheck() <= 1000L;
     }
 
     /**
@@ -941,15 +961,28 @@ public class MainActivity extends Activity {
 
     // ---------------- Live now & Following ----------------
 
+    private final Runnable partialLive = () -> {
+        if (!gone() && followLoading && !holdKeys) steadyOrTop(() -> fillFollowing(true));
+    };
+
     private void fillFollowing() {
+        main.removeCallbacks(partialLive);
+        fillFollowing(false);
+    }
+
+    /** Intermediate service answers only affect Live now. Rebuild the other rows once on completion. */
+    private void fillFollowing(boolean liveOnly) {
         List<Store.Followed> list = store.allFollowed();
         list.removeIf(f -> !Provider.shown(f.service));
         View focused = getCurrentFocus();
         boolean hadLiveFocus = holdFocus(focused, liveRow);
-        boolean hadFollowFocus = holdFocus(focused, followRow);
+        boolean hadFollowFocus = !liveOnly && holdFocus(focused, followRow);
+        if (liveOnly && list.isEmpty()) return;
         liveRow.removeAllViews();
-        followRow.removeAllViews();
-        Ui.setRowVisible(followRow, true);
+        if (!liveOnly) {
+            followRow.removeAllViews();
+            Ui.setRowVisible(followRow, true);
+        }
         if (list.isEmpty()) {
             Ui.setRowVisible(liveRow, false);
             fillFilterBar(liveFilterBar, Collections.emptyMap(), liveFilter, s -> {});
@@ -997,7 +1030,7 @@ public class MainActivity extends Activity {
                 liveStatus.setVisibility(View.GONE);
                 addWatchTogetherCard(liveRow, filteredLive, "live");
                 for (Channel c : filteredLive) addFollowedLiveCard(liveRow, c);
-            } else if (!live.isEmpty()) {
+            } else if (!live.isEmpty() && effLive != null) {
                 Ui.setRowVisible(liveRow, false);
                 if (liveRow.getTag() instanceof View) ((View) liveRow.getTag()).setVisibility(View.VISIBLE); // keep the title and pills
                 liveStatus.setVisibility(View.VISIBLE);
@@ -1010,18 +1043,22 @@ public class MainActivity extends Activity {
                 liveStatus.setVisibility(checking && Store.liveRefreshInfo() ? View.GONE : View.VISIBLE);
                 liveStatus.setText(I18n.t(checking ? "Checking who's live…" : "None of your followed channels are live right now."));
             }
-            // Following: all followed channels (live ones first with live ring), filterable by service.
-            Service effFollow = fillFilterBar(followFilterBar, followCounts, followFilter, s -> {
-                followFilter = s;
-                store.setHomeFilter("following", s);
-                ((android.widget.HorizontalScrollView) followRow.getParent()).scrollTo(0, 0);
-                fillFollowing();
-            });
-            for (Channel c : live) if (effFollow == null || c.service == effFollow) addChannelCard(followRow, c);
-            for (Channel c : off) if (effFollow == null || c.service == effFollow) addChannelCard(followRow, c);
+            if (!liveOnly && store.homeRowShown("following")) {
+                // Following: all followed channels (live ones first with live ring), filterable by service.
+                Service effFollow = fillFilterBar(followFilterBar, followCounts, followFilter, s -> {
+                    followFilter = s;
+                    store.setHomeFilter("following", s);
+                    ((android.widget.HorizontalScrollView) followRow.getParent()).scrollTo(0, 0);
+                    fillFollowing();
+                });
+                for (Channel c : live) if (effFollow == null || c.service == effFollow) addChannelCard(followRow, c);
+                for (Channel c : off) if (effFollow == null || c.service == effFollow) addChannelCard(followRow, c);
+            }
         }
-        fillGroups(list);
-        fillRecent();
+        if (!liveOnly) {
+            fillGroups(list);
+            fillRecent();
+        }
         if (hadLiveFocus) restoreFocus(liveRow, liveFilterBar);
         else if (hadFollowFocus) restoreFocus(followRow, followFilterBar);
         else if (!firstFocusDone) {
@@ -1113,6 +1150,7 @@ public class MainActivity extends Activity {
         View focused = getCurrentFocus();
         boolean hadFocus = holdFocus(focused, groupsCol);
         groupsCol.removeAllViews();
+        if (!store.homeRowShown("groups")) return;
         Map<String, Store.Followed> byKey = new HashMap<>();
         for (Store.Followed f : allFollowed) byKey.put(f.key().toLowerCase(java.util.Locale.ROOT), f);
         for (Store.Group g : store.groups()) {
@@ -1281,6 +1319,7 @@ public class MainActivity extends Activity {
         View focused = getCurrentFocus();
         boolean hadFocus = holdFocus(focused, recentRow);
         recentRow.removeAllViews();
+        if (!store.homeRowShown("recent")) return;
         List<Channel> list = store.recentChannels();
         list.removeIf(c -> !Provider.shown(c.service));
         int limit = store.recentLimit();
@@ -1467,7 +1506,10 @@ public class MainActivity extends Activity {
         fresh = m;
         // Redrawing every row is the slow part: only when someone went live or offline. Viewer counts and
         // titles come with the last service.
-        if (changed) steadyOrTop(this::fillFollowing);
+        if (changed && store.homeRowShown("live")) {
+            main.removeCallbacks(partialLive);
+            main.postDelayed(partialLive, 120);
+        }
     }
 
     // ---------------- Past streams from followed channels ----------------

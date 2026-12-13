@@ -16,7 +16,7 @@ A lightweight app for Android TV, Google TV and Fire TV that puts **BitChute, Ki
 | **Search:** channels from every service in one list | **Channel page:** live now, follow, groups and past streams |
 | ![Live streams settings with When a live stream ends selected](docs/screenshots/live-streams.jpg) | ![The phone & computer page: send links, Watch later, a remote D-pad and the sleep timer, with the TV's settings sections in the menu](docs/screenshots/web.jpg) |
 | **Live streams** lets you choose what happens when a stream ends. | **Companion page:** send links, Watch later, a remote and the sleep timer |
-| ![Settings: sections on the left; Chat on the right, in groups: when to show, then position and size](docs/screenshots/settings.jpg) | ![Your stats: watch time, sessions, streaks and the last two weeks by service](docs/screenshots/stats.jpg) |
+| ![Chat settings with history and per-service controls for Kick chat stats](docs/screenshots/settings.jpg) | ![Your stats: watch time, sessions, streaks and the last two weeks by service](docs/screenshots/stats.jpg) |
 | **Settings:** sections on the left, choices on the right | **Stats:** watch time, streaks, the last two weeks, data used and services |
 
 ## Features
@@ -36,9 +36,12 @@ A lightweight app for Android TV, Google TV and Fire TV that puts **BitChute, Ki
 - **Watch from the start**: join live, resume where you left off, or start from the beginning (Kick, Rumble, Twitch and YouTube).
 - **Pause, rewind and catch up**: go back with ◀ (up to 12 hours on YouTube), then catch up to live at `1.25×`–`2×`.
 - **Live chat**: beside the video or over it with a fully transparent background and shadowed text, with emotes (including 7TV, BetterTTV and FrankerFaceZ) and badges on Kick, Twitch and Rumble.
-- **Chat filters**: hide bots, `!commands`, emote-only messages or chosen chatters. Scan a QR code to chat from your phone.
+- **Chat filters**: hide bots, `!commands`, emote-only messages or chosen chatters. In **Settings → Chat → Hidden chatters**, save comma-separated names under **All services** or just the service you choose. Scan a QR code to chat from your phone.
 - **See what moderators removed** (Twitch): deleted messages stay in chat, dimmed and labelled **Deleted by a moderator**, **Timed out** or **Banned**. Prefer them gone? Turn off **Show messages moderators remove** in **Settings → Chat** or the stream's chat options.
-- **Fast switching**: **CH+ / CH-** steps through your live follows, and **Change stream** searches everything. After your first Twitch stream, the next one starts in about two seconds.
+- **Chat stats**: counted in the background while chat runs and shown in a panel over the video, in the same style as stream health. It says how long they've been counted, then chatters (and what share of the viewers that is), messages, messages a minute now and at the peak, the top chatter and their share of messages, and the top emote's picture with how many times it was used. Each chat adds what it can tell: Twitch has bans, timeouts, deleted messages, sub tiers (Prime, Tier 1–3, gifted) and support (subs, gifted subs, bits and raids); YouTube has Super Chats, Super Stickers, memberships and gifted memberships; Rumble has rants and their total; Odysee has tips. Twitch, Kick, YouTube and Rumble show how many chatters are subscribers, members, moderators, VIPs, followers and more. Kick, YouTube, Rumble, Odysee and Vaughn use a compact overlay. Hold OK during playback and open **Options → Chat → Chat stats** to set collection, panel visibility, corner and history length. Under **Stats to display**, toggle metrics for the current stream’s service. In multi-view, open the options for the stream you want. You can also pick a service in **Settings → Chat → Stats to display**. Saved stats keep the full breakdown. Support counts as a chat message only when it comes with a message of its own. On past streams the replay is counted as it plays (Kick, Twitch and YouTube), next to the stream's views; on Kick the whole stream's chat is also estimated up front. Hidden message types (emote-only, bots, hidden chatters) still count.
+- **YouTube paid chat**: see Super Chat and Super Sticker amounts grouped by the currency shown in chat. **Paid chat total** sums displayed purchases before deductions. Memberships and gifted memberships have their own counts.
+- **Chat stats history**: while chat is active, Rewind saves new chat stats about once a minute, even with the panel hidden, and again when you leave the stream, with the streamer, service, title, date and length (keep the last 5 to 50, in **Settings → Chat → Chat stats**). If you stop watching and come back to the same stream (or the same past stream), the stats pick up where they left off and the panel says how many viewing sessions they add up; parts of a replay you watch again aren't counted twice. Look back at them in **Settings → History & storage**, or on the phone & computer page's History, where **Download JSON** saves them all as one file: every count as its own field, grouped by broadcast with a combined total, and each viewing session's times, chatters, emotes and messages per minute so you can add them up your own way.
+- **Fast switching**: **CH+ / CH-** steps through your live follows, and **Change stream** searches everything. Rewind keeps a recently used Twitch player ready for quick channel changes. Reopening the same live channel resumes the player directly. If a switch stalls, Rewind automatically loads a fresh player.
 - **Quality, captions (YouTube) and audio only**, which saves data.
 
 ### Past streams
@@ -64,11 +67,11 @@ A lightweight app for Android TV, Google TV and Fire TV that puts **BitChute, Ki
 - **Go-live pop-ups**: press **OK** to switch to the channel, or hold **OK** to watch it beside your stream.
 
 ### Stream health and performance
-- **Hold OK** or press **Menu** during playback and choose **Stream health**. Each stream has its own overlay, including in multi-view. It shows playback status and time spent buffering since opening the monitor, plus the measurements the player reports, such as resolution, frame rate, bitrate, dropped frames, buffered seconds and live delay.
+- **Hold OK** or press **Menu** during playback and choose **Stream health** to show it and pick its corner, or use **Settings → Watching → Stream health**. Your choice stays on as you change streams, including in multi-view. It shows playback status and time spent buffering since it opened, plus the measurements the player reports, such as resolution, frame rate, bitrate, codec, dropped frames, buffered seconds and live delay. With chat stats in the same corner, the two stack at the same width; both move aside to keep clear of the chat and the seek bar.
 - **Settings → Watching** includes **Low memory mode** for smaller pictures, a smaller image cache and shorter built-in player buffers. Rewind also adapts thumbnails to fast scrolling and memory pressure.
 - **Preload channels** keeps live channel details ready for switching. **Recover frozen streams** retries stalled playback up to three times. Both switches are in **Watching** on the TV and phone.
 - **History & storage** on the TV and **History** on the phone include a **Storage dashboard** for cached pictures, web pages, history, settings and free space.
-- **About & updates → Startup diagnostics** shows app setup, first layout, live check duration, each service's check time and time until the remote is ready on both the TV and phone page.
+- **About & updates → Startup diagnostics** shows app setup, first layout, live check duration, each service’s check time, time until the remote is ready, and how long Twitch took to report playback with a fresh or reused player. These timings are available on the TV and phone page.
 
 ### Phone & computer page
 Choose **Phone & computer** in the side menu and scan the QR code, or open `http://<tv-ip>:13390/rewind` on the same network.
@@ -150,7 +153,7 @@ Rewind appears in the TV's app row (on Fire TV, under **Your Apps & Games**). Up
 | Live stream | ◀ | Rewind (Kick, Rumble, Twitch & YouTube). Hold for bigger steps, OK plays from there, Back returns to live |
 | Live stream | OK / Play-Pause | Pause or play. It resumes where you paused; **Jump to live** in the options goes back to now |
 | Live stream | ▲ ▼ ▶ | Info bar (channel, title, viewers) |
-| Live stream | Hold OK / Menu | Options: add or change stream, jump to live (when behind), watch from the start, past streams, quality, chat (position, size, filters, chat from your phone), audio only, stream health, sleep timer, follow, open on your phone. Each service shows the options it supports |
+| Live stream | Hold OK / Menu | Options: add or change stream, jump to live (when behind), watch from the start, past streams, quality, chat (position, size, filters, chat stats, chat from your phone), audio only, stream health, sleep timer, follow, open on your phone. Each service shows the options it supports |
 | Live stream | CH+ / CH- | Zap to the next / previous live stream |
 | Multi-view | ◀ ▲ ▼ ▶ | Pick a stream; it gets the sound and chat. The first press shows which one is picked. While its progress bar shows, ◀ ▶ seek |
 | Multi-view | OK | Pause or play the picked stream |

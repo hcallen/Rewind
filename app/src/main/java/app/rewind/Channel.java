@@ -23,6 +23,14 @@ final class Channel implements Serializable {
     long viewers;
     String liveThumb = "";
     long liveStartedAt;
+    /** Elapsed realtime of a Twitch streams response. Never persisted in the Home snapshot. */
+    long twitchCheckedAt;
+
+    boolean recentTwitchLive() {
+        long age = android.os.SystemClock.elapsedRealtime() - twitchCheckedAt;
+        return service == Service.TWITCH && live && !liveVideoId.isEmpty() && twitchCheckedAt > 0
+                && age >= 0 && age < 30_000;
+    }
     /** Kick and Rumble: a live HLS URL the app's own player can play. */
     String playUrl = "";
     /** Twitch / YouTube / Rumble: the id of the live video (YouTube video id, Rumble permalink). */
@@ -57,6 +65,7 @@ final class Channel implements Serializable {
         c.viewers = viewers;
         c.liveThumb = liveThumb;
         c.liveStartedAt = liveStartedAt;
+        c.twitchCheckedAt = twitchCheckedAt;
         c.playUrl = playUrl;
         c.liveVideoId = liveVideoId;
         c.hasPastStreams = hasPastStreams;

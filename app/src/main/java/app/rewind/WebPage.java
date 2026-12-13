@@ -231,7 +231,7 @@ final class WebPage {
 html{overflow-y:scroll;scrollbar-color:#3a4248 var(--bg)}
 *{box-sizing:border-box}[hidden]{display:none!important}
 .navsep{font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);padding:14px 14px 2px}
-.shead{font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:18px 0 2px}
+.shead{font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:26px 0 0 4px}
 .hrow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--line)}.hrow:first-child{border-top:0;padding-top:0}.hrow:last-child{padding-bottom:0}.hrow .sub{margin:2px 0 0}.hrow button{margin:0;flex:none}.hrow select{flex:none;max-width:45%}
 .crash{border-top:1px solid #2a3035;padding:8px 0}.crash:first-child{border-top:0}.crash summary{cursor:pointer;line-height:1.4}.crash pre{white-space:pre-wrap;word-break:break-word;font-size:12px;background:#0b0d0e;padding:10px;border-radius:8px;max-height:420px;overflow:auto}
 .priv{margin:0;padding-left:20px;color:var(--muted);line-height:1.5}.priv li{margin:4px 0}
@@ -448,12 +448,16 @@ function itemS(it){var id=esc(it.id),note=it.note?"<small class=snote>"+esc(it.n
  if(it.type=='bool')return "<label class='check sitem'><input type=checkbox data-id='"+id+"'"+(it.value=='true'?' checked':'')+" onchange='setB(this)'><span>"+esc(it.label)+note+"</span></label>";
  if(it.type=='choice')return "<div class=sitem><label class=lbl>"+esc(it.label)+"</label>"+note+"<select data-id='"+id+"' onchange='setC(this)'>"+it.options.map(function(o){return "<option value='"+esc(o[0])+"'"+(o[0]==it.value?' selected':'')+">"+esc(o[1])+"</option>"}).join('')+"</select></div>";
  return "<div class=sitem><label class=lbl>"+esc(it.label)+"</label>"+note+"<textarea id='si_"+id+"' rows=3 autocomplete=off autocapitalize=none spellcheck=false placeholder='username, username'>"+esc(it.value)+"</textarea><div class=btns><button class=go data-id='"+id+"' onclick='setT(this)'>Save</button></div></div>"}
+/* A section's settings in boxes: each sub-heading (like the TV's) starts a new box under it. */
+function cardsS(items,desc){var h='',cur=desc?"<p class=sub>"+esc(desc)+"</p>":'';
+ function flush(){if(cur)h+="<div class=card>"+cur+"</div>";cur=''}
+ items.forEach(function(it){if(it.type=='heading'){flush();h+=itemS(it)}else cur+=itemS(it)});flush();return h}
 function renderS(o){var h='',n='';o.groups.forEach(function(g){
  if(g.id=='about'){if($('sAbout'))$('sAbout').innerHTML=g.items.map(itemS).join('');return}
  if(sGroup&&g.id!=sGroup)return;
- if(sGroup){$('sTitle').textContent=g.title;$('sDesc').textContent=g.desc||'';h+="<div class=card>"+g.items.map(itemS).join('')+"</div>";return}
+ if(sGroup){$('sTitle').textContent=g.title;$('sDesc').textContent=g.desc||'';h+=cardsS(g.items);return}
  n+="<button class=chip data-g='"+esc(g.id)+"' onclick='goS(this)'>"+esc(g.title)+"</button>";
- h+="<div class=grp id='sg_"+esc(g.id)+"'>"+esc(g.title)+"</div><div class=card>"+(g.desc?"<p class=sub>"+esc(g.desc)+"</p>":"")+g.items.map(itemS).join('')+"</div>"});
+ h+="<div class=grp id='sg_"+esc(g.id)+"'>"+esc(g.title)+"</div>"+cardsS(g.items,g.desc)});
  var a=document.activeElement;if(a&&a.tagName=='TEXTAREA'&&$('sAll').contains(a))return;$('sNav').innerHTML=n;$('sAll').innerHTML=h}
 function unhideS(el){saveS({unhide:el.getAttribute('data-k')})}
 function goS(el){var g=$('sg_'+el.getAttribute('data-g'));if(g)g.scrollIntoView({behavior:'smooth'})}
@@ -512,8 +516,10 @@ function editF(body,done){return fetch(K+'/follows/edit',{method:'POST',body:JSO
 function setGrp(g){fgrp=g||'';renderF()}
 function togOpen(el){var k=kOf(el);fopen=fopen==k?'':k;renderF()}
 function keyNewG(ev,inp){if(ev.key=='Enter'){ev.preventDefault();addNewG(kOf(inp),inp)}}
+/* A bulk action is done: nothing stays selected (else it would count, and be acted on again, out of sight). */
+function bulkDone(t){fsel={};renderF();say(t)}
 function saveBulkNewG(){var inp=$('fbnewIn'),g=(inp.value||'').trim();if(!g){say('Type a group name first');return}
- inp.value='';$('fbnew').hidden=true;editF({action:'group_add',keys:Object.keys(fsel),group:g})}
+ inp.value='';$('fbnew').hidden=true;editF({action:'group_add',keys:Object.keys(fsel),group:g},bulkDone)}
 function renderF(){var q=($('fq').value||'').trim().toLowerCase(),n={};
  F.follows.forEach(function(f){n[f.service]=(n[f.service]||0)+1});
  var ch=[['','All',F.follows.length]];[['KICK','Kick'],['RUMBLE','Rumble'],['TWITCH','Twitch'],['YOUTUBE','YouTube']].forEach(function(s){if(n[s[0]])ch.push([s[0],s[1],n[s[0]]])});
@@ -554,13 +560,13 @@ function createGrp(){var e=$('newGrp'),g=(e.value||'').trim();if(!g){say('Type a
 function delGrp(g){if(!confirm('Delete group "'+g+'"? Channels stay followed.'))return;if(fgrp==g)fgrp='';editF({action:'group_delete',group:g})}
 function addSelToGroup(sel){var g=sel.value;sel.value='';if(!g)return;
  if(g=='__new__'){$('fbnew').hidden=false;$('fbnewIn').focus();return}
- $('fbnew').hidden=true;editF({action:'group_add',keys:Object.keys(fsel),group:g})}
+ $('fbnew').hidden=true;editF({action:'group_add',keys:Object.keys(fsel),group:g},bulkDone)}
 function selF(k,on){if(on)fsel[k]=1;else delete fsel[k];renderF()}
 function selAll(){(F.shown||[]).forEach(function(f){fsel[f.key]=1});renderF()}
 function unF(keys){if(!keys.length)return;var items=F.follows.filter(function(f){return keys.indexOf(f.key)>=0});
  if(keys.length>1&&!confirm('Unfollow '+keys.length+' channels?'))return;
  editF({action:'unfollow',keys:keys},function(t){keys.forEach(function(k){delete fsel[k]});renderF();sayUndo(t,function(){editF({action:'follow',items:items})})})}
-function hideSel(){editF({action:'hide',keys:Object.keys(fsel)})}
+function hideSel(){editF({action:'hide',keys:Object.keys(fsel)},bulkDone)}
 function loadKeys(){fetch(K+'/keys?show=1',{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(o){
  keysLoaded=true;for(var n in o){var e=$('k_'+n);if(e&&e.dataset.dirty!='1'){e.value=o[n];e.dataset.orig=o[n]}}}).catch(function(){})}
 var keysLoaded=false;
