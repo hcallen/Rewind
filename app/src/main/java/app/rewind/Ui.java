@@ -48,7 +48,7 @@ final class Ui {
 
     /** Like {@link #text}, without translating — for user-authored names and stream titles. */
     static TextView rawText(Context c, String s, float sp, int color, boolean bold) {
-        TextView t = new TextView(c);
+        TextView t = new TriText(c);
         t.setText(s == null ? "" : s);
         t.setTextSize(sp);
         t.setTextColor(color);
@@ -672,7 +672,7 @@ final class Ui {
 
     /** "Hide channel" for a tile's hold-OK menu: it's no longer suggested or shown in live lists and past streams. */
     static Sheet.Row hideRow(Activity a, Store store, Channel c, Runnable changed) {
-        return new Sheet.Row("🚫  " + I18n.t("Hide channel"), I18n.t("Not shown in live lists, past streams or zapping · Settings → Watching to show again"), () -> {
+        return new Sheet.Row("🚫  " + I18n.t("Hide channel"), I18n.t("Not shown in live lists, past streams or zapping · Settings ▶ Watching to show again"), () -> {
             store.setHidden(c, true);
             android.widget.Toast.makeText(a, I18n.f("%s is hidden", c.name == null || c.name.isEmpty() ? c.id : c.name), android.widget.Toast.LENGTH_LONG).show();
             if (changed != null) changed.run();

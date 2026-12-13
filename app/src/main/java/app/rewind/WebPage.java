@@ -325,6 +325,7 @@ body.off #off{display:flex}body.off .dot{background:var(--bad)}
 #toast{display:flex;align-items:center;gap:12px}#toast button{margin:0;padding:6px 12px;font-size:14px}
 .pad{display:grid;grid-template-columns:repeat(3,72px);grid-template-rows:repeat(3,64px);gap:8px;justify-content:center;margin:4px 0 4px}.pad button{margin:0;font-size:20px;border-radius:14px}
 code{background:var(--card2);padding:2px 6px;border-radius:6px;font-size:14px;word-break:break-all}
+.tri{display:inline-block;position:relative}
 @media(max-width:820px){.app{display:block}aside{position:sticky;height:auto;z-index:5;background:rgba(14,16,18,.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);padding:14px 16px 10px;border-bottom:1px solid var(--line)}
 .brand b{font-size:20px}.hint{margin:4px 0 8px}nav{flex-direction:row;overflow-x:auto;scrollbar-width:none}nav::-webkit-scrollbar{display:none}
 nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{padding:12px 16px 70px}h1{font-size:26px}}
@@ -382,7 +383,7 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 <details><summary>Kick</summary><p>On a computer, open <a href='https://kick.com/following' target=_blank rel=noopener>kick.com/following</a> while signed in and choose <b>Channels</b>. Scroll to the bottom until every channel has loaded, save the page (Ctrl+S) and choose the .html file below.</p></details>
 <details><summary>Rumble</summary><p>Open <a href='https://rumble.com/account/subscriptions' target=_blank rel=noopener>rumble.com/account/subscriptions</a> while signed in, save the page (Ctrl+S) and choose the .html file below.</p></details>
 <details><summary>Twitch</summary><p>Easiest: sign in on the <a href='#twitch'>Twitch tab</a> and import your follows. Or open <a href='https://www.twitch.tv/directory/following/channels' target=_blank rel=noopener>twitch.tv/directory/following/channels</a>, scroll to the bottom until every channel has loaded, save the page (Ctrl+S) and choose the .html file below. Twitch needs setting up first.</p></details>
-<details><summary>YouTube</summary><p>At <a href='https://takeout.google.com/takeout/custom/youtube' target=_blank rel=noopener>takeout.google.com</a> choose <i>All YouTube data included</i> → only <i>subscriptions</i>, export, and choose <i>subscriptions.csv</i> below. A NewPipe, LibreTube or FreeTube export works too.</p></details>
+<details><summary>YouTube</summary><p>At <a href='https://takeout.google.com/takeout/custom/youtube' target=_blank rel=noopener>takeout.google.com</a> choose <i>All YouTube data included</i> ▶ only <i>subscriptions</i>, export, and choose <i>subscriptions.csv</i> below. A NewPipe, LibreTube or FreeTube export works too.</p></details>
 </div>
 <label class=lbl>What's in it</label><select id=impSvc>{{IMPORT_OPTIONS}}</select>
 <label class=lbl>Paste links or names</label><textarea id=imp rows=4 placeholder='One per line…'></textarea>
@@ -434,7 +435,7 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 </main></div>
 
 <div id=off><div class=offc><img src='{{K}}/icon.png' alt='' onerror="this.style.display='none'" style='width:72px;height:72px;border-radius:18px;display:block;margin:0 auto 18px'><div class=spin></div><h2>Reconnecting to {{DEVICE}}…</h2><p class=sub>The TV isn't answering. This page reconnects by itself.</p>
-<ol><li>Turn on the TV and open <b>Rewind</b>.</li><li>Keep Rewind open: the page works only while it's open.</li><li>Make sure this phone or computer is on the same network as the TV.</li><li>Still nothing? On the TV, open the side menu → <b>Phone &amp; computer</b> and scan the code again (the TV's address may have changed).</li></ol>
+<ol><li>Turn on the TV and open <b>Rewind</b>.</li><li>Keep Rewind open: the page works only while it's open.</li><li>Make sure this phone or computer is on the same network as the TV.</li><li>Still nothing? On the TV, open the side menu ▶ <b>Phone &amp; computer</b> and scan the code again (the TV's address may have changed).</li></ol>
 <p class=muted id=offt></p><button class=go onclick='poll()'>Try now</button></div></div>
 <div id=toast><span id=tt></span><button id=tu class=go hidden>Undo</button></div>
 
@@ -613,6 +614,21 @@ function poll(){fetch(K+'/status',{cache:'no-store'}).then(function(r){if(!r.ok)
 setInterval(function(){if(offline){var left=Math.max(0,Math.ceil((next-Date.now())/1000));$('offt').textContent='Trying again in '+left+' s';if(left<=0){next=Date.now()+5000;poll()}}},500);
 setInterval(function(){if(!offline)poll()},5000);
 document.addEventListener('visibilitychange',function(){if(!document.hidden)poll()});
+// ◀ ▶ ▲ ▼ sit low in most fonts: move each so its middle is at the middle of the capitals, measured in this font.
+var TRI=/[◀▶▲▼](?!\\uFE0F)/,triOff={};
+(function(){var c=document.createElement('canvas').getContext('2d');if(!c||!c.measureText)return;c.font='100px '+getComputedStyle(document.body).fontFamily;
+ function mid(t){var m=c.measureText(t);return m.actualBoundingBoxAscent==null?null:(m.actualBoundingBoxAscent-m.actualBoundingBoxDescent)/2}
+ var h=mid('H');if(h!=null)'◀▶▲▼'.split('').forEach(function(t){triOff[t]=((mid(t)-h)/100).toFixed(3)+'em'})})();
+function triFix(root){if(!triOff['▶']||!root)return;if(root.nodeType==3){if(root.parentNode)triNode(root);return}
+ if(root.nodeType!=1||/^(SCRIPT|STYLE|TEXTAREA|INPUT)$/.test(root.tagName))return;
+ var w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT),n,all=[];while(n=w.nextNode())if(TRI.test(n.data))all.push(n);all.forEach(triNode)}
+function triNode(n){var p=n.parentNode;if(!p||p.classList&&p.classList.contains('tri')||/^(SCRIPT|STYLE|TEXTAREA|OPTION)$/.test(p.tagName)||!TRI.test(n.data))return;
+ if(p.textContent.trim().length==1)return; // a triangle by itself (a remote button) stays in the middle of its box
+ var f=document.createDocumentFragment(),s=n.data,i=0,m,re=/[◀▶▲▼](?!\\uFE0F)/g;
+ while(m=re.exec(s)){if(m.index>i)f.appendChild(document.createTextNode(s.slice(i,m.index)));var e=document.createElement('span');e.className='tri';e.style.top=triOff[m[0]];e.textContent=m[0];f.appendChild(e);i=m.index+1}
+ if(i<s.length)f.appendChild(document.createTextNode(s.slice(i)));p.replaceChild(f,n)}
+triFix(document.body);
+if(window.MutationObserver)new MutationObserver(function(ms){ms.forEach(function(m){if(m.type=='characterData')triFix(m.target);else m.addedNodes.forEach(triFix)})}).observe(document.body,{childList:true,subtree:true,characterData:true});
 keyState();poll();
 </script></body></html>
 """;

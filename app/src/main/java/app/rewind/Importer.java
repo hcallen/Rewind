@@ -80,7 +80,7 @@ final class Importer {
         }
         if (!found.isEmpty()) return saveAll(store, found, found.size() <= 20);
         if (text.contains("<") && text.contains("kick.com") && text.contains("main-container")) {
-            return "No followed channels in that Kick page. Sign in to Kick, open Following → Channels, scroll to the bottom, then save the page again.";
+            return "No followed channels in that Kick page. Sign in to Kick, open Following ▶ Channels, scroll to the bottom, then save the page again.";
         }
 
         // 2. YouTube subscriptions: Google Takeout's subscriptions.csv, or a NewPipe / LibreTube /
@@ -515,8 +515,8 @@ final class Importer {
     /** Follows every channel the signed-in Twitch account follows. */
     static String importTwitchAccount() {
         TwitchProvider t = (TwitchProvider) Provider.of(Service.TWITCH);
-        if (Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty()) return "Add your Twitch client ID first (Settings → Twitch), then sign in.";
-        if (!t.signedIn()) return "Sign in to Twitch first (Settings → Twitch), then import the channels you follow.";
+        if (Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty()) return "Add your Twitch client ID first (Settings ▶ Twitch), then sign in.";
+        if (!t.signedIn()) return "Sign in to Twitch first (Settings ▶ Twitch), then import the channels you follow.";
         List<Channel> got;
         try {
             got = t.myFollows();
@@ -533,8 +533,8 @@ final class Importer {
     static String twitchSetupNeeded() {
         if (Provider.of(Service.TWITCH).ready()) return null;
         return Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty()
-                ? "Add your Twitch client ID first (Settings → Twitch), then sign in. After that you can add Twitch channels."
-                : "Sign in to Twitch first (Settings → Twitch). After that you can add Twitch channels.";
+                ? "Add your Twitch client ID first (Settings ▶ Twitch), then sign in. After that you can add Twitch channels."
+                : "Sign in to Twitch first (Settings ▶ Twitch). After that you can add Twitch channels.";
     }
 
     /** Follows Twitch channels by their exact login names. Twitch needs to be set up first. */

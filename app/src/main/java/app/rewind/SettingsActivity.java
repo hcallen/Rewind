@@ -905,7 +905,7 @@ public class SettingsActivity extends Activity {
             clearRow(it.label, it.note, it.any, it.run);
         }
         int saved = ChatStatsHistory.all().length();
-        link(I18n.f("Saved chat stats (%d)", saved), saved == 0 ? "Each stream's chat stats are saved when you leave it (Settings → Chat → Chat stats)"
+        link(I18n.f("Saved chat stats (%d)", saved), saved == 0 ? "Each stream's chat stats are saved when you leave it (Settings ▶ Chat ▶ Chat stats)"
                 : "Choose one to see its stats", this::savedChatStats);
         group("Storage");
         link("Storage dashboard", null, () -> {

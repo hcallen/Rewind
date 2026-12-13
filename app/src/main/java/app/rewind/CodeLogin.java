@@ -110,7 +110,7 @@ public class CodeLogin extends Activity {
                     ((TwitchProvider) Provider.of(Service.TWITCH)).loadUser();
                 } catch (Exception ignored) {
                 }
-                final String msg = "Signed in to Twitch. To follow the same channels here: Settings → Twitch → Import my follows.";
+                final String msg = "Signed in to Twitch. To follow the same channels here: Settings ▶ Twitch ▶ Import my follows.";
                 main.post(() -> {
                     Toast.makeText(this, I18n.t(msg), Toast.LENGTH_LONG).show();
                     if (!isFinishing() && !isDestroyed()) finish();

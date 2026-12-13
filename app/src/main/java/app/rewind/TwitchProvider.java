@@ -61,7 +61,7 @@ final class TwitchProvider extends Provider {
 
     @Override
     String notReadyReason() {
-        if (Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty()) return "Add your Twitch client ID (Settings → Twitch), then sign in.";
+        if (Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty()) return "Add your Twitch client ID (Settings ▶ Twitch), then sign in.";
         return "Sign in to Twitch in Settings.";
     }
 
@@ -83,7 +83,7 @@ final class TwitchProvider extends Provider {
             tokenUntil = System.currentTimeMillis() + Math.max(60, o.optLong("expires_in", 3600) - 300) * 1000L;
             return token;
         } catch (Http.HttpError e) {
-            throw new IOException("Twitch didn't accept the client ID and secret. Check them in Settings → Twitch.");
+            throw new IOException("Twitch didn't accept the client ID and secret. Check them in Settings ▶ Twitch.");
         }
     }
 
@@ -156,7 +156,7 @@ final class TwitchProvider extends Provider {
 
     /** The channels the signed-in account follows on Twitch, with names and pictures. */
     List<Channel> myFollows() throws IOException {
-        if (!signedIn()) throw new IOException("Sign in to Twitch first (Settings → Twitch).");
+        if (!signedIn()) throw new IOException("Sign in to Twitch first (Settings ▶ Twitch).");
         String me = auth().userId();
         if (me.isEmpty()) {
             loadUser();
