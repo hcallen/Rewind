@@ -12,7 +12,9 @@ public class ChatStatsTest {
     @Test
     public void playbackMenuMatchesSourceAndReplay() {
         for (Service s : Service.values()) for (ChatMetric metric : ChatMetric.values()) {
-            assertEquals(metric.supported(s), metric.availableDuring(s, true));
+            boolean kickLiveOnly = s == Service.KICK && (metric == ChatMetric.SUBS || metric == ChatMetric.GIFTS
+                    || metric == ChatMetric.KICKS || metric == ChatMetric.RAIDS); // Kick's past streams don't have them
+            assertEquals(metric.supported(s) && !kickLiveOnly, metric.availableDuring(s, true));
             assertEquals(metric != ChatMetric.BUSIEST && metric.supported(s), metric.availableDuring(s, false));
         }
     }

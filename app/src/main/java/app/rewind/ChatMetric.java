@@ -8,7 +8,7 @@ enum ChatMetric {
     CHATTERS("Chatters"), MESSAGES("Messages"), BUSIEST("Busiest moment"),
     TOP_CHATTER("Top chatter"), TOP_EMOTE("Top emote"), ROLES("Of chatters"),
     BANS("Bans"), TIMEOUTS("Timeouts"), DELETED("Deleted messages"),
-    CLEARED("Chat cleared"), TIERS("Sub tiers"), SUBS("Subs"), GIFTS("Gifted subs"), BITS("Bits"), RAIDS("Raids"),
+    CLEARED("Chat cleared"), TIERS("Sub tiers"), SUBS("Subs"), GIFTS("Gifted subs"), BITS("Bits"), KICKS("Kicks"), RAIDS("Raids"),
     SUPER_CHATS("Super Chats"), STICKERS("Super Stickers"), MEMBERS("Memberships"),
     GIFTED_MEMBERS("Gifted memberships"), PAID_TOTAL("Paid chat total"), SUPPORT("Support");
 
@@ -34,12 +34,21 @@ enum ChatMetric {
             case GIFTED_MEMBERS:
             case PAID_TOTAL: return s == Service.YOUTUBE;
             case SUPPORT: return s == Service.ODYSEE || s == Service.RUMBLE;
+            case SUBS:
+            case GIFTS:
+            case RAIDS: return s == Service.TWITCH || s == Service.KICK;
+            case KICKS: return s == Service.KICK;
             default: return s == Service.TWITCH;
         }
     }
 
     boolean availableDuring(Service service, boolean replay) {
-        return supported(service) && (this != BUSIEST || replay);
+        return supported(service) && (this != BUSIEST || replay) && !(replay && service == Service.KICK && liveOnKick());
+    }
+
+    /** Kick only says these as they happen: a past stream doesn't have them. */
+    private boolean liveOnKick() {
+        return this == SUBS || this == GIFTS || this == KICKS || this == RAIDS;
     }
 
     static ChatMetric supportKind(String name) {
@@ -59,6 +68,7 @@ enum ChatMetric {
     String settingLabel(Service s) {
         if (this == SUPPORT && s == Service.ODYSEE) return "Tips";
         if (this == SUPPORT && s == Service.RUMBLE) return "Rants";
+        if (this == RAIDS && s == Service.KICK) return "Hosts";
         return label;
     }
 

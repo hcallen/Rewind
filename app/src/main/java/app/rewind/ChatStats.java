@@ -69,7 +69,7 @@ final class ChatStats {
     // ---- counted (any thread: guarded by this) ----
     private Service service;
     private boolean replay;
-    private long began, messages, subs, gifts, bits, raids, raidViewers;
+    private long began, messages, subs, gifts, bits, kicks, raids, raidViewers;
     private long timeouts, bans, deleted, cleared;
     private Who leader;
     private final PaidChat paidChat = new PaidChat();
@@ -285,7 +285,7 @@ final class ChatStats {
         service = s;
         replay = isReplay;
         began = SystemClock.uptimeMillis();
-        messages = subs = gifts = bits = raids = raidViewers = rantCents = 0;
+        messages = subs = gifts = bits = kicks = raids = raidViewers = rantCents = 0;
         timeouts = bans = deleted = cleared = 0;
         support.clear();
         paidChat.clear();
@@ -385,6 +385,20 @@ final class ChatStats {
     synchronized void bits(int n) {
         if (n > 0) scheduleCheckpoint();
         if (n > 0) bits += n;
+    }
+
+    /** Kick's support, as it happens: {@code viewers} came along with a host. */
+    synchronized void kick(KickSupport.Kind kind, long n, long viewers) {
+        if (!on() || sessionStart == 0 || service != Service.KICK || replay) return;
+        scheduleCheckpoint();
+        switch (kind) {
+            case SUB: subs += n; break;
+            case GIFT: gifts += n; break;
+            case KICKS: kicks += n; break;
+            default:
+                raids += n;
+                raidViewers += viewers;
+        }
     }
 
     /** Support on YouTube, Rumble or Odysee, by its name in {@link #YOUTUBE_SUPPORT} … ; {@code cents}: a Rumble rant's price. */
@@ -738,6 +752,8 @@ final class ChatStats {
             }
             sup.put("subs_by_tier", st).put("gifted_subs_by_tier", gt);
         }
+        if (service == Service.KICK && !replay)
+            sup.put("subs", subs).put("gifted_subs", gifts).put("kicks", kicks).put("hosts", raids).put("host_viewers", raidViewers);
         String[] kinds = service == Service.YOUTUBE ? YOUTUBE_SUPPORT : service == Service.RUMBLE ? RUMBLE_SUPPORT
                 : service == Service.ODYSEE ? ODYSEE_SUPPORT : new String[0];
         for (String k : kinds) {
@@ -846,8 +862,9 @@ final class ChatStats {
             subs += sup.optLong("subs");
             gifts += sup.optLong("gifted_subs");
             bits += sup.optLong("bits");
-            raids += sup.optLong("raids");
-            raidViewers += sup.optLong("raid_viewers");
+            kicks += sup.optLong("kicks");
+            raids += sup.optLong("raids") + sup.optLong("hosts"); // Kick calls them hosts
+            raidViewers += sup.optLong("raid_viewers") + sup.optLong("host_viewers");
             JSONObject st = sup.optJSONObject("subs_by_tier"), gt = sup.optJSONObject("gifted_subs_by_tier");
             for (int i = 0; i < TIERS.length; i++) {
                 if (st != null) subTier[i] += st.optLong(key(TIERS[i]));
@@ -1210,8 +1227,29 @@ final class ChatStats {
         row(ChatMetric.ROLES, rs.isEmpty() ? zero : breakdown(rs, compact(), health.small()));
     }
 
+    /** Kick's: subs, gifted subs, Kicks and hosts; the overlay leaves out those at 0. */
+    private void kickSupportRow() {
+        if (replay) return;
+        List<String> fields = new ArrayList<>();
+        boolean enabled = false;
+        Object[][] all = {{ChatMetric.SUBS, "Subs", subs}, {ChatMetric.GIFTS, "Gifted subs", gifts}, {ChatMetric.KICKS, "Kicks", kicks}, {ChatMetric.RAIDS, "Hosts", raids}};
+        for (Object[] x : all) {
+            if (!display((ChatMetric) x[0])) continue;
+            enabled = true;
+            long n = (Long) x[2];
+            if (compact() && n == 0) continue;
+            fields.add(I18n.t((String) x[1]) + (compact() ? "\u00a0" : " ") + num(n)
+                    + (x[0] == ChatMetric.RAIDS && n > 0 ? " (" + I18n.f("%s viewers", num(raidViewers)) + ")" : ""));
+        }
+        if (enabled) out.row("Support", fields.isEmpty() ? "0" : breakdown(fields, compact(), true));
+    }
+
     /** YouTube's, Rumble's and Odysee's support (Twitch's is shown with its moderator counts). */
     private void supportRow() {
+        if (service == Service.KICK) {
+            kickSupportRow();
+            return;
+        }
         String[] kinds = service == Service.YOUTUBE ? YOUTUBE_SUPPORT : service == Service.RUMBLE ? RUMBLE_SUPPORT
                 : service == Service.ODYSEE ? ODYSEE_SUPPORT : null;
         if (kinds == null) return;

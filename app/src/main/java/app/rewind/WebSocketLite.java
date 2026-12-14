@@ -16,7 +16,7 @@ import javax.net.ssl.SSLSocketFactory;
 
 /**
  * Just enough of a WebSocket client (RFC 6455) for a text chat: TLS with the server's certificate checked,
- * text frames out (masked), text frames in. Used for Vaughn's chat server.
+ * text frames out (masked), text frames in. Used for Vaughn's chat server, Twitch raids and Kick's support feed.
  */
 final class WebSocketLite implements AutoCloseable {
     private final Socket sock;
@@ -92,8 +92,24 @@ final class WebSocketLite implements AutoCloseable {
 
     /** The next text message; answers pings itself. Throws when the server closes. */
     String receive() throws IOException {
+        return receive(false);
+    }
+
+    /** Like {@link #receive}, but null when nothing came for the read timeout (the connection stays usable). */
+    String receiveOrQuiet() throws IOException {
+        return receive(true);
+    }
+
+    private String receive(boolean quietOk) throws IOException {
         while (true) {
-            int b0 = in.readUnsignedByte(), b1 = in.readUnsignedByte();
+            int b0;
+            try {
+                b0 = in.readUnsignedByte();
+            } catch (java.net.SocketTimeoutException e) {
+                if (quietOk) return null; // between messages: nothing was cut short
+                throw e;
+            }
+            int b1 = in.readUnsignedByte();
             int opcode = b0 & 0x0F;
             long len = b1 & 0x7F;
             if (len == 126) len = in.readUnsignedShort();

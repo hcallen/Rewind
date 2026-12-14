@@ -1,0 +1,217 @@
+package app.rewind;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.LinkedHashSet;
+import java.util.UUID;
+import java.util.function.BooleanSupplier;
+
+/**
+ * A live Kick channel's subs, gifted subs, Kicks and hosts, as they happen, for Chat stats. Kick's chat list
+ * doesn't have them, so this listens to the live feed Kick's own site uses for its alerts. Kick says where that
+ * feed is each time (no sign-in, no key kept here). Only runs while the channel's chat and Chat stats do.
+ */
+final class KickSupport implements AutoCloseable {
+    private static final String WHERE = "https://web.kick.com/api/v1/realtime/connection";
+    /** Quiet for this long: ask the server whether it's still there. Quiet again: connect anew. */
+    private static final int QUIET_MS = 60_000;
+
+    private static final String RENEWED = "subscription_renewed";
+    private static final String CHAT_LINE = "\"App\\\\Events\\\\ChatMessageEvent\"";
+
+    private final String slug;
+    private final ChatStats stats;
+    private final BooleanSupplier wanted;
+    private final Thread thread;
+    private volatile boolean closed;
+    private volatile WebSocketLite socket;
+
+    KickSupport(String slug, ChatStats stats, BooleanSupplier wanted) {
+        this.slug = slug;
+        this.stats = stats;
+        this.wanted = wanted;
+        thread = new Thread(this::run, "kick-support");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    @Override
+    public void close() {
+        closed = true;
+        WebSocketLite ws = socket;
+        if (ws != null) ws.close();
+        thread.interrupt();
+    }
+
+    private boolean running() {
+        return !closed && wanted.getAsBoolean();
+    }
+
+    private void run() {
+        long backoffMs = 5000;
+        long channel = 0, room = 0;
+        Seen seen = new Seen();
+        while (running()) {
+            boolean heard = false;
+            try {
+                if (stats.on()) { // switched off: looked at again in a moment
+                    if (room == 0) {
+                        JSONObject o = Http.getJsonObject(KickProvider.SITE + "/api/v2/channels/" + Http.enc(slug));
+                        JSONObject r = o.optJSONObject("chatroom");
+                        channel = o.optLong("id");
+                        room = r == null ? 0 : r.optLong("id");
+                        if (room == 0 || channel == 0) throw new java.io.IOException("No chat room");
+                    }
+                    heard = listen(channel, room, seen);
+                }
+            } catch (Exception ignored) {
+                // dropped or refused: try again in a moment
+            }
+            if (!running()) return;
+            backoffMs = heard || !stats.on() ? 5000 : Math.min(120_000, backoffMs * 2);
+            try {
+                Thread.sleep(backoffMs);
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
+    }
+
+    /** Listens until the connection drops or it's no longer wanted; true once the feed has answered. */
+    private boolean listen(long channel, long room, Seen seen) throws Exception {
+        JSONObject ask = new JSONObject()
+                .put("client", new JSONObject().put("id", UUID.randomUUID().toString()).put("type", "web"))
+                .put("capabilities", new JSONObject().put("accepted_providers", new JSONArray().put(new JSONObject().put("provider", "pusher"))));
+        String[] at = address(Http.postJson(WHERE, ask));
+        if (at == null) throw new java.io.IOException("Kick's live feed has moved");
+        boolean ready = false;
+        try (WebSocketLite ws = new WebSocketLite(at[0], at[1], QUIET_MS)) {
+            socket = ws;
+            boolean asked = false;
+            while (running() && stats.on()) {
+                String msg = ws.receiveOrQuiet();
+                if (msg == null) {
+                    if (asked) break;
+                    ws.send("{\"event\":\"pusher:ping\",\"data\":{}}");
+                    asked = true;
+                    continue;
+                }
+                asked = false;
+                if (msg.contains(CHAT_LINE) && !msg.contains(RENEWED)) continue; // chat itself is read elsewhere: not worth parsing
+                JSONObject o = new JSONObject(msg);
+                String event = J.str(o, "event");
+                if (event.equals("pusher:connection_established")) {
+                    for (String ch : new String[]{"chatrooms." + room + ".v2", "chatroom_" + room, "chatrooms." + room, "channel_" + channel})
+                        ws.send(new JSONObject().put("event", "pusher:subscribe").put("data", new JSONObject().put("auth", "").put("channel", ch)).toString());
+                    ready = true;
+                } else if (event.equals("pusher:ping")) {
+                    ws.send("{\"event\":\"pusher:pong\",\"data\":{}}");
+                } else if (event.equals("pusher:error")) {
+                    break;
+                } else {
+                    Event e = parse(event, o.opt("data"));
+                    if (e != null && seen.first(e.id)) stats.kick(e.kind, e.count, e.viewers);
+                }
+            }
+        } catch (java.io.IOException e) {
+            if (!ready) throw e;
+        } finally {
+            socket = null;
+        }
+        return ready;
+    }
+
+    /** {host, path} of the feed in Kick's answer; null when it offers none this can read. */
+    static String[] address(JSONObject reply) {
+        JSONObject data = reply.optJSONObject("data");
+        JSONArray all = data == null ? null : data.optJSONArray("connections");
+        for (int i = 0; all != null && i < all.length(); i++) {
+            JSONObject c = all.optJSONObject(i), k = c == null ? null : c.optJSONObject("credentials");
+            if (k == null || !"pusher".equals(J.str(c, "provider"))) continue;
+            String key = J.str(k, "app_key"), cluster = J.str(k, "cluster");
+            if (key.matches("[0-9A-Za-z]{8,64}") && cluster.matches("[0-9a-z-]{1,20}"))
+                return new String[]{"ws-" + cluster + ".pusher.com", "/app/" + key + "?protocol=7&client=rewind&version=" + BuildConfig.VERSION_NAME};
+        }
+        return null;
+    }
+
+    enum Kind {SUB, GIFT, KICKS, HOST}
+
+    static final class Event {
+        final Kind kind;
+        /** Subs, gifted subs or Kicks in it. */
+        final long count;
+        final long viewers;
+        /** Tells this one apart from the same one sent again, when Kick says enough; else empty. */
+        final String id;
+
+        Event(Kind kind, long count, long viewers, String id) {
+            this.kind = kind;
+            this.count = count;
+            this.viewers = viewers;
+            this.id = id;
+        }
+    }
+
+    /** Support in one of the feed's events; null for anything else. Its data is JSON, usually inside a string. */
+    static Event parse(String event, Object data) {
+        Kind kind;
+        switch (event.substring(event.lastIndexOf('\\') + 1)) {
+            case "SubscriptionEvent": // new or renewed
+            case "ChatMessageEvent": kind = Kind.SUB; break; // a renewal shared in chat
+            case "GiftedSubscriptionsEvent": kind = Kind.GIFT; break;
+            case "KicksGifted": kind = Kind.KICKS; break;
+            case "StreamHostedEvent": kind = Kind.HOST; break;
+            default: return null;
+        }
+        JSONObject d;
+        try {
+            d = data instanceof JSONObject ? (JSONObject) data : new JSONObject(String.valueOf(data));
+        } catch (JSONException e) {
+            return null;
+        }
+        switch (kind) {
+            case GIFT: { // a big gift comes in parts, each with its own names
+                JSONArray to = d.optJSONArray("gifted_usernames");
+                if (to == null || to.length() == 0) return null;
+                String id = J.str(d, "correlation_id");
+                JSONObject part = d.optJSONObject("chunk_details");
+                return new Event(kind, to.length(), 0, id.isEmpty() ? "" : id + "/" + (part == null ? 0 : part.optInt("chunk_index")));
+            }
+            case KICKS: {
+                JSONObject g = d.optJSONObject("gift");
+                long n = g == null ? 0 : g.optLong("amount");
+                return n <= 0 ? null : new Event(kind, n, 0, J.str(d, "gift_transaction_id"));
+            }
+            case HOST: {
+                JSONObject m = d.optJSONObject("message");
+                return new Event(kind, 1, m == null ? 0 : Math.max(0, m.optLong("numberOfViewers")), "");
+            }
+            default: { // a renewal can come both ways: the same person and month is one sub
+                String who = J.str(d, "username");
+                long months = d.optLong("months");
+                if (event.endsWith("ChatMessageEvent")) {
+                    JSONObject m = d.optJSONObject("metadata"), c = m == null ? null : m.optJSONObject("celebration"), from = d.optJSONObject("sender");
+                    if (!"celebration".equals(J.str(d, "type")) || c == null || !RENEWED.equals(J.str(c, "type"))) return null;
+                    who = from == null ? "" : J.str(from, "username");
+                    months = c.optLong("total_months");
+                }
+                return new Event(kind, 1, 0, who.isEmpty() ? "" : "sub/" + who.toLowerCase(java.util.Locale.ROOT) + "/" + months);
+            }
+        }
+    }
+
+    /** The last ones counted, so one sent twice counts once. */
+    static final class Seen {
+        private final LinkedHashSet<String> ids = new LinkedHashSet<>();
+
+        boolean first(String id) {
+            if (id.isEmpty()) return true;
+            if (!ids.add(id)) return false;
+            if (ids.size() > 500) ids.remove(ids.iterator().next());
+            return true;
+        }
+    }
+}

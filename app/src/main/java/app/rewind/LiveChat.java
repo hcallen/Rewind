@@ -296,8 +296,13 @@ final class LiveChat {
         startNative("twitch:" + login, () -> runIrc(login, myGen));
     }
 
+    /** Kick's subs, gifts, Kicks and hosts, for Chat stats: they aren't in its chat list. */
+    private KickSupport kickSupport;
+
     private void startKick(Channel c, int myGen) {
         startNative("kick:" + c.id, () -> runKick(c, myGen));
+        ChatStats cs = stats;
+        if (cs != null && kickSupport == null) kickSupport = new KickSupport(c.id, cs, () -> ircActive && !a.isFinishing() && !a.isDestroyed());
     }
 
     /** The key a channel's own chat reader runs under (see startIrc / startKick). */
@@ -827,6 +832,8 @@ final class LiveChat {
         WebSocketLite ws = vaughnWs;
         vaughnWs = null;
         if (ws != null) ws.close();
+        if (kickSupport != null) kickSupport.close();
+        kickSupport = null;
         java.net.HttpURLConnection feed = rumbleFeed;
         rumbleFeed = null;
         if (feed != null) new Thread(feed::disconnect, "rumble-close").start(); // not on the main thread, like the socket below
