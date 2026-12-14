@@ -246,6 +246,11 @@ abstract class StreamView {
     /** The recording is being fetched, to carry on from the pause. */
     boolean carryingOn;
 
+    /** Where the recording carries on: a moment before the pause, so nothing is missed. */
+    long carryOnAt() {
+        return Math.max(0, livePausedAt - 2000);
+    }
+
     /** How far behind live the picture is because of pausing. */
     long behindFromPause() {
         return liveLagMs + (livePaused ? Math.max(0, System.currentTimeMillis() - livePausedWall) : 0);
@@ -259,7 +264,7 @@ abstract class StreamView {
     void carryOnFromPause(Channel c, Video known, Runnable none) {
         if (carryingOn) return;
         carryingOn = true;
-        final long at = Math.max(0, livePausedAt - 2000); // a moment earlier, so nothing is missed
+        final long at = carryOnAt();
         android.widget.Toast.makeText(a, I18n.t("Carrying on from where you paused…"), android.widget.Toast.LENGTH_SHORT).show();
         io.execute(() -> {
             Video rec = null;

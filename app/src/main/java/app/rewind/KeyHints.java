@@ -30,7 +30,7 @@ final class KeyHints {
             if (item[0] != null) {
                 int at = b.length();
                 b.append(item[0]);
-                b.setSpan(new Keycap(), at, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                b.setSpan(new Keycap(item[0]), at, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 b.append("  "); // a line never breaks between a key and what it does
             }
             b.append(item[1]);
@@ -52,6 +52,12 @@ final class KeyHints {
     static final class Keycap extends ReplacementSpan {
         private static final Rect INK = new Rect();
         private final RectF box = new RectF();
+        /** Kept here: in a line cut short with "…", Android hands {@link #draw} placeholders instead of the text. */
+        private final String key;
+
+        Keycap(String key) {
+            this.key = key;
+        }
 
         @Override
         public int getSize(Paint paint, CharSequence text, int start, int end, Paint.FontMetricsInt fm) {
@@ -65,7 +71,7 @@ final class KeyHints {
             }
             Typeface before = paint.getTypeface();
             paint.setTypeface(Typeface.DEFAULT_BOLD);
-            float width = paint.measureText(text, start, end) + paint.getTextSize();
+            float width = paint.measureText(key) + paint.getTextSize();
             paint.setTypeface(before);
             return Math.round(width);
         }
@@ -76,7 +82,7 @@ final class KeyHints {
             Typeface before = paint.getTypeface();
             float size = paint.getTextSize();
             paint.setTypeface(Typeface.DEFAULT_BOLD);
-            float width = paint.measureText(text, start, end) + size;
+            float width = paint.measureText(key) + size;
             paint.getTextBounds("H", 0, 1, INK);
             float middle = y + INK.exactCenterY(), half = size * 0.62f;
             box.set(x, middle - half, x + width, middle + half);
@@ -84,17 +90,17 @@ final class KeyHints {
             canvas.drawRoundRect(box, size * 0.35f, size * 0.35f, paint);
             paint.setColor(KEY);
             float at = x + size / 2;
-            for (int from = start; from < end; ) {
+            for (int from = 0, n = key.length(); from < n; ) {
                 int to = from + 1;
-                boolean tri = TriText.isTri(text.charAt(from));
-                while (!tri && to < end && !TriText.isTri(text.charAt(to))) to++;
-                float advance = paint.measureText(text, from, to), dx = 0, dy = 0;
+                boolean tri = TriText.isTri(key.charAt(from));
+                while (!tri && to < n && !TriText.isTri(key.charAt(to))) to++;
+                float advance = paint.measureText(key, from, to), dx = 0, dy = 0;
                 if (tri) { // fonts draw triangles off to one side and low: the shape itself is centred
-                    paint.getTextBounds(String.valueOf(text.charAt(from)), 0, 1, INK);
+                    paint.getTextBounds(key, from, to, INK);
                     dx = advance / 2 - INK.exactCenterX();
                     dy = middle - y - INK.exactCenterY();
                 }
-                canvas.drawText(text, from, to, at + dx, y + dy, paint);
+                canvas.drawText(key, from, to, at + dx, y + dy, paint);
                 at += advance;
                 from = to;
             }

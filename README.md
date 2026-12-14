@@ -2,18 +2,18 @@
 
 Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube** on Android TV, Google TV or Fire TV. Resume where you left off or watch up to four streams at once.
 
-[Download Rewind.apk](https://github.com/hcallen/rewind/releases/latest/download/Rewind.apk) · [Install](#installing) · [Remote controls](#remote-controls) · [Twitch setup](#twitch-setup)
+[Download Rewind.apk](https://github.com/hcallen/rewind/releases/latest/download/Rewind.apk) · [Install](#installing) · [Twitch setup](#twitch-setup)
 
-![Multi-view: all four services live at once — Rumble, Twitch, YouTube and Kick side by side](docs/screenshots/multiview-services.jpg)
+![Multi-view: live streams from Rumble, Twitch, YouTube and Kick side by side](docs/screenshots/multiview-services.jpg)
 
 | | |
 |---|---|
 | ![Watch together in Live now and the Relax follow group](docs/screenshots/home.jpg) | ![Options over two streams, in sections: Streams (add, change, full screen, remove), then This stream](docs/screenshots/multiview-options.jpg) |
-| **Home:** Continue watching, Live now, follow groups and line-ups from every service | **Multi-view options (`Hold OK` / `Menu`):** grouped into Streams, This stream and All streams |
+| **Home:** Live now and your follow groups, each with **Watch together** | **Multi-view options (`Hold OK` / `Menu`):** grouped into Streams, This stream and All streams |
 | ![Multi-view grid: four live streams at once](docs/screenshots/multiview.jpg) | ![Multi-view focus layout: one large stream with three beside it](docs/screenshots/multiview-focus.jpg) |
 | **Multi-view:** up to four streams at once; steer the sound with `◀ ▲ ▼ ▶` | **Focus layout:** one large stream with the rest beside it |
-| ![Adding a stream right over a full-screen live stream: followed live channels first, search and service filters](docs/screenshots/add-stream.jpg) | ![Live stream options: add stream, change stream, watch from the start, past streams, quality and chat](docs/screenshots/live-options.jpg) |
-| **Add stream:** followed live channels first, or search any streamer | **Live options:** add or change a stream, watch from the start, past streams, quality and chat |
+| ![Adding a stream right over a full-screen live stream: followed live channels first, search and service filters](docs/screenshots/add-stream.jpg) | ![Live stream options: add stream, change stream, quality, closed captions, audio only and watch from the start](docs/screenshots/live-options.jpg) |
+| **Add stream:** followed live channels first, or search any streamer | **Live options:** add or change a stream, quality, captions, audio only and watch from the start |
 | ![Search: chess channels from BitChute, Kick, Odysee, Rumble, Twitch, Vaughn and YouTube in one list](docs/screenshots/search.jpg) | ![A channel page: live now, follow, groups and hide, and past streams](docs/screenshots/channel.jpg) |
 | **Search:** channels from every service in one list | **Channel page:** live now, follow, groups and past streams |
 | ![Live streams settings with When a live stream ends selected](docs/screenshots/live-streams.jpg) | ![The phone & computer page: send links, Watch later, a remote D-pad and the sleep timer, with the TV's settings sections in the menu](docs/screenshots/web.jpg) |
@@ -27,7 +27,7 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 - **Rewind live streams:** go back or watch from the start on Kick, Rumble, Twitch and YouTube, then catch up at 1.25× to 2×.
 - **Channel surfing:** CH+ / CH− switches between the channels you follow that are live.
 - **Live alerts:** a pop-up when a channel you follow goes live.
-- **When a stream ends:** follow a Twitch raid while signed in, go to your most-watched live follow, choose a channel or stay put.
+- **When a stream ends:** follow a Twitch raid while signed in, go to the live channel you follow with the most viewers, choose a channel or stay put.
 - **Quality, captions and audio only:** chosen while you watch, with captions on YouTube.
 - **Even volume:** loud and quiet streams play at about the same volume.
 
@@ -52,7 +52,7 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 ### Finding things
 - **Home screen:** Live now, past streams, follow groups and line-ups. Reorder, hide or filter any row.
 - **Live now:** shows who was live last time straight away, then refreshes as often as you choose.
-- **Search:** all seven services by channel, category or language.
+- **Search:** channels on all seven services, and live streams by category or language.
 - **Follow groups:** sort channels into your own lists.
 - **Hide channels:** hold OK on a tile.
 
@@ -63,7 +63,7 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 - **Chat from your phone:** scan the QR code on the TV.
 
 ### Chat stats
-- **Live panel:** chatters, message rate, top chatter, top emote and moderator actions, in the corner you choose.
+- **Live panel:** chatters, message rate, top chatter, top emote and moderator actions, in the corner you choose, with chat on screen or hidden.
 - **Support:** Twitch subs, bits and raids; Kick subs, gifted subs, Kicks and hosts; YouTube memberships, Super Chats and Super Stickers; Rumble rants; and Odysee tips.
 - **History:** look back at your last 5 to 50 streams, or download them as JSON.
 
@@ -78,7 +78,7 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 ### Stats, languages and more
 - **Stats:** watch time, streaks, top channels and data used by service, all kept on the TV.
 - **13 menu languages:** English, Español, Français, Deutsch, Português, Italiano, 中文（简体）, 日本語, 한국어, हिन्दी, Tiếng Việt, ไทย and Bahasa Indonesia.
-- <a id="companion-page"></a>**Companion page:** a remote, links, Watch later, [follow imports](#following-channels), settings and backups, from a phone or computer on your home network. Open **Phone & computer** in the side menu and scan the QR code, or visit `http://<tv-ip>:13390/rewind`.
+- **Companion page:** a remote, links, Watch later, follow imports, settings and backups, from a phone or computer on your home network. Open **Phone & computer** in the side menu and scan the QR code, or visit `http://<tv-ip>:13390/rewind`.
 - **History & storage:** see and clear what's saved, and set the cache size.
 - **Sync with another TV:** copy your setup to another TV on your home network.
 - **Diagnostics:** startup and Twitch playback times on the TV, and crash reports on the companion page.
@@ -124,37 +124,6 @@ Send `Rewind.apk` with **Send Files to TV** (installed on both phone and TV), th
 
 Updates keep your follows, watch positions, settings and keys. To reopen Rewind automatically after updates, allow *Display over other apps* with `adb shell appops set app.rewind SYSTEM_ALERT_WINDOW allow`.
 
-## Remote controls
-
-Hold **OK** or press **Menu** for options. Press **Back** to close a menu.
-
-| Where | Button | Action |
-|---|---|---|
-| Home | ◀ at the left edge | Open the side menu |
-| Home | Back | Close the side menu or exit Rewind |
-| Lists | OK / Hold OK | Open an item / see channel or playback options |
-| Playback | OK / Play-Pause | Pause or resume |
-| Playback | ▲ ▼ | Show stream info or progress |
-| Live | ◀ | Rewind. Press OK to play or Back to return live |
-| Live | CH+ / CH− | Switch between live follows |
-| Replay | ◀ ▶︎ | Seek 10, 15 or 30 seconds. Hold for larger steps |
-| Replay | Rewind / Fast-forward | Seek one minute |
-| Multi-view | Arrow keys | Select a stream. With progress visible, ◀ ▶︎ seek |
-| Multi-view | OK / Mute | Pause the selected stream / mute all streams |
-| Multi-view | CH+ / CH− | Switch saved line-ups |
-| Multi-view | Back | Keep the selected stream full screen or return from a line-up |
-
-## Following channels
-
-In **Settings ▶︎ Add channels**, enter comma-separated names and choose **Add**. Use `@handles` for YouTube and Odysee, or the channel ID from the URL for BitChute.
-
-To import a list, open **Add channels** on the [companion page](#companion-page). Paste names or links, or import a file.
-
-- **Kick**: on [kick.com/following](https://kick.com/following), choose **Channels**, scroll until every channel has loaded, and save the page (`Ctrl+S`).
-- **Rumble**: save [rumble.com/account/subscriptions](https://rumble.com/account/subscriptions) (`Ctrl+S`).
-- **YouTube**: at [takeout.google.com](https://takeout.google.com/takeout/custom/youtube), choose *All YouTube data included*, keep only **subscriptions**, export, and use `subscriptions.csv`. A NewPipe, LibreTube or FreeTube export works too.
-- **Twitch** — After [setup](#twitch-setup), select **Twitch ▶︎ Import my Twitch follows** or upload your saved [following page](https://www.twitch.tv/directory/following/channels).
-
 ## Twitch setup
 
 Use a free **Client ID** for Twitch. The other six services work without setup.
@@ -197,7 +166,7 @@ For a private build, set `TWITCH_CLIENT_ID` in `~/.config/rewind/keys.properties
 
 ## Privacy
 
-Rewind stores follows, history, stats, settings and keys on your TV. The companion page runs on your local network. Rewind adds no ads, analytics or telemetry.
+Rewind stores follows, history, stats, settings and keys on your TV. The companion page runs on your home network. Rewind adds no ads, analytics or telemetry.
 
 Rewind connects directly to streaming services, emote providers (7TV, BetterTTV and FrankerFaceZ) and GitHub for updates. Streaming services see your IP address and viewing activity and may show ads.
 

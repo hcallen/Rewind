@@ -238,15 +238,19 @@ final class Links {
     private static void openLive(Channel c) {
         main.post(() -> {
             Activity a = activity();
-            if (a != null) Ui.openLive(a, c);
-            else ChannelActivity.open(Provider.app, c);
+            if (a != null) {
+                Sheet.close(a); // a question still up about another stream
+                Ui.openLive(a, c);
+            } else ChannelActivity.open(Provider.app, c);
         });
     }
 
     private static void openVideo(Video v) {
         main.post(() -> {
             Activity a = activity();
-            if (a != null) Ui.openVideo(a, v, new Store(a));
+            if (a == null) return;
+            Sheet.close(a);
+            Ui.openVideo(a, v, new Store(a));
         });
     }
 

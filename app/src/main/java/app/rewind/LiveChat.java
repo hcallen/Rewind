@@ -60,7 +60,10 @@ final class LiveChat {
     private View video;
     private String loaded;
     private int gen;
-    private boolean wantOn;
+    /** Chat belongs with this stream (in multi-view, the highlighted one). */
+    private boolean here;
+    /** It's being read; and its lines are shown too (they aren't when only Chat stats is on). */
+    private boolean running, lines;
     private Channel currentChannel;
     private String ircLogin;
     private volatile boolean ircActive;
@@ -107,11 +110,13 @@ final class LiveChat {
         outer.addView(nativePanel, new FrameLayout.LayoutParams(Ui.dp(a, WIDTH_DP), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END));
     }
 
-    /** Shows (or hides) chat for the channel's current stream. */
-    void show(Channel c, boolean on) {
+    /** Chat for the channel's current stream, as the settings say: shown, read only for Chat stats, or neither. */
+    void show(Channel c, boolean here) {
         if (web == null || nativePanel == null) return;
         currentChannel = c;
-        wantOn = on;
+        this.here = here;
+        lines = here && store.liveChat();
+        boolean on = lines || (here && stats != null && store.chatStatsPanel());
         // Already showing this channel's chat: keep it running (a new generation would stop its reader).
         if (on && c != null && c.live && ircActive && ircThread != null && ircThread.isAlive()
                 && nativeKey(c).equals(ircLogin)) {
@@ -171,24 +176,27 @@ final class LiveChat {
         return nativePanel != null && nativePanel.getVisibility() == View.VISIBLE;
     }
 
+    /** Chat runs (its lines show only if they're wanted), or not. */
     private void setVisible(boolean on) {
+        running = on;
         if (stats != null) stats.active(on);
         if (nativePanel != null) {
-            nativePanel.setVisibility(on ? View.VISIBLE : View.GONE);
-            ChatLayout.place(nativePanel, video, on, ChatLayout.overVideo(store), store);
+            boolean shown = on && lines;
+            nativePanel.setVisibility(shown ? View.VISIBLE : View.GONE);
+            ChatLayout.place(nativePanel, video, shown, ChatLayout.overVideo(store), store);
         }
         if (onVisibilityChanged != null) onVisibilityChanged.run();
     }
 
     void pause(boolean p) {
         if (p) stopIrc();
-        else if (wantOn && currentChannel != null && currentChannel.live) show(currentChannel, true);
+        else if (here && currentChannel != null && currentChannel.live) show(currentChannel, true);
     }
 
     /** After the position, size, background or text size changes in options. */
     void relayout() {
         applyNativeStyle();
-        setVisible(visible());
+        setVisible(running);
     }
 
     // ---------------- native Twitch live chat (official TLS IRC) ----------------

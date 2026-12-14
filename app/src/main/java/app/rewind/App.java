@@ -39,10 +39,14 @@ final class App implements Application.ActivityLifecycleCallbacks {
             @Override public void onLowMemory() {
                 ImageLoader.trim(true);
                 TwitchWarm.drop();
+                TwitchReady.trim();
             }
             @Override public void onTrimMemory(int level) {
                 // Short of memory, or Rewind went to the background: let the kept Twitch player go.
-                if (level >= TRIM_MEMORY_RUNNING_LOW) TwitchWarm.drop();
+                if (level >= TRIM_MEMORY_RUNNING_LOW) {
+                    TwitchWarm.drop();
+                    TwitchReady.trim();
+                }
                 if (level >= TRIM_MEMORY_RUNNING_LOW) ImageLoader.trim(level >= TRIM_MEMORY_RUNNING_CRITICAL);
             }
         });

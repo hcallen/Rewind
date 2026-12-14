@@ -149,7 +149,7 @@ final class NativeStream extends StreamView {
                 return;
             }
             if (startApplied && SystemClock.uptimeMillis() - lastSave > SAVE_EVERY_MS) save();
-            if (chat != null && startApplied && (chat.getVisibility() == View.VISIBLE || (store.chatVisible() && chatHere()))) chat.update(video.startedAt + streamPos());
+            if (chat != null && startApplied && (chat.getVisibility() == View.VISIBLE || ((store.chatVisible() || store.chatStatsPanel()) && chatHere()))) chat.update(video.startedAt + streamPos());
             if (catchUp && video.live && reachedLive()) {
                 catchUp = false;
                 setSpeed(1f);
@@ -242,6 +242,7 @@ final class NativeStream extends StreamView {
         if (seekBar != null) health.bottomBars.add(seekBar);
         health.chatShown = () -> (liveChat != null && liveChat.visible()) || (chat != null && chat.getVisibility() == View.VISIBLE);
         chatStats = new ChatStats(a, store, io, health);
+        chatStats.onSwitched = this::relayout;
         if (liveChat != null) liveChat.stats = chatStats;
         if (chat != null && video != null) {
             chat.stats = chatStats;
@@ -410,7 +411,7 @@ final class NativeStream extends StreamView {
 
     @Override
     void relayout() {
-        if (liveChat != null && channel != null && started) liveChat.show(channel, store.liveChat() && chatHere());
+        if (liveChat != null && channel != null && started) liveChat.show(channel, chatHere());
         if (chat != null) {
             boolean on = store.chatVisible() && chatHere() && chat.available();
             chat.setVisibility(on ? View.VISIBLE : View.GONE);
@@ -512,7 +513,7 @@ final class NativeStream extends StreamView {
                 store.recordWatched(ch);
                 reportNow();
                 liveBar.show(ch);
-                if (liveChat != null) liveChat.show(ch, store.liveChat() && chatHere());
+                if (liveChat != null) liveChat.show(ch, chatHere());
                 if (!ch.live || ch.playUrl.isEmpty()) {
                     showMessage(ch.name + " is offline.");
                     showOverlay();
@@ -752,7 +753,7 @@ final class NativeStream extends StreamView {
         long offset = video == null ? player.getCurrentLiveOffset() : C.TIME_UNSET;
         androidx.media3.exoplayer.DecoderCounters counters = player.getVideoDecoderCounters();
         if (counters != null) counters.ensureUpdated();
-        health.evenVolume = !store.evenVolume() ? I18n.t("Off") : evenVolume == null ? "—" : EvenVolume.label(evenVolume.processor.shownDb);
+        health.evenVolume = !store.evenVolume() ? null : evenVolume == null ? "—" : EvenVolume.label(evenVolume.processor.shownDb); // off: no row
         health.render(state, info, player.getTotalBufferedDuration() / 1000.0,
                 offset < 0 ? -1 : offset / 1000.0, counters == null ? -1 : counters.droppedBufferCount);
     }

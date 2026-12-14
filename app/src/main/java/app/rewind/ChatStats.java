@@ -139,9 +139,15 @@ final class ChatStats {
         return saving ? metric.supported(service) : visible.contains(metric);
     }
 
+    /** Counting or the panel was switched on or off: a hidden chat is read only while the panel is on. */
+    Runnable onSwitched;
+
     /** Held here: preferences keep listeners only weakly. */
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener prefs = (sp, key) -> {
-        if ("chatStats".equals(key) || "chatStatsShown".equals(key)) main.post(this::sync);
+        if ("chatStats".equals(key) || "chatStatsShown".equals(key)) main.post(() -> {
+            sync();
+            if (onSwitched != null) onSwitched.run();
+        });
         else if (key != null && key.startsWith(ChatMetric.PREFIX)) {
             main.removeCallbacks(refreshMetrics);
             main.post(refreshMetrics);
@@ -266,6 +272,7 @@ final class ChatStats {
         }
         a.getSharedPreferences("settings", Activity.MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(prefs);
         active = false;
+        onSwitched = null;
         main.removeCallbacks(refreshMetrics);
         main.removeCallbacks(tick);
         panel.setVisibility(View.GONE);

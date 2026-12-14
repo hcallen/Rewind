@@ -14,7 +14,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.WebChromeClient;
-import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
@@ -41,6 +40,8 @@ final class WebStream extends StreamView {
     private static final long POLL_MS = 1000;
     /** A pause this short just plays on at live on Twitch; after a longer one its recording carries on from there. */
     private static final long TWITCH_KEEPS_MS = 5_000;
+    /** When a pause gets the recording ready: it runs a little behind live, so not at once. */
+    private static final long READY_AFTER_MS = 15_000;
     /** While playing (pausing, seeking and leaving save at once): each save rewrites the positions file. */
     private static final long SAVE_EVERY_MS = 15_000;
     private static final long OVERLAY_MS = 4000;
@@ -148,10 +149,23 @@ final class WebStream extends StreamView {
                     + "var a=m;for(i=0;i<vs.length;i++){var x=vs[i];if(x!==m&&!x.paused&&!x.ended&&x.readyState>2)a=x;}"
                     + "for(i=0;i<vs.length;i++)vs[i].classList.toggle('__tw_v',vs[i]===a);if(a&&on&&a.controls)a.controls=false;"
                     + "K.main=m;"
-                    + "if(showChat||scrape){var exp=d.querySelector('[data-a-target=\"right-column__toggle-collapse-btn\"]');if(exp&&/expand/i.test(exp.getAttribute('aria-label')||''))exp.click();}"
+                    // A stream that's still going: its recording grows, but the page's seek bars keep the length from when
+                    // the page loaded and pause the video there. So they're told each new length.
+                    + "if(m&&isFinite(m.duration)&&m.duration!==K.len){var sb=d.querySelectorAll('[data-a-target=\"player-seekbar\"]');"
+                    + "for(i=0;i<sb.length;i++){var fk=Object.keys(sb[i]).find(function(x){return x.indexOf('__reactFiber$')===0;}),fb=fk&&sb[i][fk],up=0;"
+                    + "for(;fb&&up<60;fb=fb.return,up++){var sn=fb.stateNode;if(sn&&sn.setState&&sn.state&&typeof sn.state.vodLength==='number'){"
+                    + "K.len=m.duration;if(sn.state.vodLength<K.len)sn.setState({vodLength:K.len});break;}}}}"
+                    + "if(showChat||scrape||count){var exp=d.querySelector('[data-a-target=\"right-column__toggle-collapse-btn\"]');if(exp&&/expand/i.test(exp.getAttribute('aria-label')||''))exp.click();}"
                     + "var c=d.querySelector('.video-chat__message-list-wrapper')||d.querySelector('[class*=\"video-chat__message-list\"]')"
                     + "||d.querySelector('[data-test-selector=\"video-chat-wrapper\"]')||d.querySelector('.video-chat')"
                     + "||d.querySelector('[data-test-selector=\"chat-scrollable-area__message-container\"]');"
+                    // The chat replay stops there too: so the page is asked for the messages that came since.
+                    + "if(m&&isFinite(m.duration)){if(!K.d0)K.d0=m.duration;var now=Date.now();"
+                    + "if(c&&(showChat||scrape||count)&&m.duration>K.d0+1&&now-(K.more||0)>8000){"
+                    + "var ck=Object.keys(c).find(function(x){return x.indexOf('__reactFiber$')===0;}),cf=ck&&c[ck],q=null;"
+                    + "for(var cu=0;cf&&cu<80;cf=cf.return,cu++){var cs=cf.stateNode;if(cs&&cs.props&&cs.props.onUpdateBegan&&cs.props.offsetRange&&cs.props.cursor){q=cs.props;break;}}"
+                    + "if(q&&q.hasFetchedComments){var ce=q.offsetRange.endSec,ct=m.currentTime;if(ct>ce+1||(q.cursor.next===''&&ct>ce-3)){K.more=now;"
+                    + "q.onUpdateBegan(Object.assign({},q,{cursor:Object.assign({},q.cursor,{next:'more'}),currentVideoTime:Math.round(Math.max(ce+1,ct-30)),data:{}}),q);}}}}"
                     + "var oldC=d.querySelector('.__tw_chat');if(oldC&&oldC!==c)oldC.classList.remove('__tw_chat');"
                     + "if(c)c.classList.add('__tw_chat');"
                     + "if(c&&c.querySelector('li .chat-author__display-name,li .video-chat__message'))K.hadChat=1;var hasChat=!!(showChat&&c&&K.hadChat);"
@@ -361,8 +375,16 @@ final class WebStream extends StreamView {
     private int gateTaps;
     private long gateTapAt;
     private static final long GATE_TAP_AFTER_MS = 12_000;
+    /**
+     * Plays (true) or pauses the video v on Twitch's own page, with the page's button: its player pauses again a while
+     * after the video is played behind its back. At most one press in 1.5 s, as the button takes a moment to change.
+     */
+    static final String TWITCH_PLAY_JS = "(function(v,on){var b=document.querySelector('[data-a-target=\"player-play-pause-button\"]'),n=Date.now();"
+            + "if(n-(window.__rwPress||0)<1500)return;"
+            + "if(b&&b.getAttribute('data-a-player-state')===(on?'paused':'playing')){window.__rwPress=n;b.click();}"
+            + "else if(v.paused===on){if(on){var p=v.play();if(p&&p.catch)p.catch(function(){});}else v.pause();}})";
     /** Twitch's own page (past streams): its notices' buttons, clicked as soon as they appear. */
-    private static final String GATE_JS = "(function(){var s=['content-classification-gate-overlay-start-watching-button',"
+    static final String GATE_JS = "(function(){var s=['content-classification-gate-overlay-start-watching-button',"
             + "'player-overlay-mature-accept','consent-banner-accept'];for(var i=0;i<s.length;i++){"
             + "var b=document.querySelector('[data-a-target=\"'+s[i]+'\"]');if(b){b.click();return 1;}}return 0;})()";
     private long openedAt;
@@ -377,7 +399,7 @@ final class WebStream extends StreamView {
     private final Runnable poll = new Runnable() {
         @Override
         public void run() {
-            if (web == null) return;
+            if (web == null || liveGone) return;
             String code = twitchVodPage ? twitchVodPollJs() : sitePlayer() ? String.format(java.util.Locale.ROOT, SITE_POLL, muted,
                     health.shown() ? VIDEO_HEALTH : "null") : EMBED_POLL.replace("%b", Boolean.toString(health.shown()));
             int generation = loadGeneration;
@@ -389,6 +411,11 @@ final class WebStream extends StreamView {
             main.postDelayed(this, POLL_MS);
         }
     };
+
+    /** Twitch past streams play on their own page when its chat replay is wanted, to show or to count. */
+    private static boolean vodPage(Store store) {
+        return store.chatVisible() || store.chatStatsPanel();
+    }
 
     private boolean directPage() {
         return twitchVodPage;
@@ -447,10 +474,15 @@ final class WebStream extends StreamView {
     }
 
     private String twitchVodPollJs() {
+        return twitchVodPollJs(false);
+    }
+
+    /** {@code pictureOnly}: the page trimmed to its video, without reading or showing its chat. */
+    private String twitchVodPollJs(boolean pictureOnly) {
         boolean on = true;
         // In multi-view Rewind shows the chat itself (read off the page), so it can sit anywhere, the chat column too.
-        boolean scrape = feedMode() && store.chatVisible();
-        boolean show = store.chatVisible() && chatHere() && !scrape;
+        boolean scrape = !pictureOnly && feedMode() && vodPage(store);
+        boolean show = !pictureOnly && store.chatVisible() && chatHere() && !scrape;
         String pos = store.chatPosition();
         int area = Math.max(0, Math.min(3, store.chatArea()));
         int wPct = box.getWidth() > 0 ? Math.round(ChatLayout.widthIn(box, store) * 100f / box.getWidth()) : Math.round(ChatLayout.WIDTH[area] * 100);
@@ -473,7 +505,7 @@ final class WebStream extends StreamView {
         String csh = clear ? "0 1px 3px rgba(0,0,0,0.9)" : "none";
         String args = on + "," + show + ",'" + vl + "','" + vw + "','" + cl + "','" + cr + "','" + ct + "','" + cb
                 + "','" + cw + "','" + ch + "','" + co + "','" + crad + "','" + cbg + "','" + cfs + "','" + csh + "'," + store.chatBadges() + "," + scrape + "," + (health.shown() ? VIDEO_HEALTH : "null")
-                + "," + (!scrape && show && chatStats != null && chatStats.on()); // single view: the page's own chat, read only to count it
+                + "," + (!pictureOnly && !scrape && chatStats != null && chatStats.on() && (show || (store.chatStatsPanel() && chatHere()))); // single view: the page's own chat, read only to count it
         return TWITCH_VOD_POLL_JS + "(" + args + ")";
     }
     private final Runnable hideOverlay = () -> {
@@ -505,7 +537,6 @@ final class WebStream extends StreamView {
         video = v;
         channel = v == null ? c : null;
         this.startMs = startMs;
-        twitchVodPage = video != null && video.service == Service.TWITCH && store.chatVisible();
         if (video != null) {
             durMs = video.durationMs;
             posMs = startMs;
@@ -518,31 +549,11 @@ final class WebStream extends StreamView {
         // Twitch live: take over the last Twitch stream's player if it's still kept (it only needs the channel changed).
         WebView kept = video == null && c.service == Service.TWITCH ? TwitchWarm.take(a) : null;
         warm = kept != null;
-        web = kept != null ? kept : TwitchWarm.make(a);
-        web.setBackgroundColor(0xFF000000);
-        WebSettings s = web.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setMediaPlaybackRequiresUserGesture(false);
-        s.setLoadWithOverviewMode(true);
-        s.setUseWideViewPort(true);
-        android.webkit.CookieManager.getInstance().setAcceptCookie(true);
-        android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
-        web.setWebViewClient(new WebViewClient() {
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                main.removeCallbacks(poll);
-                main.post(poll);
-            }
-        });
-        web.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public Bitmap getDefaultVideoPoster() {
-                return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888); // no grey play icon
-            }
-        });
-        web.setFocusable(false);
-        root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        WebView ready = video != null && video.service == Service.TWITCH ? TwitchReady.take(a, video) : null;
+        prepared = ready != null;
+        twitchVodPage = prepared || (video != null && video.service == Service.TWITCH && vodPage(store));
+        web = kept != null ? kept : ready != null ? ready : TwitchWarm.make(a);
+        show(web);
 
         if (video != null) {
             ChatSource src = Provider.of(video.service).chat(video);
@@ -630,6 +641,10 @@ final class WebStream extends StreamView {
         if (overlay != null) health.bottomBars.add(overlay);
         health.chatShown = () -> chatOn() || (liveChat != null && liveChat.visible()) || (feed != null && feed.getVisibility() == View.VISIBLE);
         chatStats = new ChatStats(a, store, io, health);
+        chatStats.onSwitched = () -> {
+            if (video != null && video.service == Service.TWITCH && vodPage(store)) openVodPage();
+            relayout();
+        };
         if (liveChat != null) liveChat.stats = chatStats;
         if (video != null && (chat != null || feed != null)) {
             if (chat != null) chat.stats = chatStats;
@@ -645,6 +660,64 @@ final class WebStream extends StreamView {
 
         box.addView(root, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         applyChatLayout();
+    }
+
+    /** Puts a player's WebView on screen, behind everything else. */
+    private void show(WebView w) {
+        w.setBackgroundColor(0xFF000000);
+        w.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                main.removeCallbacks(poll);
+                main.post(poll);
+            }
+        });
+        w.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public Bitmap getDefaultVideoPoster() {
+                return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888); // no grey play icon
+            }
+        });
+        w.setFocusable(false);
+        root.addView(w, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    // ---------------- the recording, loaded ahead ----------------
+
+    /** This player came from {@link TwitchReady} with its page loaded: the next load() leaves it be. */
+    private boolean prepared;
+    /** Polls left in which it's told again to play: the site's player can pause itself as the page changes place. */
+    private int nudges;
+
+    /** While a live Twitch stream is paused: its recording gets ready to carry on. */
+    private final Runnable readyRecording = this::readyRecording;
+
+    private void readyRecording() {
+        if (livePaused && resumed && !carryingOn && web != null && liveRec != null && livePausedAt >= 0)
+            TwitchReady.prepare(a, this, web, liveRec, carryOnAt(), twitchVodPollJs(true));
+    }
+
+    private void getReady() {
+        main.removeCallbacks(readyRecording);
+        if (livePaused && channel != null && channel.service == Service.TWITCH && !store.lowMemory())
+            main.postDelayed(readyRecording, READY_AFTER_MS);
+    }
+
+    /** The paused live player was let go to free memory. */
+    private boolean liveGone;
+
+    /** Frees the paused live player's memory: the recording behind it, held at the same moment, shows instead. False when it's gone already. */
+    boolean letLiveGo() {
+        if (liveGone || !livePaused || web == null) return false;
+        liveGone = true;
+        web.setVisibility(View.INVISIBLE);
+        web.loadUrl("about:blank");
+        return true;
+    }
+
+    private void dropReady() {
+        main.removeCallbacks(readyRecording);
+        TwitchReady.leave(this, handedOff);
     }
 
     @Override
@@ -691,7 +764,7 @@ final class WebStream extends StreamView {
     void relayout() {
         health.place(several(), 0, 0);
         if (liveChat != null && channel != null && resumed) {
-            liveChat.show(channel, store.liveChat() && chatHere());
+            liveChat.show(channel, chatHere());
             syncLiveBarMargin();
         }
         applyChatLayout();
@@ -797,6 +870,14 @@ final class WebStream extends StreamView {
         else js("", "r.quality&&r.quality(" + quality() + ");");
     }
 
+    /** A past stream's page on Twitch, from a spot. */
+    static String vodUrl(Video v, long ms) {
+        long s = Math.max(0, ms / 1000);
+        android.webkit.CookieManager.getInstance().setCookie("https://www.twitch.tv", "twilight.theme=1; path=/; domain=.twitch.tv");
+        return "https://www.twitch.tv/videos/" + Http.enc(v.id.replaceFirst("^v", ""))
+                + (s > 0 ? "?t=" + (s / 3600) + "h" + (s / 60 % 60) + "m" + (s % 60) + "s" : "");
+    }
+
     private void load(long ms) {
         int generation = ++loadGeneration;
         main.removeCallbacks(switchDeadline);
@@ -807,10 +888,16 @@ final class WebStream extends StreamView {
         seekRetries = 0;
         sentEmoteWords = null; // a fresh page has none
         if (twitchVodPage) {
-            long s = Math.max(0, ms / 1000);
-            String t = (s / 3600) + "h" + (s / 60 % 60) + "m" + (s % 60) + "s";
-            android.webkit.CookieManager.getInstance().setCookie("https://www.twitch.tv", "twilight.theme=1; path=/; domain=.twitch.tv");
-            web.loadUrl("https://www.twitch.tv/videos/" + Http.enc(video.id.replaceFirst("^v", "")) + (s > 0 ? "?t=" + t : ""));
+            if (prepared) {
+                WebView w = web;
+                w.post(() -> {
+                    if (web == w) TwitchReady.go(w, muted);
+                });
+                nudges = 15;
+                main.removeCallbacks(poll);
+                main.post(poll);
+            } else web.loadUrl(vodUrl(video, ms));
+            prepared = false;
             return;
         }
         if (sitePlayer()) {
@@ -869,7 +956,7 @@ final class WebStream extends StreamView {
                     if (idResolved && web != null) load(0);
                     store.recordWatched(fresh);
                     if (liveChat != null) {
-                        liveChat.show(fresh, store.liveChat() && chatHere());
+                        liveChat.show(fresh, chatHere());
                         syncLiveBarMargin();
                     }
                     boolean shown = liveBar.getVisibility() == View.VISIBLE;
@@ -1154,7 +1241,7 @@ final class WebStream extends StreamView {
                     : !found || ad ? StreamHealth.State.LOADING
                     : userPaused || (paused && readyState >= 3) ? StreamHealth.State.PAUSED
                     : readyState < 3 ? StreamHealth.State.BUFFERING : StreamHealth.State.PLAYING;
-            health.evenVolume = !EvenVolume.on ? I18n.t("Off") : EvenVolume.webSupported() ? EvenVolume.label(evenDb) : "—";
+            health.evenVolume = !EvenVolume.on ? null : EvenVolume.webSupported() ? EvenVolume.label(evenDb) : "—"; // off: no row
             health.web(state, found && !ad ? o.optJSONObject("health") : null, video == null);
         }
         if (isStream && found && !paused && !ad && readyState >= 2) {
@@ -1165,6 +1252,10 @@ final class WebStream extends StreamView {
             everPlayed = true;
             noteProgress(Math.round(t * 1000));
         } else if (!expectPlaying() || (found && !isStream)) resetProgress(); // an ad break on Twitch's page isn't a stall
+        if (nudges > 0) {
+            nudges--;
+            if (found && !userPaused && !ad) js(TWITCH_PLAY_JS + "(m,true);", "");
+        }
         // An embed that hasn't started by itself (muted beside other streams, or waiting for a tap): nudge it.
         if (!waitingForSwitch && !directPage() && embedPolls < 35 && !userPaused) {
             embedPolls++;
@@ -1195,7 +1286,7 @@ final class WebStream extends StreamView {
                 // short, the stream is over and this is now an ordinary past stream (except 24/7 YouTube DVR).
                 boolean yt247 = video.service == Service.YOUTUBE && durMs > 11 * 3600_000L;
                 if (video.live && !yt247 && video.startedAt > 0 && liveEdgeMs() - durMs > 5 * 60_000) video.live = false;
-                if (directPage()) web.evaluateJavascript("(function(){var m=window.__ktv&&window.__ktv.main;if(m){m.muted=" + muted + ";if(m.volume<0.05)m.volume=1;if(m.paused)m.play();}})()", null);
+                if (directPage()) web.evaluateJavascript("(function(){var m=window.__ktv&&window.__ktv.main;if(m){m.muted=" + muted + ";if(m.volume<0.05)m.volume=1;" + TWITCH_PLAY_JS + "(m,true);}})()", null);
                 if (speed != 1f) setSpeed(speed);
                 if (quality() > 0) applyQuality();
                 if (video.live && durMs > 0 && startMs > durMs - 10_000) {
@@ -1217,7 +1308,7 @@ final class WebStream extends StreamView {
             }
             if (pendingSeekMs < 0) posMs = now;
             if (positionTrusted && SystemClock.uptimeMillis() - lastSave > SAVE_EVERY_MS) save();
-            if (chatOn() && positionTrusted && chat != null) chat.update(video.startedAt + posMs);
+            if (chat != null && positionTrusted && (chatOn() || (store.chatStatsPanel() && chatHere()))) chat.update(video.startedAt + posMs);
             if (ytChat != null && positionTrusted) ytChat.evaluateJavascript("window.postMessage({'yt-player-video-progress':" + (posMs / 1000.0)
                     + ",'yt-player-video-id':" + org.json.JSONObject.quote(video.id) + "},'*')", null);
             if (catchUp && video.live) checkCatchUp();
@@ -1338,7 +1429,7 @@ final class WebStream extends StreamView {
     }
 
     private void play() {
-        js("m.play();", "r.play();");
+        js("window.__rwPress=0;" + TWITCH_PLAY_JS + "(m,true);", "r.play();"); // your press always counts
     }
 
     private void pauseVideo() {
@@ -1348,7 +1439,7 @@ final class WebStream extends StreamView {
     private void seekTo(long ms) {
         if (feed != null) feed.clearLines(); // the page starts its chat over from there
         double s = ms / 1000.0;
-        js("m.currentTime=" + s + ";if(m.paused&&" + (!paused) + ")m.play();", "r.seek(" + s + ");");
+        js("m.currentTime=" + s + ";" + (paused ? "" : TWITCH_PLAY_JS + "(m,true);"), "r.seek(" + s + ");");
     }
 
     private void jumpToLive() {
@@ -1439,20 +1530,8 @@ final class WebStream extends StreamView {
     private void replayChatRows(List<Sheet.Row> rows) {
         if (replayChatThere()) {
             rows.add(new Sheet.Row("💬  Chat replay", store.chatVisible() ? "Shown" : "Hidden", () -> {
-                boolean next = !store.chatVisible();
-                store.setChatVisible(next);
-                if (video.service == Service.TWITCH && next && !twitchVodPage) {
-                    twitchVodPage = true;
-                    twitchChatFound = false;
-                    startMs = posMs;
-                    startApplied = false;
-                    positionTrusted = false;
-                    found = false;
-                    cover.setVisibility(View.VISIBLE);
-                    coverText.setText(I18n.t("Loading…"));
-                    openedAt = SystemClock.uptimeMillis();
-                    load(posMs);
-                }
+                store.setChatVisible(!store.chatVisible());
+                if (video.service == Service.TWITCH && store.chatVisible()) openVodPage();
                 applyChatLayout();
             }, true));
             if (store.chatVisible()) {
@@ -1472,6 +1551,21 @@ final class WebStream extends StreamView {
         else if (ytChat != null && ytChatOk && store.chatVisible()) rows.add(badgesRow());
         if (replayChatThere()) rows.add(chatStats.row(video.service, true, backToChat(false, "📈"),
                 () -> chatStats.past(video, Provider.of(video.service).chat(video))));
+    }
+
+    /** Moves a Twitch past stream from the plain player to its page, which has the chat replay. */
+    private void openVodPage() {
+        if (twitchVodPage || web == null) return;
+        twitchVodPage = true;
+        twitchChatFound = false;
+        startMs = posMs;
+        startApplied = false;
+        positionTrusted = false;
+        found = false;
+        cover.setVisibility(View.VISIBLE);
+        coverText.setText(I18n.t("Loading…"));
+        openedAt = SystemClock.uptimeMillis();
+        load(posMs);
     }
 
     private Sheet.Row badgesRow() {
@@ -1638,6 +1732,7 @@ final class WebStream extends StreamView {
         saveLive();
         liveBar.setPaused(true);
         showOverlay();
+        getReady();
     }
 
     /** Carries on from the pause. YouTube's player does so itself; Twitch's goes to live, so its recording takes over. */
@@ -1645,6 +1740,7 @@ final class WebStream extends StreamView {
         if (!livePaused || carryingOn) return;
         long gone = System.currentTimeMillis() - livePausedWall;
         if (channel.service == Service.TWITCH && gone > TWITCH_KEEPS_MS && livePausedAt >= 0) {
+            TwitchReady.handOver(this);
             carryOnFromPause(channel, liveRec, this::playAtLive);
             return;
         }
@@ -1654,11 +1750,16 @@ final class WebStream extends StreamView {
     }
 
     private void endPause() {
+        dropReady();
         livePaused = false;
         userPaused = false;
         paused = false;
         liveBar.setPaused(false);
         showOverlay();
+        if (!liveGone) return;
+        liveGone = false; // back to live: its player loads again
+        web.setVisibility(View.VISIBLE);
+        recover();
     }
 
     private void playAtLive() {
@@ -2010,6 +2111,7 @@ final class WebStream extends StreamView {
         main.removeCallbacks(poll);
         main.removeCallbacks(switchDeadline);
         main.removeCallbacks(ytCount);
+        dropReady();
         web.onPause();
         if (ytChat != null) ytChat.onPause();
         if (liveChat != null) liveChat.pause(true);
@@ -2035,6 +2137,7 @@ final class WebStream extends StreamView {
         if (video == null) {
             if (livePaused) {
                 showOverlay(); // still paused, where you left it
+                getReady();
                 return;
             }
             play();
@@ -2060,6 +2163,7 @@ final class WebStream extends StreamView {
         if (released) return;
         pause();
         released = true;
+        dropReady();
         if (maps != null) maps.release();
         if (scrub != null) scrub.release();
         main.removeCallbacksAndMessages(null);
@@ -2078,7 +2182,7 @@ final class WebStream extends StreamView {
         }
         if (liveChat != null) liveChat.release();
         if (web != null) {
-            boolean kept = video == null && !twitchVodPage && channel != null && channel.service == Service.TWITCH && embedUp && everPlayed && !waitingForSwitch && !ended
+            boolean kept = video == null && !liveGone && !twitchVodPage && channel != null && channel.service == Service.TWITCH && embedUp && everPlayed && !waitingForSwitch && !ended
                     && TwitchWarm.keep(web, store.lowMemory());
             if (!kept) {
                 if (web.getParent() instanceof ViewGroup) ((ViewGroup) web.getParent()).removeView(web);

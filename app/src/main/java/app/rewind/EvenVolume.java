@@ -166,10 +166,10 @@ final class EvenVolume {
 
     /**
      * Added to every frame of a player's page before the site's own scripts. An unmuted, playing video fed by the
-     * site's player (a blob: stream, so Web Audio may read it) is routed through a gain and a limiter. The page's
-     * top frame passes the setting down to its frames ({@code __rwEven.sync}); the frame playing reports its gain
-     * back up, read with {@code __rwEven.db()}. Until the audio output runs, nothing is routed (the video keeps
-     * its own sound).
+     * site's player (a blob: stream, or one fed from a worker as on Twitch, so Web Audio may read it) is routed
+     * through a gain and a limiter. The page's top frame passes the setting down to its frames
+     * ({@code __rwEven.sync}); the frame playing reports its gain back up, read with {@code __rwEven.db()}. Until
+     * the audio output runs, nothing is routed (the video keeps its own sound).
      */
     private static final String SCRIPT = """
             (function(){var W=window;if(W.__rwEven)return;
@@ -190,6 +190,7 @@ final class EvenVolume {
             l.attack.value=0.002;l.release.value=0.15;it.g.connect(l);l.connect(ctx.destination);
             v.__rwEven=it;items.push(it);wire(it);}
             function live(v){return !v.muted&&!v.paused&&v.isConnected;}
+            function fed(v){return /^blob:/.test(v.currentSrc||'')||!!(W.MediaSourceHandle&&v.srcObject instanceof W.MediaSourceHandle);}
             function tick(it){if(!ON||!live(it.v))return;it.an.getFloatTimeDomainData(it.buf);var b=it.buf,s=0;
             for(var i=0;i<b.length;i++)s+=b[i]*b[i];s/=b.length;
             if(s>GATE&&(it.lvl<0||s>it.lvl*0.01)){it.k++;it.lvl=it.lvl<0?s:it.lvl+(s-it.lvl)*Math.max(0.064,1/it.k);
@@ -198,7 +199,7 @@ final class EvenVolume {
             function run(){if(ON&&!timer)timer=setInterval(step,100);else if(!ON&&timer){clearInterval(timer);timer=0;}}
             function step(){n++;
             if(ON&&n%%5===0){var vs=document.getElementsByTagName('video');for(var i=0;i<vs.length;i++){var v=vs[i];
-            if(v.__rwEven===undefined&&live(v)&&/^blob:/.test(v.currentSrc||''))route(v);}}
+            if(v.__rwEven===undefined&&live(v)&&fed(v))route(v);}}
             var best=null;for(var j=0;j<items.length;j++){tick(items[j]);if(live(items[j].v)&&items[j].k>0)best=items[j];}
             if(ON&&best&&n%%10===0)up(Math.round(best.gdb*10)/10);}
             run();W.__rwEven={sync:sync,db:function(){return ON&&Date.now()-dbAt<3000?db:null;}};})();""";

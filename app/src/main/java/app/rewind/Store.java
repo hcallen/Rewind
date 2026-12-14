@@ -479,6 +479,11 @@ final class Store {
         return settings.getBoolean("chatStatsShown", false);
     }
 
+    /** The panel is on: chat is read for it even while chat itself is hidden. */
+    boolean chatStatsPanel() {
+        return chatStats() && chatStatsShown();
+    }
+
     void setChatStatsShown(boolean on) {
         settings.edit().putBoolean("chatStatsShown", on).apply();
     }
