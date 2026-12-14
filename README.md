@@ -101,17 +101,19 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 
 ### B. From a computer with ADB
 
-**TV on Ethernet (or Wi-Fi):**
+The computer and TV connect over your home network; no cable is needed.
+
+**Network ADB (Fire TV and most Google TVs):**
 1. On the TV, turn on ADB (enable Developer options first using the steps above):
-   - Google TV: Settings ▶︎ System ▶︎ Developer options ▶︎ **USB debugging**. This also enables ADB over the network.
    - Fire TV: Settings ▶︎ My Fire TV ▶︎ Developer options ▶︎ **ADB debugging**.
+   - Google TV / Android TV: Settings ▶︎ System ▶︎ Developer options ▶︎ **USB debugging**. Despite the name, on TVs this also turns on ADB over the home network.
 2. Find the TV's IP address: Settings ▶︎ Network & Internet (Google TV) or Settings ▶︎ My Fire TV ▶︎ About ▶︎ Network (Fire TV).
-3. On the computer: `adb connect <tv-ip>:5555`, then accept the **Allow USB debugging?** prompt on the TV.
+3. On the computer: `adb connect <tv-ip>:5555`, then accept the **Allow USB debugging?** prompt on the TV (it uses that name for network connections too).
 4. `adb install -r Rewind.apk`
 
-**TV on Wi-Fi, using wireless debugging:**
-1. On the TV: Developer options ▶︎ **Wireless debugging** ▶︎ **Pair device with pairing code**.
-2. `adb pair <tv-ip>:<pair-port>` (enter the code), then `adb connect <tv-ip>:<port>`.
+**Wireless debugging (Android TV 11 or later on Wi-Fi, if `adb connect <tv-ip>:5555` is refused):**
+1. On the TV: Developer options ▶︎ **Wireless debugging** ▶︎ turn it on, then **Pair device with pairing code**.
+2. `adb pair <tv-ip>:<pair-port>` (enter the code), then `adb connect <tv-ip>:<port>` using the port shown on the Wireless debugging screen.
 3. `adb install -r Rewind.apk`
 
 ### C. From a phone
