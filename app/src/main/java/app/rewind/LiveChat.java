@@ -86,19 +86,8 @@ final class LiveChat {
     }
 
     /** Attaches chat views to `outer`; `video` gets narrower while side chat shows. */
-    @SuppressLint("SetJavaScriptEnabled")
     void attach(FrameLayout outer, View video) {
         this.video = video;
-        web = new WebView(a);
-        web.setBackgroundColor(0xFF0E0E10);
-        WebSettings s = web.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        web.setWebViewClient(new WebViewClient());
-        web.setFocusable(false);
-        web.setVisibility(View.GONE);
-        outer.addView(web, new FrameLayout.LayoutParams(Ui.dp(a, WIDTH_DP), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END));
-
         nativePanel = new ChatLines(a);
         nativePanel.setOrientation(LinearLayout.VERTICAL);
         nativePanel.setGravity(Gravity.BOTTOM);
@@ -110,9 +99,31 @@ final class LiveChat {
         outer.addView(nativePanel, new FrameLayout.LayoutParams(Ui.dp(a, WIDTH_DP), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END));
     }
 
+    /** Only YouTube's chat is read off its web page, so only it needs one (a page takes tens of MB). */
+    static boolean needsPage(Service s) {
+        return s == Service.YOUTUBE;
+    }
+
+    /** Makes the page the first time it's needed, behind the chat panel. */
+    @SuppressLint("SetJavaScriptEnabled")
+    private void makePage() {
+        if (web != null || !(nativePanel.getParent() instanceof FrameLayout)) return;
+        FrameLayout outer = (FrameLayout) nativePanel.getParent();
+        web = new WebView(new WebContext(a));
+        web.setBackgroundColor(0xFF0E0E10);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        web.setWebViewClient(new WebViewClient());
+        web.setFocusable(false);
+        web.setVisibility(View.GONE);
+        outer.addView(web, outer.indexOfChild(nativePanel),
+                new FrameLayout.LayoutParams(Ui.dp(a, WIDTH_DP), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END));
+    }
+
     /** Chat for the channel's current stream, as the settings say: shown, read only for Chat stats, or neither. */
     void show(Channel c, boolean here) {
-        if (web == null || nativePanel == null) return;
+        if (nativePanel == null) return;
         currentChannel = c;
         this.here = here;
         lines = here && store.liveChat();
@@ -164,6 +175,7 @@ final class LiveChat {
             setVisible(false);
             return;
         }
+        if (needsPage(c.service)) makePage();
         applyNativeStyle();
         setVisible(true);
         if (c.service == Service.ODYSEE) startNative(nativeKey(c), () -> runOdysee(c, g));
@@ -343,11 +355,79 @@ final class LiveChat {
 
     /**
      * Kick: the newest messages from Kick's site; each shown once, oldest first. Kick's server keeps that list for
-     * about 10 s (max-age=10), so new lines come in batches of up to 25 that far apart: each batch is spread evenly
-     * over the time until the next one, so chat flows instead of arriving in bursts. Checked every second, so a new
-     * batch is picked up soon after it's out.
+     * about 10 s (max-age=10), so new lines come in batches that far apart: each batch is spread evenly
+     * over the time until the next one, so chat flows instead of arriving in bursts. The reply says how old the list
+     * is, so it's asked for again when the next one is due, not every second in between.
      */
     private static final long KICK_POLL_MS = 1000;
+    private static final long KICK_WAIT_MAX_MS = 10_000;
+    private static final java.util.regex.Pattern MAX_AGE = java.util.regex.Pattern.compile("(?:^|[\\s,])max-age=(\\d{1,6})");
+
+    /**
+     * How long until Kick's server has a newer list: what's left of its {@code max-age} after {@code age} seconds.
+     * Without those, every second (every 2 s once chat has been quiet for half a minute).
+     */
+    static long kickWait(String cacheControl, String age, int quiet) {
+        java.util.regex.Matcher m = cacheControl == null ? null : MAX_AGE.matcher(cacheControl);
+        if (m == null || !m.find()) return KICK_POLL_MS * (quiet >= 30 ? 2 : 1);
+        long old = 0;
+        try {
+            if (age != null) old = Math.max(0, Long.parseLong(age.trim()));
+        } catch (NumberFormatException ignored) {
+        }
+        return Math.max(KICK_POLL_MS, Math.min(KICK_WAIT_MAX_MS, (Long.parseLong(m.group(1)) - old) * 1000));
+    }
+
+    /** A list has the newest 25 lines only; a busy chat writes more in 10 s, so this many lists are read at most. */
+    static final int KICK_PAGES = 8;
+
+    interface KickPages {
+        /** The newest lines, or those before {@code cursor}. */
+        org.json.JSONObject read(String cursor) throws Exception;
+    }
+
+    /** Kick's newest lines, oldest first, going back until they meet the ones already {@code seen}, so none is skipped. */
+    static java.util.List<org.json.JSONObject> kickLines(KickPages pages, java.util.Set<String> seen, int most) throws Exception {
+        java.util.Map<String, org.json.JSONObject> lines = new java.util.LinkedHashMap<>();
+        String cursor = "";
+        for (int n = 0; n < most; n++) {
+            org.json.JSONObject o;
+            try {
+                o = pages.read(cursor);
+            } catch (Exception e) {
+                if (n == 0) throw e;
+                break; // the newer ones are still worth showing
+            }
+            org.json.JSONObject data = o.optJSONObject("data");
+            org.json.JSONArray arr = data == null ? null : data.optJSONArray("messages");
+            boolean met = false, more = false;
+            for (int i = 0; arr != null && i < arr.length(); i++) {
+                org.json.JSONObject m = arr.optJSONObject(i);
+                if (m == null) continue;
+                String id = J.str(m, "id");
+                if (seen.contains(id)) met = true;
+                if (lines.put(id, m) == null) more = true;
+            }
+            String next = data == null ? "" : J.str(data, "cursor");
+            if (met || !more || next.isEmpty() || next.equals(cursor)) break;
+            cursor = next;
+        }
+        java.util.List<org.json.JSONObject> list = new java.util.ArrayList<>(lines.values());
+        java.util.Collections.sort(list, (x, y) -> J.str(x, "created_at").compareTo(J.str(y, "created_at")));
+        return list;
+    }
+
+    /** Kick's lines last this much longer than the usual time between batches: the next one is seldom right on time. */
+    static final long KICK_SLACK_MS = 1500;
+
+    /**
+     * Time between a batch's lines, the first at {@code base}: spread until just after the next batch is expected, so
+     * one runs into the other without a pause. Whatever the last batch had left over is taken off, so it never adds up.
+     */
+    static long kickSpacing(long now, long base, long span, int fresh) {
+        return Math.max(0, Math.min(3000, (now + span + KICK_SLACK_MS - base) / fresh));
+    }
+
     /** When the last Kick line is due on screen. */
     private volatile long kickDue;
 
@@ -356,20 +436,20 @@ final class LiveChat {
         long numeric = c0.numericId;
         java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
         boolean first = true;
+        long waitMs = KICK_POLL_MS;
+        String[] cacheInfo = new String[2]; // the reply's Cache-Control and Age
         long lastBatch = 0, gapMs = 0; // when the last new lines came, and the usual time between batches
         while (ircActive && myGen == gen && !a.isFinishing() && !a.isDestroyed()) {
             try {
                 if (numeric == 0) numeric = Provider.of(Service.KICK).channel(c0.id).numericId;
-                org.json.JSONObject o = Http.getJsonObject(KickProvider.SITE + "/api/v2/channels/" + numeric + "/messages");
-                org.json.JSONObject data = o.optJSONObject("data");
-                org.json.JSONArray arr = data == null ? null : data.optJSONArray("messages");
-                java.util.List<org.json.JSONObject> list = new java.util.ArrayList<>();
-                if (arr != null) for (int i = 0; i < arr.length(); i++) if (arr.optJSONObject(i) != null) list.add(arr.optJSONObject(i));
-                java.util.Collections.sort(list, (x, y) -> J.str(x, "created_at").compareTo(J.str(y, "created_at")));
+                String url = KickProvider.SITE + "/api/v2/channels/" + numeric + "/messages";
+                java.util.List<org.json.JSONObject> list = kickLines(cursor -> cursor.isEmpty() ? Http.getCachedJson(url, cacheInfo)
+                        : Http.getJsonObject(url + "?cursor=" + Http.enc(cursor)), seen, first ? 1 : KICK_PAGES);
                 int skip = first ? Math.max(0, list.size() - JOIN_LINES) : 0; // on joining, just the last few
                 int fresh = 0;
                 for (int i = skip; i < list.size(); i++) if (!seen.contains(J.str(list.get(i), "id"))) fresh++;
                 quiet = fresh == 0 ? quiet + 1 : 0;
+                waitMs = kickWait(cacheInfo[0], cacheInfo[1], quiet);
                 long now = android.os.SystemClock.uptimeMillis();
                 if (fresh > 0 && !first) {
                     long gap = Math.max(KICK_POLL_MS, Math.min(15_000, now - lastBatch));
@@ -378,9 +458,8 @@ final class LiveChat {
                 if (fresh > 0) lastBatch = now;
                 long base = Math.max(now, kickDue);
                 long span = gapMs == 0 ? KICK_POLL_MS : gapMs;
-                if (base - now > span) base = now; // fell more than a batch behind: catch up
-                // This batch spread over the time until the next one is expected.
-                long spacing = first || fresh == 0 ? 0 : Math.min(3000, span * 9 / 10 / fresh);
+                if (base - now > span + KICK_SLACK_MS) base = now; // fell more than a batch behind: catch up
+                long spacing = first || fresh == 0 ? 0 : kickSpacing(now, base, span, fresh);
                 int n = 0;
                 for (int i = 0; i < list.size(); i++) {
                     org.json.JSONObject m = list.get(i);
@@ -410,8 +489,7 @@ final class LiveChat {
                 failures++;
             }
             try {
-                // A chat with nothing new for half a minute is checked every 2 s; the first new line brings it back to every second.
-                Thread.sleep(failures == 0 ? KICK_POLL_MS * (quiet >= 30 ? 2 : 1)
+                Thread.sleep(failures == 0 ? waitMs
                         : Math.min(15_000, KICK_POLL_MS * (1L << Math.min(3, failures))));
             } catch (InterruptedException e) {
                 break;
@@ -799,11 +877,11 @@ final class LiveChat {
                       Service service, String channelId, int myGen, long dueAt, String[] twitch, int roles) {
         ChatStats cs = roles == ChatStats.NOT_COUNTED ? null : stats;
         if (cs != null && myGen == gen) cs.message(user, roles, 0);
-        if (pending.get() > 200) return; // hopelessly behind: skip rather than grow forever
+        if (pending.get() > MAX_WAITING) return; // hopelessly behind: skip rather than grow forever
         pending.incrementAndGet();
         try {
             render.execute(() -> {
-                boolean behind = pending.getAndDecrement() > 15;
+                boolean behind = rushed(pending.getAndDecrement(), dueAt - android.os.SystemClock.uptimeMillis());
                 if (myGen != gen) return;
                 String key = service.name() + ":" + channelId;
                 java.util.Map<String, String> w = words;
@@ -825,6 +903,14 @@ final class LiveChat {
         } catch (java.util.concurrent.RejectedExecutionException ignored) {
             pending.decrementAndGet();
         }
+    }
+
+    /** Room for two of Kick's largest batches (25 lines a list). */
+    static final int MAX_WAITING = 2 * 25 * KICK_PAGES;
+
+    /** No time to wait for new emote pictures: many lines are waiting and this one is due (nearly) now. */
+    static boolean rushed(int waiting, long dueInMs) {
+        return waiting > 15 && dueInMs < 1000;
     }
 
     /** Lines waiting to be drawn. */

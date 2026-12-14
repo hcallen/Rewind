@@ -617,6 +617,17 @@ final class Store {
             return positionMs >= MIN_RESUME_MS && !finished();
         }
 
+        Progress copy() {
+            Progress p = new Progress();
+            p.video = video.copy();
+            p.positionMs = positionMs;
+            p.durationMs = durationMs;
+            p.updatedAt = updatedAt;
+            p.live = live;
+            p.endedLive = endedLive;
+            return p;
+        }
+
         float fraction() {
             return durationMs > 0 ? Math.min(1f, positionMs / (float) durationMs) : 0f;
         }
@@ -833,9 +844,30 @@ final class Store {
         return out;
     }
 
+    /** The saved positions as last read, and what Continue watching was made of them: read again only after a change. */
+    private static Map<String, ?> readFrom;
+    private static List<Progress> readAs = Collections.emptyList();
+
     private List<Progress> allContinueWatching() {
+        return resumable(progress.getAll());
+    }
+
+    /** Started and not finished, newest first. The caller's to change: they're copies. */
+    static List<Progress> resumable(Map<String, ?> saved) {
+        synchronized (Progress.class) {
+            if (!saved.equals(readFrom)) { // unchanged texts are the same objects, so this is quick
+                readAs = parseResumable(saved);
+                readFrom = saved;
+            }
+            List<Progress> out = new ArrayList<>(readAs.size());
+            for (Progress p : readAs) out.add(p.copy());
+            return out;
+        }
+    }
+
+    private static List<Progress> parseResumable(Map<String, ?> saved) {
         List<Progress> out = new ArrayList<>();
-        for (Map.Entry<String, ?> e : progress.getAll().entrySet()) {
+        for (Map.Entry<String, ?> e : saved.entrySet()) {
             if (!(e.getValue() instanceof String)) continue;
             int colon = e.getKey().indexOf(':');
             if (colon < 0) continue;
@@ -1005,6 +1037,7 @@ final class Store {
 
     private static List<Followed> readList(String json) {
         List<Followed> out = new ArrayList<>();
+        if ("[]".equals(json)) return out;
         try {
             JSONArray a = new JSONArray(json);
             for (int i = 0; i < a.length(); i++) {

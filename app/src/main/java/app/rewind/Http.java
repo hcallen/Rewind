@@ -249,6 +249,16 @@ final class Http {
         return getJsonObject(url, null);
     }
 
+    /** As {@link #getJsonObject(String)}; {@code cacheInfo} gets the reply's Cache-Control and Age (null when absent). */
+    static org.json.JSONObject getCachedJson(String url, String[] cacheInfo) throws IOException {
+        HttpURLConnection c = open(url, null, "GET", null, null);
+        cacheInfo[0] = c.getHeaderField("Cache-Control");
+        cacheInfo[1] = c.getHeaderField("Age");
+        Object o = parse(new String(body(c, 12 * 1024 * 1024), StandardCharsets.UTF_8));
+        if (o instanceof org.json.JSONObject) return (org.json.JSONObject) o;
+        throw new IOException("Unexpected response");
+    }
+
     static org.json.JSONObject getJsonObject(String url, Map<String, String> headers) throws IOException {
         Object o = getJson(url, headers);
         if (o instanceof org.json.JSONObject) return (org.json.JSONObject) o;

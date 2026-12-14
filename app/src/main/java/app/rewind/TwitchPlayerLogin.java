@@ -129,7 +129,7 @@ public class TwitchPlayerLogin extends Activity {
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
 
-        web = new WebView(this);
+        web = new WebView(new WebContext(this));
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);

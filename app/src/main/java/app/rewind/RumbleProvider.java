@@ -242,6 +242,17 @@ final class RumbleProvider extends Provider {
         return v;
     }
 
+    /** A Rumble link is to what the channel is streaming now. */
+    static boolean isOn(Channel ch, String slug) {
+        return ch.live && sameVideo(ch.liveVideoId, slug);
+    }
+
+    /** A link's "v7izxio-the-title" against a video's id, with or without its "v" and title. */
+    static boolean sameVideo(String id, String slug) {
+        String a = id.replaceFirst("-.*", "").replaceFirst("^v", ""), b = slug.replaceFirst("-.*", "").replaceFirst("^v", "");
+        return !a.isEmpty() && a.equalsIgnoreCase(b);
+    }
+
     private static String hls(JSONObject it) {
         JSONArray vs = it.optJSONArray("videos");
         if (vs == null) return "";

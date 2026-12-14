@@ -59,6 +59,26 @@ final class ImageLoader {
     private volatile boolean closed;
     private final Handler main = new Handler(Looper.getMainLooper());
 
+    /** Pictures that didn't load, by where they belong: {address, size}. Main thread only. */
+    private final Map<ImageView, Object[]> missing = new WeakHashMap<>();
+
+    /** Tries those again (a screen that keeps its tiles calls this when it's back on screen). */
+    void retryMissing() {
+        if (missing.isEmpty()) return;
+        Map<ImageView, Object[]> again = new HashMap<>(missing);
+        missing.clear();
+        for (Map.Entry<ImageView, Object[]> e : again.entrySet()) {
+            ImageView iv = e.getKey();
+            if (iv.isAttachedToWindow() && belongs(iv.getTag(), (String) e.getValue()[0]))
+                load((String) e.getValue()[0], iv, (Integer) e.getValue()[1]);
+        }
+    }
+
+    /** The picture is still wanted there: {@code tag} is "address@size" (see load). */
+    static boolean belongs(Object tag, String url) {
+        return tag instanceof String && ((String) tag).startsWith(url + "@");
+    }
+
     void load(final String url, final ImageView iv, final int requested) {
         load(url, iv, requested, false);
     }
@@ -77,6 +97,7 @@ final class ImageLoader {
         Long failedAt = url == null ? null : failed.get(url);
         if (url == null || url.isEmpty() || (failedAt != null && now - failedAt < 60_000)) {
             iv.setImageDrawable(null);
+            if (failedAt != null) missing.put(iv, new Object[]{url, requested});
             return;
         }
         Bitmap hit = cache.get(key);
@@ -168,7 +189,11 @@ final class ImageLoader {
                 else cache.put(key, result);
                 main.post(() -> {
                     loading.remove(key);
-                    if (closed || result == null) return;
+                    if (closed) return;
+                    if (result == null) {
+                        for (ImageView v : waiting.keySet()) if (key.equals(v.getTag())) missing.put(v, new Object[]{url, requested});
+                        return;
+                    }
                     for (ImageView v : waiting.keySet()) if (key.equals(v.getTag())) {
                         long wait = movingUntil - android.os.SystemClock.uptimeMillis();
                         if (wait <= 0) v.setImageBitmap(result);
@@ -186,6 +211,7 @@ final class ImageLoader {
     void shutdown() {
         closed = true;
         loading.clear();
+        missing.clear();
         main.removeCallbacksAndMessages(null);
     }
 }

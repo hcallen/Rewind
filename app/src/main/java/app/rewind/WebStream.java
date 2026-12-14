@@ -983,7 +983,7 @@ final class WebStream extends StreamView {
 
     @android.annotation.SuppressLint("SetJavaScriptEnabled")
     private void setupYtChat() {
-        ytChat = new WebView(a);
+        ytChat = new WebView(new WebContext(a));
         ytChat.setBackgroundColor(0xFF0F0F0F);
         ytChat.getSettings().setJavaScriptEnabled(true);
         ytChat.getSettings().setDomStorageEnabled(true);

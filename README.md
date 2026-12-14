@@ -2,8 +2,6 @@
 
 Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube** on Android TV, Google TV or Fire TV. Resume where you left off or watch up to four streams at once.
 
-[Download Rewind.apk](https://github.com/hcallen/rewind/releases/latest/download/Rewind.apk) · [Install](#installing) · [Twitch setup](#twitch-setup)
-
 ![Multi-view: live streams from Rumble, Twitch, YouTube and Kick side by side](docs/screenshots/multiview-services.jpg)
 
 | | |

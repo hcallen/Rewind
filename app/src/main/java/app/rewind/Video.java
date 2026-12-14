@@ -24,6 +24,26 @@ final class Video implements Serializable {
     /** How many times it was watched, where the service says (0: unknown). */
     long views;
 
+    Video copy() {
+        Video v = new Video();
+        v.liveChecked = liveChecked;
+        v.service = service;
+        v.id = id;
+        v.title = title;
+        v.durationMs = durationMs;
+        v.startedAt = startedAt;
+        v.category = category;
+        v.thumb = thumb;
+        v.channelId = channelId;
+        v.channelLogin = channelLogin;
+        v.channelName = channelName;
+        v.avatar = avatar;
+        v.live = live;
+        v.playUrl = playUrl;
+        v.views = views;
+        return v;
+    }
+
     String key() {
         return service.name() + ":" + id;
     }

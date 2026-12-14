@@ -56,6 +56,7 @@ final class Links {
                 c.live = true;
                 c.liveVideoId = v.id;
                 c.liveTitle = v.title;
+                c.liveStartedAt = v.startedAt;
                 openLive(c);
             } else {
                 openVideo(v);
@@ -97,8 +98,12 @@ final class Links {
                 Channel ch = Provider.of(Service.RUMBLE).channel(c.group(1));
                 // A video plays; one that isn't among the channel's recent videos opens the channel instead.
                 if ((m = RUMBLE_VIDEO.matcher(u)).find()) {
+                    if (RumbleProvider.isOn(ch, m.group(1))) { // live, with its chat
+                        openLive(ch);
+                        return;
+                    }
                     for (Video v : Provider.of(Service.RUMBLE).videos(ch)) {
-                        if (sameRumbleVideo(v.id, m.group(1))) {
+                        if (RumbleProvider.sameVideo(v.id, m.group(1))) {
                             openVideo(v);
                             return;
                         }
@@ -183,12 +188,6 @@ final class Links {
         }
     }
 
-    /** A link's "v7izxio-the-title" against a video's id, with or without its "v" and title. */
-    private static boolean sameRumbleVideo(String id, String slug) {
-        String a = id.replaceFirst("-.*", "").replaceFirst("^v", ""), b = slug.replaceFirst("-.*", "").replaceFirst("^v", "");
-        return !a.isEmpty() && a.equalsIgnoreCase(b);
-    }
-
     private static Video resolveVideo(String u) throws Exception {
         Matcher m;
         if ((m = YT_VIDEO.matcher(u)).find()) {
@@ -209,7 +208,7 @@ final class Links {
             if (c.find()) {
                 Channel ch = Provider.of(Service.RUMBLE).channel(c.group(1));
                 for (Video v : Provider.of(Service.RUMBLE).videos(ch)) {
-                    if (sameRumbleVideo(v.id, m.group(1))) return v;
+                    if (RumbleProvider.sameVideo(v.id, m.group(1))) return v;
                 }
             }
             throw new Exception("couldn't read that Rumble video");

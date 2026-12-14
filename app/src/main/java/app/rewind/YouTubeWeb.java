@@ -72,7 +72,17 @@ final class YouTubeWeb {
     static synchronized Replay replay(String videoId) throws IOException {
         Object[] kept = PAGES.get(videoId);
         if (kept != null && System.currentTimeMillis() - (Long) kept[0] < PAGE_KEPT_MS) return (Replay) kept[1];
-        String html = Http.getString("https://www.youtube.com/watch?v=" + Http.enc(videoId) + "&app=desktop&persist_app=0", headers());
+        Replay r = readReplay(watchPage(videoId));
+        PAGES.put(videoId, new Object[]{System.currentTimeMillis(), r});
+        return r;
+    }
+
+    /** A video's desktop page: the mobile one sends apps on to a list of supported browsers instead. */
+    private static String watchPage(String videoId) throws IOException {
+        return Http.getString("https://www.youtube.com/watch?v=" + Http.enc(videoId) + "&app=desktop&persist_app=0", headers());
+    }
+
+    private static Replay readReplay(String html) {
         Replay r = new Replay();
         Matcher sb = STORYBOARD.matcher(html);
         if (sb.find()) r.storyboard = sb.group(1).replace("\\u0026", "&").replace("\\/", "/");
@@ -96,7 +106,6 @@ final class YouTubeWeb {
                 for (int i = 0; i < r.heat.length; i++) r.heat[i] = hs.get(i);
             }
         }
-        PAGES.put(videoId, new Object[]{System.currentTimeMillis(), r});
         return r;
     }
 
@@ -450,16 +459,30 @@ final class YouTubeWeb {
     static Video video(String id) throws IOException {
         String h = "";
         try {
-            h = html("watch?v=" + id);
+            h = watchPage(id);
         } catch (IOException ignored) {
         }
+        Video v = videoOn(h, id, System.currentTimeMillis());
+        if (v == null) return videoOembed(id);
+        // A past one is usually opened next: what the seek bar and chat need is on the same page.
+        if (!v.live) PAGES.put(id, new Object[]{System.currentTimeMillis(), readReplay(h)});
+        return v;
+    }
+
+    private static final Pattern STARTED = Pattern.compile("\"startTimestamp\":\"([^\"]+)\"");
+    private static final Pattern OWNER_PICTURE = Pattern.compile(
+            "\"videoOwnerRenderer\":\\{\"thumbnail\":\\{\"thumbnails\":\\[\\{\"url\":\"(https://[^\"\\\\]+)\"");
+    private static final Pattern PUBLISH_DATE = Pattern.compile("\"publishDate\":\"([^\"]+)\"");
+
+    /** The video a watch page is about, live or past; null when the page doesn't say. */
+    static Video videoOn(String h, String id, long now) {
         int i = h.indexOf("\"videoDetails\":{");
-        if (i < 0) return videoOembed(id);
+        if (i < 0) return null;
         JSONObject d;
         try {
             d = (JSONObject) new JSONTokener(h.substring(i + 15)).nextValue();
         } catch (Exception e) {
-            return videoOembed(id);
+            return null;
         }
         Video v = new Video();
         v.service = Service.YOUTUBE;
@@ -469,15 +492,17 @@ final class YouTubeWeb {
         v.channelLogin = v.channelId;
         v.channelName = J.str(d, "author");
         v.thumb = "https://i.ytimg.com/vi/" + id + "/hqdefault.jpg";
+        Matcher pic = OWNER_PICTURE.matcher(h);
+        if (pic.find()) v.avatar = pic.group(1).replaceFirst("=s\\d+-", "=s176-");
         v.live = d.optBoolean("isLive");
         v.durationMs = J.parseLong(d.opt("lengthSeconds")) * 1000;
-        Matcher m = Pattern.compile("\"startTimestamp\":\"([^\"]+)\"").matcher(h);
+        Matcher m = STARTED.matcher(h);
         if (m.find()) v.startedAt = J.utc(m.group(1));
         else {
-            Matcher p = Pattern.compile("\"publishDate\":\"([^\"]+)\"").matcher(h);
+            Matcher p = PUBLISH_DATE.matcher(h);
             if (p.find()) v.startedAt = J.utc(p.group(1).length() == 10 ? p.group(1) + "T00:00:00Z" : p.group(1));
         }
-        if (v.live && v.startedAt > 0) v.durationMs = System.currentTimeMillis() - v.startedAt;
+        if (v.live && v.startedAt > 0) v.durationMs = now - v.startedAt;
         return v;
     }
 
@@ -509,7 +534,7 @@ final class YouTubeWeb {
     /** When a live stream started (from its watch page), or 0. */
     static long liveStartedAt(String videoId) {
         try {
-            Matcher m = Pattern.compile("\"startTimestamp\":\"([^\"]+)\"").matcher(html("watch?v=" + videoId));
+            Matcher m = STARTED.matcher(watchPage(videoId));
             return m.find() ? J.utc(m.group(1)) : 0;
         } catch (IOException e) {
             return 0;

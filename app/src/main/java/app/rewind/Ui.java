@@ -99,11 +99,14 @@ final class Ui {
 
     private static final Object SCROLLS = "scrolls";
 
-    /** A one-line text that, while its card is focused, scrolls sideways so all of it can be read. */
+    /** Times a long title scrolls by: enough to read it. Going on for good would redraw the whole screen for good. */
+    static final int SCROLL_TIMES = 3;
+
+    /** A one-line text that, when its card is focused, scrolls sideways so all of it can be read. */
     static void scrollWhenFocused(TextView t) {
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
-        t.setMarqueeRepeatLimit(-1);
+        t.setMarqueeRepeatLimit(SCROLL_TIMES);
         t.setTag(SCROLLS);
     }
 
@@ -220,10 +223,13 @@ final class Ui {
     }
 
     static LinearLayout liveCard(Context c, int width, ImageLoader images, Channel ch, Store store) {
-        String details = join(ch.viewers > 0 ? I18n.f("%s watching", count(ch.viewers)) : null,
-                liveFor(ch), ch.liveCategory);
         return streamCard(c, width, images, ch.service, ch.thumbUrl(), ch.liveTitle, J.first(ch.name, ch.login),
-                details, true, 0, 0, store.liveProgressFor(ch) != null);
+                liveDetails(ch), true, 0, 0, store.liveProgressFor(ch) != null);
+    }
+
+    /** The line under a live stream's title. */
+    static String liveDetails(Channel ch) {
+        return join(ch.viewers > 0 ? I18n.f("%s watching", count(ch.viewers)) : null, liveFor(ch), ch.liveCategory);
     }
 
     static LinearLayout videoCard(Context c, int width, ImageLoader images, Video v, Store.Progress p) {

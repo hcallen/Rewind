@@ -24,7 +24,7 @@ final class TwitchWarm {
     /** A new player's WebView, made so it can later be moved to another screen. */
     @android.annotation.SuppressLint("SetJavaScriptEnabled")
     static WebView make(Activity a) {
-        WebView w = new WebView(new MutableContextWrapper(a));
+        WebView w = new WebView(new WebContext(a));
         EvenVolume.add(w); // in every frame of every page it loads
         android.webkit.WebSettings s = w.getSettings();
         s.setJavaScriptEnabled(true);
