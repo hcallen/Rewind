@@ -57,3 +57,22 @@ assert(paused);
 player.play();
 events.PLAYING();
 assert(player.state().played && !paused && !muted);
+
+// A source stream can have a non-numeric group. Reopening must clear the last cap.
+let quality = 'auto', choices = [];
+Player.prototype.getQualities = () => choices;
+Player.prototype.getQuality = () => quality;
+Player.prototype.setQuality = value => { quality = value; };
+player.quality(0);
+choices = [{group:'auto', name:'Auto (1080p)'}, {group:'chunked', name:'1080p60 (Source)'},
+    {group:'720p60'}, {group:'360p30'}, {group:'audio_only'}];
+events.PLAYING();
+assert.equal(quality, 'chunked');
+for (const [cap, expected] of [[720,'720p60'],[480,'360p30'],[160,'360p30'],[1080,'chunked']]) {
+    player.quality(cap);
+    assert.equal(quality, expected);
+}
+player.quality(360);
+player.channel('third', false, 0);
+events.PLAYING();
+assert.equal(quality, 'chunked');

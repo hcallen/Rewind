@@ -851,7 +851,7 @@ final class WebStream extends StreamView {
 
     /**
      * Twitch's full VOD page (chat replay) has its own player: picks the closest quality at or below the
-     * chosen height from that player's settings menu (Auto for 0).
+     * chosen height from that player's settings menu (highest for 0).
      */
     private static final String TWITCH_QUALITY_JS =
             "(function(h){var d=document,q=function(s){return d.querySelector(s);};"
@@ -859,7 +859,7 @@ final class WebStream extends StreamView {
                     + "setTimeout(function(){var it=q('[data-a-target=\"player-settings-menu-item-quality\"]');if(!it){b.click();return;}it.click();"
                     + "setTimeout(function(){var os=[].slice.call(d.querySelectorAll('input[name=\"player-settings-submenu-quality-option\"]')),best=null,bh=-1,lo=null,lh=1e9;"
                     + "os.forEach(function(o){var l=d.querySelector('label[for=\"'+o.id+'\"]'),t=(l?l.textContent:'')||'',m=t.match(/(\\d{3,4})p/),oh=m?+m[1]:0;"
-                    + "if(h<=0){if(/auto/i.test(t))best=o;}else if(oh){if(oh<=h&&oh>bh){bh=oh;best=o;}if(oh<lh){lh=oh;lo=o;}}});"
+                    + "if(oh&&!/auto/i.test(t)){if((!h||oh<=h)&&oh>bh){bh=oh;best=o;}if(oh<lh){lh=oh;lo=o;}}});"
                     + "if(!best)best=lo;if(best)best.click();setTimeout(function(){var bb=q('[data-a-target=\"player-settings-button\"]');"
                     + "if(q('[data-a-target=\"player-settings-menu\"]')&&bb)bb.click();},250);},350);},350);})(%d)";
 
@@ -1288,7 +1288,7 @@ final class WebStream extends StreamView {
                 if (video.live && !yt247 && video.startedAt > 0 && liveEdgeMs() - durMs > 5 * 60_000) video.live = false;
                 if (directPage()) web.evaluateJavascript("(function(){var m=window.__ktv&&window.__ktv.main;if(m){m.muted=" + muted + ";if(m.volume<0.05)m.volume=1;" + TWITCH_PLAY_JS + "(m,true);}})()", null);
                 if (speed != 1f) setSpeed(speed);
-                if (quality() > 0) applyQuality();
+                if (twitchVodPage || quality() > 0) applyQuality();
                 if (video.live && durMs > 0 && startMs > durMs - 10_000) {
                     startMs = Math.max(0, durMs - 10_000);
                 }

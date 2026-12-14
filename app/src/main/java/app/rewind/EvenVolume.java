@@ -171,21 +171,45 @@ final class EvenVolume {
      * ({@code __rwEven.sync}); the frame playing reports its gain back up, read with {@code __rwEven.db()}. Until
      * the audio output runs, nothing is routed (the video keeps its own sound).
      */
+    // On Twitch keep the media element's own audio clock. Moving playback into an
+    // AudioContext produces bursts of late video frames on TVs with large audio buffers.
+    // Meter a local audio copy only. The element can attenuate but cannot amplify above 1.
     private static final String SCRIPT = """
             (function(){var W=window;if(W.__rwEven)return;
             var ON=%s,T=%s,UP=%s,DOWN=%s,GATE=%s,ctx=null,items=[],db=null,dbAt=0,n=0,timer=0;
             function kids(o){var f=document.getElementsByTagName('iframe');for(var i=0;i<f.length;i++){try{f[i].contentWindow.postMessage({__rwEven:o},'*');}catch(e){}}}
-            function wire(it){try{it.src.disconnect();}catch(e){}it.src.connect(it.hp);it.src.connect(ON?it.g:ctx.destination);}
-            function sync(o){o=!!o;if(o!==ON){ON=o;items.forEach(wire);}kids(o);run();}
+            function wire(it){if(it.track){if(!ON)release(it);return;}try{it.src.disconnect();}catch(e){}it.src.connect(it.hp);it.src.connect(ON?it.g:ctx.destination);}
+            function sync(o){o=!!o;if(o!==ON){ON=o;items.slice().forEach(wire);}kids(o);run();}
             function up(v){if(W.parent!==W){try{W.parent.postMessage({__rwEvenDb:v},'*');}catch(e){}}else{db=v;dbAt=Date.now();}}
             W.addEventListener('message',function(e){var d=e.data;if(!d||typeof d!=='object')return;
             if('__rwEven' in d){if(W.parent!==W&&e.source===W.parent)sync(d.__rwEven);}
             else if('__rwEvenDb' in d&&e.source!==W&&typeof d.__rwEvenDb==='number')up(d.__rwEvenDb);});
+            function release(it){
+              it.src.disconnect();it.track.stop();it.hp.disconnect();
+              if(it.v.volume===it.applied)it.v.volume=it.base;
+              it.v.__rwEven=undefined;items.splice(items.indexOf(it),1);db=null;
+            }
+            function meter(v,it){
+              var copy=v.captureStream();
+              // A change of source can add tracks to an old copy after we stopped its tracks.
+              copy.onaddtrack=function(e){if(e.track!==it.track)e.track.stop();};
+              copy.getVideoTracks().forEach(function(t){t.stop();});
+              var audio=copy.getAudioTracks();if(!audio.length)return false;
+              for(var i=1;i<audio.length;i++)audio[i].stop();
+              it.track=audio[0];it.base=v.volume;
+              try{it.src=ctx.createMediaStreamSource(new MediaStream([it.track]));}
+              catch(e){it.track.stop();return false;}
+              return true;
+            }
             function route(v){if(!ctx){var C=W.AudioContext||W.webkitAudioContext;if(!C){v.__rwEven=null;return;}ctx=new C();}
             if(ctx.state!=='running'){ctx.resume();return;}
-            var it={v:v,lvl:-1,gdb:0,k:0};try{it.src=ctx.createMediaElementSource(v);}catch(e){v.__rwEven=null;return;}
+            var it={v:v,lvl:-1,gdb:0,k:0};try{
+              if(/(^|\\.)twitch\\.tv$/.test(location.hostname)&&v.captureStream){
+                if(!v.volume||!meter(v,it))return;
+              }else it.src=ctx.createMediaElementSource(v);}catch(e){v.__rwEven=null;return;}
             it.hp=ctx.createBiquadFilter();it.hp.type='highpass';it.hp.frequency.value=150;
             it.an=ctx.createAnalyser();it.an.fftSize=4096;it.buf=new Float32Array(4096);it.hp.connect(it.an);
+            if(it.track){it.src.connect(it.hp);v.__rwEven=it;items.push(it);return;}
             it.g=ctx.createGain();var l=ctx.createDynamicsCompressor();l.threshold.value=-1.5;l.knee.value=0;l.ratio.value=20;
             l.attack.value=0.002;l.release.value=0.15;it.g.connect(l);l.connect(ctx.destination);
             v.__rwEven=it;items.push(it);wire(it);}
@@ -194,11 +218,21 @@ final class EvenVolume {
             function tick(it){if(!ON||!live(it.v))return;it.an.getFloatTimeDomainData(it.buf);var b=it.buf,s=0;
             for(var i=0;i<b.length;i++)s+=b[i]*b[i];s/=b.length;
             if(s>GATE&&(it.lvl<0||s>it.lvl*0.01)){it.k++;it.lvl=it.lvl<0?s:it.lvl+(s-it.lvl)*Math.max(0.064,1/it.k);
-            var want=Math.max(DOWN,Math.min(UP,T-10*Math.log10(it.lvl)));it.gdb+=(want-it.gdb)*(it.k<30?0.3:want<it.gdb?0.18:0.033);}
+            // Leave 8 dB of headroom for quieter streams on the native volume path.
+            var target=it.track?T-8:T,limit=it.track?0:UP;
+            var want=Math.max(DOWN,Math.min(limit,target-10*Math.log10(it.lvl)));it.gdb+=(want-it.gdb)*(it.k<30?0.3:want<it.gdb?0.18:0.033);}
+            if(it.track){
+              if(!it.k||!it.v.volume)return;
+              var gain=Math.pow(10,it.gdb/20),vol=it.base*gain;
+              if(Math.abs(it.v.volume-vol)>0.005){it.v.volume=vol;it.applied=it.v.volume;}
+              return;
+            }
             it.g.gain.setTargetAtTime(Math.pow(10,it.gdb/20),ctx.currentTime,0.05);}
             function run(){if(ON&&!timer)timer=setInterval(step,100);else if(!ON&&timer){clearInterval(timer);timer=0;}}
             function step(){n++;
-            if(ON&&n%%5===0){var vs=document.getElementsByTagName('video');for(var i=0;i<vs.length;i++){var v=vs[i];
+            if(ON&&n%%5===0){
+            items.slice().forEach(function(it){if(it.track&&(!live(it.v)||it.track.readyState==='ended'))release(it);});
+            var vs=document.getElementsByTagName('video');for(var i=0;i<vs.length;i++){var v=vs[i];
             if(v.__rwEven===undefined&&live(v)&&fed(v))route(v);}}
             var best=null;for(var j=0;j<items.length;j++){tick(items[j]);if(live(items[j].v)&&items[j].k>0)best=items[j];}
             if(ON&&best&&n%%10===0)up(Math.round(best.gdb*10)/10);}
@@ -213,10 +247,14 @@ final class EvenVolume {
         }
     }
 
+    static String script(boolean enabled) {
+        return String.format(Locale.ROOT, SCRIPT, enabled, TARGET_DB, MAX_UP_DB, MAX_DOWN_DB, GATE);
+    }
+
     /** Adds the script to a player's WebView (its pages from now on), starting on or off as the setting is now. */
     static void add(WebView w) {
         if (!androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) return;
-        String js = String.format(Locale.ROOT, SCRIPT, on, TARGET_DB, MAX_UP_DB, MAX_DOWN_DB, GATE);
+        String js = script(on);
         try {
             androidx.webkit.WebViewCompat.addDocumentStartJavaScript(w, js, java.util.Collections.singleton("*"));
         } catch (RuntimeException ignored) { // the video plays as it is

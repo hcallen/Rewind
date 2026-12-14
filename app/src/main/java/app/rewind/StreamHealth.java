@@ -49,6 +49,7 @@ final class StreamHealth {
     /** Even volume's gain now ("+4.5 dB", "Off"), set by the player before each render; null: not shown. */
     String evenVolume;
     private long lastSample, bufferedMs;
+    private long lastDrops = -1;
 
     StreamHealth(FrameLayout root, Store store) {
         this.root = root;
@@ -273,11 +274,21 @@ final class StreamHealth {
                 stats.optDouble("bufferSize", -1), live ? stats.optDouble("hlsLatencyBroadcaster", -1) : -1, stats.optLong("skippedFrames", -1));
     }
 
+    // Player counters include earlier playback. Only compare consecutive playing samples.
+    static String droppedFrames(long total, long prior, long elapsedMs) {
+        if (prior < 0 || total < prior || elapsedMs < 250 || elapsedMs > 2500)
+            return String.valueOf(total);
+        return String.format(Locale.ROOT, "%d (%.1f/s)", total, (total - prior) * 1000.0 / elapsedMs);
+    }
+
     /** {@code info}: {label, value} rows about the video and audio (empty values are left out). */
     void render(State state, String[][] info, double buffer, double delay, long drops) {
         long now = SystemClock.uptimeMillis();
         // Ignore gaps from a suspended player or WebView. Buffering time starts when the panel opens.
         if (previous == State.BUFFERING && now - lastSample <= 2500) bufferedMs += now - lastSample;
+        long prior = previous == State.PLAYING && state == State.PLAYING ? lastDrops : -1;
+        long elapsedMs = now - lastSample;
+        lastDrops = drops;
         previous = state;
         lastSample = now;
         view.begin();
@@ -286,7 +297,7 @@ final class StreamHealth {
         if (evenVolume != null) view.row("Even volume", evenVolume);
         if (buffer >= 0) view.row("Buffer", seconds(buffer));
         if (delay >= 0) view.row("Live delay", seconds(delay));
-        if (drops >= 0) view.row("Dropped frames", String.valueOf(drops));
+        if (drops >= 0) view.row("Dropped frames", droppedFrames(drops, prior, elapsedMs));
         view.row("Time buffering", seconds(bufferedMs / 1000.0));
         view.end(small);
     }

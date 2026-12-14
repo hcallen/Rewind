@@ -28,7 +28,7 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 - **Channel surfing:** CH+ / CH− switches between the channels you follow that are live.
 - **Live alerts:** a pop-up when a channel you follow goes live.
 - **When a stream ends:** follow a Twitch raid while signed in, go to the live channel you follow with the most viewers, choose a channel or stay put.
-- **Quality, captions and audio only:** chosen while you watch, with captions on YouTube.
+- **Quality, captions and audio only:** chosen while you watch, with captions on YouTube. Twitch picks the highest available quality within your limit.
 - **Even volume:** loud and quiet streams play at about the same volume.
 
 ### Past streams
@@ -73,7 +73,7 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 - **Preload channels:** keeps live channels ready for quick switching.
 - **Automatic recovery:** frozen streams are retried.
 - **Low memory mode:** lighter on older TVs and sticks.
-- **Stream health:** resolution, frame rate, bitrate, buffer, dropped frames, live delay and Even volume's adjustment in a corner.
+- **Stream health:** resolution, frame rate, bitrate, buffer, dropped frames (total and recent rate per second), live delay and Even volume's adjustment in a corner.
 
 ### Stats, languages and more
 - **Stats:** watch time, streaks, top channels and data used by service, all kept on the TV.

@@ -23,6 +23,11 @@ public class EmbedTest {
         runScript("/youtube-chat.js", LiveChat.YT_READ);
     }
 
+    @Test
+    public void twitchAudioClock() throws Exception {
+        runScript("/twitch-volume.js", EvenVolume.script(true));
+    }
+
     private void runScript(String path, String script) throws Exception {
         try (InputStream test = getClass().getResourceAsStream(path)) {
             assertNotNull(test);
