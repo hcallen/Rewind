@@ -19,8 +19,9 @@ import java.util.regex.Pattern;
  */
 final class Importer {
     private static final Pattern RUMBLE_HREF = Pattern.compile(
-            "href=[\"'](?:https?://(?:www\\.)?rumble\\.com)?/((?:c|user)/[^\"'/?#&\\s]+)[\"'][^>]*>(.*?)</a>",
-            Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
+            "href=[\"'](?:https?://(?:www\\.)?rumble\\.com)?/((?:c|user)/[^\"'/?#&\\s]+)[\"']", Pattern.CASE_INSENSITIVE);
+    private static final Pattern LINK_END = Pattern.compile("</a>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern KICK_CHANNELS_ID = Pattern.compile("\\bid=[\"']channels[\"']");
     private static final Pattern RUMBLE_URL = Pattern.compile(
             "(?:https?://)?(?:www\\.)?rumble\\.com/((?:c|user)/[^\"'/?#&\\s]+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern KICK_URL = Pattern.compile(
@@ -40,7 +41,7 @@ final class Importer {
     /** Kick's Following page: every followed channel's card carries its name. */
     private static final Pattern KICK_CARD = Pattern.compile("data-testid=[\"']channel-card-([\\w-]+)[\"']");
     /** A whole link tag (its classes may contain ">"), and the channel it goes to. */
-    private static final Pattern LINK_TAG = Pattern.compile("<a\\b(?:[^>\"']|\"[^\"]*\"|'[^']*')*+>");
+    private static final Pattern LINK_TAG = Pattern.compile("<a\\b(?:[^<>\"']|\"[^\"]*\"|'[^']*')*+>");
     private static final Pattern KICK_HREF = Pattern.compile("\\shref=[\"'](?:https?://(?:www\\.)?kick\\.com)?/([\\w-]{2,})/?[\"']");
 
     private static final String[] KICK_IGNORE = {
@@ -214,15 +215,19 @@ final class Importer {
         }
     }
 
-    private static void parseRumbleHtml(String html, Map<String, Channel> out) {
-        Matcher m = RUMBLE_HREF.matcher(html);
-        while (m.find()) {
+    static void parseRumbleHtml(String html, Map<String, Channel> out) {
+        Matcher m = RUMBLE_HREF.matcher(html), end = LINK_END.matcher(html);
+        int at = 0;
+        while (m.find(at)) {
+            int gt = html.indexOf('>', m.end());
+            if (gt < 0 || !end.find(gt + 1)) break;
+            at = end.end();
             String path = m.group(1);
             if (path.endsWith("/live") || path.endsWith("/videos") || path.endsWith("/livestreams")) {
                 path = path.substring(0, path.lastIndexOf('/'));
             }
             if (path.indexOf('/') < 0 || path.length() < 4) continue;
-            String label = J.html(m.group(2).replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim());
+            String label = J.html(J.stripTags(html.substring(gt + 1, end.start())).replaceAll("\\s+", " ").trim());
             String key = ("RUMBLE:" + path).toLowerCase(Locale.ROOT);
             Channel c = out.get(key);
             if (c == null) {
@@ -475,8 +480,8 @@ final class Importer {
         if (!text.contains("<") || !text.contains("kick.com")) return new ArrayList<>();
         Matcher m = KICK_CARD.matcher(text);
         while (m.find()) out.add(m.group(1).toLowerCase(Locale.ROOT));
-        Matcher sec = Pattern.compile("<section\\b[^>]*\\bid=[\"']channels[\"']").matcher(text);
-        int from = sec.find() ? sec.start() : -1, to = from < 0 ? -1 : text.indexOf("</section>", from);
+        Matcher sec = J.inTag(text, "<section", KICK_CHANNELS_ID);
+        int from = sec != null ? sec.start() : -1, to = from < 0 ? -1 : text.indexOf("</section>", from);
         if (from >= 0 && to < 0) to = text.length();
         Matcher a = LINK_TAG.matcher(text);
         while (a.find()) {
@@ -502,11 +507,11 @@ final class Importer {
     }
 
     /** Login names from "name1, @name2, twitch.tv/name3" (lower case, no repeats). */
-    private static List<String> twitchLogins(String text) {
+    static List<String> twitchLogins(String text) {
         List<String> out = new ArrayList<>();
         for (String token : text.split("[\\r\\n,;\\s]+")) {
-            String login = token.trim().replaceFirst("^@", "").replaceFirst("(?i)^(https?://)?(www\\.|m\\.)?twitch\\.tv/", "")
-                    .replaceFirst("[/?#].*$", "").toLowerCase(Locale.ROOT);
+            String login = J.before(token.trim().replaceFirst("^@", "").replaceFirst("(?i)^(https?://)?(www\\.|m\\.)?twitch\\.tv/", ""), "/?#")
+                    .toLowerCase(Locale.ROOT);
             if (login.matches("\\w{2,25}") && !out.contains(login)) out.add(login);
         }
         return out;

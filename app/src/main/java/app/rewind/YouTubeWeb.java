@@ -304,12 +304,20 @@ final class YouTubeWeb {
         }
         String og = meta(html, "og:title");
         if (!og.isEmpty() && !og.equalsIgnoreCase("YouTube")) return og;
-        Matcher m = Pattern.compile("<title>(.*?)</title>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(html);
-        if (m.find()) {
-            String t = J.html(m.group(1)).replaceFirst("\\s*-\\s*YouTube\\s*$", "").trim();
+        List<String> titles = J.between(html, "<title>", "</title>");
+        if (!titles.isEmpty()) {
+            String t = withoutSite(J.html(titles.get(0)));
             if (!t.isEmpty() && !t.equalsIgnoreCase("YouTube")) return t;
         }
         return "";
+    }
+
+    /** "Name - YouTube" → "Name". */
+    static String withoutSite(String title) {
+        String t = title.trim();
+        if (!t.endsWith("YouTube")) return t;
+        String name = t.substring(0, t.length() - 7).trim();
+        return name.endsWith("-") ? name.substring(0, name.length() - 1).trim() : t;
     }
 
     private static String pageAvatar(String html) {
@@ -488,14 +496,20 @@ final class YouTubeWeb {
         return resolveChannel(handle).id;
     }
 
-    private static final Pattern ENTRY = Pattern.compile("<yt:videoId>([^<]+)</yt:videoId>.*?<published>([^<]+)</published>", Pattern.DOTALL);
+    private static final Pattern PUBLISHED = Pattern.compile("<published>([^<]+)</published>");
 
     /** Newest publish time in the channel's public feed (small and quick), or 0 if empty. Throws on network error. */
     static long newestInFeed(String channelId) throws IOException {
         String s = Http.getString("https://www.youtube.com/feeds/videos.xml?channel_id=" + Http.enc(channelId), null);
+        return newestEntry(s);
+    }
+
+    static long newestEntry(String feed) {
         long newest = 0;
-        Matcher m = ENTRY.matcher(s);
-        while (m.find()) newest = Math.max(newest, J.utc(m.group(2)));
+        for (String entry : J.between(feed, "<entry>", "</entry>")) { // the feed itself has a date too: the channel's
+            Matcher m = PUBLISHED.matcher(entry);
+            if (m.find()) newest = Math.max(newest, J.utc(m.group(1)));
+        }
         return newest;
     }
 

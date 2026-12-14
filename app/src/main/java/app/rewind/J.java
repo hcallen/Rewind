@@ -5,9 +5,13 @@ import android.graphics.Color;
 import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Small JSON and text helpers shared by the providers. */
 final class J {
@@ -98,6 +102,64 @@ final class J {
     static String first(String... s) {
         for (String x : s) if (x != null && !x.isEmpty()) return x;
         return "";
+    }
+
+    // Page and pasted text is cut up with plain searches: a pattern that looks ahead for an end that never
+    // comes starts over at every possible beginning, which takes minutes on a long text made for it.
+
+    /** The text before the first of these characters (all of it when there are none). */
+    static String before(String s, String chars) {
+        for (int i = 0; i < s.length(); i++) if (chars.indexOf(s.charAt(i)) >= 0) return s.substring(0, i);
+        return s;
+    }
+
+    /** Everything between each start and the first end after it. */
+    static List<String> between(String s, String start, String end) {
+        List<String> out = new ArrayList<>();
+        int a = s.indexOf(start);
+        while (a >= 0) {
+            int from = a + start.length(), b = s.indexOf(end, from);
+            if (b < 0) break;
+            out.add(s.substring(from, b));
+            a = s.indexOf(start, b + end.length());
+        }
+        return out;
+    }
+
+    /** Finds p inside a tag, between the marker and the tag's ">"; null when no such tag has it. */
+    static Matcher inTag(String s, String marker, Pattern p) {
+        Matcher m = p.matcher(s);
+        int a = s.indexOf(marker);
+        while (a >= 0) {
+            int from = a + marker.length(), gt = s.indexOf('>', from);
+            if (m.region(from, gt < 0 ? s.length() : gt).find()) return m;
+            if (gt < 0) break;
+            a = s.indexOf(marker, gt);
+        }
+        return null;
+    }
+
+    /** Each tag replaced by a space. */
+    static String stripTags(String s) {
+        StringBuilder b = new StringBuilder();
+        int at = 0, lt;
+        while ((lt = s.indexOf('<', at)) >= 0) {
+            int gt = s.indexOf('>', lt + 2); // "<>" isn't a tag
+            if (gt < 0) break;
+            if (s.charAt(lt + 1) == '>') {
+                b.append(s, at, lt + 1);
+                at = lt + 1;
+                continue;
+            }
+            b.append(s, at, lt).append(' ');
+            at = gt + 1;
+        }
+        return b.append(s, at, s.length()).toString();
+    }
+
+    /** Short enough for a pop-up message: Android runs out of memory laying out a very long one. */
+    static String brief(String s) {
+        return s.length() <= 300 ? s : s.substring(0, 300) + "…";
     }
 
     /** Decodes the few HTML entities that appear in page text. */

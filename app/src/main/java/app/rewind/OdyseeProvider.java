@@ -263,7 +263,7 @@ final class OdyseeProvider extends Provider {
 
     /** A channel by its name ("@Name" or "@Name:ab"). */
     Channel byName(String name) throws IOException {
-        String n = name.trim().replaceFirst("(?i)^(https?://)?(www\\.)?odysee\\.com/", "").replaceFirst("/.*$", "");
+        String n = J.before(name.trim().replaceFirst("(?i)^(https?://)?(www\\.)?odysee\\.com/", ""), "/");
         if (!n.startsWith("@")) n = "@" + n;
         try {
             String url = "lbry://" + n.replace(':', '#');

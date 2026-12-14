@@ -91,8 +91,8 @@ final class VaughnProvider extends Provider {
     private static final String HLS = "https://gateway33.vaughnsoft.net/vl/";
 
     static String clean(String name) {
-        return name == null ? "" : name.trim().replaceFirst("(?i)^(https?://)?(www\\.)?(vaughn\\.live|vaughnlive\\.tv)/", "")
-                .replaceFirst("[/?#].*$", "").replaceFirst("^@", "").toLowerCase(Locale.ROOT);
+        return name == null ? "" : J.before(name.trim().replaceFirst("(?i)^(https?://)?(www\\.)?(vaughn\\.live|vaughnlive\\.tv)/", ""), "/?#")
+                .replaceFirst("^@", "").toLowerCase(Locale.ROOT);
     }
 
     @Override

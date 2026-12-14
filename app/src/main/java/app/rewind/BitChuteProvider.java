@@ -23,7 +23,7 @@ final class BitChuteProvider extends Provider {
     static final String SITE = "https://www.bitchute.com";
     private static final String API = "https://api.bitchute.com/api/beta";
     private static final String LIVE = "https://api.bitchute.com/api/beta9/cache/livestreams";
-    private static final Pattern EMBED_HLS = Pattern.compile("media_url\\s*=\\s*'(https://[^'\\s]+\\.m3u8[^'\\s]*)'");
+    private static final Pattern EMBED_HLS = Pattern.compile("media_url\\s*=\\s*'(https://[^'\\s]+)'");
     private static final Pattern ID = Pattern.compile("[\\w-]{1,64}");
 
     @Override
@@ -143,20 +143,27 @@ final class BitChuteProvider extends Provider {
     /** The live stream's HLS playlist, from its public embed page (the same one BitChute's player plays). */
     static String liveUrl(String videoId) throws IOException {
         if (!ID.matcher(videoId).matches()) throw new IOException("Not a BitChute video");
-        Matcher m = EMBED_HLS.matcher(Http.getString(SITE + "/embed/" + videoId + "/", null));
-        if (!m.find()) throw new IOException("BitChute didn't give the stream's address");
-        String u = m.group(1).replaceFirst("^(https://[^/]+)/+", "$1/"); // some pages write "…com//id/…"
+        String hls = playlist(Http.getString(SITE + "/embed/" + videoId + "/", null));
+        if (hls.isEmpty()) throw new IOException("BitChute didn't give the stream's address");
+        String u = hls.replaceFirst("^(https://[^/]+)/+", "$1/"); // some pages write "…com//id/…"
         // A stream listed as live but sending nothing has no playlist yet: treated as offline, not as an error.
         Http.getSmall(u, 64 * 1024, 8000);
         return u;
+    }
+
+    /** The playlist's address on an embed page, or "". */
+    static String playlist(String page) {
+        Matcher m = EMBED_HLS.matcher(page);
+        while (m.find()) if (m.group(1).contains(".m3u8")) return m.group(1);
+        return "";
     }
 
     // ---------------- channels ----------------
 
     /** "omegon", a channel id, or a bitchute.com/channel/… link. */
     static String clean(String s) {
-        return s == null ? "" : s.trim().replaceFirst("(?i)^(https?://)?([a-z]+\\.)?bitchute\\.com/channel/", "")
-                .replaceFirst("[/?#].*$", "").replaceFirst("^@", "");
+        return s == null ? "" : J.before(s.trim().replaceFirst("(?i)^(https?://)?([a-z]+\\.)?bitchute\\.com/channel/", ""), "/?#")
+                .replaceFirst("^@", "");
     }
 
     @Override

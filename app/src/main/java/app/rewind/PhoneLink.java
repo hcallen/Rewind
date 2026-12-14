@@ -202,7 +202,7 @@ final class PhoneLink {
         if (line == null) return;
         String[] req = line.split(" ");
         String method = req[0], full = req.length > 1 ? req[1] : "/";
-        String path = full.replaceFirst("\\?.*$", ""), query = full.contains("?") ? full.substring(full.indexOf('?') + 1) : "";
+        String path = J.before(full, "?"), query = full.contains("?") ? full.substring(full.indexOf('?') + 1) : "";
         int len = 0;
         String hostHeader = null, originHeader = null;
         String h;
@@ -564,7 +564,7 @@ final class PhoneLink {
     }
 
     private static void toast(String s) {
-        Toast.makeText(Provider.app, I18n.t(s), Toast.LENGTH_SHORT).show();
+        Toast.makeText(Provider.app, J.brief(I18n.t(s)), Toast.LENGTH_SHORT).show();
     }
 
     /** Typing from the phone: into the focused box, Twitch login WebView, or a search. */

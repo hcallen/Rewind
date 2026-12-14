@@ -192,7 +192,7 @@ final class YouTubeProvider extends Provider {
     Channel resolveChannel(String input) throws IOException {
         String s = input.trim().replaceFirst("^https?://(www\\.|m\\.)?youtube\\.com/", "");
         if (s.startsWith("channel/")) s = s.substring(8);
-        s = s.replaceFirst("[/?].*$", "");
+        s = J.before(s, "/?");
         if (s.matches("UC[\\w-]{22}")) return channel(s);
         if (!s.startsWith("@")) s = "@" + s;
         return YouTubeWeb.resolveChannel(s);

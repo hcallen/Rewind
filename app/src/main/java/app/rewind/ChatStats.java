@@ -70,7 +70,7 @@ final class ChatStats {
     private Service service;
     private boolean replay;
     private long began, messages, subs, gifts, bits, raids, raidViewers;
-    private int timeouts, bans, deleted, cleared;
+    private long timeouts, bans, deleted, cleared;
     private Who leader;
     private final PaidChat paidChat = new PaidChat();
     private final Map<String, Who> chatters = new HashMap<>();

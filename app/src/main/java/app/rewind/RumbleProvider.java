@@ -20,21 +20,20 @@ import java.util.regex.Pattern;
 final class RumbleProvider extends Provider {
     static final String SITE = "https://rumble.com";
 
-    private static final Pattern JSON_BLOB = Pattern.compile("<script type=\"application/json\">\\s*(\\{\"items\".*?)\\s*</script>", Pattern.DOTALL);
     private static final Pattern ITEM = Pattern.compile("data-video-id=\"\\d+\"(.*?)(?=data-video-id=\"\\d+\"|$)", Pattern.DOTALL);
     private static final Pattern HREF_VIDEO = Pattern.compile("href=\"/(v[a-z0-9]+)-[^\"]*\\.html");
-    private static final Pattern TITLE = Pattern.compile("<h3[^>]*title=\"([^\"]*)\"");
-    private static final Pattern THUMB = Pattern.compile("class=\"thumbnail__image[^\"]*\"[^>]*?src=\"([^\"]+)\"", Pattern.DOTALL);
+    private static final Pattern TITLE = Pattern.compile("<h3[^<>]*title=\"([^\"]*)\"");
+    private static final Pattern SRC = Pattern.compile("src=\"([^\"]+)\"");
     private static final Pattern CH_HREF = Pattern.compile("class=\"channel__link[^\"]*\"\\s*href=\"/((?:c|user)/[^\"?]+)", Pattern.DOTALL);
     private static final Pattern CH_NAME = Pattern.compile("class=\"channel__name[^\"]*\"\\s*title=\"([^\"]*)\"");
     private static final Pattern CH_AVATAR = Pattern.compile("class=\"channel__image\"\\s*src=\"([^\"]+)\"");
     private static final Pattern VIEWERS = Pattern.compile("videostream__number\">\\s*([0-9.,KMkm]+)");
-    private static final Pattern ARTICLE = Pattern.compile("<article(.*?)</article>", Pattern.DOTALL);
     private static final Pattern ART_HREF = Pattern.compile("href=\"/((?:c|user)/[^\"?]+)");
     private static final Pattern ART_NAME = Pattern.compile("<span class=\"block truncate\">([^<]*)</span>");
-    private static final Pattern ART_FOLLOWERS = Pattern.compile("([0-9,.]+[KkMm]?)(?:&nbsp;|\\s)*Followers");
+    private static final Pattern ART_FOLLOWERS = Pattern.compile("([0-9,.]{1,15}[KkMm]?)(?:&nbsp;|\\s){0,100}Followers");
     private static final Pattern ART_AVATAR_ID = Pattern.compile("user-image--img--id-(\\d+)");
-    private static final Pattern CSS_AVATAR = Pattern.compile("i\\.user-image--img--id-(\\d+)\\s*\\{[^}]*background-image:\\s*url\\(([^)]+)\\)", Pattern.DOTALL);
+    private static final Pattern CSS_AVATAR = Pattern.compile("i\\.user-image--img--id-(\\d+)\\s*\\{([^{}]*)");
+    private static final Pattern CSS_URL = Pattern.compile("background-image:\\s*url\\(");
 
     @Override
     Service service() {
@@ -63,8 +62,8 @@ final class RumbleProvider extends Provider {
             c.avatar = find(CH_AVATAR, b);
             c.live = true;
             c.liveVideoId = find(HREF_VIDEO, b);
-            c.liveTitle = J.html(find(TITLE, b));
-            c.liveThumb = find(THUMB, b);
+            c.liveTitle = title(b);
+            c.liveThumb = thumb(b);
             c.viewers = J.count(find(VIEWERS, b));
             boolean dup = false;
             for (Channel x : out) if (x.id.equalsIgnoreCase(c.id)) dup = true;
@@ -114,15 +113,52 @@ final class RumbleProvider extends Provider {
 
     /** The JSON list a channel page carries, or an empty list. */
     private static JSONArray items(String path) throws IOException {
-        String s = page(path);
-        Matcher m = JSON_BLOB.matcher(s);
-        if (!m.find()) return new JSONArray();
+        String json = itemsJson(page(path));
+        if (json.isEmpty()) return new JSONArray();
         try {
-            JSONArray a = new JSONObject(m.group(1)).optJSONArray("items");
+            JSONArray a = new JSONObject(json).optJSONArray("items");
             return a == null ? new JSONArray() : a;
         } catch (Exception e) {
             return new JSONArray();
         }
+    }
+
+    static String itemsJson(String page) {
+        for (String blob : J.between(page, "<script type=\"application/json\">", "</script>")) {
+            String json = blob.trim();
+            if (json.startsWith("{\"items\"")) return json;
+        }
+        return "";
+    }
+
+    /** A live card's picture. */
+    static String thumb(String card) {
+        Matcher m = J.inTag(card, "class=\"thumbnail__image", SRC);
+        return m == null ? "" : m.group(1);
+    }
+
+    static String title(String card) {
+        return J.html(find(TITLE, card));
+    }
+
+    static long followers(String card) {
+        return J.count(find(ART_FOLLOWERS, card));
+    }
+
+    /** The pictures a search page's styles give its channels: the channel's number → address. */
+    static Map<String, String> cssAvatars(String page) {
+        Map<String, String> out = new LinkedHashMap<>();
+        Matcher m = CSS_AVATAR.matcher(page);
+        while (m.find()) {
+            String css = m.group(2);
+            Matcher u = CSS_URL.matcher(css);
+            if (!u.find()) continue;
+            int end = css.indexOf(')', u.end());
+            if (end < 0) continue;
+            String url = css.substring(u.end(), end).trim().replaceAll("^['\"]|['\"]$", "");
+            if (!url.isEmpty()) out.put(m.group(1), url);
+        }
+        return out;
     }
 
     @Override
@@ -243,16 +279,9 @@ final class RumbleProvider extends Provider {
     @Override
     List<Channel> search(String q) throws IOException {
         String s = page("search/channel?q=" + Http.enc(q));
-        Map<String, String> avatars = new LinkedHashMap<>();
-        Matcher am = CSS_AVATAR.matcher(s);
-        while (am.find()) {
-            String u = am.group(2).trim().replaceAll("^['\"]|['\"]$", "");
-            if (!u.isEmpty()) avatars.put(am.group(1), u);
-        }
+        Map<String, String> avatars = cssAvatars(s);
         List<Channel> out = new ArrayList<>();
-        Matcher m = ARTICLE.matcher(s);
-        while (m.find()) {
-            String b = m.group(1);
+        for (String b : J.between(s, "<article", "</article>")) {
             Channel c = new Channel();
             c.service = Service.RUMBLE;
             c.id = find(ART_HREF, b);
@@ -262,7 +291,7 @@ final class RumbleProvider extends Provider {
             if (c.name.isEmpty()) c.name = c.id.substring(c.id.indexOf('/') + 1);
             String avId = find(ART_AVATAR_ID, b);
             if (!avId.isEmpty() && avatars.containsKey(avId)) c.avatar = avatars.get(avId);
-            c.followers = J.count(find(ART_FOLLOWERS, b));
+            c.followers = followers(b);
             out.add(c);
         }
         return out;

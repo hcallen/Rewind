@@ -251,7 +251,7 @@ final class Links {
     }
 
     private static void toast(String s) {
-        main.post(() -> Toast.makeText(Provider.app, I18n.t(s), Toast.LENGTH_SHORT).show());
+        main.post(() -> Toast.makeText(Provider.app, J.brief(I18n.t(s)), Toast.LENGTH_SHORT).show());
     }
 
     static Intent newTask(Intent i) {

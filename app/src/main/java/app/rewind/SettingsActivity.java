@@ -802,7 +802,7 @@ public class SettingsActivity extends Activity {
                     String msg = Importer.run(names, s.name().toLowerCase(Locale.ROOT));
                     main.post(() -> {
                         if (isFinishing() || isDestroyed()) return;
-                        Toast.makeText(this, I18n.t(msg), Toast.LENGTH_LONG).show();
+                        Toast.makeText(this, J.brief(I18n.t(msg)), Toast.LENGTH_LONG).show();
                         if (msg.startsWith("Imported") || msg.startsWith("All")) field.setText("");
                     });
                 });
@@ -822,7 +822,7 @@ public class SettingsActivity extends Activity {
         io.execute(() -> {
             String msg = Importer.importTwitchAccount();
             main.post(() -> {
-                if (!isFinishing() && !isDestroyed()) Toast.makeText(this, I18n.t(msg), Toast.LENGTH_LONG).show();
+                if (!isFinishing() && !isDestroyed()) Toast.makeText(this, J.brief(I18n.t(msg)), Toast.LENGTH_LONG).show();
             });
         });
     }
