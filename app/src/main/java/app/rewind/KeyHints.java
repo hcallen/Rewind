@@ -1,0 +1,105 @@
+package app.rewind;
+
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ReplacementSpan;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * The lines that say what the remote's keys do, as in WorldTV: each key is drawn as a small keycap, so it can't be
+ * mistaken for part of its description. Written as "OK  choose  ·  BACK  close": two spaces after the key.
+ */
+final class KeyHints {
+    private static final int CAP = 0x2EFFFFFF, KEY = 0xFFF0F3F6; // the key's name is as bright as a title
+
+    private KeyHints() {
+    }
+
+    /** A hint, translated, with its keys as keycaps. */
+    static CharSequence of(String text) {
+        SpannableStringBuilder b = new SpannableStringBuilder();
+        for (String[] item : parse(I18n.t(text))) {
+            if (b.length() > 0) b.append("    ");
+            if (item[0] != null) {
+                int at = b.length();
+                b.append(item[0]);
+                b.setSpan(new Keycap(), at, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                b.append("  "); // a line never breaks between a key and what it does
+            }
+            b.append(item[1]);
+        }
+        return b;
+    }
+
+    /** The {key, description} pairs in a text; the key is null for a plain remark. */
+    static List<String[]> parse(String text) {
+        List<String[]> out = new ArrayList<>();
+        for (String part : text.trim().split("\\s+·\\s+|\\s{3,}")) {
+            int gap = part.indexOf("  ");
+            out.add(gap > 0 ? new String[]{part.substring(0, gap), part.substring(gap).trim()} : new String[]{null, part});
+        }
+        return out;
+    }
+
+    /** One key. Its name, triangles included, sits in the middle of the cap both ways, whatever the TV's font. */
+    static final class Keycap extends ReplacementSpan {
+        private static final Rect INK = new Rect();
+        private final RectF box = new RectF();
+
+        @Override
+        public int getSize(Paint paint, CharSequence text, int start, int end, Paint.FontMetricsInt fm) {
+            if (fm != null) {
+                paint.getFontMetricsInt(fm);
+                int room = Math.round(paint.getTextSize() * 0.16f);
+                fm.ascent -= room;
+                fm.top = Math.min(fm.top, fm.ascent);
+                fm.descent += room;
+                fm.bottom = Math.max(fm.bottom, fm.descent);
+            }
+            Typeface before = paint.getTypeface();
+            paint.setTypeface(Typeface.DEFAULT_BOLD);
+            float width = paint.measureText(text, start, end) + paint.getTextSize();
+            paint.setTypeface(before);
+            return Math.round(width);
+        }
+
+        @Override
+        public void draw(Canvas canvas, CharSequence text, int start, int end, float x, int top, int y, int bottom, Paint paint) {
+            int color = paint.getColor();
+            Typeface before = paint.getTypeface();
+            float size = paint.getTextSize();
+            paint.setTypeface(Typeface.DEFAULT_BOLD);
+            float width = paint.measureText(text, start, end) + size;
+            paint.getTextBounds("H", 0, 1, INK);
+            float middle = y + INK.exactCenterY(), half = size * 0.62f;
+            box.set(x, middle - half, x + width, middle + half);
+            paint.setColor(CAP);
+            canvas.drawRoundRect(box, size * 0.35f, size * 0.35f, paint);
+            paint.setColor(KEY);
+            float at = x + size / 2;
+            for (int from = start; from < end; ) {
+                int to = from + 1;
+                boolean tri = TriText.isTri(text.charAt(from));
+                while (!tri && to < end && !TriText.isTri(text.charAt(to))) to++;
+                float advance = paint.measureText(text, from, to), dx = 0, dy = 0;
+                if (tri) { // fonts draw triangles off to one side and low: the shape itself is centred
+                    paint.getTextBounds(String.valueOf(text.charAt(from)), 0, 1, INK);
+                    dx = advance / 2 - INK.exactCenterX();
+                    dy = middle - y - INK.exactCenterY();
+                }
+                canvas.drawText(text, from, to, at + dx, y + dy, paint);
+                at += advance;
+                from = to;
+            }
+            paint.setTypeface(before);
+            paint.setColor(color);
+        }
+    }
+}

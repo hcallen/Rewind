@@ -575,7 +575,7 @@ final class WebStream extends StreamView {
         root.addView(cover, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         if (video != null) {
-            overlay = new SeekBar(a, video, "OK pause · ◀ ▶ seek · hold OK for options");
+            overlay = new SeekBar(a, video, "OK  pause  ·  ◀ ▶  seek  ·  Hold OK  options");
             overlay.setBookmarks(store.bookmarks(video));
             overlay.setVisibility(View.GONE);
             root.addView(overlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));

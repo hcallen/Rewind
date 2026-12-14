@@ -56,6 +56,13 @@ final class Ui {
         return t;
     }
 
+    /** What the remote's keys do here, each key as a keycap ({@link KeyHints}). */
+    static TextView keys(Context c, String hint, float sp, int color, boolean bold) {
+        TextView t = rawText(c, "", sp, color, bold);
+        t.setText(KeyHints.of(hint));
+        return t;
+    }
+
     static GradientDrawable rounded(int color, float radiusPx) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(color);

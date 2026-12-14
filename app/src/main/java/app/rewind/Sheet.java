@@ -97,7 +97,7 @@ final class Sheet extends FrameLayout {
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
         panel.addView(t);
-        TextView sub = Ui.text(a, "OK  choose  ·  ◀ or BACK  close", 12, Ui.MUTED, false);
+        TextView sub = Ui.keys(a, "OK  choose  ·  ◀ or BACK  close", 12, Ui.MUTED, false);
         sub.setPadding(0, Ui.dp(a, 3), 0, Ui.dp(a, 14));
         panel.addView(sub);
         hint = sub;
@@ -150,7 +150,7 @@ final class Sheet extends FrameLayout {
         android.widget.ImageView code = new android.widget.ImageView(a);
         code.setImageBitmap(PhoneLink.qr(url, Ui.dp(a, 240)));
         s.panel.addView(code, new LinearLayout.LayoutParams(Ui.dp(a, 240), Ui.dp(a, 240)));
-        TextView keys = Ui.text(a, "OK or BACK  back to options", 12, Ui.MUTED, false);
+        TextView keys = Ui.keys(a, "OK or BACK  back to options", 12, Ui.MUTED, false);
         keys.setPadding(0, Ui.dp(a, 14), 0, 0);
         s.panel.addView(keys);
         s.panel.setLayoutParams(new LayoutParams(Ui.dp(a, 340), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
@@ -169,14 +169,14 @@ final class Sheet extends FrameLayout {
 
     Sheet onBack(Runnable r) {
         onBack = r;
-        if (!customHint) hint.setText(I18n.t("OK  choose  ·  ◀ or BACK  back"));
+        if (!customHint) hint.setText(KeyHints.of("OK  choose  ·  ◀ or BACK  back"));
         return this;
     }
 
     /** Replaces the hint line under the title. */
     Sheet hint(String text) {
         customHint = true;
-        hint.setText(I18n.t(text));
+        hint.setText(KeyHints.of(text));
         return this;
     }
 

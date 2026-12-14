@@ -76,7 +76,7 @@ final class SeekBar extends LinearLayout {
         left = Ui.text(c, "", 15, Ui.TEXT, true);
         left.setSingleLine(true);
         times.addView(left, new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView hint = Ui.text(c, hintText, 13, Ui.MUTED, false);
+        TextView hint = Ui.keys(c, hintText, 13, Ui.MUTED, false);
         hint.setSingleLine(true);
         hint.setEllipsize(android.text.TextUtils.TruncateAt.END);
         hint.setGravity(Gravity.CENTER);

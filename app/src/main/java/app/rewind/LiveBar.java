@@ -36,7 +36,7 @@ final class LiveBar extends LinearLayout {
         if (paused == on) return;
         paused = on;
         if (pauseBadge != null) pauseBadge.setVisibility(on ? VISIBLE : GONE);
-        if (hint != null) hint.setText(I18n.t(on ? "OK play · hold OK for options" : "OK pause · hold OK for options"));
+        if (hint != null) hint.setText(KeyHints.of(on ? "OK  play  ·  Hold OK  options" : "OK  pause  ·  Hold OK  options"));
     }
 
     void show(Channel c) {
@@ -101,7 +101,7 @@ final class LiveBar extends LinearLayout {
         first = null;
         // While a stream plays, hold OK / Menu has all of these (and more), so the bar only says what's on.
         if (c.live) {
-            hint = Ui.text(a, paused ? "OK play · hold OK for options" : "OK pause · hold OK for options", 13, Ui.MUTED, false);
+            hint = Ui.keys(a, paused ? "OK  play  ·  Hold OK  options" : "OK  pause  ·  Hold OK  options", 13, Ui.MUTED, false);
             hint.setPadding(0, Ui.dp(a, 10), 0, 0);
             addView(hint);
             return;

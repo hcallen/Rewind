@@ -149,9 +149,9 @@ public class TwitchPlayerLogin extends Activity {
 
         String addr = PhoneLink.address().replaceFirst("^http://", "");
         String tip = addr.isEmpty()
-                ? "Sign in for Twitch Turbo / ad-free · ▲ ▼ move · OK choose · Back closes"
-                : "Sign in for Twitch Turbo · Type from " + addr + " (Home & remote tab) · ▲ ▼ move · OK choose · Back closes";
-        TextView hint = Ui.text(this, tip, 14, 0xFFFFFFFF, false);
+                ? "Sign in for Twitch Turbo / ad-free  ·  ▲ ▼  move  ·  OK  choose  ·  BACK  close"
+                : "Sign in for Twitch Turbo · Type from " + addr + " (Home & remote tab)  ·  ▲ ▼  move  ·  OK  choose  ·  BACK  close";
+        TextView hint = Ui.keys(this, tip, 14, 0xFFFFFFFF, false);
         hint.setBackgroundColor(0xDD11161D);
         hint.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 10));
         hint.setGravity(Gravity.CENTER);

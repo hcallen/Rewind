@@ -634,7 +634,7 @@ public class MultiView extends Activity implements StreamView.Host {
         root = new FrameLayout(this);
         root.setBackgroundColor(0xFF000000);
         openedTogether = getIntent().hasExtra(EXTRA_CHANNELS);
-        hint = Ui.text(this, openedTogether ? HINT_LEAVE : HINT_KEEP, 13, 0xFFD0D7DE, false);
+        hint = Ui.keys(this, openedTogether ? HINT_LEAVE : HINT_KEEP, 13, 0xFFD0D7DE, false);
         hint.setGravity(Gravity.CENTER);
         hint.setPadding(Ui.dp(this, 24), Ui.dp(this, 16), Ui.dp(this, 24), Ui.dp(this, 16));
         hint.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xE6000000, 0x00000000}));
@@ -805,7 +805,7 @@ public class MultiView extends Activity implements StreamView.Host {
     /** Keeps one stream, full screen. */
     private void keepOnly(Pane keep) {
         openedTogether = false;
-        hint.setText(I18n.t(HINT_KEEP));
+        hint.setText(KeyHints.of(HINT_KEEP));
         for (Pane p : new ArrayList<>(panes)) {
             if (p == keep) continue;
             p.s.release();
@@ -905,7 +905,7 @@ public class MultiView extends Activity implements StreamView.Host {
             lp.topMargin = Ui.dp(this, 16);
             root.addView(seekBanner, lp);
         }
-        seekBanner.setText(I18n.f("⏪ ⏩  %s", p.s.name()) + "      " + I18n.t("◀ ▶  move") + "      " + I18n.t("OK  done"));
+        seekBanner.setText(android.text.TextUtils.concat(I18n.f("⏪ ⏩  %s", p.s.name()), "      ", KeyHints.of("◀ ▶  move"), "    ", KeyHints.of("OK  done")));
         seekBanner.setVisibility(View.VISIBLE);
         seekBanner.bringToFront();
         hideHud.run();
@@ -1309,7 +1309,7 @@ public class MultiView extends Activity implements StreamView.Host {
         for (Pane p : panes) if (p.s.key().equals(c.key().toLowerCase(java.util.Locale.ROOT))) return; // already on screen
         dismissAlert();
         LinearLayout box = Alerts.card(this, c);
-        TextView how = Ui.text(this, I18n.t(panes.size() < MAX ? "OK  watch  ·  Hold OK  add beside  ·  BACK  dismiss" : "OK  watch  ·  BACK  dismiss"),
+        TextView how = Ui.keys(this, panes.size() < MAX ? "OK  watch  ·  Hold OK  add beside  ·  BACK  dismiss" : "OK  watch  ·  BACK  dismiss",
                 13, Ui.ACCENT, true);
         how.setPadding(0, Ui.dp(this, 8), 0, 0);
         box.addView(how);

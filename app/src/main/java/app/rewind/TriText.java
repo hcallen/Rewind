@@ -32,7 +32,8 @@ class TriText extends TextView {
         if (first < 0) return s;
         SpannableString out = new SpannableString(s);
         for (int i = first; i < n; i++)
-            if (isTri(s.charAt(i)) && !emoji(s, i)) out.setSpan(new Centre(s.charAt(i)), i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (isTri(s.charAt(i)) && !emoji(s, i) && out.getSpans(i, i + 1, KeyHints.Keycap.class).length == 0) // a keycap centres its own
+                out.setSpan(new Centre(s.charAt(i)), i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         return out;
     }
 

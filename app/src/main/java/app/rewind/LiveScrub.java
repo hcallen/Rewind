@@ -99,7 +99,7 @@ final class LiveScrub {
         v.channelName = c.name;
         v.startedAt = c.liveStartedAt;
         v.live = true;
-        bar = new SeekBar(a, v, "◀ ▶ move · OK watch from here · Back returns to live");
+        bar = new SeekBar(a, v, "◀ ▶  move  ·  OK  watch from here  ·  BACK  return to live");
         bar.setPreviews(Previews.ofLive(c));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
         if (channelBar != null) {

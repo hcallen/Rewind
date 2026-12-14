@@ -91,7 +91,7 @@ public class SettingsActivity extends Activity {
         TextView title = Ui.text(this, "⚙  Settings", 26, Ui.TEXT, true);
         title.setPadding(Ui.dp(this, 10), 0, 0, Ui.dp(this, 4));
         left.addView(title);
-        TextView hint = Ui.text(this, "OK change · ◀ ▶ move between sides", 13, Ui.MUTED, false);
+        TextView hint = Ui.keys(this, "OK  change  ·  ◀ ▶  switch sides", 13, Ui.MUTED, false);
         hint.setPadding(Ui.dp(this, 10), 0, 0, Ui.dp(this, 14));
         left.addView(hint);
         ScrollView navScroll = new ScrollView(this);

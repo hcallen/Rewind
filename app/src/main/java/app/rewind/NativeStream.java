@@ -97,7 +97,7 @@ final class NativeStream extends StreamView {
     /** This stream turned out to have nothing to draw / the map was just switched on from the menu. */
     private boolean hypeNone, hypeAsked;
     private ChatSource chatSrc;
-    private static final String SEEK_HINT = "OK pause · ◀ ▶ seek · hold OK for options";
+    private static final String SEEK_HINT = "OK  pause  ·  ◀ ▶  seek  ·  Hold OK  options";
 
     /** How busy chat was along the stream: a graph over the bar. Only a picture: the keys work the same with or without it. */
     private void loadHype() {
