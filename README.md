@@ -126,7 +126,6 @@ Send `Rewind.apk` with **Send Files to TV** (installed on both phone and TV), th
 - **Automatic checks:** Rewind looks for a new version once a day when it opens and offers to install it. Turn this off in **About & updates**.
 - **From a phone or computer:** **About & updates ▶︎ Check on the TV** on the companion page.
 - **Nothing is lost:** your follows, watch positions, settings and keys stay.
-- **Reopen after updating:** to have Rewind open again by itself, run `adb shell appops set app.rewind SYSTEM_ALERT_WINDOW allow` once from a computer with ADB.
 
 ## Twitch setup
 
