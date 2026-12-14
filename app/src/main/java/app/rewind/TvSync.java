@@ -436,7 +436,7 @@ final class TvSync {
         io.execute(() -> {
             String msg = push ? pushTo(p.ip, p.port, withKeys) : pullFrom(p.ip, p.port, withKeys);
             main.post(() -> {
-                Toast.makeText(Provider.app, I18n.t(msg), Toast.LENGTH_LONG).show();
+                Toast.makeText(Provider.app, J.brief(I18n.t(msg)), Toast.LENGTH_LONG).show();
                 if (!push && !a.isFinishing() && msg.startsWith("Copied")) a.recreate();
             });
         });

@@ -23,45 +23,63 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 
 ## Features
 
-### Home screen
-- Reorder, hide and filter rows by service. Show follow groups and saved line-ups on Home.
-- See cached live channels immediately. Choose how often **Live now** refreshes and get alerts when channels go live.
-- Search all seven services by channel, category or language. Hold **OK** on a tile to hide a channel.
-
 ### Live streams
-- Join live, rewind or watch from the start on Kick, Rumble, Twitch and YouTube. Catch up at **1.25×–2×**.
-- Switch channels with **CH+ / CH−**, change quality, listen in audio-only mode or enable YouTube captions.
-- When a stream ends, follow a Twitch raid while signed in, switch to the most-watched channel among your live follows, choose a channel or stay put.
-
-### Chat and stats
-- Show chat beside the video or as a transparent overlay. Chat supports badges and emotes from 7TV, BetterTTV and FrankerFaceZ. Scan the QR code to chat from your phone.
-- Filter bots, commands and emote-only messages. In **Settings ▶︎ Chat ▶︎ Hidden chatters**, enter names separated by commas for one service or all services.
-- Hold **OK** and open **Chat ▶︎ Chat stats** to choose the panel corner, history length and metrics for the current service. Track chatters, message rates, top chatter, emotes and moderator actions.
-- Track Twitch subs, bits and raids, YouTube memberships, Rumble rants and Odysee tips. YouTube Super Chat and Super Sticker totals show purchases by currency before deductions.
-- Resume stats across sessions. Review the last 5–50 streams in **History & storage** or download the full breakdown as JSON from the companion page.
+- **Rewind live streams:** go back or watch from the start on Kick, Rumble, Twitch and YouTube, then catch up at 1.25× to 2×.
+- **Channel surfing:** CH+ / CH− switches between the channels you follow that are live.
+- **Live alerts:** a pop-up when a channel you follow goes live.
+- **When a stream ends:** follow a Twitch raid while signed in, go to your most-watched live follow, choose a channel or stay put.
+- **Quality, captions and audio only:** chosen while you watch, with captions on YouTube.
 
 ### Past streams
-- Resume playback, preview seeks, save bookmarks and queue streams in **Watch later**. Adjust speed from **1× to 2×** or set a sleep timer.
-- Replay chat in sync on Kick, Twitch and YouTube. Jump to Kick’s busiest chat moments with the **Hype map**.
+- **Continue watching:** pick up any stream where you left off.
+- **Watch later:** queue streams from the TV or your phone.
+- **Seek previews and bookmarks:** see where you're going and save the moments you like.
+- **Chat replay:** chat in sync with the video on Kick, Twitch and YouTube.
+- **Hype map:** jump to the busiest chat moments on Kick.
+- **Playback speed:** 1× to 2×.
+- **Sleep timer:** stops playback when you choose.
 
 ### Multi-view
-- Mix up to four live streams and replays in **Grid** or **Focus**. Select a stream for audio and chat. Each stream has its own playback controls.
-- Use **Watch together** in **Live now** or a follow group. Save line-ups and switch between them with **CH+ / CH−**.
+- **Up to four at once:** mix live and past streams from any service.
+- **Grid or Focus:** all the same size, or one large with the rest beside it.
+- **Select a stream:** sound and chat follow it, and each stream has its own controls.
+- **Watch together:** one press opens the live channels from **Live now** or a follow group side by side.
+- **Line-ups:** save your favorite combinations and switch between them with CH+ / CH−.
 
-### Stream health and performance
-- Open **Menu ▶︎ Stream health** for resolution, frame rate, bitrate, buffering, dropped frames and live delay.
-- In **Settings ▶︎ Watching**, preload channels, retry frozen streams or enable low memory mode.
-- Check startup and Twitch playback times in **About & updates ▶︎ Startup diagnostics**.
+### Finding things
+- **Home screen:** Live now, past streams, follow groups and line-ups. Reorder, hide or filter any row.
+- **Live now:** shows who was live last time straight away, then refreshes as often as you choose.
+- **Search:** all seven services by channel, category or language.
+- **Follow groups:** sort channels into your own lists.
+- **Hide channels:** hold OK on a tile.
 
-### Companion page
-Open **Phone & computer** from the side menu. Scan the QR code or visit `http://<tv-ip>:13390/rewind` on the same network.
+### Chat
+- **Beside or over the video:** in a column, or as a transparent overlay.
+- **Badges and emotes:** including 7TV, BetterTTV and FrankerFaceZ.
+- **Filters:** hide bots, commands, emote-only messages or chatters you name.
+- **Chat from your phone:** scan the QR code on the TV.
 
-Control playback, send links, [import follows](#following-channels), change settings, back up Rewind or copy your setup to another TV.
+### Chat stats
+- **Live panel:** chatters, message rate, top chatter, top emote and moderator actions, in the corner you choose.
+- **Support:** Twitch subs, bits and raids; Kick subs, gifted subs, Kicks and hosts; YouTube memberships, Super Chats and Super Stickers; Rumble rants; and Odysee tips.
+- **History:** look back at your last 5 to 50 streams, or download them as JSON.
 
-### Preferences and storage
-- View watch time, streaks, top channels and data usage by service.
-- Manage history and cache size in **History & storage**. Read local crash reports under **About** on the companion page.
-- Choose from 13 languages and enable the services you use.
+### Made for a remote
+- **Key hints** on screen show what each button does where you are.
+- **Hold OK** for options, on a tile or while you watch.
+- **Preload channels:** keeps live channels ready for quick switching.
+- **Automatic recovery:** frozen streams are retried.
+- **Low memory mode:** lighter on older TVs and sticks.
+- **Stream health:** resolution, frame rate, bitrate, buffer, dropped frames and live delay in a corner.
+
+### Stats, languages and more
+- **Stats:** watch time, streaks, top channels and data used by service, all kept on the TV.
+- **13 menu languages:** English, Español, Français, Deutsch, Português, Italiano, 中文（简体）, 日本語, 한국어, हिन्दी, Tiếng Việt, ไทย and Bahasa Indonesia.
+- <a id="companion-page"></a>**Companion page:** a remote, links, Watch later, [follow imports](#following-channels), settings and backups, from a phone or computer on your home network. Open **Phone & computer** in the side menu and scan the QR code, or visit `http://<tv-ip>:13390/rewind`.
+- **History & storage:** see and clear what's saved, and set the cache size.
+- **Sync with another TV:** copy your setup to another TV on your home network.
+- **Diagnostics:** startup and Twitch playback times on the TV, and crash reports on the companion page.
+- **Updates:** install new versions from **Settings ▶︎ About & updates**.
 
 ## Installing
 
