@@ -1063,7 +1063,8 @@ public class MainActivity extends Activity {
         else if (hadFollowFocus) restoreFocus(followRow, followFilterBar);
         else if (!firstFocusDone) {
             if (liveRow.getChildCount() > 0) {
-                firstTile(liveRow).requestFocus();
+                View first = firstTile(liveRow);
+                if (first != null) first.requestFocus(); // none counts as shown while Rewind is still opening: placed after layout
                 firstFocusDone = true;
             } else if (followRow.getChildCount() > 0) {
                 followRow.getChildAt(0).requestFocus();
