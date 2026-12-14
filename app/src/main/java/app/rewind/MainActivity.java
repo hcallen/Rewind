@@ -750,7 +750,7 @@ public class MainActivity extends Activity {
     // ---------------- Continue watching ----------------
 
     /** "5 min ago", "3 h ago", "2 days ago". */
-    private static String since(long at) {
+    static String since(long at) {
         long m = Math.max(0, (System.currentTimeMillis() - at) / 60_000);
         if (m < 1) return I18n.t("just now");
         if (m < 60) return I18n.f("%d min ago", m);

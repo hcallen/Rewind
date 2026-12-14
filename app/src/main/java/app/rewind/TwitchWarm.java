@@ -23,7 +23,9 @@ final class TwitchWarm {
 
     /** A new player's WebView, made so it can later be moved to another screen. */
     static WebView make(Activity a) {
-        return new WebView(new MutableContextWrapper(a));
+        WebView w = new WebView(new MutableContextWrapper(a));
+        EvenVolume.add(w); // in every frame of every page it loads
+        return w;
     }
 
     /** The kept player, now belonging to this screen, or null when there isn't one. */

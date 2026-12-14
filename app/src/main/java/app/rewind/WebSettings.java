@@ -173,14 +173,22 @@ final class WebSettings {
                 .bool("autoRecover", SettingsActivity.label("autoRecover"), SettingsActivity.note("autoRecover"), s::autoRecover, s::setAutoRecover)
                 .bool("autoNext", SettingsActivity.label("autoNext"), SettingsActivity.note("autoNext"), s::autoNext, s::setAutoNext)
                 .bool("captions", SettingsActivity.label("captions"), SettingsActivity.note("captions"), s::captions, s::setCaptions)
+                .bool("evenVolume", SettingsActivity.label("evenVolume"), SettingsActivity.note("evenVolume"), s::evenVolume, s::setEvenVolume)
                 .ints("seekStep", SettingsActivity.label("seekStep"), SettingsActivity.note("seekStep"), new int[]{10, 15, 30}, n -> n + " s", s::seekStepSec, s::setSeekStepSec)
                 .ints("maxQuality", SettingsActivity.label("maxQuality"), SettingsActivity.note("maxQuality"), new int[]{0, 1080, 720, 480, 360},
                         q -> q == 0 ? "Best available" : q + "p", s::maxQuality, s::setMaxQuality)
                 .ints("reminder", SettingsActivity.label("reminder"), SettingsActivity.note("reminder"), new int[]{0, 1, 2, 3, 4},
                         h -> h == 0 ? "Off" : "After " + h + (h == 1 ? " hour" : " hours"), Stats::reminderHours, Stats::setReminderHours)
-                .hidden(s)
-                .heading("Stream health")
-                .bool("healthShown", SettingsActivity.label("healthShown"), SettingsActivity.note("healthShown"), s::healthShown, s::setHealthShown));
+                .hidden(s));
+        Group watching = out.get(out.size() - 1);
+        // Like the TV: the seek bar's pictures for the services shown.
+        boolean kick = Provider.shown(Service.KICK), twitch = Provider.shown(Service.TWITCH), yt = Provider.shown(Service.YOUTUBE);
+        if (kick || twitch || yt) watching.heading("Seek bar");
+        if (kick || yt) watching.bool("hypeMap", SettingsActivity.label("hypeMap"), SettingsActivity.note("hypeMap"), s::hypeMap, s::setHypeMap);
+        if (kick || twitch) watching.bool("clipsShown", SettingsActivity.label("clipsShown"), SettingsActivity.note("clipsShown"), s::clipsShown, s::setClipsShown);
+        if (yt) watching.bool("replaysShown", SettingsActivity.label("replaysShown"), SettingsActivity.note("replaysShown"), s::replaysShown, s::setReplaysShown);
+        watching.heading("Stream health")
+                .bool("healthShown", SettingsActivity.label("healthShown"), SettingsActivity.note("healthShown"), s::healthShown, s::setHealthShown);
         // Like the TV: where it sits only while it's shown.
         if (s.healthShown()) out.get(out.size() - 1).choice("healthPosition", SettingsActivity.label("healthPosition"), SettingsActivity.note("healthPosition"),
                 cornerOpts(), s::healthPosition, s::setHealthPosition);
@@ -209,7 +217,6 @@ final class WebSettings {
                 .heading("When to show")
                 .bool("liveChat", SettingsActivity.label("liveChat"), SettingsActivity.note("liveChat"), s::liveChat, s::setLiveChat)
                 .bool("chatReplay", SettingsActivity.label("chatReplay"), SettingsActivity.note("chatReplay"), s::chatVisible, s::setChatVisible);
-        if (Provider.shown(Service.KICK)) chat.bool("hypeMap", SettingsActivity.label("hypeMap"), SettingsActivity.note("hypeMap"), s::hypeMap, s::setHypeMap);
         chat.heading("Position & size")
                 .choice("chatPosition", SettingsActivity.label("chatPosition"), SettingsActivity.note("chatPosition"), posOpts, () -> ChatLayout.place(s), v -> ChatLayout.setPlace(s, v))
                 .choice("chatWidth", SettingsActivity.label("chatWidth"), SettingsActivity.note("chatWidth"), sizeOpts, () -> String.valueOf(s.chatArea()), v -> s.setChatArea(Integer.parseInt(v)))

@@ -282,6 +282,10 @@ final class WebStream extends StreamView {
     private FrameLayout cover;
     private TextView coverText;
     private SeekBar overlay;
+    /** Past streams: the hype map, clips or Most replayed, and their lists. */
+    private SeekMaps maps;
+    /** Even volume's gain in the page now (dB; NaN: nothing measured), read while Stream health shows. */
+    private float evenDb = Float.NaN;
     private LiveBar liveBar;
     /** Polls since the page loaded: an embed that hasn't started gets a nudge. */
     private int embedPolls;
@@ -377,9 +381,11 @@ final class WebStream extends StreamView {
             String code = twitchVodPage ? twitchVodPollJs() : sitePlayer() ? String.format(java.util.Locale.ROOT, SITE_POLL, muted,
                     health.shown() ? VIDEO_HEALTH : "null") : EMBED_POLL.replace("%b", Boolean.toString(health.shown()));
             int generation = loadGeneration;
-            web.evaluateJavascript(code, result -> {
+            store.evenVolume(); // brings EvenVolume.on up to date (it can be changed from the phone page)
+            web.evaluateJavascript(EvenVolume.syncJs() + code, result -> {
                 if (generation == loadGeneration && resumed) onPoll(result);
             });
+            if (health.shown() && EvenVolume.on) web.evaluateJavascript(EvenVolume.DB_JS, r -> evenDb = EvenVolume.parseDb(r));
             main.postDelayed(this, POLL_MS);
         }
     };
@@ -579,6 +585,33 @@ final class WebStream extends StreamView {
             overlay.setBookmarks(store.bookmarks(video));
             overlay.setVisibility(View.GONE);
             root.addView(overlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+            maps = new SeekMaps(a, store, video, null, new SeekMaps.Player() {
+                @Override
+                public long pos() {
+                    return posMs;
+                }
+
+                @Override
+                public void jump(long ms) {
+                    seekTo(ms);
+                    posMs = ms;
+                    positionTrusted = true;
+                    userPaused = false;
+                    play();
+                    updateOverlay();
+                }
+
+                @Override
+                public SeekBar bar() {
+                    return overlay;
+                }
+
+                @Override
+                public Runnable back(String rowStart) {
+                    return backTo(false, rowStart);
+                }
+            });
+            maps.start();
         } else {
             liveBar = new LiveBar(a, images, store, this::watchFromStart, () -> host.addStream(this), this::showOverlay);
             scrub = new LiveScrub(a, root, store, io, main, () -> {
@@ -1121,6 +1154,7 @@ final class WebStream extends StreamView {
                     : !found || ad ? StreamHealth.State.LOADING
                     : userPaused || (paused && readyState >= 3) ? StreamHealth.State.PAUSED
                     : readyState < 3 ? StreamHealth.State.BUFFERING : StreamHealth.State.PLAYING;
+            health.evenVolume = !EvenVolume.on ? I18n.t("Off") : EvenVolume.webSupported() ? EvenVolume.label(evenDb) : "—";
             health.web(state, found && !ad ? o.optJSONObject("health") : null, video == null);
         }
         if (isStream && found && !paused && !ad && readyState >= 2) {
@@ -1152,6 +1186,7 @@ final class WebStream extends StreamView {
         }
         if (video != null && found && !ad && d > 0) {
             durMs = (long) (d * 1000);
+            if (maps != null) maps.duration(durMs);
             long now = (long) (t * 1000);
             if (!startApplied && readyState >= 1) {
                 startApplied = true;
@@ -1333,22 +1368,22 @@ final class WebStream extends StreamView {
         main.removeCallbacks(hideOverlay);
         Sheet.show(a, channel.name, rows -> {
             topRows(rows);
+            if (qualityAdjustable()) rows.add(qualityRow());
+            if (channel.service == Service.YOUTUBE) rows.add(captionsRow());
+            rows.add(audioOnlyRow(this::audioOnlyOn));
             if (!several() && channel.live && behindFromPause() > 8000) rows.add(new Sheet.Row("🔴  Jump to live", "The stream is still live: go to where it is now", this::playAtLive, false));
             if (channel.live && channel.service.liveRecordings()) rows.add(new Sheet.Row("⏮  Watch from the start", "The stream so far, saved as you go", this::watchFromStart, false));
-            if (channel.service.pastStreams()) rows.add(new Sheet.Row("🎞  Past streams", null, () -> ChannelActivity.open(a, channel), false));
-            if (qualityAdjustable()) rows.add(qualityRow());
             if (channel.live && channel.service.liveChat()) rows.add(new Sheet.Row("💬  Chat", "Manage chat settings", () -> chatMenu(true), false));
-            rows.add(audioOnlyRow(this::audioOnlyOn));
-            rows.add(health.row(a, backTo(true, "📊")));
-            if (channel.service == Service.YOUTUBE) rows.add(captionsRow());
-            if (!several()) rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(true, "🌙")), false));
             boolean fol = store.isFollowed(channel);
             rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
                 if (store.isFollowed(channel)) store.unfollow(channel);
                 else store.follow(channel);
                 liveBar.show(channel);
             }, true));
+            if (channel.service.pastStreams()) rows.add(new Sheet.Row("🎞  Past streams", null, () -> ChannelActivity.open(a, channel), false));
             rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this channel", () -> QrActivity.open(a, channel.name, QrActivity.link(channel)), false));
+            rows.add(health.row(a, backTo(true, "📊")));
+            if (!several()) rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(true, "🌙")), false));
             bottomRows(rows);
         });
     }
@@ -1700,18 +1735,14 @@ final class WebStream extends StreamView {
         main.removeCallbacks(hideOverlay);
         Sheet.show(a, video.title.isEmpty() ? "Past stream" : video.title, rows -> {
             topRows(rows);
-            if (!several() && video.live) rows.add(new Sheet.Row("🔴  Jump to live", "The stream is still live: go to where it is now", this::jumpToLive, false));
-            rows.add(new Sheet.Row("⏮  Start from the beginning", null, () -> {
-                seekTo(0);
-                posMs = 0;
-                positionTrusted = true;
-                save();
-            }, false));
             if (speedable()) rows.add(new Sheet.Row("⏩  Speed", speed == 1f ? "Normal" : speedLabel(speed), () -> Ui.choiceSheet(a, "Speed", speedNames(), speedIndex(speed), i -> {
                 catchUp = false;
                 setSpeed(SPEEDS[i]);
             }, backTo(false, "⏩")), false));
             if (qualityAdjustable()) rows.add(qualityRow());
+            if (video.service == Service.YOUTUBE) rows.add(captionsRow());
+            rows.add(audioOnlyRow(this::audioOnlyOn));
+            if (!several() && video.live) rows.add(new Sheet.Row("🔴  Jump to live", "The stream is still live: go to where it is now", this::jumpToLive, false));
             if (video.live && speedable() && !caughtUp()) rows.add(new Sheet.Row("🏃  Catch up to live", catchUp ? "On · " + speedLabel(store.catchUpSpeed()) + " until you reach live" : "Plays at " + speedLabel(store.catchUpSpeed()) + " until you reach live", () -> {
                 catchUp = !catchUp;
                 cuWall = 0;
@@ -1719,8 +1750,13 @@ final class WebStream extends StreamView {
                 liveReachedAt = 0;
                 setSpeed(catchUp ? store.catchUpSpeed() : 1f);
             }, true));
-            if (video.service == Service.YOUTUBE) rows.add(captionsRow());
-            if (!several()) rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(false, "🌙")), false));
+            rows.add(new Sheet.Row("⏮  Start from the beginning", null, () -> {
+                seekTo(0);
+                posMs = 0;
+                positionTrusted = true;
+                save();
+            }, false));
+            if (maps != null) maps.rows(rows);
             List<Long> bms = store.bookmarks(video);
             rows.add(new Sheet.Row(bms.isEmpty() ? "📑  Bookmarks" : "📑  Bookmarks (" + bms.size() + ")", "Manage bookmarks", () -> Ui.bookmarksSheet(a, video, store, () -> posMs, ms -> {
                 seekTo(ms);
@@ -1728,16 +1764,16 @@ final class WebStream extends StreamView {
                 positionTrusted = true;
                 updateOverlay();
             }, () -> overlay.setBookmarks(store.bookmarks(video)), this::backToOptions), false));
-            rows.add(audioOnlyRow(this::audioOnlyOn));
-            rows.add(health.row(a, backTo(false, "📊")));
             if (replayChatThere()) rows.add(new Sheet.Row("💬  Chat", "Manage chat settings", () -> chatMenu(false), false));
+            rows.add(new Sheet.Row("👤  " + video.channelName, "Open the channel", () -> ChannelActivity.open(a, Ui.channelOf(video)), false));
+            rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this stream at this moment", () -> QrActivity.open(a, video.title, QrActivity.link(video, posMs)), false));
+            rows.add(health.row(a, backTo(false, "📊")));
+            if (!several()) rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(false, "🌙")), false));
             rows.add(new Sheet.Row("✓  Mark as watched and close", null, () -> {
                 store.markWatched(video);
                 positionTrusted = false; // keep the watched mark
                 finish();
             }, false));
-            rows.add(new Sheet.Row("👤  " + video.channelName, "Open the channel", () -> ChannelActivity.open(a, Ui.channelOf(video)), false));
-            rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this stream at this moment", () -> QrActivity.open(a, video.title, QrActivity.link(video, posMs)), false));
             bottomRows(rows);
         }).onClose(this::scheduleHide);
     }
@@ -2024,6 +2060,7 @@ final class WebStream extends StreamView {
         if (released) return;
         pause();
         released = true;
+        if (maps != null) maps.release();
         if (scrub != null) scrub.release();
         main.removeCallbacksAndMessages(null);
         io.shutdownNow();

@@ -18,7 +18,7 @@ final class SeekBar extends LinearLayout {
     private static final int PREVIEW_W = 178, PREVIEW_H = 100, PREVIEW_MIN_W = 96;
     private final LinearLayout top;
     private final TextView state, title, sub, left, right;
-    private final HypeGraph graph;
+    private final HypeGraph graph, below;
     private final FrameLayout bar;
     private final View fill, seek;
     private final List<View> markViews = new ArrayList<>();
@@ -53,7 +53,7 @@ final class SeekBar extends LinearLayout {
         sub.setPadding(0, Ui.dp(c, 2), 0, Ui.dp(c, 14));
         addView(sub);
 
-        graph = new HypeGraph(c);
+        graph = new HypeGraph(c, false);
         graph.setVisibility(GONE);
         LayoutParams glp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(c, 22));
         glp.bottomMargin = Ui.dp(c, 4);
@@ -69,6 +69,12 @@ final class SeekBar extends LinearLayout {
         seek.setVisibility(GONE);
         bar.addView(seek, new FrameLayout.LayoutParams(Ui.dp(c, 4), ViewGroup.LayoutParams.MATCH_PARENT));
         addView(bar, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(c, 6)));
+        // Under the bar, hanging down: where people clipped (Kick, Twitch) or YouTube's Most replayed.
+        below = new HypeGraph(c, true);
+        below.setVisibility(GONE);
+        LayoutParams blp = new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(c, 16));
+        blp.topMargin = Ui.dp(c, 3);
+        addView(below, blp);
 
         LinearLayout times = new LinearLayout(c);
         times.setPadding(0, Ui.dp(c, 8), 0, 0);
@@ -161,6 +167,13 @@ final class SeekBar extends LinearLayout {
         graph.invalidate();
     }
 
+    /** Clips (Kick, Twitch) or YouTube's Most replayed, drawn under the bar (in blue, its moments brighter). */
+    void setBelow(Hype.Map m) {
+        below.map = m;
+        below.setVisibility(m == null ? GONE : VISIBLE);
+        below.invalidate();
+    }
+
     void setTitle(String t) {
         title.setText(t);
     }
@@ -187,13 +200,15 @@ final class SeekBar extends LinearLayout {
         }
     }
 
-    /** Chat activity as thin columns: faint white, hype moments orange. */
+    /** Chat activity as thin columns: faint white, hype moments orange; hanging down: faint blue, moments bright blue. */
     private static final class HypeGraph extends View {
         Hype.Map map;
         private final android.graphics.Paint paint = new android.graphics.Paint();
+        private final boolean down;
 
-        HypeGraph(Context c) {
+        HypeGraph(Context c, boolean down) {
             super(c);
+            this.down = down;
         }
 
         @Override
@@ -204,8 +219,9 @@ final class SeekBar extends LinearLayout {
             float colW = w / (float) n, gap = colW > 4 ? 1 : 0;
             for (int i = 0; i < n; i++) {
                 float bh = Math.max(2, h * m.levels[i]);
-                paint.setColor(m.peak[i] ? 0xFFFF7A45 : 0x47FFFFFF);
-                cv.drawRect(i * colW, h - bh, (i + 1) * colW - gap, h, paint);
+                paint.setColor(down ? (m.peak[i] ? 0xFF4FC3F7 : 0x664FC3F7) : m.peak[i] ? 0xFFFF7A45 : 0x47FFFFFF);
+                if (down) cv.drawRect(i * colW, 0, (i + 1) * colW - gap, bh, paint);
+                else cv.drawRect(i * colW, h - bh, (i + 1) * colW - gap, h, paint);
             }
         }
     }

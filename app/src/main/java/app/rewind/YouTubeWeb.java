@@ -42,16 +42,81 @@ final class YouTubeWeb {
     /** Address of a past stream's chat replay page (the one beside the video on YouTube); null when it has none.
      *  Only the desktop page names it. */
     static String chatReplay(String videoId) throws IOException {
-        Matcher m = CHAT_REPLAY.matcher(Http.getString("https://www.youtube.com/watch?v=" + Http.enc(videoId) + "&app=desktop&persist_app=0", headers()));
-        return m.find() ? "https://www.youtube.com/live_chat_replay?continuation=" + m.group(1) + "&dark_theme=1" : null;
+        String c = replay(videoId).continuation;
+        return c != null ? "https://www.youtube.com/live_chat_replay?continuation=" + c + "&dark_theme=1" : null;
+    }
+
+    /**
+     * What Rewind reads off a video's desktop page: its chat replay (null when it has none), its seek bar pictures
+     * ("" when none) and how often each hundredth of it was replayed (null when YouTube doesn't say).
+     */
+    static final class Replay {
+        String continuation, clientVersion = "2.20250101.00.00", storyboard = "";
+        int[] heat;
     }
 
     private static final Pattern STORYBOARD = Pattern.compile("\"playerStoryboardSpecRenderer\":\\{\"spec\":\"([^\"]+)\"");
+    /** The page is 1.5 MB: read once for the chat replay, the seek previews and the seek bar's maps (the last few videos). */
+    private static final Map<String, Object[]> PAGES = java.util.Collections.synchronizedMap(new LinkedHashMap<String, Object[]>(8, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Object[]> e) {
+            return size() > 6;
+        }
+    });
+    private static final long PAGE_KEPT_MS = 10 * 60_000L;
+
+    private static final Pattern CLIENT_VERSION = Pattern.compile("\"INNERTUBE_CLIENT_VERSION\":\"([0-9.]{6,40})\"");
+    private static final Pattern HEAT = Pattern.compile("\"intensityScoreNormalized\":([0-9.eE+-]{1,30})");
+
+    /** One read at a time: the chat replay, seek previews and seek bar maps all ask as a video opens. */
+    static synchronized Replay replay(String videoId) throws IOException {
+        Object[] kept = PAGES.get(videoId);
+        if (kept != null && System.currentTimeMillis() - (Long) kept[0] < PAGE_KEPT_MS) return (Replay) kept[1];
+        String html = Http.getString("https://www.youtube.com/watch?v=" + Http.enc(videoId) + "&app=desktop&persist_app=0", headers());
+        Replay r = new Replay();
+        Matcher sb = STORYBOARD.matcher(html);
+        if (sb.find()) r.storyboard = sb.group(1).replace("\\u0026", "&").replace("\\/", "/");
+        Matcher m = CHAT_REPLAY.matcher(html);
+        if (m.find()) r.continuation = m.group(1);
+        m = CLIENT_VERSION.matcher(html);
+        if (m.find()) r.clientVersion = m.group(1);
+        int at = html.indexOf("\"MARKER_TYPE_HEATMAP\"");
+        if (at >= 0) {
+            int end = html.indexOf("]", at);
+            m = HEAT.matcher(html.substring(at, end < 0 ? Math.min(html.length(), at + 20_000) : end));
+            List<Integer> hs = new ArrayList<>();
+            while (m.find()) {
+                try {
+                    hs.add(Math.round(Float.parseFloat(m.group(1)) * 1000));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            if (hs.size() >= 40) {
+                r.heat = new int[hs.size()];
+                for (int i = 0; i < r.heat.length; i++) r.heat[i] = hs.get(i);
+            }
+        }
+        PAGES.put(videoId, new Object[]{System.currentTimeMillis(), r});
+        return r;
+    }
+
+    /** The chat replay's messages around {@code offMs} into the video, as YouTube sends them (about 100). */
+    static String replayBatch(Replay r, long offMs) throws IOException {
+        org.json.JSONObject body = new org.json.JSONObject();
+        try {
+            body.put("context", new org.json.JSONObject().put("client", new org.json.JSONObject()
+                    .put("clientName", "WEB").put("clientVersion", r.clientVersion).put("hl", "en")));
+            body.put("continuation", r.continuation);
+            body.put("currentPlayerState", new org.json.JSONObject().put("playerOffsetMs", String.valueOf(offMs)));
+        } catch (org.json.JSONException e) {
+            throw new IOException(e);
+        }
+        return Http.postJsonString("https://www.youtube.com/youtubei/v1/live_chat/get_live_chat_replay?prettyPrint=false", headers(), body, 2 * 1024 * 1024);
+    }
 
     /** Where a video's seek bar pictures are (see Previews); "" when it has none. Only the desktop page names them. */
     static String storyboard(String videoId) throws IOException {
-        Matcher m = STORYBOARD.matcher(Http.getString("https://www.youtube.com/watch?v=" + Http.enc(videoId) + "&app=desktop&persist_app=0", headers()));
-        return m.find() ? m.group(1).replace("\\u0026", "&").replace("\\/", "/") : "";
+        return replay(videoId).storyboard;
     }
 
     /** The page's ytInitialData. */

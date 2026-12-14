@@ -279,6 +279,12 @@ final class Http {
         throw new IOException("Unexpected response");
     }
 
+    /** POSTs JSON with these headers and returns the reply as text, unparsed (up to {@code maxBytes}). */
+    static String postJsonString(String url, Map<String, String> headers, org.json.JSONObject json, int maxBytes) throws IOException {
+        HttpURLConnection c = open(url, headers, "POST", json.toString().getBytes(StandardCharsets.UTF_8), "application/json");
+        return new String(body(c, maxBytes), StandardCharsets.UTF_8);
+    }
+
     static org.json.JSONObject postFormObject(String url, Map<String, String> form) throws IOException {
         Object o = postForm(url, form);
         if (o instanceof org.json.JSONObject) return (org.json.JSONObject) o;

@@ -46,6 +46,8 @@ final class StreamHealth {
     private boolean small;
     private int left, top;
     private State previous;
+    /** Even volume's gain now ("+4.5 dB", "Off"), set by the player before each render; null: not shown. */
+    String evenVolume;
     private long lastSample, bufferedMs;
 
     StreamHealth(FrameLayout root, Store store) {
@@ -281,6 +283,7 @@ final class StreamHealth {
         view.begin();
         view.title(I18n.t("Stream health"), "●  " + I18n.t(state.label), state.color);
         for (String[] r : info) view.row(r[0], r[1]);
+        if (evenVolume != null) view.row("Even volume", evenVolume);
         if (buffer >= 0) view.row("Buffer", seconds(buffer));
         if (delay >= 0) view.row("Live delay", seconds(delay));
         if (drops >= 0) view.row("Dropped frames", String.valueOf(drops));

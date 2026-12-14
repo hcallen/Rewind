@@ -520,6 +520,36 @@ final class Store {
         settings.edit().putString("chatStatsPosition", StreamHealth.corner(corner)).apply();
     }
 
+    /** Even volume: loud and quiet streams at about the same volume (off unless chosen). */
+    boolean evenVolume() {
+        boolean on = settings.getBoolean("evenVolume", false);
+        EvenVolume.on = on;
+        return on;
+    }
+
+    void setEvenVolume(boolean on) {
+        settings.edit().putBoolean("evenVolume", on).apply();
+        EvenVolume.on = on;
+    }
+
+    /** Past streams: where people clipped, under the seek bar (Kick, Twitch). */
+    boolean clipsShown() {
+        return settings.getBoolean("clipsShown", true);
+    }
+
+    void setClipsShown(boolean on) {
+        settings.edit().putBoolean("clipsShown", on).apply();
+    }
+
+    /** YouTube: its Most replayed, under the seek bar. */
+    boolean replaysShown() {
+        return settings.getBoolean("replaysShown", true);
+    }
+
+    void setReplaysShown(boolean on) {
+        settings.edit().putBoolean("replaysShown", on).apply();
+    }
+
     /** The Stream health panel over the video. */
     boolean healthShown() {
         return settings.getBoolean("healthShown", false);

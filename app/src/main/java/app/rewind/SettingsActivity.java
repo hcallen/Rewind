@@ -365,7 +365,10 @@ public class SettingsActivity extends Activity {
                 {"liveCheck", "Check who's live", "How often Live now and live pop-ups look for channels going live"},
                 {"liveChat", "Live chat", "Show chat on live streams"},
                 {"chatReplay", "Chat replay on past streams", "Show synchronized chat replay on past streams (Kick, Twitch and YouTube)"},
-                {"hypeMap", "Hype map", "Kick past streams: how busy chat was, drawn over the seek bar"},
+                {"hypeMap", "Hype map", "Past streams on Kick and YouTube: how busy chat was, drawn above the seek bar; its busiest moments are in the options (Hold OK)"},
+                {"clipsShown", "Clips", "Past streams on Kick and Twitch: where people made clips, drawn under the seek bar; the clips are listed in the options (Hold OK)"},
+                {"replaysShown", "Most replayed", "YouTube: the parts people watch again most, drawn under the seek bar; also listed in the options (Hold OK)"},
+                {"evenVolume", "Even volume", "Loud and quiet streams play at about the same volume; Stream health shows how much it turns them up or down"},
                 {"chatPosition", "Chat position", "At a side, beside or over the video; or floating in a corner (half height)"},
                 {"chatWidth", "Chat width", "How wide the chat panel is (all services)"},
                 {"chatSize", "Chat text size", chatAll},
@@ -558,6 +561,7 @@ public class SettingsActivity extends Activity {
         toggle(label("autoRecover"), note("autoRecover"), store.autoRecover(), store::setAutoRecover);
         toggle(label("autoNext"), note("autoNext"), store.autoNext(), store::setAutoNext);
         toggle(label("captions"), note("captions"), store.captions(), store::setCaptions);
+        toggle(label("evenVolume"), note("evenVolume"), store.evenVolume(), store::setEvenVolume);
         int[] seekSteps = {10, 15, 30};
         choose(label("seekStep"), note("seekStep"), store.seekStepSec() + " s",
                 names(seekSteps, n -> n + " s"), at(seekSteps, store.seekStepSec()), i -> store.setSeekStepSec(seekSteps[i]));
@@ -585,6 +589,10 @@ public class SettingsActivity extends Activity {
                 }
             });
         });
+        if (Provider.shown(Service.KICK) || Provider.shown(Service.TWITCH) || Provider.shown(Service.YOUTUBE)) group("Seek bar");
+        if (Provider.shown(Service.KICK) || Provider.shown(Service.YOUTUBE)) toggle(label("hypeMap"), note("hypeMap"), store.hypeMap(), store::setHypeMap);
+        if (Provider.shown(Service.KICK) || Provider.shown(Service.TWITCH)) toggle(label("clipsShown"), note("clipsShown"), store.clipsShown(), store::setClipsShown);
+        if (Provider.shown(Service.YOUTUBE)) toggle(label("replaysShown"), note("replaysShown"), store.replaysShown(), store::setReplaysShown);
         group("Stream health");
         toggle(label("healthShown"), note("healthShown"), store.healthShown(), store::setHealthShown);
         if (store.healthShown()) cornerRow("healthPosition", store.healthPosition(), store::setHealthPosition);
@@ -657,7 +665,6 @@ public class SettingsActivity extends Activity {
         group("When to show");
         toggle(label("liveChat"), note("liveChat"), store.liveChat(), store::setLiveChat);
         toggle(label("chatReplay"), note("chatReplay"), store.chatVisible(), store::setChatVisible);
-        if (Provider.shown(Service.KICK)) toggle(label("hypeMap"), note("hypeMap"), store.hypeMap(), store::setHypeMap);
         group("Position & size");
         choose(label("chatPosition"), note("chatPosition"), ChatLayout.label(ChatLayout.place(store)),
                 ChatLayout.labels(), ChatLayout.indexOf(ChatLayout.place(store)), i -> ChatLayout.setPlace(store, ChatLayout.PLACES[i]));

@@ -29,6 +29,8 @@ final class Hype {
         final boolean[] peak;
         /** For each hype moment: the slice its busy stretch started in (chat building up to it). */
         final int[] from;
+        /** From chat (it answers a little late), or from how often each part was replayed (YouTube). */
+        boolean chat = true;
 
         Map(float[] levels, boolean[] peak, int[] from) {
             this.levels = levels;
@@ -46,7 +48,7 @@ final class Hype {
             if (n == 0 || durMs <= 0) return out;
             for (int i = 0; i < n; i++) {
                 if (!peak[i]) continue;
-                long start = Math.max(0, durMs * from[i] / n - CHAT_LAG_MS);
+                long start = Math.max(0, durMs * from[i] / n - (chat ? CHAT_LAG_MS : 0));
                 out.add(new long[]{start, Math.round(levels[i] * 100), durMs * (i + 1) / n});
             }
             Collections.sort(out, (x, y) -> Long.compare(y[1], x[1]));
@@ -59,8 +61,11 @@ final class Hype {
     private static final long CHAT_LAG_MS = 15_000;
     /** How far back a moment's build-up is followed, in slices. */
     private static final int MAX_BUILD_UP = 3;
-    private static final long SLICE_TARGET_MS = 60_000, MIN_STREAM_MS = 10 * 60_000L;
-    private static final Handler main = new Handler(Looper.getMainLooper());
+    private static final long SLICE_TARGET_MS = 60_000, MIN_STREAM_MS = 10 * 60_000L, MIN_VIDEO_MS = 2 * 60_000L;
+    /** Made when first needed (unit tests have no main thread). */
+    private static final class Main {
+        static final Handler H = new Handler(Looper.getMainLooper());
+    }
     private static ExecutorService pool;
 
     private Hype() {
@@ -78,9 +83,26 @@ final class Hype {
         return pool;
     }
 
-    /** Whether a map can be worked out at all: a stream that has ended, is long enough and has chat replay. */
+    /**
+     * Whether a map can be worked out at all: a stream that has ended and is long enough, with chat replay to
+     * sample (Kick; YouTube's own, found once its page is read).
+     */
     static boolean possible(Video v, ChatSource src) {
-        return v != null && src != null && !v.live && v.startedAt > 0 && v.durationMs >= MIN_STREAM_MS;
+        if (v == null || v.live || v.durationMs < MIN_STREAM_MS) return false;
+        if (v.service == Service.YOUTUBE) return !v.id.isEmpty();
+        return src != null && v.startedAt > 0;
+    }
+
+    /** Whether YouTube may say how often each part of the video was replayed. */
+    static boolean replaysPossible(Video v) {
+        return v != null && v.service == Service.YOUTUBE && !v.live && v.durationMs >= MIN_VIDEO_MS && !v.id.isEmpty();
+    }
+
+    /** YouTube's "most replayed" changes as people watch: read again after a day. */
+    private static final long REPLAYS_KEPT_MS = 24 * 3600_000L;
+
+    private static File fileFor(Context c, Video v, String suffix) {
+        return new File(new File(c.getCacheDir(), "hype"), (v.service.name() + "_" + v.id).replaceAll("[^A-Za-z0-9_-]", "_") + suffix + ".txt");
     }
 
     /**
@@ -89,41 +111,76 @@ final class Hype {
      */
     static void load(Context c, Video v, ChatSource src, Consumer<Map> done) {
         if (!possible(v, src)) return;
-        File dir = new File(c.getCacheDir(), "hype");
-        File f = new File(dir, (v.service.name() + "_" + v.id).replaceAll("[^A-Za-z0-9_-]", "_") + ".txt");
+        File f = fileFor(c, v, "");
         final long dur = v.durationMs, start = v.startedAt;
+        final String id = v.id;
+        final boolean yt = v.service == Service.YOUTUBE;
         new Thread(() -> {
             Map m = null;
             try {
                 int[] counts = read(f);
                 if (counts == null) {
-                    counts = sample(src, start, dur);
-                    if (counts != null) {
-                        dir.mkdirs();
-                        write(f, counts);
+                    if (yt) {
+                        YouTubeWeb.Replay r = YouTubeWeb.replay(id);
+                        if (r.continuation != null) counts = sample(off -> youTubeRate(r, off), dur, false);
+                    } else {
+                        counts = sample(off -> batch(src, start + off), dur, true);
                     }
+                    if (counts != null) write(f, counts);
                 }
                 m = counts == null ? null : build(counts);
-            } catch (RuntimeException ignored) { // no map this time; whoever waits still hears back
+            } catch (Exception ignored) { // no map this time; whoever waits still hears back
             }
             final Map out = m;
-            main.post(() -> done.accept(out));
+            Main.H.post(() -> done.accept(out));
         }, "hype-map").start();
     }
 
+    /** YouTube's Most replayed, as a map (its moments: the most replayed parts); null when YouTube has none. */
+    static void loadReplays(Context c, Video v, Consumer<Map> done) {
+        if (!replaysPossible(v)) return;
+        File f = fileFor(c, v, "_r");
+        final String id = v.id;
+        new Thread(() -> {
+            Map m = null;
+            try {
+                int[] heat = System.currentTimeMillis() - f.lastModified() < REPLAYS_KEPT_MS ? read(f) : null;
+                if (heat == null) {
+                    heat = YouTubeWeb.replay(id).heat;
+                    if (heat != null) write(f, heat);
+                }
+                m = heat == null ? null : build(heat);
+                if (m != null) m.chat = false;
+            } catch (Exception ignored) {
+            }
+            final Map out = m;
+            Main.H.post(() -> done.accept(out));
+        }, "most-replayed").start();
+    }
+
     /**
-     * Chat's pace in each slice: two of the site's few-second batches, a quarter and three quarters in.
-     * A full batch (the site sends at most so many) is scaled by how short a time it covers. Null when
-     * too many requests fail.
+     * Chat's pace in each slice: two of the site's few-second batches, a quarter and three quarters in, read with
+     * {@code rate} (by ms into the stream; -1 when it fails). Null when too many requests fail.
      */
-    private static int[] sample(ChatSource src, long start, long dur) {
-        int n = (int) Math.max(MIN_SLICES, Math.min(MAX_SLICES, dur / SLICE_TARGET_MS));
+    /** How many slices a stream of this length is cut into (the clips graph uses the same, so the two line up). */
+    static int slices(long dur) {
+        return (int) Math.max(MIN_SLICES, Math.min(MAX_SLICES, dur / SLICE_TARGET_MS));
+    }
+
+    /** {@code twice}: two samples a slice (Kick's batches are short); else one, in the middle, counted double. */
+    private static int[] sample(java.util.function.LongToIntFunction rate, long dur, boolean twice) {
+        int n = slices(dur);
         long slice = dur / n;
         List<Callable<Integer>> jobs = new ArrayList<>(n);
         for (int i = 0; i < n; i++) {
-            final long a = start + i * slice + slice / 4, b = start + i * slice + slice * 3 / 4;
+            final long a = i * slice + slice / 4, b = i * slice + slice * 3 / 4;
+            final long mid = i * slice + slice / 2;
             jobs.add(() -> {
-                int x = batch(src, a), y = batch(src, b);
+                if (!twice) {
+                    int x = rate.applyAsInt(mid);
+                    return x < 0 ? -1 : x * 2;
+                }
+                int x = rate.applyAsInt(a), y = rate.applyAsInt(b);
                 return x < 0 && y < 0 ? -1 : x < 0 ? y * 2 : y < 0 ? x * 2 : x + y;
             });
         }
@@ -139,6 +196,44 @@ final class Hype {
             return null;
         }
         return failed * 4 > n ? null : out;
+    }
+
+    /** YouTube's replay answers with about 100 messages around the moment asked for: their pace, per minute. */
+    private static int youTubeRate(YouTubeWeb.Replay r, long offMs) {
+        for (int tries = 0; tries < 2; tries++) {
+            try {
+                return paceOf(YouTubeWeb.replayBatch(r, offMs));
+            } catch (Exception ignored) {
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * The messages' pace (per minute) in a replay batch, from their places in the video; it's never parsed whole.
+     * Over the middle half of them: a batch can hold a few stray messages from long before.
+     */
+    static int paceOf(String reply) {
+        String key = "\"videoOffsetTimeMsec\":\"";
+        long[] ts = new long[64];
+        int k = 0;
+        for (int i = reply.indexOf(key); i >= 0; i = reply.indexOf(key, i + key.length())) {
+            int a = i + key.length(), b = reply.indexOf('"', a);
+            if (b < 0 || b - a > 15) break;
+            long t;
+            try {
+                t = Long.parseLong(reply.substring(a, b));
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            if (t <= 0) continue; // a notice pinned at the start
+            if (k == ts.length) ts = java.util.Arrays.copyOf(ts, k * 2);
+            ts[k++] = t;
+        }
+        if (k < 4) return k;
+        java.util.Arrays.sort(ts, 0, k);
+        int lo = k / 4, hi = k * 3 / 4;
+        return Math.round((hi - lo) * 60_000f / Math.max(1000, ts[hi] - ts[lo]));
     }
 
     private static final int FULL_BATCH = 25;
@@ -235,6 +330,7 @@ final class Hype {
     }
 
     private static void write(File f, int[] counts) {
+        f.getParentFile().mkdirs();
         StringBuilder b = new StringBuilder();
         for (int i = 0; i < counts.length; i++) b.append(i == 0 ? "" : ",").append(counts[i]);
         try (FileOutputStream out = new FileOutputStream(f)) {

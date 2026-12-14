@@ -29,13 +29,16 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 - **Live alerts:** a pop-up when a channel you follow goes live.
 - **When a stream ends:** follow a Twitch raid while signed in, go to your most-watched live follow, choose a channel or stay put.
 - **Quality, captions and audio only:** chosen while you watch, with captions on YouTube.
+- **Even volume:** loud and quiet streams play at about the same volume.
 
 ### Past streams
 - **Continue watching:** pick up any stream where you left off.
 - **Watch later:** queue streams from the TV or your phone.
 - **Seek previews and bookmarks:** see where you're going and save the moments you like.
 - **Chat replay:** chat in sync with the video on Kick, Twitch and YouTube.
-- **Hype map:** jump to the busiest chat moments on Kick.
+- **Hype map:** see and jump to the busiest chat moments on Kick and YouTube.
+- **Clips:** see where people clipped on Kick and Twitch, and jump to any clip.
+- **Most replayed:** see and jump to the parts of YouTube videos people watch again most.
 - **Playback speed:** 1× to 2×.
 - **Sleep timer:** stops playback when you choose.
 
@@ -70,7 +73,7 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 - **Preload channels:** keeps live channels ready for quick switching.
 - **Automatic recovery:** frozen streams are retried.
 - **Low memory mode:** lighter on older TVs and sticks.
-- **Stream health:** resolution, frame rate, bitrate, buffer, dropped frames and live delay in a corner.
+- **Stream health:** resolution, frame rate, bitrate, buffer, dropped frames, live delay and Even volume's adjustment in a corner.
 
 ### Stats, languages and more
 - **Stats:** watch time, streaks, top channels and data used by service, all kept on the TV.
