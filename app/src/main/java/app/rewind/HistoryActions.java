@@ -25,6 +25,10 @@ final class HistoryActions {
 
     /** In order; {@code group} is null for the first few (no heading). */
     static List<Item> items(Store store) {
+        return items(store, ChatStatsHistory.all().length());
+    }
+
+    static List<Item> items(Store store, int saved) {
         int cont = store.continueWatching().size(), later = store.watchLater().size(),
                 recent = store.recentChannels().size(), searches = store.recentSearches().size();
         List<Item> out = new ArrayList<>();
@@ -40,7 +44,6 @@ final class HistoryActions {
             store.clearRecentChannels();
         }));
         out.add(new Item("stats", "Everything", "Reset stats", I18n.t("Watch time, streaks, top channels and categories") + " · " + Stats.size(Stats.storedBytes()), true, Stats::reset));
-        int saved = ChatStatsHistory.all().length();
         out.add(new Item("chatstats", "Chat stats", "Clear saved chat stats", I18n.streams(saved) + " · " + Stats.size(ChatStatsHistory.bytes()),
                 saved > 0, ChatStatsHistory::clear));
         return out;

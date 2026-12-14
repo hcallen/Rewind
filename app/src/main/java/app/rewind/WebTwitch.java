@@ -15,7 +15,7 @@ import org.json.JSONObject;
 final class WebTwitch {
     private static OAuth.DeviceCode code;
     private static String state = "idle", message = "";
-    private static int gen;
+    private static volatile int gen;
 
     private WebTwitch() {
     }
@@ -30,6 +30,7 @@ final class WebTwitch {
         TwitchProvider t = tw();
         try {
             OAuth.DeviceCode d = t.auth().start();
+            if (code != null) code.cancel();
             save(d);
             begin(t, d);
             return state();
@@ -56,7 +57,7 @@ final class WebTwitch {
 
     /** The code waiting to be entered is kept, so a restart or update of Rewind doesn't lose it. */
     private static void save(OAuth.DeviceCode d) {
-        prefs().edit().putString("device", d.deviceCode).putString("user", d.userCode).putString("url", d.verifyUrl)
+        prefs().edit().putLong("generation", d.generation).putString("device", d.deviceCode).putString("user", d.userCode).putString("url", d.verifyUrl)
                 .putString("urlComplete", d.verifyUrlComplete).putInt("interval", d.intervalSec).putLong("expires", d.expiresAt).apply();
     }
 
@@ -75,6 +76,7 @@ final class WebTwitch {
             return;
         }
         OAuth.DeviceCode d = new OAuth.DeviceCode();
+        d.generation = p.getLong("generation", 0);
         d.deviceCode = dev;
         d.userCode = p.getString("user", "");
         d.verifyUrl = p.getString("url", "");
@@ -96,6 +98,7 @@ final class WebTwitch {
     }
 
     static synchronized void cancel() {
+        if (code != null) code.cancel();
         forget();
         gen++;
         state = "idle";
@@ -115,6 +118,7 @@ final class WebTwitch {
                     return;
                 }
                 if (t.auth().poll(d)) {
+                    if (my != gen || d.generation != t.auth().generation()) return;
                     String name = "";
                     try {
                         name = t.loadUser();
@@ -122,6 +126,7 @@ final class WebTwitch {
                     }
                     finish(my, "done", "Signed in to Twitch" + (name.isEmpty() ? "" : " as " + name) + ".");
                     new Handler(Looper.getMainLooper()).post(() -> {
+                        if (my != gen || d.generation != t.auth().generation()) return;
                         Toast.makeText(Provider.app, I18n.t("Signed in to Twitch from the phone & computer page"), Toast.LENGTH_LONG).show();
                         Activity a = App.current();
                         if (a instanceof SettingsActivity || a instanceof MainActivity) a.recreate();

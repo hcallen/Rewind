@@ -118,7 +118,8 @@ public class SearchActivity extends Activity {
     private final List<String> categories = new ArrayList<>();
     private final Map<String, Service> catServices = new java.util.HashMap<>();
     private String selectedCat;
-    private int searchGen, liveGen;
+    private volatile int searchGen, liveGen;
+    private Future<?> channelJob, liveJob;
     private final Runnable runSearch = this::refreshAll;
 
     /** Followed channels with live status, reused for a minute so moving between categories stays quick. */
@@ -560,6 +561,7 @@ public class SearchActivity extends Activity {
         final Service only = filter;
         final boolean mine = followingOnly;
         final int gen = ++searchGen;
+        if (channelJob != null) channelJob.cancel(true);
         channelGrid.removeAllViews();
         if (q.isEmpty()) {
             channelTitle.setVisibility(View.GONE);
@@ -588,8 +590,9 @@ public class SearchActivity extends Activity {
         }
         channelTitle.setText(only == null ? "Searching channels…" : "Searching " + only.label + "…");
         List<Provider> providers = providers();
-        io.execute(() -> {
-            ExecutorService pool = Executors.newFixedThreadPool(4);
+        channelJob = io.submit(() -> {
+            if (gen != searchGen) return;
+            Workers.Batch pool = Workers.batch();
             List<Future<List<Channel>>> fs = new ArrayList<>();
             for (Provider p : providers) fs.add(pool.submit(() -> p.search(q)));
             List<List<Channel>> lists = new ArrayList<>();
@@ -597,12 +600,16 @@ public class SearchActivity extends Activity {
             for (int i = 0; i < fs.size(); i++) {
                 try {
                     lists.add(fs.get(i).get());
+                } catch (InterruptedException cancelled) {
+                    pool.shutdownNow();
+                    return;
                 } catch (Exception e) {
                     Throwable c = e.getCause() != null ? e.getCause() : e;
                     errors.add(providers.get(i).service().label + " (" + c.getMessage() + ")");
                 }
             }
-            pool.shutdown();
+            pool.shutdownNow();
+            if (gen != searchGen) return;
             List<Channel> res = interleave(lists);
             main.post(() -> {
                 if (gen != searchGen || isFinishing()) return;
@@ -657,6 +664,7 @@ public class SearchActivity extends Activity {
         final String topic = q.isEmpty() ? selectedCat : q; // null: popular live, no category
         final boolean mine = followingOnly;
         final int gen = ++liveGen;
+        if (liveJob != null) liveJob.cancel(true);
         final Service only = filter;
         liveGrid.removeAllViews();
         liveLoading.setVisibility(View.VISIBLE);
@@ -664,8 +672,9 @@ public class SearchActivity extends Activity {
         liveTitle.setText((topic == null ? I18n.t("Popular live now") : q.isEmpty() ? I18n.t(topic) : "Live now: \"" + topic + "\"") + where + (mine ? " · channels you follow" : ""));
         List<Provider> providers = providers();
         if (io.isShutdown()) return;
-        io.execute(() -> {
-            ExecutorService pool = Executors.newFixedThreadPool(4);
+        liveJob = io.submit(() -> {
+            if (gen != liveGen) return;
+            Workers.Batch pool = Workers.batch();
             List<List<Channel>> lists = new ArrayList<>();
             int failures = 0;
             List<Channel> followed;
@@ -674,8 +683,11 @@ public class SearchActivity extends Activity {
                 for (Provider p : providers) fs.add(pool.submit(() -> Store.dropHidden(topic == null ? p.liveNow() : p.liveInCategory(topic))));
                 followed = mine ? followedLive(only) : null;
                 for (Future<List<Channel>> f : fs) {
+                    if (gen != liveGen) return;
                     try {
                         lists.add(f.get());
+                    } catch (InterruptedException cancelled) {
+                        return;
                     } catch (Exception e) { // that service didn't answer: the others still show
                         failures++;
                     }
@@ -815,13 +827,16 @@ public class SearchActivity extends Activity {
             l.add(f);
         }
         List<Channel> out = new ArrayList<>();
-        ExecutorService pool = Executors.newFixedThreadPool(4);
+        Workers.Batch pool = Workers.batch();
         try {
             List<Future<List<Channel>>> fs = new ArrayList<>();
             for (Map.Entry<Service, List<Store.Followed>> e : byService.entrySet()) fs.add(pool.submit(() -> Provider.of(e.getKey()).refresh(e.getValue())));
             for (Future<List<Channel>> f : fs) {
                 try {
                     for (Channel c : f.get()) if (c.live) out.add(c);
+                } catch (InterruptedException cancelled) {
+                    Thread.currentThread().interrupt();
+                    return out;
                 } catch (Exception ignored) {
                 }
             }
@@ -946,6 +961,8 @@ public class SearchActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        searchGen++;
+        liveGen++;
         main.removeCallbacksAndMessages(null);
         io.shutdownNow();
         images.shutdown();

@@ -16,7 +16,16 @@ final class OAuth {
     static final class DeviceCode {
         String deviceCode, userCode, verifyUrl, verifyUrlComplete;
         int intervalSec = 5;
-        long expiresAt;
+        long expiresAt, generation;
+        boolean cancelled;
+
+        boolean current(long expected) {
+            return !cancelled && generation == expected;
+        }
+
+        void cancel() {
+            synchronized (this) { cancelled = true; }
+        }
     }
 
     /** Endpoints and client for one service. */
@@ -57,20 +66,31 @@ final class OAuth {
         return p.getString("userId", "");
     }
 
-    void setUser(String id, String name) {
-        p.edit().putString("userId", id).putString("user", name).apply();
+    long generation() {
+        return p.getLong("generation", 0);
+    }
+
+    void setUser(long expected, String id, String name) {
+        synchronized (p) {
+            if (generation() == expected && signedIn())
+                p.edit().putString("userId", id).putString("user", name).apply();
+        }
     }
 
     void signOut() {
-        p.edit().clear().apply();
+        synchronized (p) {
+            p.edit().clear().putLong("generation", generation() + 1).apply();
+        }
     }
 
     DeviceCode start() throws IOException {
+        long expected = generation();
         Map<String, String> f = new LinkedHashMap<>();
         f.put("client_id", cfg.clientId);
         f.put(cfg.scopeParam, cfg.scope);
         JSONObject o = Http.postFormObject(cfg.deviceUrl, f);
         DeviceCode d = new DeviceCode();
+        d.generation = expected;
         d.deviceCode = J.str(o, "device_code");
         d.userCode = J.str(o, "user_code");
         d.verifyUrl = J.first(J.str(o, "verification_uri"), J.str(o, "verification_url"));
@@ -90,7 +110,14 @@ final class OAuth {
         f.put("device_code", d.deviceCode);
         f.put("grant_type", "urn:ietf:params:oauth:grant-type:device_code");
         try {
-            save(Http.postFormObject(cfg.tokenUrl, f));
+            JSONObject response = Http.postFormObject(cfg.tokenUrl, f);
+            synchronized (d) {
+                synchronized (p) {
+                    if (!d.current(generation())) throw new IOException("Sign-in cancelled");
+                    d.generation++;
+                    save(response, d.generation, true);
+                }
+            }
             return true;
         } catch (Http.HttpError e) {
             String b = e.body;
@@ -111,8 +138,10 @@ final class OAuth {
         return e.getMessage();
     }
 
-    private void save(JSONObject o) {
+    private void save(JSONObject o, long generation, boolean login) {
         SharedPreferences.Editor e = p.edit();
+        if (login) e.clear();
+        e.putLong("generation", generation);
         e.putString("access", J.str(o, "access_token"));
         String refresh = J.str(o, "refresh_token");
         if (!refresh.isEmpty()) e.putString("refresh", refresh);
@@ -122,6 +151,7 @@ final class OAuth {
 
     /** A current access token, refreshed when it has expired. */
     synchronized String token(boolean forceRefresh) throws IOException {
+        long expected = generation();
         String access = p.getString("access", "");
         if (!forceRefresh && !access.isEmpty() && System.currentTimeMillis() < p.getLong("expiresAt", 0)) return access;
         String refresh = p.getString("refresh", "");
@@ -135,9 +165,15 @@ final class OAuth {
         f.put("grant_type", "refresh_token");
         f.put("refresh_token", refresh);
         try {
-            save(Http.postFormObject(cfg.tokenUrl, f));
+            JSONObject response = Http.postFormObject(cfg.tokenUrl, f);
+            synchronized (p) {
+                if (expected != generation()) throw new IOException("Account changed");
+                save(response, expected, false);
+            }
         } catch (Http.HttpError e) {
-            if (e.code == 400 || e.code == 401) signOut(); // refresh token no longer valid: sign in again
+            synchronized (p) {
+                if (expected == generation() && (e.code == 400 || e.code == 401)) signOut();
+            }
             throw e;
         }
         return p.getString("access", "");

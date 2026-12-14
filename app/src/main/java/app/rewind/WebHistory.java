@@ -28,9 +28,9 @@ final class WebHistory {
         if (b.startsWith("do=")) {
             String id = b.substring(3);
             CountDownLatch done = new CountDownLatch(1);
+            HistoryActions.Item it = HistoryActions.find(new Store(Provider.app), id);
             PhoneLink.onMain(() -> {
                 try {
-                    HistoryActions.Item it = HistoryActions.find(new Store(Provider.app), id);
                     if (it != null && it.any) it.run.run();
                 } finally {
                     done.countDown();

@@ -41,18 +41,23 @@ final class Backup {
         if (!"Rewind".equals(o.optString("app"))) throw new Exception("not a Rewind backup");
         int n = 0;
         // Everything is read first; nothing is saved unless the whole file is good (no half-restored TV).
-        java.util.List<SharedPreferences.Editor> ready = new java.util.ArrayList<>();
+        Map<SharedPreferences, SharedPreferences.Editor> ready = new java.util.LinkedHashMap<>();
         for (String f : new String[]{"settings", "follows", "progress", "stats", "keys"}) {
-            JSONObject d = o.optJSONObject(f);
+            JSONObject d = section(o, f);
             if (d == null) continue;
             SharedPreferences.Editor e = prefs(f).edit();
             if (!f.equals("keys")) e.clear();
             for (Iterator<String> it = d.keys(); it.hasNext(); ) {
                 String k = it.next();
                 JSONObject v = d.getJSONObject(k);
+                String type = v.getString("t");
+                Object raw = v.get("v");
+                if (!valid(f, k, type, raw)) throw new Exception("Invalid value in " + f);
+                if (f.equals("progress")) new JSONObject((String) raw);
+                if (f.equals("follows") && (k.equals("local") || k.equals("groups"))) new JSONArray((String) raw);
                 // Never replace a key on this TV with an empty one (older backups saved blanks).
                 if (f.equals("keys") && v.optString("v").trim().isEmpty()) continue;
-                switch (v.getString("t")) {
+                switch (type) {
                     case "b": e.putBoolean(k, v.getBoolean("v")); break;
                     case "i": e.putInt(k, v.getInt("v")); break;
                     case "l": e.putLong(k, v.getLong("v")); break;
@@ -68,12 +73,17 @@ final class Backup {
                 }
                 n++;
             }
-            ready.add(e);
+            ready.put(prefs(f), e);
         }
         synchronized (Store.WRITE_LOCK) {
             synchronized (Stats.class) {
+                try {
+                    commit(ready);
+                } catch (Exception failure) {
+                    Store.invalidateCaches();
+                    throw failure;
+                }
                 Stats.clearPending();
-                for (SharedPreferences.Editor e : ready) e.commit();
             }
             I18n.set(Provider.app, prefs("settings").getString("language", "auto"));
             Store.invalidateCaches();
@@ -81,6 +91,81 @@ final class Backup {
             MultiView.clearCache();
         }
         return n;
+    }
+
+    /** One part of the file; null when it may be missing (keys are optional, and the first backups had no stats). */
+    static JSONObject section(JSONObject o, String name) throws Exception {
+        if (!o.has(name) && (name.equals("keys") || name.equals("stats"))) return null;
+        JSONObject d = o.optJSONObject(name);
+        if (d == null) throw new Exception("Missing or invalid " + name);
+        return d;
+    }
+
+    static void commit(Map<SharedPreferences, SharedPreferences.Editor> ready) throws Exception {
+        java.util.List<SharedPreferences.Editor> undo = new java.util.ArrayList<>();
+        try {
+            for (Map.Entry<SharedPreferences, SharedPreferences.Editor> entry : ready.entrySet()) {
+                // commit() may change memory even when the disk write fails.
+                undo.add(snapshot(entry.getKey()));
+                if (!entry.getValue().commit()) throw new Exception("Could not save backup");
+            }
+        } catch (Exception failure) {
+            boolean restored = true;
+            for (SharedPreferences.Editor e : undo) {
+                try { restored &= e.commit(); } catch (RuntimeException ex) { restored = false; }
+            }
+            if (!restored) throw new Exception("Restore failed and rollback was incomplete", failure);
+            throw failure;
+        }
+    }
+
+    static boolean valid(String file, String key, String type, Object value) {
+        String expected = "s";
+        if (file.equals("settings")) {
+            if (key.equals("homeHidden")) expected = "set";
+            else if (key.equals("catchUpSpeed")) expected = "f";
+            else if (key.equals("updateCheckedAt")) expected = "l";
+            else if (key.matches("mvQuality|maxQuality|chatSize|liveCheckSec|chatArea|seekStep|chatStatsKeep|groupTotal|groupPerStreamer|recentLimit|continueLimit|pastCount|pastDays|pastPerService|cacheMaxMb")) expected = "i";
+            else if (key.startsWith("show_") || key.startsWith(ChatMetric.PREFIX)
+                    || key.matches("keptEndedLive|chat|chatClear|mvFocus|mvChatColumn|catFollowing|liveRefreshInfo|liveChat|captions|lowMemory|preload|autoRecover|autoNext|hypeMap|showRemoved|chatStats|chatStatsShown|evenVolume|clipsShown|replaysShown|healthShown|hideBots|chatBadges|hideEmoteOnly|watchTogetherCard|liveAlerts|updateCheck")) expected = "b";
+            else if (!key.startsWith("filter_") && !key.startsWith("hiddenChatters")
+                    && !key.matches("mvChatSide|hidden|startScreen|catService|liveSort|chatPosition|language|liveEnd|chatStatsEditor|chatStatsPosition|healthPosition|lineups|homeRows|recentChannels|watchLater|recentSearches|bookmarks|streamLanguage"))
+                expected = type; // preserve settings from newer versions
+        } else if (file.equals("stats")) {
+            if (key.equals("sessions") || key.equals("remindHours")) expected = "i";
+            else if (!key.startsWith("chn:") && !key.equals("remindedOn") && !key.equals("recapFor")) expected = "l";
+        }
+        if (!type.equals(expected)) return false;
+        switch (type) {
+            case "s": return value instanceof String;
+            case "b": return value instanceof Boolean;
+            case "i": return value instanceof Integer || value instanceof Long
+                    && (Long) value == ((Long) value).intValue();
+            case "l": return value instanceof Integer || value instanceof Long;
+            case "f": return value instanceof Number && Float.isFinite(((Number) value).floatValue());
+            case "set":
+                if (!(value instanceof JSONArray)) return false;
+                JSONArray a = (JSONArray) value;
+                for (int i = 0; i < a.length(); i++) if (!(a.opt(i) instanceof String)) return false;
+                return true;
+            default: return false;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static SharedPreferences.Editor snapshot(SharedPreferences p) {
+        SharedPreferences.Editor editor = p.edit().clear();
+        for (Map.Entry<String, ?> entry : p.getAll().entrySet()) {
+            String k = entry.getKey();
+            Object v = entry.getValue();
+            if (v instanceof Boolean) editor.putBoolean(k, (Boolean) v);
+            else if (v instanceof Integer) editor.putInt(k, (Integer) v);
+            else if (v instanceof Long) editor.putLong(k, (Long) v);
+            else if (v instanceof Float) editor.putFloat(k, (Float) v);
+            else if (v instanceof Set) editor.putStringSet(k, (Set<String>) v);
+            else editor.putString(k, (String) v);
+        }
+        return editor;
     }
 
     private static SharedPreferences prefs(String name) {

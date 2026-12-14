@@ -24,8 +24,13 @@ final class ChatLayout {
     /** The column multi-view keeps for chat, or null when chat sits with its stream. */
     private static FrameLayout column;
     /** Each chat moved into the column, and the pane it came from. */
-    private static final java.util.Map<View, ViewGroup> homes = new java.util.WeakHashMap<>();
+    private static final java.util.Map<View, java.lang.ref.WeakReference<ViewGroup>> homes = new java.util.WeakHashMap<>();
     private static final java.util.Map<View, Integer> homeIndex = new java.util.WeakHashMap<>();
+
+    private static ViewGroup homeOf(View chat) {
+        java.lang.ref.WeakReference<ViewGroup> ref = homes.get(chat);
+        return ref == null ? null : ref.get();
+    }
 
     static void setColumn(FrameLayout c) {
         column = c;
@@ -36,7 +41,7 @@ final class ChatLayout {
     private static void dropOrphans(FrameLayout col) {
         for (int i = col.getChildCount() - 1; i >= 1; i--) { // child 0 is the placeholder
             View chat = col.getChildAt(i);
-            ViewGroup home = homes.get(chat);
+            ViewGroup home = homeOf(chat);
             if (home == null || !home.isAttachedToWindow()) {
                 col.removeViewAt(i);
                 homes.remove(chat);
@@ -105,7 +110,7 @@ final class ChatLayout {
         if (in) {
             if (parent != column) {
                 if (parent != null) {
-                    homes.put(chat, parent);
+                    homes.put(chat, new java.lang.ref.WeakReference<>(parent));
                     homeIndex.put(chat, parent.indexOfChild(chat));
                     parent.removeView(chat);
                 }
@@ -114,7 +119,7 @@ final class ChatLayout {
             showPlaceholder(column);
             return true;
         }
-        ViewGroup home = homes.get(chat);
+        ViewGroup home = homeOf(chat);
         if (home != null && parent != home) {
             if (parent != null) parent.removeView(chat);
             homes.remove(chat);

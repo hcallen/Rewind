@@ -392,6 +392,12 @@ final class WebStream extends StreamView {
     private boolean centerLongPressed;
     private boolean userPaused;
     private boolean switchingToLive;
+    private int switchRequest;
+
+    private void cancelLiveSwitch() {
+        switchingToLive = false;
+        switchRequest++;
+    }
     private boolean reloading;
     private Video liveRec;
     private long livePlayStartMs;
@@ -751,6 +757,7 @@ final class WebStream extends StreamView {
 
     @Override
     void setMuted(boolean m) {
+        stats.changed();
         muted = m;
         js("m.muted=" + m + ";if(!" + m + "&&m.volume<0.05)m.volume=1;", "r.mute&&r.mute(" + m + ");");
     }
@@ -1232,10 +1239,11 @@ final class WebStream extends StreamView {
         ended = isStream && o.optBoolean("e");
         if (ended && !wasEnded && video != null && !video.live && leads()) {
             if (SleepTimer.onVideoEnded(a)) return;
-            if (store.autoNext()) Next.offer(a, video, store, io, main);
+            if (store.autoNext()) Next.offer(this, video, store, io, main);
         }
         boolean wasPaused = paused;
         if (isStream) paused = o.optBoolean("p", true);
+        stats.changed();
         if (health.shown()) {
             StreamHealth.State state = ended ? StreamHealth.State.ENDED
                     : !found || ad ? StreamHealth.State.LOADING
@@ -1345,9 +1353,15 @@ final class WebStream extends StreamView {
             else if (!switchingToLive) {
                 // Caught up: carry on with the live stream itself.
                 switchingToLive = true;
+                int request = ++switchRequest;
                 save();
                 Toast.makeText(a, I18n.t("Caught up with live. Switching to the live stream…"), Toast.LENGTH_LONG).show();
-                main.postDelayed(this::jumpToLive, 2500);
+                main.postDelayed(() -> {
+                    if (request != switchRequest) return;
+                    switchingToLive = false;
+                    if (resumed && !userPaused && pendingSeekMs < 0 && video != null && video.live
+                            && posMs >= durMs - 3000 && liveEdgeMs() - posMs <= CAUGHT_UP_MS) jumpToLive();
+                }, 2500);
             }
         }
         if (ended && !wasEnded && !video.live) {
@@ -1437,6 +1451,7 @@ final class WebStream extends StreamView {
     }
 
     private void seekTo(long ms) {
+        cancelLiveSwitch();
         if (feed != null) feed.clearLines(); // the page starts its chat over from there
         double s = ms / 1000.0;
         js("m.currentTime=" + s + ";" + (paused ? "" : TWITCH_PLAY_JS + "(m,true);"), "r.seek(" + s + ");");
@@ -1448,7 +1463,7 @@ final class WebStream extends StreamView {
         Channel c = Ui.channelOf(video);
         c.live = true;
         if (video.service == Service.YOUTUBE) c.liveVideoId = video.id; // the recording is the live video itself
-        Ui.openLive(a, c); // takes this stream's place
+        host.switchTo(this, c); // takes this stream's place
     }
 
     /** Live: options panel (Menu or hold OK). */
@@ -1785,6 +1800,8 @@ final class WebStream extends StreamView {
         else pauseVideo();
         paused = !paused;
         userPaused = paused;
+        stats.changed();
+        if (userPaused) cancelLiveSwitch();
         if (paused) {
             save();
             overlay.setVisibility(View.VISIBLE);
@@ -2092,6 +2109,7 @@ final class WebStream extends StreamView {
         health.suspend();
         if (!resumed) return;
         resumed = false;
+        cancelLiveSwitch();
         stats.stop();
         if (web == null) return;
         if (pendingSeekMs >= 0) {

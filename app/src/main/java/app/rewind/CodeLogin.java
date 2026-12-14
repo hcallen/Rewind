@@ -112,6 +112,7 @@ public class CodeLogin extends Activity {
                 }
                 final String msg = "Signed in to Twitch. To follow the same channels here: Settings ▶ Twitch ▶ Import my follows.";
                 main.post(() -> {
+                    if (isFinishing() || isDestroyed() || auth.generation() != code.generation) return;
                     Toast.makeText(this, I18n.t(msg), Toast.LENGTH_LONG).show();
                     if (!isFinishing() && !isDestroyed()) finish();
                 });
@@ -122,7 +123,14 @@ public class CodeLogin extends Activity {
     }
 
     @Override
+    public void finish() {
+        if (code != null) code.cancel();
+        super.finish();
+    }
+
+    @Override
     protected void onDestroy() {
+        if (code != null) code.cancel();
         done = true;
         main.removeCallbacksAndMessages(null);
         io.shutdownNow();

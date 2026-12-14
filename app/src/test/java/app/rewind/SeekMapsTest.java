@@ -82,7 +82,7 @@ public class SeekMapsTest {
                 peak = Math.max(peak, Math.abs(l / 32768.0));
             }
         }
-        assertTrue("peak " + peak, peak <= 0.9);
+        assertTrue("peak " + peak, !EvenVolume.on || peak <= 0.9);
         return 10 * Math.log10(sum / rate);
     }
 
@@ -113,5 +113,52 @@ public class SeekMapsTest {
         EvenVolume.on = false;
         double out = run(processor(), 0.1, 3);
         assertEquals(20 * Math.log10(0.1 / Math.sqrt(2)), out, 0.1);
+    }
+
+    @Test public void volumeReacquiresQuietProgrammeAfterSilence() throws Exception {
+        EvenVolume.on = true;
+        try {
+            EvenVolume.Processor p = processor();
+            run(p, 1, 5);
+            float before = p.shownDb;
+            run(p, 0, 3);
+            assertEquals(before, p.shownDb, 0.1);
+            assertTrue(run(p, 0.03, 20) > -27);
+        } finally {
+            EvenVolume.on = false;
+        }
+    }
+
+    @Test public void disablingLimiterRestoresFullScale() throws Exception {
+        EvenVolume.Processor p = processor();
+        EvenVolume.on = true;
+        try {
+            run(p, 1, 5);
+        } finally {
+            EvenVolume.on = false;
+        }
+        run(p, 1, 1);
+        assertEquals(-3.01, run(p, 1, 1), 0.01);
+    }
+
+    @Test public void pendingSurroundFormatStillDrainsStereo() throws Exception {
+        EvenVolume.Processor p = processor();
+        p.configure(new AudioProcessor.AudioFormat(48000, 6, C.ENCODING_PCM_16BIT));
+        ByteBuffer in = ByteBuffer.allocateDirect(4096);
+        p.queueInput(in);
+        assertEquals(0, in.remaining());
+        assertEquals(4096, p.getOutput().remaining());
+        p.flush();
+        in.clear();
+        p.queueInput(in);
+        assertEquals(4092, p.getOutput().remaining());
+    }
+
+    @Test public void longReplayBoundsSamplingWhileKeepingAllSlices() {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        int[] counts = Hype.sample(at -> { calls.incrementAndGet(); return 7; }, 3 * 3600_000L, true);
+        assertEquals(160, counts.length);
+        assertEquals(160, calls.get());
+        assertEquals(14, counts[0]);
     }
 }

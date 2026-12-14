@@ -431,16 +431,37 @@ final class Importer {
         enrichLater(store, new ArrayList<>(need.values()));
     }
 
+    static final class FollowBatch {
+        private final Map<String, Channel> pending = new LinkedHashMap<>();
+
+        synchronized boolean add(Channel c) {
+            boolean schedule = pending.isEmpty();
+            pending.put(c.key().toLowerCase(Locale.ROOT), c);
+            return schedule;
+        }
+
+        synchronized Map<String, Channel> drain() {
+            Map<String, Channel> result = new LinkedHashMap<>(pending);
+            pending.clear();
+            return result;
+        }
+    }
+
     private static void enrichLater(Store store, List<Channel> list) {
         if (list.isEmpty()) return;
         android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
         new Thread(() -> {
             java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+            FollowBatch batch = new FollowBatch();
+            Runnable flush = () -> {
+                Map<String, Channel> updates = batch.drain();
+                if (!updates.isEmpty()) store.refreshFollowedBatch(updates);
+            };
             for (Channel c : list) pool.execute(() -> {
                 try {
                     Channel full = Provider.of(c.service).channel(c.id);
                     // Saved on the main thread, like every other change to follows, so none is lost.
-                    if (full != null && !full.name.isEmpty()) main.post(() -> store.refreshFollowed(full));
+                    if (full != null && !full.name.isEmpty() && batch.add(full)) main.postDelayed(flush, 500);
                 } catch (Exception ignored) {
                 }
             });
@@ -450,6 +471,8 @@ final class Importer {
             } catch (InterruptedException ignored) {
             }
             main.post(() -> {
+                main.removeCallbacks(flush);
+                flush.run();
                 android.app.Activity a = App.current();
                 if (a instanceof MainActivity) ((MainActivity) a).picturesUpdated();
             });

@@ -606,8 +606,19 @@ public class SettingsActivity extends Activity {
 
     /** The saved chat stats, newest first; each opens on its own page. */
     private void savedChatStats() {
-        org.json.JSONArray all = ChatStatsHistory.all();
-        if (all.length() == 0) return;
+        Sheet pending = Sheet.show(this, "Saved chat stats", rows ->
+                rows.add(new Sheet.Row("Loading…", null, () -> {}, false)));
+        io.execute(() -> {
+            org.json.JSONArray all = ChatStatsHistory.all();
+            main.post(() -> {
+                if (isFinishing() || isDestroyed() || Sheet.current(this) != pending) return;
+                if (all.length() == 0) Sheet.close(this);
+                else showSavedChatStats(all);
+            });
+        });
+    }
+
+    private void showSavedChatStats(org.json.JSONArray all) {
         Sheet.show(this, "Saved chat stats", rows -> {
             for (int i = 0; i < all.length(); i++) {
                 org.json.JSONObject e = all.optJSONObject(i);
@@ -903,15 +914,52 @@ public class SettingsActivity extends Activity {
         });
     }
 
+    /**
+     * How many chat stats are saved, counted off the main thread. The last count stays on screen meanwhile, so the rows
+     * (and the cursor on them) stay put; "Loading…" shows only before the first count.
+     */
+    static final class SavedCount {
+        int shown = -1;
+        private boolean fresh;
+
+        /** Whether to count again: not for the redraw a new count itself causes. */
+        boolean stale() {
+            boolean s = !fresh;
+            fresh = false;
+            return s;
+        }
+
+        /** A count came in; true when the rows need redrawing. */
+        boolean counted(int now) {
+            fresh = now != shown;
+            shown = now;
+            return fresh;
+        }
+    }
+
+    private final SavedCount savedCount = new SavedCount();
+    private int historyRequest;
+
     private void history() {
         title("History & storage", "What Rewind remembers about your watching, and the space its saved files take, kept only on this TV. Clear any of it here.");
+        final int request = ++historyRequest, saved = savedCount.shown;
+        if (savedCount.stale()) io.execute(() -> {
+            int count = ChatStatsHistory.all().length();
+            main.post(() -> {
+                if (isDestroyed() || isFinishing() || request != historyRequest || !HISTORY.equals(section)) return;
+                if (savedCount.counted(count)) build(false);
+            });
+        });
+        if (saved < 0) {
+            link("Loading…", null, () -> {});
+            return;
+        }
         String lastGroup = null;
-        for (HistoryActions.Item it : HistoryActions.items(store)) { // the phone page shows the same list
+        for (HistoryActions.Item it : HistoryActions.items(store, saved)) { // the phone page shows the same list
             if (it.group != null && !it.group.equals(lastGroup)) group(it.group);
             lastGroup = it.group;
             clearRow(it.label, it.note, it.any, it.run);
         }
-        int saved = ChatStatsHistory.all().length();
         link(I18n.f("Saved chat stats (%d)", saved), saved == 0 ? "Each stream's chat stats are saved when you leave it (Settings ▶ Chat ▶ Chat stats)"
                 : "Choose one to see its stats", this::savedChatStats);
         group("Storage");

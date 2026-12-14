@@ -64,7 +64,7 @@ final class EvenVolume {
         private float hpA, envRelease, downRate, upRate;
         private float[] hpIn, hpOut;
         private double blockSum, level = -1;
-        private int blockFrames, measured;
+        private int blockFrames, measured, quietBlocks;
         private float gainDb, gain = 1f, step, env;
         /** The gain now, in dB, for Stream health; NaN before anything is measured. */
         volatile float shownDb = Float.NaN;
@@ -72,6 +72,13 @@ final class EvenVolume {
         @Override
         protected AudioFormat onConfigure(AudioFormat f) {
             if (f.encoding != C.ENCODING_PCM_16BIT || f.channelCount <= 0 || f.sampleRate <= 0) return AudioFormat.NOT_SET;
+            return f;
+        }
+
+        @Override
+        protected void onFlush() {
+            AudioFormat f = inputAudioFormat;
+            if (f == AudioFormat.NOT_SET || f.channelCount <= 0) return;
             channels = f.channelCount;
             float rate = f.sampleRate;
             block = Math.max(1, Math.round(rate / 20)); // 50 ms
@@ -82,7 +89,8 @@ final class EvenVolume {
             upRate = (float) (1 - Math.exp(-0.05 / 3.0));
             hpIn = new float[channels];
             hpOut = new float[channels];
-            return f;
+            blockFrames = quietBlocks = 0;
+            blockSum = 0;
         }
 
         @Override
@@ -90,11 +98,8 @@ final class EvenVolume {
             int pos = in.position(), limit = in.limit();
             int frames = (limit - pos) / (2 * channels);
             ByteBuffer out = replaceOutputBuffer(frames * 2 * channels);
-            if (!on && Math.abs(gain - 1f) < 1e-3f && env < 0.89f) { // off and settled: as it came
-                gain = 1f;
-                gainDb = 0;
-                step = 0;
-                shownDb = Float.NaN;
+            if (!on && Math.abs(gain - 1f) < 1e-3f) { // off and settled: as it came
+                if (measured != 0 || env != 0 || step != 0 || blockFrames != 0) clearMeter();
                 ByteBuffer whole = in.duplicate();
                 whole.limit(pos + frames * 2 * channels);
                 out.put(whole);
@@ -133,6 +138,9 @@ final class EvenVolume {
             double ms = blockSum / blockFrames;
             blockSum = 0;
             blockFrames = 0;
+            // Reject brief gaps, but reacquire a sustained quieter programme after two seconds.
+            quietBlocks = on && ms > GATE && ms <= level * 0.01 ? quietBlocks + 1 : 0;
+            if (quietBlocks >= 40) level = -1;
             if (on && ms > GATE && (level < 0 || ms > level * 0.01)) {
                 measured++;
                 level = level < 0 ? ms : level + (ms - level) * Math.max(1 - Math.exp(-0.05 / 1.5), 1.0 / measured);
@@ -146,6 +154,11 @@ final class EvenVolume {
 
         @Override
         protected void onReset() {
+            clearMeter();
+        }
+
+        private void clearMeter() {
+            quietBlocks = 0;
             level = -1;
             measured = 0;
             gainDb = 0;
@@ -204,7 +217,8 @@ final class EvenVolume {
             function route(v){if(!ctx){var C=W.AudioContext||W.webkitAudioContext;if(!C){v.__rwEven=null;return;}ctx=new C();}
             if(ctx.state!=='running'){ctx.resume();return;}
             var it={v:v,lvl:-1,gdb:0,k:0};try{
-              if(/(^|\\.)twitch\\.tv$/.test(location.hostname)&&v.captureStream){
+              if(/(^|\\.)twitch\\.tv$/.test(location.hostname)){
+                if(!v.captureStream){v.__rwEven=null;return;}
                 if(!v.volume||!meter(v,it))return;
               }else it.src=ctx.createMediaElementSource(v);}catch(e){v.__rwEven=null;return;}
             it.hp=ctx.createBiquadFilter();it.hp.type='highpass';it.hp.frequency.value=150;
@@ -217,6 +231,8 @@ final class EvenVolume {
             function fed(v){return /^blob:/.test(v.currentSrc||'')||!!(W.MediaSourceHandle&&v.srcObject instanceof W.MediaSourceHandle);}
             function tick(it){if(!ON||!live(it.v))return;it.an.getFloatTimeDomainData(it.buf);var b=it.buf,s=0;
             for(var i=0;i<b.length;i++)s+=b[i]*b[i];s/=b.length;
+            it.quiet=s>GATE&&s<=it.lvl*0.01?(it.quiet||0)+1:0;
+            if(it.quiet>=20)it.lvl=-1;
             if(s>GATE&&(it.lvl<0||s>it.lvl*0.01)){it.k++;it.lvl=it.lvl<0?s:it.lvl+(s-it.lvl)*Math.max(0.064,1/it.k);
             // Leave 8 dB of headroom for quieter streams on the native volume path.
             var target=it.track?T-8:T,limit=it.track?0:UP;

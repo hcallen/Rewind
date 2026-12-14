@@ -101,12 +101,13 @@ final class WebSocketLite implements AutoCloseable {
     }
 
     private String receive(boolean quietOk) throws IOException {
+        Fragments fragments = new Fragments();
         while (true) {
             int b0;
             try {
                 b0 = in.readUnsignedByte();
             } catch (java.net.SocketTimeoutException e) {
-                if (quietOk) return null; // between messages: nothing was cut short
+                if (quietOk && !fragments.pending()) return null; // between messages: nothing was cut short
                 throw e;
             }
             int b1 = in.readUnsignedByte();
@@ -129,7 +130,31 @@ final class WebSocketLite implements AutoCloseable {
                 sendFrame(0xA, p);
                 continue;
             }
-            if (opcode == 0x1 || opcode == 0x0) return new String(p, StandardCharsets.UTF_8);
+            if (opcode == 10) continue;
+            String text = fragments.add(opcode, (b0 & 128) != 0, p);
+            if (text != null) return text;
+        }
+    }
+
+    static final class Fragments {
+        private java.io.ByteArrayOutputStream data;
+        private boolean text;
+
+        boolean pending() { return data != null; }
+
+        String add(int opcode, boolean last, byte[] p) throws IOException {
+            if (opcode > 2 || (opcode == 0) != pending()) throw new IOException("Unexpected continuation");
+            if (!pending()) {
+                text = opcode == 1;
+                if (last) return text ? new String(p, StandardCharsets.UTF_8) : null;
+                data = new java.io.ByteArrayOutputStream();
+            }
+            if (p.length > (1 << 20) - data.size()) throw new IOException("Message too large");
+            data.write(p);
+            if (!last) return null;
+            String result = text ? data.toString("UTF-8") : null;
+            data = null;
+            return result;
         }
     }
 

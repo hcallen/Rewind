@@ -150,7 +150,7 @@ final class PhoneLink {
 
     private static final int MAX_LINE_BYTES = 8 * 1024;
     private static final int MAX_HEADERS = 64;
-    private static final int MAX_BODY_BYTES = 8 << 20;
+    static final int MAX_BODY_BYTES = 8 << 20;
     private static final int MAX_SMALL_BODY = 256 << 10;
 
     private static String readLine(InputStream in) throws Exception {
@@ -343,11 +343,11 @@ final class PhoneLink {
                 send(out, "200 OK", "text/html; charset=utf-8", Stats.pageHtml());
                 return;
             case "/chatstats.json": { // every saved stream's chat stats, as a file to keep or analyse
-                byte[] json = ChatStatsHistory.export().toString(2).getBytes(StandardCharsets.UTF_8);
+                java.io.Writer writer = new java.io.BufferedWriter(new java.io.OutputStreamWriter(out, StandardCharsets.UTF_8));
                 out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Disposition: attachment; filename=\"rewind-chat-stats.json\""
-                        + "\r\nContent-Length: " + json.length + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
-                out.write(json);
-                out.flush();
+                        + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                ChatStatsHistory.export(writer);
+                writer.flush();
                 return;
             }
             case "/history": {
@@ -399,7 +399,11 @@ final class PhoneLink {
                 return;
             case "/backup": {
                 boolean keys = query.contains("keys=1");
-                byte[] b = Backup.export(keys).toString(1).getBytes(StandardCharsets.UTF_8);
+                byte[] b = Backup.export(keys).toString().getBytes(StandardCharsets.UTF_8);
+                if (b.length > MAX_BODY_BYTES) {
+                    send(out, "413 Payload Too Large", "text/plain", "Backup exceeds 8 MiB");
+                    return;
+                }
                 out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Disposition: attachment; filename=\"rewind-backup.json\"\r\n"
                         + "Content-Length: " + b.length + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
                 out.write(b);

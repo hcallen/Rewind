@@ -34,6 +34,8 @@ import java.util.concurrent.TimeUnit;
  * requiring explicit user confirmation before replacing any TV's setup.
  */
 final class TvSync {
+    static final int CONFIRM_SECONDS = 45, RESTORE_SECONDS = 15;
+    static final int OFFER_TIMEOUT_MS = (CONFIRM_SECONDS + RESTORE_SECONDS + 10) * 1000;
     private static final int DEFAULT_PORT = 13390;
 
     static final class Peer {
@@ -213,7 +215,7 @@ final class TvSync {
             c.setConnectTimeout(4000);
             c.setReadTimeout(10000);
             if (c.getResponseCode() != 200) return "Couldn't reach the other TV (HTTP " + c.getResponseCode() + ").";
-            JSONObject data = new JSONObject(readUtf8(c.getInputStream(), 8 << 20));
+            JSONObject data = new JSONObject(readUtf8(c.getInputStream(), PhoneLink.MAX_BODY_BYTES));
             int n = Backup.restore(data);
             return "Copied " + n + " items from " + ip + (withKeys ? " (including API keys)" : "") + ". Rewind will reload.";
         } catch (Exception e) {
@@ -240,11 +242,12 @@ final class TvSync {
                     .put("withKeys", withKeys)
                     .put("data", Backup.export(withKeys));
             byte[] payload = offer.toString().getBytes(StandardCharsets.UTF_8);
+            if (payload.length > PhoneLink.MAX_BODY_BYTES) throw new java.io.IOException("Backup exceeds 8 MiB");
             c = (HttpURLConnection) new URL("http://" + ip + ":" + port + "/rewind/sync-offer").openConnection();
             c.setUseCaches(false);
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(4000);
-            c.setReadTimeout(50_000); // wait while the user confirms on the receiving TV
+            c.setReadTimeout(OFFER_TIMEOUT_MS); // wait while the user confirms on the receiving TV
             c.setRequestMethod("POST");
             c.setDoOutput(true);
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
@@ -338,14 +341,14 @@ final class TvSync {
         });
 
         try {
-            if (!latch.await(45, TimeUnit.SECONDS)) {
+            if (!latch.await(CONFIRM_SECONDS, TimeUnit.SECONDS)) {
                 if (decided.compareAndSet(false, true)) {
                     main.post(() -> {
                         if (offerSheet[0] != null) offerSheet[0].dismiss();
                     });
                 } else if (restoring.get()) {
                     // Accepted just before the 45 s mark: wait for Backup.restore() to finish.
-                    restoreLatch.await(15, TimeUnit.SECONDS);
+                    restoreLatch.await(RESTORE_SECONDS, TimeUnit.SECONDS);
                 }
             }
         } catch (InterruptedException ignored) {

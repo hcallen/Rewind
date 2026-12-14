@@ -103,6 +103,8 @@ final class ChatStats {
         }
     };
     private Whole whole;
+    private static final ReplayJobs<Whole> jobs = new ReplayJobs<>();
+    private Runnable cancelCrunch;
     private boolean crunching;
     private Video crunchFor;
     /** This view's chat is running (only then is the panel shown: in multi-view, the pane with chat). */
@@ -251,7 +253,8 @@ final class ChatStats {
         stitch(null, v);
         if (src == null || !Hype.possible(v, src)) return;
         crunching = true;
-        crunch(a, v, src, w -> {
+        if (cancelCrunch != null) cancelCrunch.run();
+        cancelCrunch = crunch(a, v, src, w -> {
             crunching = false;
             if (crunchFor == v) whole = w;
             render();
@@ -266,6 +269,7 @@ final class ChatStats {
     }
 
     void stop() {
+        if (cancelCrunch != null) cancelCrunch.run();
         synchronized (this) {
             endSession();
             messages = 0; // saved once
@@ -286,6 +290,7 @@ final class ChatStats {
         triedStart = 0;
         triedVideo = "";
         channel = null;
+        if (cancelCrunch != null) cancelCrunch.run();
         crunchFor = null;
         whole = null;
         crunching = false;
@@ -1327,6 +1332,15 @@ final class ChatStats {
                     .put("top", new JSONArray(top)).put("emotes", new JSONArray(emotes)).put("roles", new JSONArray(roles)).put("emoteUrl", emoteUrl);
         }
 
+        static Whole cached(byte[] raw) {
+            try {
+                Whole w = of(new JSONObject(new String(raw, StandardCharsets.UTF_8)));
+                return w.durMs > 0 && w.samples > 0 ? w : null;
+            } catch (org.json.JSONException invalid) {
+                return null;
+            }
+        }
+
         static Whole of(JSONObject o) {
             Whole w = new Whole();
             w.durMs = o.optLong("dur");
@@ -1366,7 +1380,7 @@ final class ChatStats {
     }
 
     /** Works out (or reads back) a past stream's whole-chat estimate; {@code done} runs on the main thread (null: none). */
-    static void crunch(Activity c, Video v, ChatSource src, Consumer<Whole> done) {
+    static Runnable crunch(Activity c, Video v, ChatSource src, Consumer<Whole> done) {
         File dir = new File(c.getCacheDir(), "chatstats");
         // "_3": the top emote's picture is kept, and each use of it counted (older files are worked out again).
         File f = new File(dir, (v.service.name() + "_" + v.id).replaceAll("[^A-Za-z0-9_-]", "_") + "_3.json");
@@ -1374,10 +1388,10 @@ final class ChatStats {
         final String emoteChannel = J.first(v.channelLogin, v.channelId);
         final Service svc = v.service;
         Handler main = new Handler(Looper.getMainLooper());
-        new Thread(() -> {
+        return jobs.join(f, main::post, () -> {
             Whole w = null;
             try {
-                if (f.length() > 0) {
+                if (f.length() > 0 && f.length() <= 1 << 20) try {
                     byte[] raw = new byte[(int) f.length()];
                     try (FileInputStream in = new FileInputStream(f)) {
                         int got = 0;
@@ -1387,8 +1401,11 @@ final class ChatStats {
                             got += k;
                         }
                     }
-                    w = Whole.of(new JSONObject(new String(raw, StandardCharsets.UTF_8)));
-                } else {
+                    w = Whole.cached(raw);
+                } catch (Exception corrupt) {
+                    w = null;
+                }
+                if (w == null) {
                     Map<String, String> words = null;
                     try {
                         words = Emotes.words(svc, emoteChannel);
@@ -1397,17 +1414,22 @@ final class ChatStats {
                     w = sample(src, start, dur, words);
                     if (w != null) {
                         dir.mkdirs();
-                        try (FileOutputStream out = new FileOutputStream(f)) {
-                            out.write(w.json().toString().getBytes(StandardCharsets.UTF_8));
+                        File tmp = File.createTempFile("whole", ".tmp", dir);
+                        try {
+                            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                                out.write(w.json().toString().getBytes(StandardCharsets.UTF_8));
+                            }
+                            if (!tmp.renameTo(f)) return w;
+                        } finally {
+                            if (tmp.exists()) tmp.delete();
                         }
                         prune(dir);
                     }
                 }
             } catch (Exception ignored) { // none this time
             }
-            final Whole out = w;
-            main.post(() -> done.accept(out));
-        }, "chat-stats-whole").start();
+            return w;
+        }, done);
     }
 
     /** One batch of the site's chat at each sample point: its pace, and who and what was in it. */
@@ -1418,7 +1440,7 @@ final class ChatStats {
         for (int i = 0; i < n; i++) {
             final long at = start + i * slice + slice / 2;
             jobs.add(() -> {
-                for (int tries = 0; tries < 2; tries++) {
+                for (int tries = 0; tries < 2 && !Thread.currentThread().isInterrupted(); tries++) {
                     try {
                         return src.after(at);
                     } catch (Exception ignored) {

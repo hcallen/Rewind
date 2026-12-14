@@ -1254,7 +1254,13 @@ public class MainActivity extends Activity {
 
     /** Each group member's newest past streams, by channel key (refreshed at most every 5 minutes). */
     private static final Map<String, List<Video>> groupVideos = new java.util.concurrent.ConcurrentHashMap<>();
-    private static final Map<String, Long> groupVideosAt = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<String, Long> groupRetryAt = new java.util.concurrent.ConcurrentHashMap<>();
+
+    static void cacheGroup(Map<String, List<Video>> cache, Map<String, Long> retry, String key,
+                           List<Video> videos, long now) {
+        if (videos != null) cache.put(key, videos);
+        retry.put(key, now + (videos == null ? 60_000 : 5 * 60_000));
+    }
     private boolean groupsLoading;
 
     private void loadGroupVideos(List<Store.Followed> allFollowed) {
@@ -1268,8 +1274,8 @@ public class MainActivity extends Activity {
             for (String k : g.keys) {
                 Store.Followed f = byKey.get(k);
                 if (f == null || !Provider.usable(f.service) || !seen.add(k)) continue;
-                Long at = groupVideosAt.get(k);
-                if (at != null && now - at < 5 * 60_000) continue;
+                Long at = groupRetryAt.get(k);
+                if (at != null && now < at) continue;
                 Channel c = fresh == null ? null : fresh.get(k);
                 if (c == null) {
                     c = new Channel();
@@ -1298,10 +1304,12 @@ public class MainActivity extends Activity {
                     try {
                         for (Video v : fs.get(i).get()) if (!v.live && mine.size() < 5) mine.add(v);
                     } catch (Exception ignored) {
+                        // Keep the cached row and retry after one minute.
+                        cacheGroup(groupVideos, groupRetryAt, k, null, System.currentTimeMillis());
+                        continue;
                     }
                     Collections.sort(mine, (x, y) -> Long.compare(y.startedAt, x.startedAt));
-                    groupVideos.put(k, mine);
-                    groupVideosAt.put(k, System.currentTimeMillis());
+                    cacheGroup(groupVideos, groupRetryAt, k, mine, System.currentTimeMillis());
                     all.addAll(mine);
                 }
             } finally {

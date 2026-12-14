@@ -76,31 +76,34 @@ final class Stats {
         }
     }
 
+    static final class WatchClock {
+        long last;
+        boolean playing;
+
+        long update(long now, boolean active) {
+            long elapsed = playing ? now - last : 0;
+            last = now;
+            playing = active;
+            return elapsed > 0 && elapsed < 3 * Ticker.EVERY_MS ? elapsed : 0;
+        }
+    }
+
     /** Counts watch time for one player while it is on screen. */
     static final class Ticker {
         private static final long EVERY_MS = 5_000;
         private final Source source;
         private final Handler main = new Handler(Looper.getMainLooper());
-        private long last;
-        private boolean counted;
+        private final WatchClock clock = new WatchClock();
+        private boolean counted, running;
         private final Runnable tick = new Runnable() {
-            @Override
-            public void run() {
-                long now = SystemClock.elapsedRealtime();
-                long d = now - last;
-                last = now;
+            @Override public void run() {
+                if (!running) return;
                 try {
+                    account();
                     Item it = source.item();
                     takeBytes(it);
                     if (it != null && it.service != null && source.streaming()) watching(source, it.service, source.dataWeight());
-                    if (it != null && it.service != null && source.playing() && d > 0 && d < 3 * EVERY_MS) {
-                        if (!counted) {
-                            counted = true;
-                            addSession();
-                        }
-                        add(it, d);
-                    }
-                } catch (Exception ignored) {
+                } catch (Exception ignored) { // counting never stops playback
                 }
                 main.postDelayed(this, EVERY_MS);
             }
@@ -111,9 +114,29 @@ final class Stats {
         }
 
         void start() {
-            main.removeCallbacks(tick);
-            last = SystemClock.elapsedRealtime();
+            if (running) return;
+            running = true;
+            clock.update(SystemClock.elapsedRealtime(), source.playing());
             main.postDelayed(tick, EVERY_MS);
+        }
+
+        // Credit the interval that just ended to the previous state.
+        void changed() {
+            if (running && clock.playing != source.playing()) account();
+        }
+
+        private void account() {
+            long d = clock.update(SystemClock.elapsedRealtime(), source.playing());
+            if (d > 0) {
+                Item it = source.item();
+                if (it != null && it.service != null) {
+                    if (!counted) {
+                        counted = true;
+                        addSession();
+                    }
+                    add(it, d);
+                }
+            }
         }
 
         /** What the player downloaded goes on its stream's service. */
@@ -125,9 +148,11 @@ final class Stats {
         void stop() {
             main.removeCallbacks(tick);
             try {
+                if (running) account();
                 takeBytes(source.item());
             } catch (Exception ignored) {
             }
+            running = false;
             sampleData(); // its data so far goes on its service before it leaves the list
             forget(source);
             flush();

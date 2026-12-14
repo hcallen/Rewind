@@ -105,7 +105,27 @@ final class NativeStream extends StreamView {
     /** Kick: a recording that is still live plays as a snapshot of the stream so far, refreshed when it runs out. */
     private boolean snapshot;
     private long snapshotDur;
-    private int retries;
+    static final class Recovery {
+        private int attempts, stableSeconds;
+
+        boolean retry() {
+            stableSeconds = 0;
+            if (attempts >= 3) return false;
+            attempts++;
+            return true;
+        }
+
+        void second(boolean playing) {
+            if (!playing) stableSeconds = 0;
+            else if (++stableSeconds == 30) reset();
+        }
+
+        void reset() {
+            stableSeconds = attempts = 0;
+        }
+    }
+
+    private final Recovery recovery = new Recovery();
 
     private boolean startApplied;
     private boolean started;
@@ -139,8 +159,9 @@ final class NativeStream extends StreamView {
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
+            if (!started || player == null) return;
             main.postDelayed(this, 1000);
-            if (player == null) return;
+            recovery.second(player.isPlaying());
             if (player.isPlaying()) noteProgress(player.getCurrentPosition());
             else if (!expectPlaying()) resetProgress();
             if (started && health.shown()) updateHealth();
@@ -296,7 +317,6 @@ final class NativeStream extends StreamView {
             public void onPlaybackStateChanged(int state) {
                 spinner.setVisibility(state == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
                 if (state == Player.STATE_READY) {
-                    retries = 0;
                     player.setVolume(muted ? 0f : 1f);
                     message.setVisibility(View.GONE);
                     if (video == null && livePlayStartMs == 0) {
@@ -340,6 +360,7 @@ final class NativeStream extends StreamView {
 
             @Override
             public void onIsPlayingChanged(boolean playing) {
+                stats.changed();
                 if (seekBar == null) return;
                 if (!playing) {
                     seekBar.setVisibility(View.VISIBLE);
@@ -361,7 +382,7 @@ final class NativeStream extends StreamView {
                     return;
                 }
                 // Live playlists sometimes fall behind; reload a few times before giving up.
-                if (retries++ < 3) {
+                if (recovery.retry()) {
                     main.removeCallbacks(retryLoad);
                     main.postDelayed(retryLoad, 1500);
                 } else {
@@ -405,6 +426,7 @@ final class NativeStream extends StreamView {
 
     @Override
     void setMuted(boolean m) {
+        stats.changed();
         muted = m;
         if (player != null) player.setVolume(m ? 0f : 1f);
     }
@@ -451,7 +473,11 @@ final class NativeStream extends StreamView {
 
     @Override
     void recover() {
-        retries = 0;
+        if (!started) return;
+        if (!recovery.retry()) { // it keeps stalling: say so (hidden again if it starts moving by itself)
+            showMessage("Playback stopped\nPress OK to try again.");
+            return;
+        }
         main.removeCallbacks(retryLoad);
         retryLoad.run();
     }
@@ -523,7 +549,7 @@ final class NativeStream extends StreamView {
                 player.setMediaItem(mediaItem(ch.playUrl));
                 player.prepare();
                 if (started) player.play();
-                if (retries == 0) showOverlay();
+                if (recovery.attempts == 0) showOverlay();
                 fetchLiveRec(ch);
             });
         });
@@ -841,7 +867,12 @@ final class NativeStream extends StreamView {
         showOverlay();
         if (!leads()) return;
         if (SleepTimer.onVideoEnded(a)) return;
-        if (store.autoNext()) Next.offer(a, video, store, io, main);
+        if (store.autoNext()) Next.offer(this, video, store, io, main);
+    }
+
+    /** A snapshot of a stream that was still going has played to its end. */
+    static boolean ranOut(boolean snapshot, boolean live, int state) {
+        return snapshot && live && state == Player.STATE_ENDED;
     }
 
     /** Kick: the snapshot ran out and nothing newer came. Still live: carry on with the live stream; else it has ended. */
@@ -858,6 +889,7 @@ final class NativeStream extends StreamView {
             final boolean stillLive = live;
             main.post(() -> {
                 if (isFinishing() || video != v) return;
+                if (!started || pendingSeekMs >= 0 || player == null || !ranOut(snapshot, v.live, player.getPlaybackState())) return;
                 if (stillLive) {
                     Toast.makeText(a, I18n.t("Caught up with live"), Toast.LENGTH_SHORT).show();
                     jumpToLive();
@@ -1097,7 +1129,7 @@ final class NativeStream extends StreamView {
             player.play();
             return;
         }
-        Ui.openLive(a, c);
+        host.switchTo(this, c);
     }
 
     @Override
@@ -1202,7 +1234,7 @@ final class NativeStream extends StreamView {
                     return true;
                 }
                 if (message.getVisibility() == View.VISIBLE) {
-                    retries = 0;
+                    recovery.reset();
                     loadLive();
                     return true;
                 }
@@ -1264,7 +1296,7 @@ final class NativeStream extends StreamView {
                 } else {
                     if (!centerLongPressed) {
                         if (message.getVisibility() == View.VISIBLE) {
-                            retries = 0;
+                            recovery.reset();
                             playVideo();
                         } else togglePlay();
                     }
@@ -1338,11 +1370,17 @@ final class NativeStream extends StreamView {
     @Override
     void resume() {
         started = true;
+        main.removeCallbacks(tick);
+        main.postDelayed(tick, 1000);
         stats.start();
         reportNow();
         if (liveChat != null) liveChat.pause(false);
         if (livePaused) {
             showOverlay(); // still paused, where you left it
+            return;
+        }
+        if (player != null && video != null && ranOut(snapshot, video.live, player.getPlaybackState())) {
+            caughtUpOrEnded(); // it ran out as the screen went away: that was left for now
             return;
         }
         if (player != null && video != null && playOnResume && android.os.SystemClock.uptimeMillis() - pausedAt < RESUME_WITHIN_MS) {
@@ -1360,6 +1398,8 @@ final class NativeStream extends StreamView {
     void pause() {
         health.suspend();
         started = false;
+        recovery.second(false);
+        main.removeCallbacks(tick);
         main.removeCallbacks(retryLoad);
         stats.stop();
         if (liveChat != null) liveChat.pause(true);

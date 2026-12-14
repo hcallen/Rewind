@@ -188,6 +188,10 @@ final class ChatStatsHistory {
         }
     }
 
+    static void export(java.io.Writer writer) throws Exception {
+        export(writer, all(), e -> read(detail(e)));
+    }
+
     /** Sessions this far apart in when their stream started are taken to be different streams. */
     private static final long SAME_STREAM_MS = 15 * 60_000L;
 
@@ -198,32 +202,32 @@ final class ChatStatsHistory {
      * messages_per_minute}]}]}. Entries of one broadcast (the same channel, started within 15 minutes, or the same
      * video) share a stream; "combined" adds them up. Times are ISO 8601 (UTC).
      */
-    static JSONObject export() {
-        JSONArray all = all();
-        try {
-            List<JSONObject> sessions = new ArrayList<>();
-            for (int i = all.length() - 1; i >= 0; i--) { // oldest first
-                JSONObject e = all.optJSONObject(i);
-                if (e != null) sessions.add(e);
-            }
-            List<List<JSONObject>> groups = new ArrayList<>();
-            for (JSONObject e : sessions) {
-                List<JSONObject> into = null;
-                for (List<JSONObject> g : groups) if (sameStream(g.get(0), e)) { into = g; break; }
-                if (into == null) groups.add(into = new ArrayList<>());
-                into.add(e);
-            }
-            JSONArray streams = new JSONArray();
-            for (List<JSONObject> g : groups) streams.put(stream(g));
-            return new JSONObject().put("app", "Rewind").put("exported", iso(System.currentTimeMillis()))
-                    .put("notes", new JSONObject()
-                            .put("streams", "Each broadcast once. entries: what Rewind saved for it, oldest first (live, and past-stream replays); an entry made from several viewing sessions of the stream (stopping and starting again) lists each in viewing_sessions and has stitched: true, its counts already added up.")
-                            .put("messages_per_minute", "By when messages were sent (UTC minute). Live sessions and replays of the same minutes overlap: combined takes the larger count for each minute.")
-                            .put("combined", "Counts added up over the entries. chatters: different names across all of them. messages: from the per-minute counts when every session has them, else the sessions' totals added. Emote uses, support and moderation are added as they are."))
-                    .put("streams", streams);
-        } catch (org.json.JSONException ex) {
-            return new JSONObject();
+    static void export(java.io.Writer writer, JSONArray all, java.util.function.Function<JSONObject, JSONObject> details) throws Exception {
+        List<JSONObject> sessions = new ArrayList<>();
+        for (int i = all.length() - 1; i >= 0; i--) { // oldest first
+            JSONObject e = all.optJSONObject(i);
+            if (e != null) sessions.add(e);
         }
+        List<List<JSONObject>> groups = new ArrayList<>();
+        for (JSONObject e : sessions) {
+            List<JSONObject> into = null;
+            for (List<JSONObject> g : groups) if (sameStream(g.get(0), e)) { into = g; break; }
+            if (into == null) groups.add(into = new ArrayList<>());
+            into.add(e);
+        }
+        JSONObject header = new JSONObject().put("app", "Rewind").put("exported", iso(System.currentTimeMillis()))
+                .put("notes", new JSONObject()
+                        .put("streams", "Each broadcast once. entries: what Rewind saved for it, oldest first (live, and past-stream replays); an entry made from several viewing sessions of the stream (stopping and starting again) lists each in viewing_sessions and has stitched: true, its counts already added up.")
+                        .put("messages_per_minute", "By when messages were sent (UTC minute). Live sessions and replays of the same minutes overlap: combined takes the larger count for each minute.")
+                        .put("combined", "Counts added up over the entries. chatters: different names across all of them. messages: from the per-minute counts when every session has them, else the sessions' totals added. Emote uses, support and moderation are added as they are."));
+        String prefix = header.toString();
+        writer.write(prefix, 0, prefix.length() - 1);
+        writer.write(",\"streams\":[");
+        for (int i = 0; i < groups.size(); i++) {
+            if (i != 0) writer.write(",");
+            writer.write(stream(groups.get(i), details).toString());
+        }
+        writer.write("]}");
     }
 
     private static String channel(JSONObject e) {
@@ -241,7 +245,7 @@ final class ChatStatsHistory {
     }
 
     /** One broadcast: what it was, its sessions, and them added together. */
-    private static JSONObject stream(List<JSONObject> g) throws org.json.JSONException {
+    private static JSONObject stream(List<JSONObject> g, java.util.function.Function<JSONObject, JSONObject> details) throws org.json.JSONException {
         JSONObject first = g.get(0);
         long start = 0;
         for (JSONObject e : g) if (e.optLong("streamStart") > 0) start = start == 0 ? e.optLong("streamStart") : Math.min(start, e.optLong("streamStart"));
@@ -264,7 +268,7 @@ final class ChatStatsHistory {
         List<long[]> spans = new ArrayList<>();
         for (JSONObject e : g) {
             JSONObject s = session(e);
-            JSONObject d = read(detail(e));
+            JSONObject d = details.apply(e);
             JSONObject data = e.optJSONObject("data");
             messages += data == null ? 0 : data.optLong("messages");
             counted += e.optLong("counted");

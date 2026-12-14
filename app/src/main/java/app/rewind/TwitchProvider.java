@@ -147,10 +147,11 @@ final class TwitchProvider extends Provider {
 
     /** Looks up which account is signed in and remembers it; returns its display name. */
     String loadUser() throws IOException {
+        long generation = auth().generation();
         JSONArray a = userHelix("users").optJSONArray("data");
         JSONObject u = a == null ? null : a.optJSONObject(0);
         if (u == null) throw new IOException("Twitch didn't say which account is signed in.");
-        auth().setUser(J.str(u, "id"), J.str(u, "display_name"));
+        auth().setUser(generation, J.str(u, "id"), J.str(u, "display_name"));
         return J.str(u, "display_name");
     }
 

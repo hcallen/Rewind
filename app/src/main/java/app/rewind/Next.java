@@ -10,10 +10,15 @@ import java.util.concurrent.ExecutorService;
 final class Next {
     private static final long AFTER_MS = 10_000;
 
+    static boolean eligible(boolean finished, boolean active, boolean focused) {
+        return !finished && active && focused;
+    }
+
     private Next() {
     }
 
-    static void offer(Activity a, Video done, Store store, ExecutorService io, Handler main) {
+    static void offer(StreamView source, Video done, Store store, ExecutorService io, Handler main) {
+        Activity a = source.a;
         io.execute(() -> {
             Video chanNext = null;
             try {
@@ -42,17 +47,17 @@ final class Next {
             final boolean primaryFromWl = chanNext == null;
             if (primary == null) return;
             main.post(() -> {
-                if (a.isFinishing() || Sheet.isOpen(a)) return;
+                if (!eligible(source.isFinishing(), source.leads(), a.hasWindowFocus()) || Sheet.isOpen(a)) return;
                 final boolean[] cancelled = {false};
                 java.util.function.Consumer<Video> open = v -> {
-                    if (a.isFinishing()) return;
+                    if (!eligible(source.isFinishing(), source.leads(), a.hasWindowFocus())) return;
                     cancelled[0] = true;
                     Sheet.close(a);
                     Store.Progress p = store.get(v);
                     Ui.startVideo(a, v, p != null && p.resumable() ? p.positionMs : 0);
                 };
                 Runnable autoPlay = () -> {
-                    if (cancelled[0] || a.isFinishing()) return;
+                    if (cancelled[0] || !eligible(source.isFinishing(), source.leads(), a.hasWindowFocus())) return;
                     open.accept(primary);
                 };
                 String heading = primaryFromWl ? "Up next in Watch later" : "Up next from " + primary.channelName;

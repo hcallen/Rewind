@@ -65,8 +65,12 @@ final class SeekMaps {
         apply();
     }
 
+    private Runnable cancelHype, cancelReplays;
+
     void release() {
         released = true;
+        if (cancelHype != null) cancelHype.run();
+        if (cancelReplays != null) cancelReplays.run();
     }
 
     /** The player found out how long the video is: starts what was waiting for that. */
@@ -98,7 +102,7 @@ final class SeekMaps {
         }
         hypeWaiting.add(then);
         if (hypeWaiting.size() > 1) return;
-        Hype.load(a, video, chatSrc, m -> {
+        cancelHype = Hype.load(a, video, chatSrc, m -> {
             if (released) return;
             hype = m;
             hypeNone = m == null;
@@ -129,7 +133,7 @@ final class SeekMaps {
         }
         replaysWaiting.add(then);
         if (replaysWaiting.size() > 1) return;
-        Hype.loadReplays(a, video, m -> {
+        cancelReplays = Hype.loadReplays(a, video, m -> {
             if (released) return;
             replays = m;
             replaysNone = m == null;

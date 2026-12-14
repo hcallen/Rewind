@@ -248,7 +248,6 @@ final class KickProvider extends Provider {
         return out;
     }
 
-    private static final java.util.Map<String, String> RECORDINGS = new java.util.concurrent.ConcurrentHashMap<>();
     private static final Pattern RECORDING = Pattern.compile("recording_url\\\\?\"\\s*:\\s*\\\\?\"(https://[^\"\\\\]+?\\.m3u8)");
 
     /**
@@ -256,13 +255,17 @@ final class KickProvider extends Provider {
      * video page. A recording that is still live gives a snapshot of the stream so far.
      */
     static String recordingUrl(Video v) throws IOException {
-        String cached = v.live ? null : RECORDINGS.get(v.id);
-        if (cached != null) return cached;
-        Matcher m = RECORDING.matcher(Http.getString(videoPageUrl(v, 0), null));
+        return recordingUrl(() -> Http.getString(videoPageUrl(v, 0), null));
+    }
+
+    interface RecordingPage {
+        String load() throws IOException;
+    }
+
+    static String recordingUrl(RecordingPage page) throws IOException {
+        Matcher m = RECORDING.matcher(page.load());
         if (!m.find()) return null;
-        String u = m.group(1).replace("\\u0026", "&");
-        if (!v.live) RECORDINGS.put(v.id, u);
-        return u;
+        return m.group(1).replace("\\u0026", "&");
     }
 
     static String videoPageUrl(Video v, long startMs) {

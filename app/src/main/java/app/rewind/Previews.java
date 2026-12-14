@@ -191,7 +191,16 @@ final class Previews {
             });
             return;
         }
-        for (int i = 0; i < levels.size(); i++) {
+        // A finer sheet already covers this marker. Never refetch coarser sheets it evicted.
+        int first = 0;
+        for (int i = levels.size() - 1; i >= 0; i--) {
+            Level level = levels.get(i);
+            if (sheets.get(key(i, index(level, wanted) / (level.cols * level.rows))) != null) {
+                first = i + 1;
+                break;
+            }
+        }
+        for (int i = first; i < levels.size(); i++) {
             final Level l = levels.get(i);
             final int n = index(l, wanted) / (l.cols * l.rows);
             final String k = key(i, n);
@@ -213,7 +222,7 @@ final class Previews {
                 main.post(() -> {
                     if (g != generation) return;
                     busy = false;
-                    if (b == null) failed.add(k);
+                    if (b == null || b.getByteCount() > MEMORY) failed.add(k);
                     else sheets.put(k, b);
                     ready();
                 });
@@ -254,12 +263,24 @@ final class Previews {
 
     // ---------------- services ----------------
 
+    static int sampleSize(int width, int height) {
+        int sample = 1;
+        while ((long) Math.max(1, width / sample) * Math.max(1, height / sample) > MEMORY / 4)
+            sample *= 2;
+        return sample;
+    }
+
     private static Level sheets(long stepMs, int cols, int rows, int count, java.util.function.IntFunction<String> url) {
         Level l = new Level() {
             @Override
             Bitmap sheet(int n) throws IOException {
                 byte[] d = Http.getBytes(url.apply(n), 1 << 20);
                 BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(d, 0, d.length, o);
+                if (o.outWidth <= 0 || o.outHeight <= 0) return null;
+                o.inJustDecodeBounds = false;
+                o.inSampleSize = sampleSize(o.outWidth, o.outHeight);
                 o.inPreferredConfig = Bitmap.Config.RGB_565;
                 return BitmapFactory.decodeByteArray(d, 0, d.length, o);
             }
