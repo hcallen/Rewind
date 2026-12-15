@@ -74,6 +74,33 @@ final class Badges {
         return out.isEmpty() ? null : out;
     }
 
+    /** Marks a chatter's profile picture among a line's badges: drawn round, first, under its own setting. */
+    static final String AVATAR = "\u0000avatar";
+    private static final String INITIAL = "initial";
+
+    /** The line's badges with the chatter's profile picture in front (none: the badges as they are). */
+    static List<Emotes.Part> withAvatar(String pictureUrl, List<Emotes.Part> badges) {
+        if (pictureUrl == null || !(pictureUrl.startsWith("https://") || pictureUrl.startsWith(DRAWN + INITIAL + ":"))) return badges;
+        List<Emotes.Part> out = new ArrayList<>(badges == null ? 1 : badges.size() + 1);
+        out.add(new Emotes.Part(AVATAR, pictureUrl));
+        if (badges != null) out.addAll(badges);
+        return out;
+    }
+
+    /** As above; a chatter with no picture gets their initial on a circle in their name's colour, as the sites show it. */
+    static List<Emotes.Part> withAvatar(String pictureUrl, List<Emotes.Part> badges, String name, int color) {
+        boolean has = pictureUrl != null && pictureUrl.startsWith("https://");
+        return withAvatar(has ? pictureUrl : initial(name, color), badges);
+    }
+
+    /** The drawn picture for a name's initial in a colour; null without a name. */
+    static String initial(String name, int color) {
+        if (name == null || name.trim().isEmpty()) return null;
+        String t = name.trim();
+        String letter = new String(Character.toChars(Character.toUpperCase(t.codePointAt(0))));
+        return DRAWN + INITIAL + ":" + String.format(java.util.Locale.ROOT, "%06X", color & 0xFFFFFF) + ":" + letter;
+    }
+
     /**
      * The pictures to show (may load the channel's lists: not on the main thread). Kick subscriber badges become the
      * channel's own picture for that many months, Twitch's the ones Twitch has for them; without those, a drawn icon.
@@ -94,22 +121,27 @@ final class Badges {
                 out.add(p);
                 continue;
             }
-            int months = Integer.parseInt(p.url.substring(KICK_SUB.length())), best = 0;
-            String url = drawn("subscriber", Service.KICK);
-            for (Map.Entry<String, String> e : Emotes.kickSubBadges(channel).entrySet()) {
-                int m = Integer.parseInt(e.getKey());
-                if (m <= months && m > best) {
-                    best = m;
-                    url = e.getValue();
-                }
-            }
-            out.add(new Emotes.Part("", url));
+            out.add(new Emotes.Part("", kickSubscriber(channel, Integer.parseInt(p.url.substring(KICK_SUB.length())))));
         }
         return out;
     }
 
+    /** A Kick channel's own subscriber badge for that many months ({@code slug}: the channel's), else the drawn one (may load: not on the main thread). */
+    static String kickSubscriber(String slug, int months) {
+        int best = 0;
+        String url = drawn("subscriber", Service.KICK);
+        for (Map.Entry<String, String> e : Emotes.kickSubBadges(slug).entrySet()) {
+            int m = Integer.parseInt(e.getKey());
+            if (m <= months && m > best) {
+                best = m;
+                url = e.getValue();
+            }
+        }
+        return url;
+    }
+
     /** The drawn icon for a badge's name on its site; null for one we have no icon for. */
-    private static String drawn(String type, Service service) {
+    static String drawn(String type, Service service) {
         String kind;
         switch (type) {
             case "broadcaster":
@@ -150,7 +182,8 @@ final class Badges {
 
     /** Draws an icon on a 24 × 24 grid: a coloured square with a white sign. */
     static Bitmap draw(String url) {
-        String[] k = url.split(":");
+        String[] k = url.split(":", 4);
+        if (k.length == 4 && INITIAL.equals(k[1])) return drawInitial(0xFF000000 | Integer.parseInt(k[2], 16), k[3]);
         boolean kick = k.length > 2 && k[2].equals(Service.KICK.name());
         int px = 72;
         Bitmap b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
@@ -216,6 +249,21 @@ final class Badges {
         bg.setColor(color);
         c.drawRoundRect(new RectF(0, 0, 24, 24), 4.5f, 4.5f, bg);
         c.drawPath(p, fg);
+        return b;
+    }
+
+    /** A chatter's initial: white on their colour, filling the square (the chat draws it round). */
+    private static Bitmap drawInitial(int color, String letter) {
+        int px = 72;
+        Bitmap b = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        c.drawColor(color);
+        Paint fg = new Paint(Paint.ANTI_ALIAS_FLAG);
+        fg.setColor(0xFFFFFFFF);
+        fg.setTypeface(Typeface.DEFAULT_BOLD);
+        fg.setTextAlign(Paint.Align.CENTER);
+        fg.setTextSize(px * 0.55f);
+        c.drawText(letter, px / 2f, px / 2f - (fg.ascent() + fg.descent()) / 2, fg);
         return b;
     }
 

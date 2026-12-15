@@ -29,6 +29,30 @@ class ChatLines extends LinearLayout {
         while (getChildCount() > keep) removeViewAt(0);
     }
 
+    /** Lines kept on show, live and in replays alike. */
+    static final int MAX_LINES = 45;
+
+    /**
+     * A new line at the foot, the same way for live chat and replays: the oldest past MAX_LINES go, and the others slide
+     * up by its height instead of jumping.
+     */
+    void addLine(android.widget.TextView t) {
+        addView(t);
+        trim(MAX_LINES, MAX_LINES * 4);
+        if (t.getVisibility() == GONE) return;
+        int w = getWidth() - getPaddingLeft() - getPaddingRight();
+        if (w > 0 && getVisibility() == VISIBLE) {
+            t.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+            slideUp(t.getMeasuredHeight(), Math.round(120 * getResources().getDisplayMetrics().density));
+        }
+    }
+
+    /** A chatter's colour made readable on dark: too dark a colour shows grey. */
+    static int readable(int c) {
+        int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, bl = c & 0xFF;
+        return (r * 299 + g * 587 + bl * 114) / 1000 < 90 ? 0xFFB0B8BD : (c | 0xFF000000);
+    }
+
     private android.animation.ValueAnimator slide;
 
     /** Slides the lines up by {@code by} instead of jumping; the background stays where it is. */

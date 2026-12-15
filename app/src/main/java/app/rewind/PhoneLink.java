@@ -4,11 +4,9 @@ import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.os.Handler;
-import android.os.Looper;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.widget.EditText;
-import android.widget.Toast;
 
 import io.nayuki.qrcodegen.QrCode;
 
@@ -35,7 +33,7 @@ import java.util.concurrent.Executors;
  * restore Rewind. It runs only while Rewind is on screen.
  */
 final class PhoneLink {
-    private static final Handler main = new Handler(Looper.getMainLooper());
+    private static final Handler main = App.MAIN;
     private static final String KEY = "rewind";
     private static ServerSocket server;
     private static volatile boolean running;
@@ -567,8 +565,9 @@ final class PhoneLink {
         a.dispatchKeyEvent(new android.view.KeyEvent(t, t + 40, android.view.KeyEvent.ACTION_UP, code, 0));
     }
 
-    private static void toast(String s) {
-        Toast.makeText(Provider.app, J.brief(I18n.t(s)), Toast.LENGTH_SHORT).show();
+    /** A short message on the TV (translated here, kept brief), from any thread. */
+    static void toast(String s) {
+        Ui.notice(Provider.app, J.brief(I18n.t(s)));
     }
 
     /** Typing from the phone: into the focused box, Twitch login WebView, or a search. */

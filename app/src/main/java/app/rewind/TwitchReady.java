@@ -3,7 +3,6 @@ package app.rewind;
 import android.app.Activity;
 import android.content.MutableContextWrapper;
 import android.os.Handler;
-import android.os.Looper;
 import android.view.ViewGroup;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
@@ -23,7 +22,7 @@ final class TwitchReady {
             + "for(var i=0;i<vs.length;i++){var v=vs[i];if(!v.paused&&v.readyState>2){window.__rwHeld=v;" + WebStream.TWITCH_PLAY_JS + "(v,false);}}})()";
     private static final String GO_JS = "(function(m){var v=window.__rwHeld;window.__rwPress=0;if(v&&v.isConnected){v.muted=m;" + WebStream.TWITCH_PLAY_JS + "(v,true);}})(%b)";
 
-    private static final Handler main = new Handler(Looper.getMainLooper());
+    private static final Handler main = App.MAIN;
     private static WebView web;
     private static Object owner;
     private static String id = "";

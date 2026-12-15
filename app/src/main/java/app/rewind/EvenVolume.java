@@ -204,8 +204,12 @@ final class EvenVolume {
             }
             function meter(v,it){
               var copy=v.captureStream();
-              // A change of source can add tracks to an old copy after we stopped its tracks.
-              copy.onaddtrack=function(e){if(e.track!==it.track)e.track.stop();};
+              // A change of source adds tracks to the copy (YouTube on each quality change) and ends the old one: while
+              // measuring, the new sound track takes over; after release, or for pictures, what's added is stopped.
+              copy.onaddtrack=function(e){var t=e.track;if(t===it.track)return;
+                if(t.kind!=='audio'||items.indexOf(it)<0){t.stop();return;}
+                var s;try{s=ctx.createMediaStreamSource(new MediaStream([t]));}catch(x){t.stop();return;}
+                try{it.src.disconnect();}catch(x){}it.track.stop();it.track=t;it.src=s;s.connect(it.hp);};
               copy.getVideoTracks().forEach(function(t){t.stop();});
               var audio=copy.getAudioTracks();if(!audio.length)return false;
               for(var i=1;i<audio.length;i++)audio[i].stop();
@@ -214,10 +218,14 @@ final class EvenVolume {
               catch(e){it.track.stop();return false;}
               return true;
             }
+            // Where Web Audio plays in big chunks (Google TV Streamer: 8192 samples, 0.17 s, whatever latency is asked for),
+            // a video whose sound goes through it drops about 1 frame in 9: its clock jumps a chunk at a time. There, as on
+            // Twitch, a copy of the sound is measured and the player's own volume set, and the sound plays as it is.
+            function copyOnly(){return /(^|\\.)twitch\\.tv$/.test(location.hostname)||ctx.baseLatency>0.05;}
             function route(v){if(!ctx){var C=W.AudioContext||W.webkitAudioContext;if(!C){v.__rwEven=null;return;}ctx=new C();}
             if(ctx.state!=='running'){ctx.resume();return;}
             var it={v:v,lvl:-1,gdb:0,k:0};try{
-              if(/(^|\\.)twitch\\.tv$/.test(location.hostname)){
+              if(copyOnly()){
                 if(!v.captureStream){v.__rwEven=null;return;}
                 if(!v.volume||!meter(v,it))return;
               }else it.src=ctx.createMediaElementSource(v);}catch(e){v.__rwEven=null;return;}
@@ -231,6 +239,9 @@ final class EvenVolume {
             function fed(v){return /^blob:/.test(v.currentSrc||'')||!!(W.MediaSourceHandle&&v.srcObject instanceof W.MediaSourceHandle);}
             function tick(it){if(!ON||!live(it.v))return;it.an.getFloatTimeDomainData(it.buf);var b=it.buf,s=0;
             for(var i=0;i<b.length;i++)s+=b[i]*b[i];s/=b.length;
+            // A copy taken as playback starts can stay pure zero (YouTube on the Google TV): after 3 s of that while the
+            // video plays with sound, a fresh copy is taken (then every 10 s, in case the video really is silent).
+            if(it.track){if(s>0)it.dead=0;else if((it.dead=(it.dead||0)+1)>=(it.v.__rwDead?100:30)){it.v.__rwDead=1;release(it);return;}}
             it.quiet=s>GATE&&s<=it.lvl*0.01?(it.quiet||0)+1:0;
             if(it.quiet>=20)it.lvl=-1;
             if(s>GATE&&(it.lvl<0||s>it.lvl*0.01)){it.k++;it.lvl=it.lvl<0?s:it.lvl+(s-it.lvl)*Math.max(0.064,1/it.k);
@@ -250,7 +261,7 @@ final class EvenVolume {
             items.slice().forEach(function(it){if(it.track&&(!live(it.v)||it.track.readyState==='ended'))release(it);});
             var vs=document.getElementsByTagName('video');for(var i=0;i<vs.length;i++){var v=vs[i];
             if(v.__rwEven===undefined&&live(v)&&fed(v))route(v);}}
-            var best=null;for(var j=0;j<items.length;j++){tick(items[j]);if(live(items[j].v)&&items[j].k>0)best=items[j];}
+            var best=null,all=items.slice();for(var j=0;j<all.length;j++){tick(all[j]);if(items.indexOf(all[j])>=0&&live(all[j].v)&&all[j].k>0)best=all[j];}
             if(ON&&best&&n%%10===0)up(Math.round(best.gdb*10)/10);}
             run();W.__rwEven={sync:sync,db:function(){return ON&&Date.now()-dbAt<3000?db:null;}};})();""";
 
@@ -269,12 +280,7 @@ final class EvenVolume {
 
     /** Adds the script to a player's WebView (its pages from now on), starting on or off as the setting is now. */
     static void add(WebView w) {
-        if (!androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) return;
-        String js = script(on);
-        try {
-            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(w, js, java.util.Collections.singleton("*"));
-        } catch (RuntimeException ignored) { // the video plays as it is
-        }
+        Embed.everyFrame(w, script(on));
     }
 
     /** Put before a player's poll: passes the setting to the page and its frames. */

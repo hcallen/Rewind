@@ -14,7 +14,9 @@ final class App implements Application.ActivityLifecycleCallbacks {
     /** Rewind screens that are started (on screen or about to be); a set can't drift like a count. */
     private static final java.util.Set<Activity> shown = java.util.Collections.synchronizedSet(
             java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
-    private static final Handler main = new Handler(Looper.getMainLooper());
+    /** The main thread's one shared handler. */
+    static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final Handler main = MAIN;
     private static final Runnable stopAll = () -> {
         if (visible()) return; // back on screen meanwhile
         PhoneLink.stopGlobal();
@@ -100,6 +102,7 @@ final class App implements Application.ActivityLifecycleCallbacks {
     @Override
     public void onActivityResumed(Activity a) {
         current = new WeakReference<>(a);
+        Ui.carryNotice(a); // a message shown just before this screen opened
         show(a); // also counts a screen whose start was missed
         Stats.startDataSampling();
         CacheLimit.trim(false, a instanceof MainActivity); // now and then; the web pages' cache only from home

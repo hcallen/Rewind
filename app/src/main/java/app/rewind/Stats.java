@@ -6,7 +6,6 @@ import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import android.widget.Toast;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -427,7 +426,7 @@ final class Stats {
     private static final Map<Source, Object[]> watchedAt = new java.util.IdentityHashMap<>();
     /** Bytes the players counted themselves (already on their services), still to come out of the next sample. */
     private static long exactPending;
-    private static final Handler dataMain = new Handler(Looper.getMainLooper());
+    private static final Handler dataMain = App.MAIN;
     private static final Runnable dataTick = new Runnable() {
         @Override
         public void run() {
@@ -643,7 +642,7 @@ final class Stats {
         if (today.equals(p.getString("remindedOn", ""))) return;
         if (p.getLong("day:" + today, 0) < h * 3_600_000L) return;
         p.edit().putString("remindedOn", today).apply();
-        new Handler(Looper.getMainLooper()).post(() -> Toast.makeText(Provider.app, I18n.t("⏰ You've watched " + Stats.time(p.getLong("day:" + today, 0)) + " today"), Toast.LENGTH_LONG).show());
+        Ui.notice(Provider.app, I18n.t("⏰ You've watched " + Stats.time(p.getLong("day:" + today, 0)) + " today"));
     }
 
     /** Once a week, on the first visit: a short look back at last week. */
@@ -690,7 +689,7 @@ final class Stats {
         int sessions = prefs().getInt("sessions", 0);
         if (sessions > 0) {
             b.append("<div><small>Sessions</small><b>").append(sessions).append("</b><small>")
-                    .append(esc(time(get("total") / sessions))).append(" on average</small></div>");
+                    .append(J.escHtml(time(get("total") / sessions))).append(" on average</small></div>");
         }
         b.append("</div><div class=st-tiles style='margin-top:10px'>");
         tileHtml(b, "Streak", I18n.days(st[0]));
@@ -729,7 +728,7 @@ final class Stats {
         if (get("net:total") == 0) b.append("<p class=muted>Counted from now on, while Rewind is open.</p>");
         b.append("</div>");
 
-        b.append("<div class=grp>").append(esc(I18n.t("Watch duration by service"))).append("</div><div class=card>");
+        b.append("<div class=grp>").append(J.escHtml(I18n.t("Watch duration by service"))).append("</div><div class=card>");
         List<Map.Entry<String, Long>> svc = top("svc:", 8);
         if (svc.isEmpty()) b.append("<p class=muted style='margin:0'>Watch something and it shows up here.</p>");
         long svcMax = svc.isEmpty() ? 1 : svc.get(0).getValue();
@@ -786,19 +785,15 @@ final class Stats {
         return b.toString();
     }
 
-    private static String esc(String s) {
-        return android.text.Html.escapeHtml(s);
-    }
-
     private static void tileHtml(StringBuilder b, String label, String value) {
-        b.append("<div><small>").append(esc(label)).append("</small><b>").append(esc(value)).append("</b><small>&nbsp;</small></div>");
+        b.append("<div><small>").append(J.escHtml(label)).append("</small><b>").append(J.escHtml(value)).append("</b><small>&nbsp;</small></div>");
     }
 
     private static void barHtml(StringBuilder b, String label, long value, long max, int color, String shown) {
         double pct = max > 0 && value > 0 ? Math.max(1, 100.0 * value / max) : 0;
-        b.append("<div class=st-bar><span class=n>").append(esc(label)).append("</span><span class=t><i style='width:")
+        b.append("<div class=st-bar><span class=n>").append(J.escHtml(label)).append("</span><span class=t><i style='width:")
                 .append(String.format(Locale.ROOT, "%.1f", pct)).append("%;background:#").append(String.format("%06x", color & 0xFFFFFF))
-                .append("'></i></span><span class=v>").append(esc(shown)).append("</span></div>");
+                .append("'></i></span><span class=v>").append(J.escHtml(shown)).append("</span></div>");
     }
 
     /** Columns, each split by service in its colour, with a legend; hovering a part says what it is. */
@@ -807,20 +802,20 @@ final class Stats {
         for (int c = 0; c < st.parts.length; c++) {
             long sum = 0;
             for (long v : st.parts[c]) sum += v;
-            b.append("<div title='").append(esc((cls.isEmpty() ? c + ":00" : labels[c]) + " · " + (data ? bytes(sum) : time(sum))))
+            b.append("<div title='").append(J.escHtml((cls.isEmpty() ? c + ":00" : labels[c]) + " · " + (data ? bytes(sum) : time(sum))))
                     .append("'><b style='height:").append(String.format(Locale.ROOT, "%.1f", 100.0 * sum / st.max)).append("%'>");
             for (int k = 0; k < st.keys.size(); k++) {
                 long v = st.parts[c][k];
                 if (v <= 0) continue;
-                b.append("<i title='").append(esc(st.names.get(k) + " · " + (data ? bytes(v) : time(v)))).append("' style='flex:")
+                b.append("<i title='").append(J.escHtml(st.names.get(k) + " · " + (data ? bytes(v) : time(v)))).append("' style='flex:")
                         .append(v).append(";background:#").append(String.format("%06x", st.colors.get(k) & 0xFFFFFF)).append("'></i>");
             }
-            b.append("</b><small>").append(esc(labels[c])).append("</small></div>");
+            b.append("</b><small>").append(J.escHtml(labels[c])).append("</small></div>");
         }
         b.append("</div><div class=st-legend>");
         for (int k = 0; k < st.keys.size(); k++) {
             b.append("<span><i style='background:#").append(String.format("%06x", st.colors.get(k) & 0xFFFFFF)).append("'></i>")
-                    .append(esc(st.names.get(k))).append("</span>");
+                    .append(J.escHtml(st.names.get(k))).append("</span>");
         }
         b.append("</div>");
     }

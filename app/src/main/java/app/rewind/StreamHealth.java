@@ -40,6 +40,8 @@ final class StreamHealth {
     private final InfoPanel view;
     /** Chat stats' panel, if any. */
     private LinearLayout extra;
+    /** Device status' panel while this stream's corner holds it (one per screen), else null. */
+    private LinearLayout device;
     /** One column per corner, made when first used. When both panels share a corner they stack in its column,
      *  Stream health first, both as wide as the wider one. */
     private final LinearLayout[] columns = new LinearLayout[CORNERS.length];
@@ -56,7 +58,7 @@ final class StreamHealth {
         this.store = store;
         Context c = root.getContext();
         panel = box(c);
-        view = new InfoPanel(panel, null);
+        view = new InfoPanel(panel, null, this::roomPx);
         place(false, 0, 0);
         sync();
         // Chat shown, hidden or moved, or a panel grew: check the panels still keep clear of it.
@@ -69,13 +71,14 @@ final class StreamHealth {
 
     /** Held here: preferences keep listeners only weakly. */
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener prefs = (sp, key) -> {
-        if ("healthShown".equals(key) || "healthPosition".equals(key) || "chatStatsPosition".equals(key)
+        if ("healthShown".equals(key) || "healthPosition".equals(key) || "chatStatsPosition".equals(key) || "devicePosition".equals(key)
                 || "chatPosition".equals(key) || "chatArea".equals(key))
             this.root.post(this::sync);
     };
 
     /** Stops following the settings (the view is closing). */
     void release() {
+        if (device != null) dropDevice(device);
         root.getContext().getSharedPreferences("settings", Context.MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(prefs);
         root.removeOnLayoutChangeListener(relaid);
     }
@@ -89,7 +92,7 @@ final class StreamHealth {
         return CORNER_NAMES[java.util.Arrays.asList(CORNERS).indexOf(corner(place))];
     }
 
-    private static LinearLayout box(Context c) {
+    static LinearLayout box(Context c) {
         LinearLayout box = new LinearLayout(c);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackground(Ui.rounded(0x800D1117, Ui.dp(c, 8)));
@@ -103,6 +106,44 @@ final class StreamHealth {
         pad(extra);
         arrange();
         return extra;
+    }
+
+    /** Holds Device status' panel in its corner, after this stream's own panels there. */
+    void holdDevice(LinearLayout box) {
+        device = box;
+        pad(box);
+        arrange();
+    }
+
+    /** Gives it up (another stream's corner holds it now, or this one is closing). */
+    void dropDevice(LinearLayout box) {
+        if (box.getParent() != null && java.util.Arrays.asList(columns).contains(box.getParent())) ((android.view.ViewGroup) box.getParent()).removeView(box);
+        if (device == box) device = null;
+    }
+
+    /** The width a panel may take (px): its view's (one pane in multi-view) beside any chat in it; 0 before it's laid out. */
+    int roomPx() {
+        if (root == null || root.getWidth() == 0) return 0;
+        Context c = root.getContext();
+        return room(root.getWidth(), left, pad(c), chatInView() ? ChatLayout.widthIn(root, store) + Ui.dp(c, 18) : 0, Ui.dp(c, 160));
+    }
+
+    /**
+     * The width a panel may take in a view {@code width} wide whose video starts {@code left} in: less its side gaps
+     * ({@code pad}) and any chat drawn in the view ({@code chat}, with its gap), and never under {@code least}.
+     */
+    static int room(int width, int left, int pad, int chat, int least) {
+        return Math.max(least, width - 2 * (left + pad) - chat);
+    }
+
+    /** The gap between the panels and the view's side. */
+    private int pad(Context c) {
+        return Ui.dp(c, small ? 8 : 20);
+    }
+
+    /** Chat is drawn in this view (over or beside the video), not in multi-view's own chat column. */
+    private boolean chatInView() {
+        return chatShown != null && chatShown.getAsBoolean() && !ChatLayout.columnOn();
     }
 
     /** Small panes (multi-view): smaller text. */
@@ -132,6 +173,10 @@ final class StreamHealth {
         int x = java.util.Arrays.asList(CORNERS).indexOf(store.chatStatsPosition());
         move(panel, h, 0);
         if (extra != null) move(extra, x, x == h ? 1 : 0);
+        if (device != null) {
+            int d = java.util.Arrays.asList(CORNERS).indexOf(store.devicePosition());
+            move(device, d, (d == h ? 1 : 0) + (extra != null && d == x ? 1 : 0));
+        }
         margins();
     }
 
@@ -140,6 +185,16 @@ final class StreamHealth {
         if (box.getParent() == col && col.indexOfChild(box) == at) return;
         if (box.getParent() != null) ((android.view.ViewGroup) box.getParent()).removeView(box);
         col.addView(box, Math.min(at, col.getChildCount()), new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    /**
+     * A bottom corner's gap from the bottom ({@code base}), lifted above the bar along the bottom ({@code bar}) while
+     * it shows, but only where that keeps it clear of the panels in the top corner above (ending at {@code aboveEnd},
+     * 0 for none) in a view {@code height} tall: else it stays down, over the bar, which soon hides.
+     */
+    static int bottomGap(int base, int bar, int height, int colHeight, int aboveEnd) {
+        int lifted = Math.max(base, bar);
+        return aboveEnd > 0 && height - lifted - colHeight < aboveEnd ? base : lifted;
     }
 
     private void pad(View v) {
@@ -156,6 +211,7 @@ final class StreamHealth {
         arrange();
         pad(panel);
         if (extra != null) pad(extra);
+        if (device != null) pad(device);
         if (shown()) view.end(small); // the text size follows at once
     }
 
@@ -167,8 +223,8 @@ final class StreamHealth {
     /** Each column at its corner, moved sideways off the chat when they'd overlap. */
     private void margins() {
         Context c = root.getContext();
-        int pad = Ui.dp(c, small ? 8 : 20), edge = Ui.dp(c, small ? 6 : 10), h = root.getHeight();
-        boolean chat = chatShown != null && chatShown.getAsBoolean() && !ChatLayout.columnOn() && h > 0;
+        int pad = pad(c), edge = Ui.dp(c, small ? 6 : 10), h = root.getHeight();
+        boolean chat = chatInView() && h > 0;
         String pos = store.chatPosition();
         boolean chatRight = pos.endsWith("right"), chatSide = ChatLayout.isSide(pos);
         int chatW = chat ? ChatLayout.widthIn(root, store) : 0, m = Ui.dp(c, 18);
@@ -176,12 +232,15 @@ final class StreamHealth {
         int chatTop = pos.startsWith("top") ? m : h - m - chatH;
         int bars = 0;
         for (View bar : bottomBars) if (bar.getVisibility() == View.VISIBLE && bar.getParent() == root) bars = Math.max(bars, bar.getHeight());
+        int topT = Math.max(top + edge, small ? Ui.dp(c, 54) : 0);
         for (int i = 0; i < columns.length; i++) {
             LinearLayout col = columns[i];
             if (col == null) continue;
             boolean topCorner = i < 2, right = i % 2 == 1;
             // The same small gap from the top and the bottom edge (or the bar along the bottom, while it shows).
-            int t = topCorner ? Math.max(top + edge, small ? Ui.dp(c, 54) : 0) : 0, bm = topCorner ? 0 : Math.max(top + edge, bars + edge);
+            LinearLayout above = topCorner ? null : columns[i - 2]; // the top corner on the same side
+            int aboveEnd = above == null || above.getMeasuredHeight() == 0 ? 0 : topT + above.getMeasuredHeight();
+            int t = topCorner ? topT : 0, bm = topCorner ? 0 : bottomGap(top + edge, bars + edge, h, col.getMeasuredHeight(), aboveEnd);
             int away = 0; // how far to move off the chat
             if (chat && chatRight == right) {
                 if (chatSide) away = chatW;
@@ -217,25 +276,27 @@ final class StreamHealth {
 
     /** The options row: opens the Stream health page; {@code back} returns to the options. */
     Sheet.Row row(android.app.Activity a, Runnable back) {
-        return new Sheet.Row("📊  Stream health", shown() ? "Shown" : "Hidden", () -> menu(a, back), false);
+        return panelRow(a, "📊", "Stream health", "Show stream health", store::healthShown, store::setHealthShown, store::healthPosition, store::setHealthPosition, back);
     }
 
-    /** Its own page in the options: show it, and where it sits. */
-    private void menu(android.app.Activity a, Runnable back) {
-        Sheet.show(a, "Stream health", rows -> {
-            rows.add(new Sheet.Row("📊  Show stream health", store.healthShown() ? "Shown" : "Hidden", () -> {
-                store.setHealthShown(!store.healthShown());
-                sync();
-            }, true));
-            rows.add(cornerRow(a, "Stream health position", store.healthPosition(), c -> {
-                store.setHealthPosition(c);
-                arrange();
-            }, () -> {
-                menu(a, back);
+    /**
+     * A panel's options row ({@code icon}, {@code name}: "Stream health", "Device status"), opening its own page: show
+     * it ({@code show}: that row's title), and where it sits. The panels follow the settings as they change.
+     */
+    static Sheet.Row panelRow(android.app.Activity a, String icon, String name, String show, java.util.function.BooleanSupplier shown,
+                              java.util.function.Consumer<Boolean> setShown, java.util.function.Supplier<String> place,
+                              java.util.function.Consumer<String> setPlace, Runnable back) {
+        Runnable[] page = new Runnable[1];
+        page[0] = () -> Sheet.show(a, name, rows -> {
+            rows.add(new Sheet.Row(icon + "  " + show, shown.getAsBoolean() ? "Shown" : "Hidden",
+                    () -> setShown.accept(!shown.getAsBoolean()), true));
+            rows.add(cornerRow(a, name + " position", place.get(), setPlace, () -> {
+                page[0].run();
                 Sheet s = Sheet.current(a);
                 if (s != null) s.focusRow("📍");
             }));
         }).onBack(back);
+        return new Sheet.Row(icon + "  " + name, shown.getAsBoolean() ? "Shown" : "Hidden", page[0], false);
     }
 
     /** A position row: four corners, so a page listing them all. */

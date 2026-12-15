@@ -36,19 +36,33 @@ final class J {
     }
 
     /** "2.76K", "1,234", "3.1M" → number. */
+    /**
+     * A count as sites write it, words around it allowed: "1,234", "1.2K", "3,4 M watching", "17K watching". Without a
+     * unit, separators are thousands; with one, the separator is the decimal point.
+     */
     static long count(String s) {
         if (s == null) return 0;
-        String t = s.trim().replace(",", "").toUpperCase(Locale.ROOT);
-        double mult = 1;
-        if (t.endsWith("K")) mult = 1e3;
-        else if (t.endsWith("M")) mult = 1e6;
-        else if (t.endsWith("B")) mult = 1e9;
-        t = t.replaceAll("[^0-9.]", "");
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("([\\d.,]+)\\s*([KMB])?", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(s);
+        if (!m.find()) return 0;
+        String n = m.group(1);
+        String unit = m.group(2) == null ? "" : m.group(2).toUpperCase(Locale.ROOT);
+        double d;
         try {
-            return (long) (Double.parseDouble(t) * mult);
+            d = unit.isEmpty() ? Double.parseDouble(n.replace(",", "").replace(".", "")) : Double.parseDouble(n.replace(",", "."));
         } catch (NumberFormatException e) {
             return 0;
         }
+        return (long) (d * (unit.equals("K") ? 1e3 : unit.equals("M") ? 1e6 : unit.equals("B") ? 1e9 : 1));
+    }
+
+    /** A length as "1:02:03" or "12:34" (commas and spaces allowed), in ms; 0 for anything else. */
+    static long clock(String s) {
+        if (s == null) return 0;
+        String t = s.replace(",", "").trim();
+        if (!t.matches("\\d{1,6}(:\\d{1,2}){1,2}")) return 0; // YouTube's 24/7 streams run for years: "20,772:51:34"
+        long ms = 0;
+        for (String p : t.split(":")) ms = ms * 60 + Long.parseLong(p);
+        return ms * 1000;
     }
 
     /** ISO-8601 or "yyyy-MM-dd HH:mm:ss" (UTC unless an offset is given) → epoch ms; 0 if unknown. */
@@ -167,5 +181,11 @@ final class J {
         if (s == null) return "";
         return s.replace("&amp;", "&").replace("&quot;", "\"").replace("&#34;", "\"").replace("&#39;", "'")
                 .replace("&#039;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").trim();
+    }
+
+    /** Text made safe inside HTML, the same for every page the app serves (null is empty). */
+    static String escHtml(String s) {
+        if (s == null) return "";
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;");
     }
 }

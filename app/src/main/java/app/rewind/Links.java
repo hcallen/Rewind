@@ -3,8 +3,6 @@ package app.rewind;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.Handler;
-import android.os.Looper;
-import android.widget.Toast;
 
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -28,7 +26,7 @@ final class Links {
     private static final Pattern TWITCH_CHANNEL = Pattern.compile("^twitch\\.tv/([\\w]+)/?$");
     private static final Pattern RUMBLE_VIDEO = Pattern.compile("^rumble\\.com/(v[\\w-]+)");
     private static final ExecutorService io = Executors.newSingleThreadExecutor();
-    private static final Handler main = new Handler(Looper.getMainLooper());
+    private static final Handler main = App.MAIN;
 
     private Links() {
     }
@@ -36,12 +34,24 @@ final class Links {
     static void open(String raw) {
         String u = raw.trim().replaceFirst("^(https?://)?(www\\.|m\\.)?", "");
         if (u.isEmpty()) return;
-        toast("Opening on the TV…");
+        ProgressPill[] pill = new ProgressPill[1];
+        String key = ProgressPill.key("link", pill); // this link's own: another opened meanwhile can't end it
+        main.post(() -> { // on the screen in front, like other waits; a toast when Rewind isn't showing
+            Activity a = App.current();
+            if (a != null && !a.isFinishing()) {
+                pill[0] = ProgressPill.of(a);
+                pill[0].begin(key, I18n.t("Opening on the TV…"));
+            } else Ui.notice(Provider.app, I18n.t("Opening on the TV…"));
+        });
         io.execute(() -> {
             try {
                 resolveAndOpen(u);
             } catch (Exception e) {
-                toast("Couldn't open that link (" + e.getMessage() + ")");
+                PhoneLink.toast("Couldn't open that link (" + e.getMessage() + ")");
+            } finally {
+                main.post(() -> {
+                    if (pill[0] != null) pill[0].end(key);
+                });
             }
         });
     }
@@ -59,7 +69,7 @@ final class Links {
                 c.liveStartedAt = v.startedAt;
                 openLive(c);
             } else {
-                openVideo(v);
+                openVideo(v, u);
             }
             return;
         }
@@ -73,7 +83,7 @@ final class Links {
             Channel c = Provider.of(Service.KICK).channel(m.group(1));
             for (Video v : Provider.of(Service.KICK).videos(c)) {
                 if (v.id.equalsIgnoreCase(m.group(2))) {
-                    openVideo(v);
+                    openVideo(v, u);
                     return;
                 }
             }
@@ -104,7 +114,7 @@ final class Links {
                     }
                     for (Video v : Provider.of(Service.RUMBLE).videos(ch)) {
                         if (RumbleProvider.sameVideo(v.id, m.group(1))) {
-                            openVideo(v);
+                            openVideo(v, u);
                             return;
                         }
                     }
@@ -117,7 +127,7 @@ final class Links {
         if ((m = ODYSEE.matcher(u)).find()) {
             Object o = ((OdyseeProvider) Provider.of(Service.ODYSEE)).open(m.group(1));
             if (o instanceof Video) {
-                openVideo((Video) o);
+                openVideo((Video) o, u);
                 return;
             }
             if (o instanceof Channel) {
@@ -131,7 +141,7 @@ final class Links {
         // BitChute
         if ((m = BITCHUTE_VIDEO.matcher(u)).find()) {
             Object o = ((BitChuteProvider) Provider.of(Service.BITCHUTE)).open(m.group(1));
-            if (o instanceof Video) openVideo((Video) o);
+            if (o instanceof Video) openVideo((Video) o, u);
             else openLive((Channel) o);
             return;
         }
@@ -149,6 +159,13 @@ final class Links {
             return;
         }
         // Twitch
+        if ((m = TwitchProvider.VIDEO_LINK.matcher(u)).find()) {
+            if (!Provider.of(Service.TWITCH).ready()) throw new Exception(Provider.of(Service.TWITCH).notReadyReason());
+            Video v = ((TwitchProvider) Provider.of(Service.TWITCH)).video(m.group(1));
+            if (v == null) throw new Exception("Twitch doesn't have that past stream");
+            openVideo(v, u);
+            return;
+        }
         if ((m = TWITCH_CHANNEL.matcher(u)).find()) {
             if (!Provider.of(Service.TWITCH).ready()) throw new Exception(Provider.of(Service.TWITCH).notReadyReason());
             TwitchProvider twitch = (TwitchProvider) Provider.of(Service.TWITCH);
@@ -175,10 +192,10 @@ final class Links {
         if (u.isEmpty()) return "Paste a video link first.";
         try {
             Video v = resolveVideo(u);
-            if (v == null || v.id.isEmpty()) return "Paste a BitChute, Kick, Odysee, Rumble or YouTube video link to save to Watch later.";
+            if (v == null || v.id.isEmpty()) return "Paste a BitChute, Kick, Odysee, Rumble, Twitch or YouTube video link to save to Watch later.";
             main.post(() -> {
                 new Store(Provider.app).addWatchLater(v);
-                Toast.makeText(Provider.app, I18n.t("Saved to Watch later: " + J.first(v.title, v.channelName)), Toast.LENGTH_SHORT).show();
+                Ui.notice(Provider.app, I18n.t("Saved to Watch later: " + J.first(v.title, v.channelName)));
                 Activity a = activity();
                 if (a instanceof MainActivity) a.recreate();
             });
@@ -223,6 +240,12 @@ final class Links {
             if (o instanceof Video) return (Video) o;
             throw new Exception("that BitChute video is live now");
         }
+        if ((m = TwitchProvider.VIDEO_LINK.matcher(u)).find()) {
+            if (!Provider.of(Service.TWITCH).ready()) throw new Exception(Provider.of(Service.TWITCH).notReadyReason());
+            Video v = ((TwitchProvider) Provider.of(Service.TWITCH)).video(m.group(1));
+            if (v == null) throw new Exception("Twitch doesn't have that past stream");
+            return v;
+        }
         return null;
     }
 
@@ -244,17 +267,16 @@ final class Links {
         });
     }
 
-    private static void openVideo(Video v) {
+    /** Opens a past stream: at the moment the link names ("t=…"), or else as Home would (asking to resume). */
+    private static void openVideo(Video v, String link) {
+        long at = v.live ? 0 : SiteLinks.startMs(link);
         main.post(() -> {
             Activity a = activity();
             if (a == null) return;
             Sheet.close(a);
-            Ui.openVideo(a, v, new Store(a));
+            if (at > 0) Ui.startVideo(a, v, at);
+            else Ui.openVideo(a, v, new Store(a));
         });
-    }
-
-    private static void toast(String s) {
-        main.post(() -> Toast.makeText(Provider.app, J.brief(I18n.t(s)), Toast.LENGTH_SHORT).show());
     }
 
     static Intent newTask(Intent i) {

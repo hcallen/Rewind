@@ -28,6 +28,8 @@ final class Sheet extends FrameLayout {
         final boolean keepOpen;
         /** What holding OK on the row does (null: the same as a press). */
         Runnable hold;
+        /** Set: the row can't work right now; it shows greyed and pressing it says this instead. */
+        String off;
 
         Row(String title, String value, Runnable action, boolean keepOpen) {
             this.title = title;
@@ -38,6 +40,11 @@ final class Sheet extends FrameLayout {
 
         Row hold(Runnable r) {
             hold = r;
+            return this;
+        }
+
+        Row off(String why) {
+            off = why;
             return this;
         }
 
@@ -70,6 +77,8 @@ final class Sheet extends FrameLayout {
     private java.util.function.IntConsumer onChipSelect;
     private int chipSelected;
     private int chipFocus;
+    /** The Clear chip's place among the chips (-1: none): last, with a search box and filter chips. */
+    private int clearChip = -1;
     private final List<Row> rows = new ArrayList<>();
     private Runnable onClose;
     /** Back (and ◀) runs this instead of only closing: a sub-menu goes back to its menu. */
@@ -243,18 +252,14 @@ final class Sheet extends FrameLayout {
         search.setSingleLine(true);
         search.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-        StateListDrawable bg = new StateListDrawable();
-        GradientDrawable on = Ui.rounded(0xFF1B2023, Ui.dp(a, 10));
-        on.setStroke(Ui.dp(a, 3), Ui.ACCENT);
-        bg.addState(new int[]{android.R.attr.state_focused}, on);
-        bg.addState(new int[]{}, Ui.rounded(0xFF1B2023, Ui.dp(a, 10)));
-        search.setBackground(bg);
+        search.setBackground(Ui.fieldBg(a, 0xFF1B2023, 3));
         search.setPadding(Ui.dp(a, 14), Ui.dp(a, 10), Ui.dp(a, 14), Ui.dp(a, 10));
         search.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence x, int b, int c, int d) {}
             @Override public void onTextChanged(CharSequence x, int b, int c, int d) {}
             @Override public void afterTextChanged(android.text.Editable e) {
                 onChange.accept(e.toString().trim());
+                clearShown();
             }
         });
         search.setOnEditorActionListener((v, id, e) -> {
@@ -293,7 +298,20 @@ final class Sheet extends FrameLayout {
             chipRow.addView(tv, clp);
             chipViews.add(tv);
         }
+        clearChip = -1;
+        if (search != null) { // Clear: the search term and the filter, at once
+            TextView tv = Ui.rawText(a, "✕  " + I18n.t("Clear"), 12, Ui.TEXT, true);
+            tv.setSingleLine(true);
+            tv.setPadding(Ui.dp(a, 10), Ui.dp(a, 6), Ui.dp(a, 10), Ui.dp(a, 6));
+            tv.setFocusable(true);
+            clearChip = chipViews.size();
+            tv.setOnClickListener(v -> selectChip(clearChip));
+            chipColors.add(0xFF28323B);
+            chipRow.addView(tv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            chipViews.add(tv);
+        }
         chipBar.addView(chipRow);
+        clearShown();
         styleChips();
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = Ui.dp(a, 10);
@@ -304,11 +322,46 @@ final class Sheet extends FrameLayout {
 
     private void selectChip(int idx) {
         if (idx < 0 || idx >= chipViews.size()) return;
+        if (idx == clearChip) {
+            clear();
+            return;
+        }
         chipSelected = idx;
         chipFocus = idx;
         styleChips();
         if (onChipSelect != null) onChipSelect.accept(idx);
+        clearShown();
         if (getParent() != null) refresh();
+    }
+
+    /** Clear shows only while there's a search term or a filter other than the first. */
+    private void clearShown() {
+        if (clearChip < 0) return;
+        chipViews.get(clearChip).setVisibility(clearable(chipSelected, search == null ? "" : search.getText()) ? VISIBLE : GONE);
+    }
+
+    static boolean clearable(int chip, CharSequence text) {
+        return chip != 0 || text.toString().trim().length() > 0;
+    }
+
+    /** Empties the search box and goes back to the first filter (all), then waits in the box for a new search. */
+    private void clear() {
+        if (search != null) search.setText("");
+        if (chipSelected != 0) {
+            chipSelected = 0;
+            styleChips();
+            if (onChipSelect != null) onChipSelect.accept(0);
+        }
+        chipFocus = 0;
+        clearShown();
+        if (getParent() != null) refresh();
+        if (search != null) search.requestFocus();
+    }
+
+    /** The chip after this one that is shown (-1: none). */
+    private int nextChip(int idx) {
+        for (int i = idx + 1; i < chipViews.size(); i++) if (chipViews.get(i).getVisibility() == VISIBLE) return i;
+        return -1;
     }
 
     private void focusChip(int idx) {
@@ -327,7 +380,7 @@ final class Sheet extends FrameLayout {
     private void styleChips() {
         for (int i = 0; i < chipViews.size(); i++) {
             TextView tv = chipViews.get(i);
-            boolean sel = i == chipSelected;
+            boolean sel = i == chipSelected && i != clearChip;
             int col = chipColors.get(i);
             StateListDrawable bg = new StateListDrawable();
             GradientDrawable on = Ui.rounded(sel ? col : 0xFF28323B, Ui.dp(a, 14));
@@ -434,7 +487,8 @@ final class Sheet extends FrameLayout {
         bg.addState(new int[]{}, Ui.rounded(0xFF1B2023, Ui.dp(a, 10)));
         row.setBackground(bg);
         row.setFocusable(true);
-        TextView t = Ui.text(a, r.title, 15, Ui.TEXT, true);
+        TextView t = Ui.rawText(a, "", 15, Ui.TEXT, true);
+        t.setText(iconSlot(colorIcon(I18n.t(r.title))));
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
         row.addView(t);
@@ -444,6 +498,7 @@ final class Sheet extends FrameLayout {
             v.setEllipsize(TextUtils.TruncateAt.END);
             row.addView(v);
         }
+        if (r.off != null) for (int i = 0; i < row.getChildCount(); i++) row.getChildAt(i).setAlpha(0.4f);
         row.setOnClickListener(v -> choose(rows.indexOf(r)));
         if (r.hold != null) row.setOnLongClickListener(v -> {
             hold(rows.indexOf(r));
@@ -486,6 +541,10 @@ final class Sheet extends FrameLayout {
     private void choose(int i) {
         if (i < 0 || i >= rows.size() || rows.get(i).heading) return;
         Row r = rows.get(i);
+        if (r.off != null) {
+            Ui.notice(a, I18n.t(r.off));
+            return;
+        }
         if (r.keepOpen) {
             r.action.run();
             if (getParent() != null) refill(i);
@@ -549,7 +608,7 @@ final class Sheet extends FrameLayout {
                     }
                     return true;
                 case KeyEvent.KEYCODE_DPAD_RIGHT:
-                    if (down && s.chipFocus + 1 < s.chipViews.size()) s.focusChip(s.chipFocus + 1);
+                    if (down && s.nextChip(s.chipFocus) >= 0) s.focusChip(s.nextChip(s.chipFocus));
                     return true;
                 case KeyEvent.KEYCODE_DPAD_UP:
                     if (down && s.search != null) s.search.requestFocus();
@@ -611,4 +670,42 @@ final class Sheet extends FrameLayout {
     }
 
     private boolean armed;
+
+    /** Row icons that would draw as flat text glyphs (narrower, so their row's words sat further left): asked as emoji. */
+    private static final String FLAT_ICONS = "⚙↔⏮⏭✏⚠";
+
+    /** The row title with its icon drawn as a colour emoji like every other row's, so all the words line up. */
+    static String colorIcon(String title) {
+        if (title == null || title.length() < 2 || FLAT_ICONS.indexOf(title.charAt(0)) < 0 || title.charAt(1) == '\uFE0F') return title;
+        return title.charAt(0) + "\uFE0F" + title.substring(1);
+    }
+
+    /** Where a row title's leading icon ends (at its two-space gap), or -1 when the title has none. */
+    static int iconEnd(String title) {
+        if (title == null) return -1;
+        int cut = title.indexOf("  ");
+        if (cut <= 0 || cut > 12) return -1;
+        for (int i = 0; i < cut; i++) if (Character.isLetterOrDigit(title.charAt(i))) return -1;
+        return cut;
+    }
+
+    /** How wide the gap after an icon is drawn so the words start one slot (1.3 em) past the row's edge. */
+    static float gapWidth(float textSize, float iconWidth, float gapWidth) {
+        return Math.max(0f, textSize * 1.3f - iconWidth) + gapWidth;
+    }
+
+    /** The title with its icon in a fixed-width slot, so every row's words line up whatever the icon's width. */
+    static CharSequence iconSlot(String title) {
+        int cut = iconEnd(title);
+        if (cut < 0) return title;
+        android.text.SpannableString s = new android.text.SpannableString(title);
+        s.setSpan(new android.text.style.ReplacementSpan() {
+            @Override public int getSize(android.graphics.Paint p, CharSequence text, int start, int end, android.graphics.Paint.FontMetricsInt fm) {
+                if (fm != null) p.getFontMetricsInt(fm);
+                return Math.round(gapWidth(p.getTextSize(), p.measureText(text, 0, cut), p.measureText(text, start, end)));
+            }
+            @Override public void draw(android.graphics.Canvas c, CharSequence text, int start, int end, float x, int top, int y, int bottom, android.graphics.Paint p) { }
+        }, cut, cut + 2, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return s;
+    }
 }

@@ -6,7 +6,6 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
-import android.widget.Toast;
 
 import java.util.concurrent.ExecutorService;
 
@@ -34,6 +33,9 @@ final class LiveScrub {
     /** The stream's channel bar, which keeps clear of chat: this bar takes the same place. */
     android.view.View channelBar;
 
+    /** "Going back to …" while the recording is found and opened. */
+    private ProgressPill pill;
+
     LiveScrub(Activity a, FrameLayout root, Store store, ExecutorService io, Handler main, Runnable onCommit) {
         this.a = a;
         this.root = root;
@@ -56,7 +58,7 @@ final class LiveScrub {
         if (!active()) {
             if (!back || !down || c == null || !c.live || !c.service.liveRecordings()) return false;
             if (c.liveStartedAt <= 0) {
-                Toast.makeText(a, I18n.t("This stream's start time isn't known, so it can't be rewound."), Toast.LENGTH_SHORT).show();
+                Ui.notice(a, I18n.t("This stream's start time isn't known, so it can't be rewound."));
                 return true;
             }
             start(c);
@@ -68,7 +70,7 @@ final class LiveScrub {
         if (k == KeyEvent.KEYCODE_BACK) {
             if (down) {
                 cancel();
-                Toast.makeText(a, I18n.t("Back to live"), Toast.LENGTH_SHORT).show();
+                Ui.notice(a, I18n.t("Back to live"));
             }
             return true;
         }
@@ -117,7 +119,7 @@ final class LiveScrub {
         pending = Math.max(earliest(), Math.min(edge - MIN_BEHIND_MS + 1, pending + dir * step));
         if (dir > 0 && pending > edge - MIN_BEHIND_MS) {
             cancel();
-            Toast.makeText(a, I18n.t("Back to live"), Toast.LENGTH_SHORT).show();
+            Ui.notice(a, I18n.t("Back to live"));
             return;
         }
         bar.update(edge, pending, edge, "◀◀ " + I18n.f("%s behind live", Ui.clock(edge - pending)), I18n.f("%s so far", Ui.clock(edge)));
@@ -138,17 +140,14 @@ final class LiveScrub {
         final long at = pending;
         final Channel ch = channel;
         cancel();
-        Toast.makeText(a, I18n.t("Going back to " + Ui.clock(at) + "…"), Toast.LENGTH_SHORT).show();
+        if (pill == null) pill = new ProgressPill(a, root);
+        pill.begin("scrub", I18n.f("Going back to %s…", Ui.clock(at)));
         io.execute(() -> {
-            Video rec = null;
-            try {
-                rec = Provider.of(ch.service).liveRecording(ch);
-            } catch (Exception ignored) {
-            }
-            final Video v = rec;
+            final Video v = Replays.recording(ch, at);
             main.post(() -> {
+                pill.end("scrub");
                 if (a.isFinishing()) return;
-                if (v == null) Toast.makeText(a, I18n.t("This stream's recording isn't available."), Toast.LENGTH_LONG).show();
+                if (v == null) Ui.notice(a, I18n.t(Replays.NOT_AVAILABLE));
                 else {
                     Ui.startVideo(a, v, at);
                     if (onCommit != null) onCommit.run();
@@ -159,5 +158,6 @@ final class LiveScrub {
 
     void release() {
         cancel();
+        if (pill != null) pill.end("scrub"); // closed mid-check: its answer never comes
     }
 }

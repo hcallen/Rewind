@@ -1,7 +1,6 @@
 package app.rewind;
 
 import android.app.Activity;
-import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -62,6 +61,7 @@ final class SeekMaps {
         if (store.hypeMap()) withHype(this::apply);
         if (store.clipsShown()) withClips(this::apply);
         if (store.replaysShown()) withReplays(this::apply);
+        withMuted();
         apply();
     }
 
@@ -69,6 +69,9 @@ final class SeekMaps {
 
     void release() {
         released = true;
+        for (String key : pillWaits) ProgressPill.of(a).end(key); // what they waited for won't come now
+        pillWaits.clear();
+        mutedAsk.shutdownNow();
         if (cancelHype != null) cancelHype.run();
         if (cancelReplays != null) cancelReplays.run();
     }
@@ -86,6 +89,30 @@ final class SeekMaps {
         if (b == null) return;
         b.setHype(store.hypeMap() ? hype : null);
         b.setBelow(Clips.possible(video) ? (store.clipsShown() ? clipGraph : null) : store.replaysShown() ? replays : null);
+        b.setMuted(video.muted);
+        if (!mutedTold && video.muted != null && video.muted.length > 0) {
+            mutedTold = true;
+            Ui.notice(a, I18n.t("Portions are muted due to copyright"));
+        }
+    }
+
+    private final Workers.Batch mutedAsk = Workers.batch();
+    private boolean mutedAsked, mutedTold;
+
+    /** Twitch past streams: the parts muted for copyright, asked of Twitch when the video came without them. */
+    private void withMuted() {
+        if (video.service != Service.TWITCH || video.live || video.muted != null || mutedAsked || !Provider.of(Service.TWITCH).ready()) return;
+        mutedAsked = true;
+        String id = video.id;
+        mutedAsk.submit(() -> {
+            long[] m = ((TwitchProvider) Provider.of(Service.TWITCH)).muted(id);
+            a.runOnUiThread(() -> {
+                if (released) return;
+                video.muted = m;
+                apply();
+            });
+            return null;
+        });
     }
 
     // ---------------- loading (one at a time each, for the bar and the lists alike) ----------------
@@ -165,13 +192,23 @@ final class SeekMaps {
         }
     }
 
-    /** A list that's still being worked out: a waiting row, then the list itself once it's there. */
-    private void waitFor(String title, String what, java.util.function.Consumer<Runnable> with, Runnable list, Runnable back) {
-        Sheet waiting = Sheet.show(a, title, rows -> rows.add(new Sheet.Row("⏳  " + what, "This takes a few seconds the first time", () -> {
-        }, true))).onBack(back);
+    /** Waits for lists on the screen's pill (each list its own): cleared when it comes, or when this player goes first. */
+    private final java.util.Set<String> pillWaits = new java.util.HashSet<>();
+
+    /**
+     * A list that's still being worked out: the pill says so while it is, then the list opens, unless another menu was
+     * opened meanwhile.
+     */
+    private void waitFor(String what, java.util.function.Consumer<Runnable> with, Runnable list) {
+        Sheet before = Sheet.current(a); // the options menu, on its way out
+        String key = "seekmaps:" + what;
+        ProgressPill.of(a).begin(key, I18n.t(what));
+        pillWaits.add(key);
         with.accept(() -> {
+            if (pillWaits.remove(key)) ProgressPill.of(a).end(key);
             apply();
-            if (Sheet.current(a) == waiting) list.run();
+            Sheet now = Sheet.current(a);
+            if (now == null || now == before) list.run();
         });
     }
 
@@ -179,13 +216,13 @@ final class SeekMaps {
     private void hypeMoments() {
         Runnable back = p.back("🔥  Hype moments");
         if (hype == null && !hypeNone) {
-            waitFor("Hype moments", "Finding chat's busiest moments…", this::withHype, this::hypeMoments, back);
+            waitFor("Finding chat's busiest moments…", this::withHype, this::hypeMoments);
             return;
         }
         List<long[]> ms = hype == null ? new ArrayList<>() : hype.moments(video.durationMs);
         if (ms.isEmpty()) {
             Sheet.close(a);
-            Toast.makeText(a, I18n.t("Chat was too steady here to pick out hype moments"), Toast.LENGTH_LONG).show();
+            Ui.notice(a, I18n.t("Chat was too steady here to pick out hype moments"));
             return;
         }
         momentSheet("Hype moments", "🔥", ms, "Busiest", "%d%% as busy", () -> new Sheet.Row("🔥  Hype map", store.hypeMap() ? "Shown" : "Hidden", () -> {
@@ -198,13 +235,13 @@ final class SeekMaps {
     private void replayMoments() {
         Runnable back = p.back("🔁  Most replayed");
         if (replays == null && !replaysNone) {
-            waitFor("Most replayed", "Finding the most replayed parts…", this::withReplays, this::replayMoments, back);
+            waitFor("Finding the most replayed parts…", this::withReplays, this::replayMoments);
             return;
         }
         List<long[]> ms = replays == null ? new ArrayList<>() : replays.moments(video.durationMs);
         if (ms.isEmpty()) {
             Sheet.close(a);
-            Toast.makeText(a, I18n.t("YouTube doesn't show most replayed parts for this video yet"), Toast.LENGTH_LONG).show();
+            Ui.notice(a, I18n.t("YouTube doesn't show most replayed parts for this video yet"));
             return;
         }
         momentSheet("Most replayed", "🔁", ms, "Most replayed", "%d%% as often", () -> new Sheet.Row("🔁  Show on the seek bar",
@@ -234,12 +271,12 @@ final class SeekMaps {
     private void clipList() {
         Runnable back = p.back("🎬  Clips");
         if (clips == null) {
-            waitFor("Clips", "Finding this stream's clips…", this::withClips, this::clipList, back);
+            waitFor("Finding this stream's clips…", this::withClips, this::clipList);
             return;
         }
         if (clips.isEmpty()) {
             Sheet.close(a);
-            Toast.makeText(a, I18n.t("Nobody clipped this stream"), Toast.LENGTH_LONG).show();
+            Ui.notice(a, I18n.t("Nobody clipped this stream"));
             return;
         }
         List<Clips.Clip> byViews = new ArrayList<>(clips);

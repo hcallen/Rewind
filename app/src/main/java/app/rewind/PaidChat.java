@@ -106,6 +106,11 @@ final class PaidChat {
         }
     }
 
+    /** The amounts so far, by currency. */
+    Map<String, BigDecimal> totals() {
+        return java.util.Collections.unmodifiableMap(totals);
+    }
+
     String display() {
         StringBuilder b = new StringBuilder();
         for (Map.Entry<String, BigDecimal> e : totals.entrySet()) {

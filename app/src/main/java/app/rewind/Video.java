@@ -23,6 +23,8 @@ final class Video implements Serializable {
     String playUrl = "";
     /** How many times it was watched, where the service says (0: unknown). */
     long views;
+    /** Twitch: the parts muted for copyright, as start and length pairs in ms; null until known. */
+    long[] muted;
 
     Video copy() {
         Video v = new Video();
@@ -41,6 +43,7 @@ final class Video implements Serializable {
         v.live = live;
         v.playUrl = playUrl;
         v.views = views;
+        v.muted = muted;
         return v;
     }
 

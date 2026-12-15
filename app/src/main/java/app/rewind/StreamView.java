@@ -57,7 +57,7 @@ abstract class StreamView {
     static StreamView create(Activity a, Host host, FrameLayout box, Store store, Channel c, Video v, long startMs, boolean atLive) {
         Service s = v != null ? v.service : c.service;
         StreamView view = s == Service.BITCHUTE || s == Service.KICK || s == Service.RUMBLE || s == Service.ODYSEE || (s == Service.VAUGHN && v == null)
-                ? new NativeStream(a, host, box, store, c, v, startMs)
+                ? new NativeStream(a, host, box, store, c, v, startMs, atLive)
                 : new WebStream(a, host, box, store, c, v, startMs, atLive);
         if (v == null) {
             ON_SCREEN.add(view);
@@ -182,15 +182,124 @@ abstract class StreamView {
     /** Saves, stops and frees everything. */
     abstract void release();
 
+    /**
+     * The waits this stream put on its screen's pill: ended when it closes (its threads stop, so their own end never
+     * comes; in multi-view the screen stays).
+     */
+    final void endWaits() {
+        ProgressPill p = ProgressPill.of(a);
+        p.end(ProgressPill.key("carryOn", this));
+        p.end(Ui.fromStartWait(io));
+    }
+
     /** Keys for this stream; false lets the screen handle it. */
     abstract boolean key(KeyEvent e);
 
     abstract void setMuted(boolean m);
 
-    /** Applies {@link #quality()} to the player. */
     abstract void refreshChatFilters();
 
+    /** The chat menu's "Support" row: only for a chat that can show support (see {@link Support#inChat}). */
+    final void addSupportRow(java.util.List<Sheet.Row> rows, Service service, boolean pastStream) {
+        if (!Support.inChat(service, pastStream)) return;
+        rows.add(new Sheet.Row("💰  Support", store.showSupport() ? "Shown" : "Hidden", () -> {
+            store.setShowSupport(!store.showSupport());
+            refreshChatFilters();
+        }, true));
+    }
+
     abstract void applyQuality();
+
+    /**
+     * A past stream's own synchronized chat replay, if its service has one (Kick): the same set-up in every player.
+     * {@code place} keeps and places the panel before it starts looking for chat; {@code relayout} runs once it knows.
+     */
+    final ChatPanel replayChat(Video video, java.util.function.Consumer<ChatPanel> place, Runnable relayout) {
+        ChatSource src = Provider.of(video.service).chat(video);
+        if (src == null || video.startedAt <= 0) return null;
+        ChatPanel p = new ChatPanel(a, src, store);
+        p.emotesFor(video.service, J.first(video.channelLogin, video.channelId));
+        place.accept(p);
+        p.lookForChat(video.startedAt, video.live ? System.currentTimeMillis() - video.startedAt : video.durationMs, relayout);
+        return p;
+    }
+
+    /** Chat replay's width beside a past stream, dp. */
+    static final int CHAT_W = 300;
+    /** How long the live bar stays up after a key. */
+    static final long LIVE_OVERLAY_MS = 6000;
+    /** The keys under a past stream's seek bar. */
+    static final String SEEK_HINT = "OK  pause  ·  ◀ ▶  seek  ·  Hold OK  options";
+    /** A jump still loading after this long shows "Jumping to …" (a quick one shows nothing). */
+    static final long JUMP_PILL_AFTER_MS = 500;
+
+    /** A jump that has waited this long shows "Jumping to …"; a quicker one shows nothing. */
+    static boolean jumpPillDue(long waitedMs) {
+        return waitedMs >= JUMP_PILL_AFTER_MS;
+    }
+
+    /**
+     * The options menu's "Open on your phone" row: a QR code for the live channel ({@code posMs} null) or for the past
+     * stream at that moment, shown the same way as every other QR code; Back returns to the menu, on this row.
+     */
+    final Sheet.Row phoneRow(Long posMs) {
+        Video v = video();
+        boolean past = posMs != null && v != null;
+        return new Sheet.Row("📱  Open on your phone", past ? "A QR code for this stream at this moment" : "A QR code for this channel", () -> {
+            Channel c = channel();
+            if (past) Sheet.qr(a, "Open on your phone", v.title, SiteLinks.link(v, posMs), () -> reopenMenu("📱"));
+            else Sheet.qr(a, "Open on your phone", c.name, SiteLinks.link(c), () -> reopenMenu("📱"));
+        }, false);
+    }
+
+    /** The Chat menu, the same in every player. */
+    final ChatMenu chatMenu = new ChatMenu(this);
+
+    /** Its live chat panel, if it has one. */
+    LiveChat liveChatView() {
+        return null;
+    }
+
+    /** Its chat stats, if any. */
+    ChatStats chatStatsView() {
+        return null;
+    }
+
+    /** A chat replay shows (or can show) for this past stream. */
+    boolean replayChatHere() {
+        return false;
+    }
+
+    /** The chat replay is the app's own panel (not a page's), so all its filters work. */
+    boolean ownReplayPanel() {
+        return true;
+    }
+
+    /** Where the chat replay comes from, for chat stats. */
+    ChatSource replayChatSource() {
+        return null;
+    }
+
+    /** Chat replay shown or hidden. */
+    void toggleReplayChat() {
+        store.setChatVisible(!store.chatVisible());
+        relayout();
+    }
+
+    /** Live chat's place or look changed. */
+    void applyLiveChat() {
+        LiveChat lc = liveChatView();
+        if (lc != null) lc.relayout();
+    }
+
+    /** The chat replay's place or look changed. */
+    void applyReplayChat() {
+        relayout();
+    }
+
+    /** The chat text size changed. */
+    void chatTextSizeChanged() {
+    }
 
     /** Opens this stream's options menu again (the one last shown: live or past), focused on a row. */
     abstract void reopenMenu(String rowStart);
@@ -210,6 +319,9 @@ abstract class StreamView {
 
     /** Chat, layout or highlight changed: places chat again (only the highlighted stream shows chat when several show). */
     abstract void relayout();
+
+    /** This stream's panels (Stream health; the screen's Device status when its corner holds it). */
+    abstract StreamHealth health();
 
     /** It has a timeline to move through: a past stream, a recording, or a live stream that can be rewound. */
     boolean canSeek() {
@@ -265,7 +377,7 @@ abstract class StreamView {
         if (carryingOn) return;
         carryingOn = true;
         final long at = carryOnAt();
-        android.widget.Toast.makeText(a, I18n.t("Carrying on from where you paused…"), android.widget.Toast.LENGTH_SHORT).show();
+        ProgressPill.of(a).begin(ProgressPill.key("carryOn", this), I18n.t("Carrying on from where you paused…"));
         io.execute(() -> {
             Video rec = null;
             try {
@@ -275,6 +387,7 @@ abstract class StreamView {
             final Video v = rec != null ? rec : known;
             main.post(() -> {
                 carryingOn = false;
+                ProgressPill.of(a).end(ProgressPill.key("carryOn", this));
                 if (isFinishing() || !livePaused || !host.isActive(this)) return; // still paused: OK tries again
                 if (v == null) {
                     none.run();
@@ -344,6 +457,21 @@ abstract class StreamView {
         return service() == Service.KICK || service() == Service.TWITCH || service() == Service.RUMBLE;
     }
 
+    /** Chats that show who's talking with their profile picture. */
+    boolean hasAvatars() {
+        return avatarsIn(service());
+    }
+
+    static boolean avatarsIn(Service s) {
+        return s == Service.YOUTUBE || s == Service.RUMBLE;
+    }
+
+    /** Whether any service that's shown has profile pictures in its chat (the setting shows only then). */
+    static boolean avatarsShown() {
+        for (Service s : Service.values()) if (avatarsIn(s) && Provider.shown(s)) return true;
+        return false;
+    }
+
     Service service() {
         Video v = video();
         return v != null ? v.service : channel().service;
@@ -400,14 +528,14 @@ abstract class StreamView {
     }
 
     Sheet.Row qualityRow() {
-        String value = qualityOverride < 0 ? I18n.t("Auto") + " · " + MultiView.qualityName(quality()) : MultiView.qualityName(qualityOverride);
+        String value = qualityOverride < 0 ? I18n.t("Auto") + " · " + Options.qualityName(quality()) : Options.qualityName(qualityOverride);
         return new Sheet.Row("🎚  Quality", value, () -> {
             int now = 0;
             for (int k = 0; k < QUALITIES.length; k++) if (QUALITIES[k] == qualityOverride) now = k;
             String[] names = new String[QUALITIES.length];
             for (int k = 0; k < names.length; k++) {
                 int q = QUALITIES[k];
-                names[k] = q < 0 ? I18n.t("Auto") + " · " + MultiView.qualityName(autoQuality()) : MultiView.qualityName(q);
+                names[k] = q < 0 ? I18n.t("Auto") + " · " + Options.qualityName(autoQuality()) : Options.qualityName(q);
             }
             Ui.choiceSheet(a, "Quality", names, now, i -> {
                 qualityOverride = QUALITIES[i];
@@ -427,12 +555,62 @@ abstract class StreamView {
     }
 
     /** The rows for the whole screen at the top of the options. */
-    void topRows(List<Sheet.Row> rows) {
-        host.topRows(this, rows);
+    /**
+     * The order of a stream's own rows in its options menu, most used first, the same on every player, live or past
+     * (by each row's icon). The screen's rows (Add stream, Change stream, and multi-view's) stay where they are.
+     */
+    static final String[] MENU_ORDER = {
+            "🔴", // Jump to live
+            "💬", // Chat
+            "🎚", // Quality
+            "⏩", // Speed
+            "🏃", // Catch up to live
+            "⏮", // Watch from the start / Start from the beginning
+            "📑", // Bookmarks
+            "🎬", "🔥", "🔁", "⏳", // Clips, Hype moments, Most replayed (and while they load)
+            "☆", "★", // Follow / Unfollow
+            "🎞", // Past streams
+            "👤", // The channel
+            "🎧", // Audio only
+            "🔤", // Closed captions
+            "🌙", // Sleep timer
+            "📱", // Open on your phone
+            "📊", // Stream health
+            "✓", // Mark as watched and close
+    };
+
+    /** Where a row goes in {@link #MENU_ORDER}; one it doesn't name goes after them, in the order it was added. */
+    static int menuRank(String title) {
+        for (int i = 0; i < MENU_ORDER.length; i++) if (title != null && title.startsWith(MENU_ORDER[i])) return i;
+        return MENU_ORDER.length;
     }
 
-    void bottomRows(List<Sheet.Row> rows) {
+    /** An options menu: the screen's rows first and last, this stream's own ({@code own}) between, most used first. */
+    void menuRows(List<Sheet.Row> rows, java.util.function.Consumer<List<Sheet.Row>> own) {
+        host.topRows(this, rows);
+        List<Sheet.Row> mine = new java.util.ArrayList<>();
+        own.accept(mine);
+        mostUsedFirst(mine);
+        rows.addAll(mine);
         host.bottomRows(this, rows);
+    }
+
+    /** A stream's own rows in {@link #MENU_ORDER}; the sort is stable, so rows of one kind keep their order. */
+    static void mostUsedFirst(List<Sheet.Row> rows) {
+        rows.sort(java.util.Comparator.comparingInt(r -> menuRank(r.title)));
+    }
+
+    /** The web players (Twitch's, YouTube's) draw their video 16:9 in their page. */
+    static final float WEB_RATIO = 16f / 9;
+
+    /** The video's box in a view {@code w} × {@code h} at its shape ({@code ratio}: width / height), as big as fits: {left, top, width, height}. */
+    static int[] fit(int w, int h, float ratio) {
+        int vw = w, vh = Math.round(w / ratio);
+        if (vh > h) {
+            vh = h;
+            vw = Math.round(h * ratio);
+        }
+        return new int[]{(w - vw) / 2, (h - vh) / 2, vw, vh};
     }
 
     static final float[] SPEEDS = {1f, 1.25f, 1.5f, 1.75f, 2f};
@@ -449,8 +627,7 @@ abstract class StreamView {
     }
 
     static float nextSpeed(float s) {
-        float[] steps = {1f, 1.25f, 1.5f, 1.75f, 2f};
-        for (int i = 0; i < steps.length; i++) if (Math.abs(steps[i] - s) < 0.01f) return steps[(i + 1) % steps.length];
+        for (int i = 0; i < SPEEDS.length; i++) if (Math.abs(SPEEDS[i] - s) < 0.01f) return SPEEDS[(i + 1) % SPEEDS.length];
         return 1f;
     }
 

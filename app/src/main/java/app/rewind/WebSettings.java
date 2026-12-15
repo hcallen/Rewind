@@ -174,11 +174,11 @@ final class WebSettings {
                 .bool("autoNext", SettingsActivity.label("autoNext"), SettingsActivity.note("autoNext"), s::autoNext, s::setAutoNext)
                 .bool("captions", SettingsActivity.label("captions"), SettingsActivity.note("captions"), s::captions, s::setCaptions)
                 .bool("evenVolume", SettingsActivity.label("evenVolume"), SettingsActivity.note("evenVolume"), s::evenVolume, s::setEvenVolume)
-                .ints("seekStep", SettingsActivity.label("seekStep"), SettingsActivity.note("seekStep"), new int[]{10, 15, 30}, n -> n + " s", s::seekStepSec, s::setSeekStepSec)
-                .ints("maxQuality", SettingsActivity.label("maxQuality"), SettingsActivity.note("maxQuality"), new int[]{0, 1080, 720, 480, 360},
-                        q -> q == 0 ? "Best available" : q + "p", s::maxQuality, s::setMaxQuality)
-                .ints("reminder", SettingsActivity.label("reminder"), SettingsActivity.note("reminder"), new int[]{0, 1, 2, 3, 4},
-                        h -> h == 0 ? "Off" : "After " + h + (h == 1 ? " hour" : " hours"), Stats::reminderHours, Stats::setReminderHours)
+                .ints("seekStep", SettingsActivity.label("seekStep"), SettingsActivity.note("seekStep"), Options.SEEK_STEPS, Options::seekName, s::seekStepSec, s::setSeekStepSec)
+                .ints("maxQuality", SettingsActivity.label("maxQuality"), SettingsActivity.note("maxQuality"), Options.QUALITIES,
+                        Options::qualityName, s::maxQuality, s::setMaxQuality)
+                .ints("reminder", SettingsActivity.label("reminder"), SettingsActivity.note("reminder"), Options.REMINDER_HOURS,
+                        Options::reminderName, Stats::reminderHours, Stats::setReminderHours)
                 .hidden(s));
         Group watching = out.get(out.size() - 1);
         // Like the TV: the seek bar's pictures for the services shown.
@@ -192,8 +192,12 @@ final class WebSettings {
         // Like the TV: where it sits only while it's shown.
         if (s.healthShown()) out.get(out.size() - 1).choice("healthPosition", SettingsActivity.label("healthPosition"), SettingsActivity.note("healthPosition"),
                 cornerOpts(), s::healthPosition, s::setHealthPosition);
+        watching.heading("Device status")
+                .bool("deviceShown", SettingsActivity.label("deviceShown"), SettingsActivity.note("deviceShown"), s::deviceShown, s::setDeviceShown);
+        if (s.deviceShown()) out.get(out.size() - 1).choice("devicePosition", SettingsActivity.label("devicePosition"), SettingsActivity.note("devicePosition"),
+                cornerOpts(), s::devicePosition, s::setDevicePosition);
 
-        float[] catchUps = {1.25f, 1.5f, 1.75f, 2f};
+        float[] catchUps = Options.CATCH_UP_SPEEDS;
         String[][] catchOpts = new String[catchUps.length][];
         for (int i = 0; i < catchUps.length; i++) catchOpts[i] = new String[]{String.valueOf(catchUps[i]), StreamView.speedLabel(catchUps[i])};
         String[][] endOpts = new String[LiveEnd.MODES.length][];
@@ -220,11 +224,16 @@ final class WebSettings {
         chat.heading("Position & size")
                 .choice("chatPosition", SettingsActivity.label("chatPosition"), SettingsActivity.note("chatPosition"), posOpts, () -> ChatLayout.place(s), v -> ChatLayout.setPlace(s, v))
                 .choice("chatWidth", SettingsActivity.label("chatWidth"), SettingsActivity.note("chatWidth"), sizeOpts, () -> String.valueOf(s.chatArea()), v -> s.setChatArea(Integer.parseInt(v)))
-                .ints("chatSize", SettingsActivity.label("chatSize"), SettingsActivity.note("chatSize"), new int[]{11, 13, 16, 19}, SettingsActivity::chatSizeLabel, s::chatSize, s::setChatSize)
+                .ints("chatSize", SettingsActivity.label("chatSize"), SettingsActivity.note("chatSize"), Options.CHAT_SIZES, Options::chatSizeName, s::chatSize, s::setChatSize)
                 .heading("Appearance")
-                .bool("chatBadges", SettingsActivity.label("chatBadges"), SettingsActivity.note("chatBadges"), s::chatBadges, s::setChatBadges)
-                .bool("emoteOnly", SettingsActivity.label("emoteOnly"), SettingsActivity.note("emoteOnly"), () -> !s.hideEmoteOnly(), on -> s.setHideEmoteOnly(!on))
+                .bool("chatBadges", SettingsActivity.label("chatBadges"), SettingsActivity.note("chatBadges"), s::chatBadges, s::setChatBadges);
+        // Like the TV: only when a chat that shows profile pictures is in use.
+        if (StreamView.avatarsShown())
+            chat.bool("chatAvatars", SettingsActivity.label("chatAvatars"), SettingsActivity.note("chatAvatars"), s::chatAvatars, s::setChatAvatars);
+        chat.bool("emoteOnly", SettingsActivity.label("emoteOnly"), SettingsActivity.note("emoteOnly"), () -> !s.hideEmoteOnly(), on -> s.setHideEmoteOnly(!on))
                 .bool("bots", SettingsActivity.label("bots"), SettingsActivity.note("bots"), () -> !s.hideBots(), on -> s.setHideBots(!on));
+        // Like the TV: only when a service that's shown can put support in its chat.
+        if (Support.anyShown()) chat.bool("showSupport", SettingsActivity.label("showSupport"), SettingsActivity.note("showSupport"), s::showSupport, s::setShowSupport);
         // Only Twitch says when a moderator removes a message.
         if (Provider.shown(Service.TWITCH)) chat.bool("showRemoved", SettingsActivity.label("showRemoved"), SettingsActivity.note("showRemoved"), s::showRemoved, s::setShowRemoved);
         chat.heading("Chat stats")

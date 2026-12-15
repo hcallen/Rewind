@@ -20,4 +20,16 @@ public class LiveLinkTest {
         ch.liveVideoId = "";
         assertFalse(RumbleProvider.isOn(ch, ""));
     }
+
+    /** A Twitch past stream's link (as the phone page gets it, without https:// and www.) names that video. */
+    @Test public void aTwitchPastStreamLinkIsAVideo() {
+        java.util.regex.Matcher m = TwitchProvider.VIDEO_LINK.matcher("twitch.tv/videos/2956848809?t=1h2m3s");
+        assertTrue(m.find());
+        assertEquals("2956848809", m.group(1));
+        m = TwitchProvider.VIDEO_LINK.matcher("twitch.tv/demochannel/video/123456");
+        assertTrue(m.find());
+        assertEquals("123456", m.group(1));
+        assertFalse(TwitchProvider.VIDEO_LINK.matcher("twitch.tv/demochannel").find());
+        assertFalse(TwitchProvider.VIDEO_LINK.matcher("twitch.tv/videos").find());
+    }
 }

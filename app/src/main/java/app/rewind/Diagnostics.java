@@ -109,4 +109,162 @@ final class Diagnostics {
             rows.put("Free space", Stats.bytes(root.getUsableSpace()));
         }
     }
+
+    /**
+     * The device now, for the Device status panel: its state, then {label, value} rows. Rewind's CPU share and download
+     * rate compare with the sample before, so they show from the second sample on. Rows the TV can't tell are left out.
+     */
+    static final class Device {
+        static final String[] STATES = {"Normal", "Warm", "Low on memory", "Hot"};
+        static final int[] STATE_COLORS = {Ui.ACCENT, 0xFFEBC16B, 0xFFFFB454, 0xFFFF7878};
+        private long cpuMs = -1, cpuAt, rx = -1, rxAt, storageAt = -1;
+        /** The TV refused /proc/loadavg once: not asked again (each refusal is logged by the system). */
+        private static volatile boolean noLoad;
+        private String storage = "";
+        int state;
+        final Map<String, String> rows = new LinkedHashMap<>();
+
+        void sample(Context c) {
+            rows.clear();
+            long now = SystemClock.uptimeMillis();
+            int cores = Runtime.getRuntime().availableProcessors();
+            android.app.ActivityManager am = (android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
+            android.app.ActivityManager.MemoryInfo mem = new android.app.ActivityManager.MemoryInfo();
+            if (am != null) am.getMemoryInfo(mem);
+            int thermal = -1;
+            float headroom = Float.NaN;
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                android.os.PowerManager pm = (android.os.PowerManager) c.getSystemService(Context.POWER_SERVICE);
+                if (pm != null) thermal = pm.getCurrentThermalStatus();
+                // How near the TV is to slowing itself down (1 = there); its temperatures themselves aren't open to apps.
+                if (pm != null && android.os.Build.VERSION.SDK_INT >= 30) headroom = pm.getThermalHeadroom(0);
+            }
+            state = state(mem.lowMemory, thermal);
+
+            rows.put("Device", android.os.Build.MODEL + " · Android " + android.os.Build.VERSION.RELEASE);
+            long cpu = android.os.Process.getElapsedCpuTime();
+            int share = cpuMs < 0 ? -1 : cpuPercent(cpu - cpuMs, now - cpuAt, cores);
+            cpuMs = cpu;
+            cpuAt = now;
+            String avg = noLoad ? null : read("/proc/loadavg");
+            if (avg == null) noLoad = true;
+            String load = load(avg, cores);
+            rows.put("CPU", join(share < 0 ? "" : share + "%", load, I18n.f("%s cores", String.valueOf(cores))));
+            long rss = vmRss(read("/proc/self/status"));
+            rows.put("Memory", join(rss > 0 ? I18n.f("Using %s", Stats.bytes(rss)) : "",
+                    mem.totalMem > 0 ? I18n.f("%1$s free of %2$s", Stats.bytes(mem.availMem), Stats.bytes(mem.totalMem)) : ""));
+            Runtime rt = Runtime.getRuntime();
+            rows.put("Java heap", I18n.f("%1$s of %2$s", Stats.bytes(rt.totalMemory() - rt.freeMemory()), Stats.bytes(rt.maxMemory())));
+            long got = android.net.TrafficStats.getUidRxBytes(android.os.Process.myUid());
+            String down = rx < 0 || got < 0 ? "" : I18n.f("%s down", rate(got - rx, now - rxAt));
+            rx = got;
+            rxAt = now;
+            rows.put("Network", join(network(c), down));
+            if (storageAt < 0 || now - storageAt > 30_000) { // free space barely moves: looked up every half minute
+                storage = I18n.f("%s free", Stats.bytes(c.getFilesDir().getUsableSpace()));
+                storageAt = now;
+            }
+            rows.put("Storage", storage);
+            rows.put("Display", display(c));
+            if (thermal >= 0) rows.put("Heat", join(I18n.t(heat(thermal)), nearLimit(headroom)));
+            rows.values().removeIf(String::isEmpty);
+        }
+
+        /** Worst first: too hot, low on memory, warm, else normal (an index into {@link #STATES}). */
+        static int state(boolean lowMemory, int thermal) {
+            if (thermal >= 2) return 3;
+            if (lowMemory) return 2;
+            return thermal == 1 ? 1 : 0;
+        }
+
+        /** Android's thermal status (0 none … 6 shutdown) in words. */
+        static String heat(int thermal) {
+            switch (thermal) {
+                case 0: return "Normal";
+                case 1: return "Warm";
+                case 2: return "Hot";
+                case 3: return "Very hot";
+                default: return "Too hot";
+            }
+        }
+
+        /** Thermal headroom (0 cool … 1 at the point the TV slows itself down) as "48% of its limit"; "" when the TV can't tell. */
+        static String nearLimit(float headroom) {
+            if (Float.isNaN(headroom) || headroom <= 0) return "";
+            return I18n.f("%s of its limit", Math.min(999, Math.round(headroom * 100)) + "%");
+        }
+
+        /** Rewind's share of all the cores (0–100) over a span: {@code cpuMs} of CPU time in {@code wallMs}; -1 for no span. */
+        static int cpuPercent(long cpuMs, long wallMs, int cores) {
+            if (wallMs <= 0 || cpuMs < 0 || cores <= 0) return -1;
+            return (int) Math.min(100, Math.round(100.0 * cpuMs / ((double) wallMs * cores)));
+        }
+
+        /** "Load 6.7" from /proc/loadavg's first number (the last minute's), or "" when it can't be read. */
+        static String load(String loadavg, int cores) {
+            if (loadavg == null) return "";
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("^\\s*(\\d+(?:\\.\\d+)?)\\s").matcher(loadavg);
+            return m.find() ? I18n.f("Load %s", String.format(java.util.Locale.ROOT, "%.1f", Double.parseDouble(m.group(1)))) : "";
+        }
+
+        /** The memory the app holds now (its resident set), from /proc/self/status; 0 when it isn't there. */
+        static long vmRss(String status) {
+            if (status == null) return 0;
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?m)^VmRSS:\\s+(\\d+)\\s+kB").matcher(status);
+            return m.find() ? Long.parseLong(m.group(1)) * 1024 : 0;
+        }
+
+        /** {@code bytes} over {@code ms} as "6.4 Mbps", "320 kbps". */
+        static String rate(long bytes, long ms) {
+            if (ms <= 0 || bytes < 0) return "";
+            double kbps = bytes * 8.0 / ms; // bits per ms = kbit/s
+            return kbps >= 1000 ? String.format(java.util.Locale.ROOT, "%.1f Mbps", kbps / 1000) : String.format(java.util.Locale.ROOT, "%.0f kbps", kbps);
+        }
+
+        /** The parts that have something, " · " between. */
+        static String join(String... parts) {
+            StringBuilder b = new StringBuilder();
+            for (String p : parts) {
+                if (p == null || p.isEmpty()) continue;
+                if (b.length() > 0) b.append(" · ");
+                b.append(p);
+            }
+            return b.toString();
+        }
+
+        private static String network(Context c) {
+            try {
+                android.net.ConnectivityManager cm = (android.net.ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+                android.net.NetworkCapabilities n = cm == null ? null : cm.getNetworkCapabilities(cm.getActiveNetwork());
+                if (n == null) return I18n.t("Not connected");
+                if (n.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)) return "Ethernet";
+                if (n.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) {
+                    int dbm = android.os.Build.VERSION.SDK_INT >= 29 ? n.getSignalStrength() : Integer.MIN_VALUE;
+                    return dbm > -127 && dbm < 0 ? "Wi-Fi · " + dbm + " dBm" : "Wi-Fi";
+                }
+                return I18n.t("Connected");
+            } catch (RuntimeException e) {
+                return "";
+            }
+        }
+
+        private static String display(Context c) {
+            android.view.WindowManager wm = (android.view.WindowManager) c.getSystemService(Context.WINDOW_SERVICE);
+            if (wm == null) return "";
+            android.view.Display d = wm.getDefaultDisplay();
+            android.view.Display.Mode m = d.getMode();
+            return m.getPhysicalWidth() + "×" + m.getPhysicalHeight() + " · " + Math.round(d.getRefreshRate()) + " Hz";
+        }
+
+        /** A small file's text, or null when the app may not read it. */
+        private static String read(String path) {
+            try (java.io.FileInputStream in = new java.io.FileInputStream(path)) {
+                byte[] b = new byte[4096];
+                int n = in.read(b);
+                return n <= 0 ? null : new String(b, 0, n, java.nio.charset.StandardCharsets.UTF_8);
+            } catch (Exception e) {
+                return null;
+            }
+        }
+    }
 }

@@ -1,7 +1,6 @@
 package app.rewind;
 
 import android.content.Context;
-import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -21,6 +20,7 @@ final class SeekBar extends LinearLayout {
     private final HypeGraph graph, below;
     private final FrameLayout bar;
     private final View fill, seek;
+    private final MutedTrack mutedTrack;
     private final List<View> markViews = new ArrayList<>();
     private List<Long> marks = new ArrayList<>();
     private long lastTotal;
@@ -35,7 +35,7 @@ final class SeekBar extends LinearLayout {
         setOrientation(VERTICAL);
         setClipToPadding(false); // the top row moves up for the preview
         setPadding(Ui.dp(c, 48), Ui.dp(c, 48), Ui.dp(c, 48), Ui.dp(c, 28));
-        setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xF0000000, 0x00000000}));
+        setBackground(Ui.bottomShade());
 
         top = new LinearLayout(c);
         top.setGravity(Gravity.CENTER_VERTICAL);
@@ -64,6 +64,8 @@ final class SeekBar extends LinearLayout {
         fill = new View(c);
         fill.setBackground(Ui.rounded(Ui.ACCENT, Ui.dp(c, 3)));
         bar.addView(fill, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
+        mutedTrack = new MutedTrack(c);
+        bar.addView(mutedTrack, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         seek = new View(c);
         seek.setBackground(Ui.rounded(0xFFFFFFFF, Ui.dp(c, 2)));
         seek.setVisibility(GONE);
@@ -200,6 +202,46 @@ final class SeekBar extends LinearLayout {
         }
     }
 
+    /** Twitch: the parts muted for copyright (start and length pairs in ms), in Twitch's own red; null for none. */
+    void setMuted(long[] parts) {
+        mutedTrack.parts = parts;
+        mutedTrack.invalidate();
+    }
+
+    /** Twitch's colour for muted parts on its own seek bar: rgba(212, 73, 73, 0.5). */
+    static final int MUTED_RED = 0x80D44949;
+
+    /** Where muted parts sit along a bar for a video this long: start and end, as fractions of the bar. */
+    static float[] spans(long[] parts, long total) {
+        if (parts == null || total <= 0) return new float[0];
+        float[] out = new float[parts.length - parts.length % 2];
+        int k = 0;
+        for (int i = 0; i + 1 < parts.length; i += 2) {
+            if (parts[i] >= total || parts[i + 1] <= 0) continue;
+            out[k++] = Math.max(0, parts[i]) / (float) total;
+            out[k++] = Math.min(total, parts[i] + parts[i + 1]) / (float) total;
+        }
+        return java.util.Arrays.copyOf(out, k);
+    }
+
+    private static final class MutedTrack extends View {
+        long[] parts;
+        long total;
+        private final android.graphics.Paint paint = new android.graphics.Paint();
+
+        MutedTrack(Context c) {
+            super(c);
+            paint.setColor(MUTED_RED);
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas cv) {
+            float[] s = spans(parts, total);
+            int w = getWidth(), h = getHeight();
+            for (int i = 0; i + 1 < s.length; i += 2) cv.drawRect(s[i] * w, 0, Math.max(s[i] * w + 2, s[i + 1] * w), h, paint);
+        }
+    }
+
     /** Chat activity as thin columns: faint white, hype moments orange; hanging down: faint blue, moments bright blue. */
     private static final class HypeGraph extends View {
         Hype.Map map;
@@ -236,6 +278,10 @@ final class SeekBar extends LinearLayout {
         if (total != lastTotal || (markViews.isEmpty() && !marks.isEmpty())) {
             lastTotal = total;
             drawMarks(total);
+        }
+        if (mutedTrack.total != total) {
+            mutedTrack.total = total;
+            if (mutedTrack.parts != null) mutedTrack.invalidate();
         }
         ViewGroup.LayoutParams lp = fill.getLayoutParams();
         lp.width = (int) (w * Math.min(1f, Math.max(0, pos) / (float) total));

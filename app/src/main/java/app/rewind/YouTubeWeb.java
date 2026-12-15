@@ -248,34 +248,6 @@ final class YouTubeWeb {
         return "";
     }
 
-    /** "17K watching", "1.2M" → a number. */
-    static long count(String s) {
-        Matcher m = Pattern.compile("([\\d.,]+)\\s*([KMB])?", Pattern.CASE_INSENSITIVE).matcher(s);
-        if (!m.find()) return 0;
-        String n = m.group(1);
-        String unit = m.group(2) == null ? "" : m.group(2).toUpperCase(Locale.ROOT);
-        double d;
-        try {
-            d = unit.isEmpty() ? Double.parseDouble(n.replace(",", "").replace(".", "")) : Double.parseDouble(n.replace(",", "."));
-        } catch (NumberFormatException e) {
-            return 0;
-        }
-        return (long) (d * (unit.equals("K") ? 1e3 : unit.equals("M") ? 1e6 : unit.equals("B") ? 1e9 : 1));
-    }
-
-    /** "1:02:03" → ms. */
-    private static long length(String s) {
-        long t = 0;
-        for (String part : s.replace(",", "").trim().split(":")) {
-            try {
-                t = t * 60 + Long.parseLong(part.trim());
-            } catch (NumberFormatException e) {
-                return 0;
-            }
-        }
-        return t * 1000;
-    }
-
     /** "Streamed 3 days ago" → roughly when. */
     private static long ago(String s) {
         Matcher m = Pattern.compile("(\\d+)\\s+(second|minute|hour|day|week|month|year)").matcher(s.toLowerCase(Locale.ROOT));
@@ -321,7 +293,7 @@ final class YouTubeWeb {
         c.liveVideoId = J.str(v, "videoId");
         c.liveTitle = text(v.optJSONObject("headline"));
         c.liveThumb = "https://i.ytimg.com/vi/" + c.liveVideoId + "/hqdefault_live.jpg";
-        c.viewers = count(text(v.optJSONObject("shortViewCountText")));
+        c.viewers = J.count(text(v.optJSONObject("shortViewCountText")));
         return c;
     }
 
@@ -420,7 +392,7 @@ final class YouTubeWeb {
         if (c.avatar.isEmpty()) c.avatar = pageAvatar(h);
         Object header = d.opt("header");
         Matcher subs = Pattern.compile("\"([\\d.,]+[KMB]?) subscribers\"").matcher(header == null ? "" : header.toString());
-        if (subs.find()) c.followers = count(subs.group(1));
+        if (subs.find()) c.followers = J.count(subs.group(1));
         for (JSONObject v : find(d, "videoWithContextRenderer", new ArrayList<>())) {
             String style = overlay(v);
             String vid = J.str(v, "videoId");
@@ -431,7 +403,7 @@ final class YouTubeWeb {
                     c.liveVideoId = vid;
                     c.liveTitle = text(v.optJSONObject("headline"));
                     c.liveThumb = "https://i.ytimg.com/vi/" + vid + "/hqdefault_live.jpg";
-                    c.viewers = count(text(v.optJSONObject("shortViewCountText")));
+                    c.viewers = J.count(text(v.optJSONObject("shortViewCountText")));
                 }
                 continue;
             }
@@ -440,7 +412,7 @@ final class YouTubeWeb {
             x.id = vid;
             x.title = text(v.optJSONObject("headline"));
             x.thumb = "https://i.ytimg.com/vi/" + vid + "/hqdefault.jpg";
-            x.durationMs = length(text(v.optJSONObject("lengthText")));
+            x.durationMs = J.clock(text(v.optJSONObject("lengthText")));
             if (x.durationMs > 0 && x.durationMs < 61_000) continue; // Shorts
             x.startedAt = ago(text(v.optJSONObject("publishedTimeText")));
             p.videos.add(x);
@@ -470,6 +442,7 @@ final class YouTubeWeb {
     }
 
     private static final Pattern STARTED = Pattern.compile("\"startTimestamp\":\"([^\"]+)\"");
+    private static final Pattern DVR = Pattern.compile("\"isLiveDvrEnabled\":(true|false)");
     private static final Pattern OWNER_PICTURE = Pattern.compile(
             "\"videoOwnerRenderer\":\\{\"thumbnail\":\\{\"thumbnails\":\\[\\{\"url\":\"(https://[^\"\\\\]+)\"");
     private static final Pattern PUBLISH_DATE = Pattern.compile("\"publishDate\":\"([^\"]+)\"");
@@ -539,6 +512,17 @@ final class YouTubeWeb {
         } catch (IOException e) {
             return 0;
         }
+    }
+
+    /** Whether a stream live now can be rewound (its watch page says), or null when it doesn't say or isn't live now. */
+    static Boolean liveDvr(String videoId) throws IOException {
+        return dvrIn(watchPage(videoId));
+    }
+
+    static Boolean dvrIn(String html) {
+        if (!html.contains("\"isLiveNow\":true")) return null; // ended since: its recording plays whole
+        Matcher m = DVR.matcher(html);
+        return m.find() ? Boolean.valueOf(m.group(1)) : null;
     }
 
     static List<Channel> search(String q) throws IOException {

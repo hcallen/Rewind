@@ -16,7 +16,6 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -373,7 +372,9 @@ public class SettingsActivity extends Activity {
                 {"chatWidth", "Chat width", "How wide the chat panel is (all services)"},
                 {"chatSize", "Chat text size", chatAll},
                 {"chatBadges", "Show chat badges", "Moderator, VIP, subscriber and other badges before names · Kick, Twitch and Rumble chat, and YouTube chat replay"},
+                {"chatAvatars", "Show profile pictures", "Chatters' pictures before their names · YouTube and Rumble chat"},
                 {"emoteOnly", "Show emote-only messages", "Messages with only emotes or emoji · " + chatAll},
+                {"showSupport", "Show support", "Subs, gifts, raids, Bits, Kicks, Super Chats, rants and tips · live chat, and Twitch and YouTube chat replay"},
                 {"bots", "Show bots & !commands", "Chat bots like Nightbot and StreamElements, and messages starting with ! · " + chatAll},
                 {"showRemoved", "Show messages moderators remove", "Twitch chat: kept, dimmed and labelled Deleted, Timed out or Banned; off: they disappear"},
                 {"chatStats", "Collect chat stats", "Counts chat in the background while it runs: messages, chatters, top emotes, moderator actions and more"},
@@ -382,6 +383,8 @@ public class SettingsActivity extends Activity {
                 {"chatStatsKeep", "Keep chat stats history", "Saves each stream's chat stats when you leave it, to look at again in History & storage (or download as JSON from your phone)"},
                 {"healthShown", "Show stream health", "A panel over the video: playing or buffering, the video's size and bitrate, buffer, delay and dropped frames; also in the options (Hold OK)"},
                 {"healthPosition", "Stream health position", "The corner of the video it sits in; with Chat stats in the same corner, it sits above it"},
+                {"deviceShown", "Show device status", "A panel over the video: the TV's memory, CPU, network, storage and heat, shown once in multi-view too; also in the options (Hold OK)"},
+                {"devicePosition", "Device status position", "The corner of the screen it sits in; with other panels in the same corner, it sits below them"},
                 {"reminder", "Watch-time reminder", "A pop-up once a day when you've watched that long"},
                 {"autoUpdate", "Check for updates automatically", "Once a day when Rewind opens"},
         };
@@ -478,7 +481,7 @@ public class SettingsActivity extends Activity {
                     int count = 0;
                     for (Service x : Service.values()) if (Provider.shown(x)) count++;
                     if (count <= 1) {
-                        Toast.makeText(this, I18n.t("Keep at least one service"), Toast.LENGTH_SHORT).show();
+                        Ui.notice(this, I18n.t("Keep at least one service"));
                         return;
                     }
                 }
@@ -562,17 +565,15 @@ public class SettingsActivity extends Activity {
         toggle(label("autoNext"), note("autoNext"), store.autoNext(), store::setAutoNext);
         toggle(label("captions"), note("captions"), store.captions(), store::setCaptions);
         toggle(label("evenVolume"), note("evenVolume"), store.evenVolume(), store::setEvenVolume);
-        int[] seekSteps = {10, 15, 30};
-        choose(label("seekStep"), note("seekStep"), store.seekStepSec() + " s",
-                names(seekSteps, n -> n + " s"), at(seekSteps, store.seekStepSec()), i -> store.setSeekStepSec(seekSteps[i]));
-        int[] qualitySteps = {0, 1080, 720, 480, 360};
-        java.util.function.IntFunction<String> qualityName = q -> q == 0 ? "Best available" : q + "p";
-        choose(label("maxQuality"), note("maxQuality"), qualityName.apply(store.maxQuality()),
-                names(qualitySteps, qualityName), at(qualitySteps, store.maxQuality()), i -> store.setMaxQuality(qualitySteps[i]));
+        int[] seekSteps = Options.SEEK_STEPS;
+        choose(label("seekStep"), note("seekStep"), Options.seekName(store.seekStepSec()),
+                names(seekSteps, Options::seekName), at(seekSteps, store.seekStepSec()), i -> store.setSeekStepSec(seekSteps[i]));
+        int[] qualitySteps = Options.QUALITIES;
+        choose(label("maxQuality"), note("maxQuality"), Options.qualityName(store.maxQuality()),
+                names(qualitySteps, Options::qualityName), at(qualitySteps, store.maxQuality()), i -> store.setMaxQuality(qualitySteps[i]));
         int rh = Stats.reminderHours();
-        java.util.function.IntFunction<String> remindName = h -> h == 0 ? "Off" : "After " + h + (h == 1 ? " hour" : " hours");
-        choose(label("reminder"), note("reminder"), remindName.apply(rh),
-                names(new int[]{0, 1, 2, 3, 4}, remindName), rh, Stats::setReminderHours);
+        choose(label("reminder"), note("reminder"), Options.reminderName(rh),
+                names(Options.REMINDER_HOURS, Options::reminderName), at(Options.REMINDER_HOURS, rh), i -> Stats.setReminderHours(Options.REMINDER_HOURS[i]));
         List<Store.Followed> hidden = store.hiddenChannels();
         final int hiddenIdx = idx;
         link(I18n.f("Hidden channels (%d)", hidden.size()), hidden.isEmpty() ? "Hide a channel from its page, or hold OK on its tile, to stop it being suggested" : "Choose one to show it again", () -> {
@@ -596,6 +597,9 @@ public class SettingsActivity extends Activity {
         group("Stream health");
         toggle(label("healthShown"), note("healthShown"), store.healthShown(), store::setHealthShown);
         if (store.healthShown()) cornerRow("healthPosition", store.healthPosition(), store::setHealthPosition);
+        group("Device status");
+        toggle(label("deviceShown"), note("deviceShown"), store.deviceShown(), store::setDeviceShown);
+        if (store.deviceShown()) cornerRow("devicePosition", store.devicePosition(), store::setDevicePosition);
     }
 
     /** A choice of corner (Stream health, Chat stats). */
@@ -606,14 +610,24 @@ public class SettingsActivity extends Activity {
 
     /** The saved chat stats, newest first; each opens on its own page. */
     private void savedChatStats() {
-        Sheet pending = Sheet.show(this, "Saved chat stats", rows ->
-                rows.add(new Sheet.Row("Loading…", null, () -> {}, false)));
+        loadThenShow("saved", ChatStatsHistory::all, all -> {
+            if (all.length() > 0) showSavedChatStats(all);
+        });
+    }
+
+    /**
+     * Something read in the background before its page opens: the pill says "Loading…" meanwhile, and the page opens
+     * only if nothing else was opened in between.
+     */
+    private <T> void loadThenShow(String key, java.util.function.Supplier<T> load, java.util.function.Consumer<T> show) {
+        Sheet before = Sheet.current(this);
+        ProgressPill pill = ProgressPill.of(this);
+        pill.begin(key, I18n.t("Loading…"));
         io.execute(() -> {
-            org.json.JSONArray all = ChatStatsHistory.all();
+            T got = load.get();
             main.post(() -> {
-                if (isFinishing() || isDestroyed() || Sheet.current(this) != pending) return;
-                if (all.length() == 0) Sheet.close(this);
-                else showSavedChatStats(all);
+                pill.end(key);
+                if (!isFinishing() && !isDestroyed() && Sheet.current(this) == before) show.accept(got);
             });
         });
     }
@@ -651,7 +665,7 @@ public class SettingsActivity extends Activity {
 
     private void live() {
         title("Live streams", "Catching up, live pop-ups and what happens when a stream ends.");
-        float[] catchUps = {1.25f, 1.5f, 1.75f, 2f};
+        float[] catchUps = Options.CATCH_UP_SPEEDS;
         String[] catchUpNames = new String[catchUps.length];
         int catchUpNow = 0;
         for (int k = 0; k < catchUps.length; k++) {
@@ -681,13 +695,16 @@ public class SettingsActivity extends Activity {
                 ChatLayout.labels(), ChatLayout.indexOf(ChatLayout.place(store)), i -> ChatLayout.setPlace(store, ChatLayout.PLACES[i]));
         choose(label("chatWidth"), note("chatWidth"), ChatLayout.sizeLabel(store.chatArea()),
                 ChatLayout.sizeLabels(), store.chatArea(), store::setChatArea);
-        int[] textSteps = {11, 13, 16, 19};
-        choose(label("chatSize"), note("chatSize"), chatSizeLabel(store.chatSize()),
-                names(textSteps, SettingsActivity::chatSizeLabel), at(textSteps, store.chatSize()), i -> store.setChatSize(textSteps[i]));
+        int[] textSteps = Options.CHAT_SIZES;
+        choose(label("chatSize"), note("chatSize"), Options.chatSizeName(store.chatSize()),
+                names(textSteps, Options::chatSizeName), at(textSteps, store.chatSize()), i -> store.setChatSize(textSteps[i]));
         group("Appearance");
         toggle(label("chatBadges"), note("chatBadges"), store.chatBadges(), store::setChatBadges);
+        if (StreamView.avatarsShown())
+            toggle(label("chatAvatars"), note("chatAvatars"), store.chatAvatars(), store::setChatAvatars);
         toggle(label("emoteOnly"), note("emoteOnly"), !store.hideEmoteOnly(), on -> store.setHideEmoteOnly(!on));
         toggle(label("bots"), note("bots"), !store.hideBots(), on -> store.setHideBots(!on));
+        if (Support.anyShown()) toggle(label("showSupport"), note("showSupport"), store.showSupport(), store::setShowSupport);
         if (Provider.shown(Service.TWITCH)) toggle(label("showRemoved"), note("showRemoved"), store.showRemoved(), store::setShowRemoved);
         group("Chat stats");
         toggle(label("chatStats"), note("chatStats"), store.chatStats(), store::setChatStats);
@@ -734,12 +751,7 @@ public class SettingsActivity extends Activity {
         field.setTextColor(Ui.TEXT);
         field.setSingleLine(true);
         field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
-        StateListDrawable bg = new StateListDrawable();
-        android.graphics.drawable.GradientDrawable f = Ui.rounded(Ui.CARD, Ui.dp(this, 10));
-        f.setStroke(Ui.dp(this, 2), Ui.ACCENT);
-        bg.addState(new int[]{android.R.attr.state_focused}, f);
-        bg.addState(new int[]{}, Ui.rounded(Ui.CARD, Ui.dp(this, 10)));
-        field.setBackground(bg);
+        field.setBackground(Ui.fieldBg(this, Ui.CARD, 2));
         field.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
         field.setTag(idx++);
         LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
@@ -749,7 +761,7 @@ public class SettingsActivity extends Activity {
         save.setOnClickListener(v -> {
             store.setHiddenChatters(service, field.getText().toString());
             field.setText(store.hiddenChattersText(service));
-            Toast.makeText(this, I18n.t(store.hiddenChattersText(service).isEmpty() ? "No hidden chatters" : "Saved"), Toast.LENGTH_SHORT).show();
+            Ui.notice(this, I18n.t(store.hiddenChattersText(service).isEmpty() ? "No hidden chatters" : "Saved"));
         });
         field.setOnEditorActionListener((v, id, e) -> {
             save.requestFocus();
@@ -785,12 +797,7 @@ public class SettingsActivity extends Activity {
         field.setSingleLine(true);
         field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
-        StateListDrawable bg = new StateListDrawable();
-        android.graphics.drawable.GradientDrawable f = Ui.rounded(Ui.CARD, Ui.dp(this, 10));
-        f.setStroke(Ui.dp(this, 2), Ui.ACCENT);
-        bg.addState(new int[]{android.R.attr.state_focused}, f);
-        bg.addState(new int[]{}, Ui.rounded(Ui.CARD, Ui.dp(this, 10)));
-        field.setBackground(bg);
+        field.setBackground(Ui.fieldBg(this, Ui.CARD, 2));
         field.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
         LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
         flp.setMargins(Ui.dp(this, 8), 0, Ui.dp(this, 12), 0);
@@ -815,12 +822,14 @@ public class SettingsActivity extends Activity {
                     field.requestFocus();
                     return;
                 }
-                Toast.makeText(this, I18n.t("Adding…"), Toast.LENGTH_SHORT).show();
+                ProgressPill pill = ProgressPill.of(this);
+                pill.begin("import", I18n.t("Adding…"));
                 io.execute(() -> {
                     String msg = Importer.run(names, s.name().toLowerCase(Locale.ROOT));
                     main.post(() -> {
+                        pill.end("import");
                         if (isFinishing() || isDestroyed()) return;
-                        Toast.makeText(this, J.brief(I18n.t(msg)), Toast.LENGTH_LONG).show();
+                        Ui.notice(this, J.brief(I18n.t(msg)));
                         if (msg.startsWith("Imported") || msg.startsWith("All")) field.setText("");
                     });
                 });
@@ -836,11 +845,13 @@ public class SettingsActivity extends Activity {
     }
 
     private void importTwitch() {
-        Toast.makeText(this, I18n.t("Getting the channels you follow on Twitch…"), Toast.LENGTH_SHORT).show();
+        ProgressPill pill = ProgressPill.of(this);
+        pill.begin("twitchFollows", I18n.t("Getting the channels you follow on Twitch…"));
         io.execute(() -> {
             String msg = Importer.importTwitchAccount();
             main.post(() -> {
-                if (!isFinishing() && !isDestroyed()) Toast.makeText(this, J.brief(I18n.t(msg)), Toast.LENGTH_LONG).show();
+                pill.end("twitchFollows");
+                if (!isFinishing() && !isDestroyed()) Ui.notice(this, J.brief(I18n.t(msg)));
             });
         });
     }
@@ -873,7 +884,7 @@ public class SettingsActivity extends Activity {
                 WebTwitch.cancel();
                 p.signOut();
                 TwitchPlayerLogin.signOut();
-                Toast.makeText(this, I18n.t("Signed out of Twitch"), Toast.LENGTH_SHORT).show();
+                Ui.notice(this, I18n.t("Signed out of Twitch"));
                 rebuild(my);
             });
         }
@@ -943,15 +954,17 @@ public class SettingsActivity extends Activity {
     private void history() {
         title("History & storage", "What Rewind remembers about your watching, and the space its saved files take, kept only on this TV. Clear any of it here.");
         final int request = ++historyRequest, saved = savedCount.shown;
+        final String wait = "history#" + request; // this count's own: an earlier one ending can't take its pill down
         if (savedCount.stale()) io.execute(() -> {
             int count = ChatStatsHistory.all().length();
             main.post(() -> {
+                ProgressPill.of(this).end(wait);
                 if (isDestroyed() || isFinishing() || request != historyRequest || !HISTORY.equals(section)) return;
                 if (savedCount.counted(count)) build(false);
             });
         });
-        if (saved < 0) {
-            link("Loading…", null, () -> {});
+        if (saved < 0) { // the first count: the pill says so, the rows come with it
+            ProgressPill.of(this).begin(wait, I18n.t("Loading…"));
             return;
         }
         String lastGroup = null;
@@ -963,24 +976,15 @@ public class SettingsActivity extends Activity {
         link(I18n.f("Saved chat stats (%d)", saved), saved == 0 ? "Each stream's chat stats are saved when you leave it (Settings ▶ Chat ▶ Chat stats)"
                 : "Choose one to see its stats", this::savedChatStats);
         group("Storage");
-        link("Storage dashboard", null, () -> {
-            Sheet sheet = Sheet.show(this, "Storage dashboard", rows ->
-                    rows.add(new Sheet.Row("Loading…", null, () -> {}, false)));
-            io.execute(() -> {
-                Diagnostics.Storage storage = new Diagnostics.Storage();
-                main.post(() -> {
-                    if (!isFinishing() && !isDestroyed() && Sheet.current(this) == sheet)
-                        diagnostics("Storage dashboard", storage.rows);
-                });
-            });
-        });
+        link("Storage dashboard", null, () -> loadThenShow("storage", Diagnostics.Storage::new,
+                storage -> diagnostics("Storage dashboard", storage.rows)));
         final int my = idx;
         View cache = row("Clear cache", "Saved pictures, emotes, hype maps and web pages · they download again when needed", "…", () ->
                 Sheet.show(this, I18n.t("Clear cache") + "?", rows -> {
                     rows.add(new Sheet.Row("🗑  Yes, clear it", null, () -> {
                         CacheLimit.clearAll(() -> {
                             if (isDestroyed()) return;
-                            Toast.makeText(this, I18n.t("Cleared"), Toast.LENGTH_SHORT).show();
+                            Ui.notice(this, I18n.t("Cleared"));
                             rebuild(my);
                         });
                     }, false));
@@ -1008,7 +1012,7 @@ public class SettingsActivity extends Activity {
             Sheet.show(this, I18n.t(label) + "?", rows -> {
                 rows.add(new Sheet.Row("🗑  Yes, clear it", null, () -> {
                     clear.run();
-                    Toast.makeText(this, I18n.t("Cleared"), Toast.LENGTH_SHORT).show();
+                    Ui.notice(this, I18n.t("Cleared"));
                     rebuild(my);
                 }, false));
                 rows.add(new Sheet.Row("✕  Keep it", null, () -> {
@@ -1020,23 +1024,8 @@ public class SettingsActivity extends Activity {
     private void about() {
         title("About & updates", I18n.f("Rewind %s · a lightweight TV app for BitChute, Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube.", BuildConfig.VERSION_NAME));
         final int my = idx;
-        link("Check for updates", "Looks for a newer Rewind on GitHub; your follows, settings and keys stay when it updates", () -> {
-            Toast.makeText(this, I18n.t("Checking for updates…"), Toast.LENGTH_SHORT).show();
-            io.execute(() -> {
-                try {
-                    Updater.Release r = Updater.check();
-                    main.post(() -> {
-                        if (isFinishing()) return;
-                        if (r == null) Toast.makeText(this, I18n.f("Rewind %s is the latest version.", BuildConfig.VERSION_NAME), Toast.LENGTH_LONG).show();
-                        else Updater.offer(this, r, io);
-                    });
-                } catch (Exception e) {
-                    main.post(() -> {
-                        if (!isFinishing() && !isDestroyed()) Toast.makeText(this, I18n.f("Couldn't check for updates: %s", e.getMessage()), Toast.LENGTH_LONG).show();
-                    });
-                }
-            });
-        });
+        link("Check for updates", "Looks for a newer Rewind on GitHub; your follows, settings and keys stay when it updates",
+                () -> Updater.checkAndOffer(this)); // the same check as from the phone page
         toggle(label("autoUpdate"), note("autoUpdate"), Updater.autoCheck(), Updater::setAutoCheck);
         link("Startup diagnostics", null, () -> diagnostics("Startup diagnostics", Diagnostics.startup()));
         group("Privacy");
@@ -1065,10 +1054,6 @@ public class SettingsActivity extends Activity {
 
     static String liveSortLabel(String s) {
         return s.equals("newest") ? "Most recently started" : s.equals("name") ? "By name" : "Most viewers";
-    }
-
-    static String chatSizeLabel(int sp) {
-        return sp <= 11 ? "Small" : sp <= 13 ? "Medium" : sp <= 16 ? "Large" : "Extra large";
     }
 
     private void moveRow(List<String> order, int from, int to, int firstIdx) {

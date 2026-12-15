@@ -3,7 +3,6 @@ package app.rewind;
 import android.app.Activity;
 import android.os.Handler;
 import android.os.Looper;
-import android.widget.Toast;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -127,7 +126,7 @@ final class WebTwitch {
                     finish(my, "done", "Signed in to Twitch" + (name.isEmpty() ? "" : " as " + name) + ".");
                     new Handler(Looper.getMainLooper()).post(() -> {
                         if (my != gen || d.generation != t.auth().generation()) return;
-                        Toast.makeText(Provider.app, I18n.t("Signed in to Twitch from the phone & computer page"), Toast.LENGTH_LONG).show();
+                        Ui.notice(Provider.app, I18n.t("Signed in to Twitch from the phone & computer page"));
                         Activity a = App.current();
                         if (a instanceof SettingsActivity || a instanceof MainActivity) a.recreate();
                     });

@@ -26,6 +26,8 @@ final class TwitchWarm {
     static WebView make(Activity a) {
         WebView w = new WebView(new WebContext(a));
         EvenVolume.add(w); // in every frame of every page it loads
+        Embed.everyFrame(w, Embed.TWITCH_AD_OVERLAY);
+        Embed.everyFrame(w, Embed.YOUTUBE_FRAME); // YouTube's 720p60 and 1080p60 on the Fire TV, and its Stream health
         android.webkit.WebSettings s = w.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);

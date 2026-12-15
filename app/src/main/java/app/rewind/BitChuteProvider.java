@@ -291,7 +291,7 @@ final class BitChuteProvider extends Provider {
             if (!ID.matcher(v.id).matches()) continue;
             v.title = J.html(J.str(o, "video_name")).trim();
             v.startedAt = J.utc(J.str(o, "date_published"));
-            v.durationMs = clock(J.str(o, "duration"));
+            v.durationMs = J.clock(J.str(o, "duration"));
             v.thumb = J.str(o, "thumbnail_url");
             v.channelId = ch.id;
             v.channelLogin = J.first(ch.login, ch.id);
@@ -300,14 +300,6 @@ final class BitChuteProvider extends Provider {
             out.add(v);
         }
         return out;
-    }
-
-    /** "1:02:03" or "14:49" → ms. */
-    static long clock(String s) {
-        if (s == null || !s.matches("\\d{1,4}(:\\d{1,2}){1,2}")) return 0;
-        long ms = 0;
-        for (String p : s.split(":")) ms = ms * 60 + Long.parseLong(p);
-        return ms * 1000;
     }
 
     /** A past video's file. */
@@ -341,7 +333,7 @@ final class BitChuteProvider extends Provider {
         v.id = J.str(o, "video_id");
         v.title = J.html(J.str(o, "video_name")).trim();
         v.startedAt = J.utc(J.str(o, "date_published"));
-        v.durationMs = clock(J.str(o, "duration"));
+        v.durationMs = J.clock(J.str(o, "duration"));
         v.thumb = J.str(o, "thumbnail_url");
         v.channelId = J.str(ch, "channel_id");
         v.channelLogin = v.channelId;

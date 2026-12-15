@@ -12,8 +12,11 @@ public class KickSupportTest {
 
     @Test
     public void countsEachKindOfSupport() {
-        KickSupport.Event e = ev("App\\Events\\SubscriptionEvent", "{\"chatroom_id\":1,\"username\":\"demo\",\"months\":3}");
-        assertEquals(KickSupport.Kind.SUB, e.kind);
+        KickSupport.Event e = ev("App\\Events\\SubscriptionEvent", "{\"chatroom_id\":1,\"username\":\"demo\",\"months\":1}");
+        assertEquals(KickSupport.Kind.SUB, e.kind); // a first month: a new sub
+        assertEquals(1, e.count);
+        e = ev("App\\Events\\SubscriptionEvent", "{\"chatroom_id\":1,\"username\":\"demo\",\"months\":3}");
+        assertEquals(KickSupport.Kind.RESUB, e.kind); // another month: a renewal
         assertEquals(1, e.count);
         e = ev("GiftedSubscriptionsEvent", "{\"gifted_usernames\":[\"a\",\"b\",\"c\"],\"gifter_username\":\"demo\",\"gifted_total\":250}");
         assertEquals(KickSupport.Kind.GIFT, e.kind);
@@ -24,16 +27,28 @@ public class KickSupportTest {
         assertEquals(KickSupport.Kind.KICKS, e.kind);
         assertEquals(500, e.count);
         assertEquals("t1", e.id);
+        assertEquals("", e.who);
+        // Its shape as Kick sends it: who sent them, and what they wrote.
+        e = ev("KicksGifted", "{\"gift_transaction_id\":\"t2\",\"message\":\" great run \",\"sender\":{\"id\":1,\"username\":\"Demo42\"},"
+                + "\"gift\":{\"gift_id\":\"g\",\"name\":\"Level up\",\"amount\":500,\"type\":\"LEVEL_UP\"}}");
+        assertEquals("Demo42", e.who);
+        assertEquals("great run", e.said);
         e = ev("App\\Events\\StreamHostedEvent", "{\"message\":{\"numberOfViewers\":42},\"user\":{\"username\":\"demo\"}}");
         assertEquals(KickSupport.Kind.HOST, e.kind);
         assertEquals(42, e.viewers);
+        assertEquals("demo", e.who);
+        e = ev("GiftedSubscriptionsEvent", "{\"gifted_usernames\":[\"a\"],\"gifter_username\":\"Demo7\"}");
+        assertEquals("Demo7", e.who);
+        e = ev("App\\Events\\SubscriptionEvent", "{\"username\":\"Demo9\",\"months\":5}");
+        assertEquals("Demo9", e.who);
+        assertEquals(5, e.months);
     }
 
     @Test
     public void aRenewalSharedInChatCountsOnce() {
         String line = "{\"type\":\"%s\",\"content\":\"hi\",\"sender\":{\"username\":\"Demo\"},\"metadata\":{\"celebration\":{\"type\":\"subscription_renewed\",\"total_months\":%d}}}";
         KickSupport.Event shared = ev("App\\Events\\ChatMessageEvent", String.format(line, "celebration", 3));
-        assertEquals(KickSupport.Kind.SUB, shared.kind);
+        assertEquals(KickSupport.Kind.RESUB, shared.kind);
         KickSupport.Seen seen = new KickSupport.Seen();
         assertTrue(seen.first(ev("App\\Events\\SubscriptionEvent", "{\"username\":\"demo\",\"months\":3}").id));
         assertFalse(seen.first(shared.id));

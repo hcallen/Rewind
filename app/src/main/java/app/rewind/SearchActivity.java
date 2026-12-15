@@ -90,26 +90,15 @@ public class SearchActivity extends Activity {
 
     private LinearLayout top;
     private EditText field;
+    private TextView clearBtn;
     private TextView followBtn, langBtn;
     private LinearLayout filters, recentRow, catRow;
     private TextView recentTitle, catTitle, channelTitle, liveTitle;
-    /** Shown while live streams are being fetched. */
-    private View liveLoading;
-
-    private LinearLayout loadingRow(String label) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(Ui.dp(this, 8), Ui.dp(this, 16), 0, Ui.dp(this, 16));
-        android.widget.ProgressBar spin = new android.widget.ProgressBar(this);
-        spin.setIndeterminate(true);
-        spin.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
-        row.addView(spin, new LinearLayout.LayoutParams(Ui.dp(this, 28), Ui.dp(this, 28)));
-        TextView t = Ui.text(this, label, 15, Ui.MUTED, false);
-        t.setPadding(Ui.dp(this, 12), 0, 0, 0);
-        row.addView(t);
-        row.setVisibility(View.GONE);
-        return row;
+    /** Live streams being fetched: the screen's pill says so (with a channel search, whichever began last). */
+    private void liveLoading(boolean on) {
+        ProgressPill pill = ProgressPill.of(this);
+        if (on) pill.begin("live", I18n.t("Loading live streams…"));
+        else pill.end("live");
     }
     private GridLayout channelGrid, liveGrid;
 
@@ -168,7 +157,7 @@ public class SearchActivity extends Activity {
         field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         field.setShowSoftInputOnFocus(false);
         field.setOnClickListener(v -> showKeyboard());
-        field.setBackground(Ui.rounded(Ui.CARD, Ui.dp(this, 10)));
+        field.setBackground(Ui.fieldBg(this, Ui.CARD, 2)); // outlined while it has focus, like every text box
         field.setPadding(Ui.dp(this, 18), Ui.dp(this, 10), Ui.dp(this, 18), Ui.dp(this, 10));
         field.setOnEditorActionListener((v, id, e) -> {
             if (id == EditorInfo.IME_ACTION_SEARCH || id == EditorInfo.IME_ACTION_DONE
@@ -190,6 +179,7 @@ public class SearchActivity extends Activity {
             @Override public void afterTextChanged(Editable s) {
                 main.removeCallbacks(runSearch);
                 main.postDelayed(runSearch, 450);
+                if (clearBtn != null) clearShown();
             }
         });
         top.addView(field, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
@@ -212,9 +202,13 @@ public class SearchActivity extends Activity {
             synchronized (this) {
                 followedLive = null;
             }
+            liveSeen.clear();
             refreshAll();
         });
         top.addView(refresh, Ui.gap(this));
+        clearBtn = Ui.button(this, "Clear", R.drawable.ic_clear);
+        clearBtn.setOnClickListener(v -> clearAll());
+        top.addView(clearBtn, Ui.gap(this));
         col.addView(top);
         labels();
 
@@ -236,8 +230,6 @@ public class SearchActivity extends Activity {
         liveTitle = label(col, "");
         liveTitle.setTextSize(20);
         liveTitle.setTextColor(Ui.TEXT);
-        liveLoading = loadingRow("Loading live streams…");
-        col.addView(liveLoading);
         liveGrid = new GridLayout(this);
         liveGrid.setColumnCount(LIVE_COLUMNS);
         liveGrid.setClipChildren(false);
@@ -299,6 +291,30 @@ public class SearchActivity extends Activity {
         else for (Provider p : Provider.readyOnes()) langs |= p.service().languages();
         if (langBtn.hasFocus() && !langs) followBtn.requestFocus();
         langBtn.setVisibility(langs ? View.VISIBLE : View.GONE);
+        clearShown();
+    }
+
+    /** Clear shows only while there's something to clear: a search term, a service, a category or Following only. */
+    private void clearShown() {
+        boolean any = clearable(query(), filter, selectedCat, followingOnly);
+        if (!any && clearBtn.hasFocus()) field.requestFocus();
+        clearBtn.setVisibility(any ? View.VISIBLE : View.GONE);
+    }
+
+    static boolean clearable(String query, Service filter, String category, boolean followingOnly) {
+        return !query.isEmpty() || filter != null || category != null || followingOnly;
+    }
+
+    /** Back to a fresh Search: no search term, all services, no category, not only followed channels. */
+    private void clearAll() {
+        field.setText("");
+        main.removeCallbacks(runSearch);
+        followingOnly = false;
+        store.setCategoryFollowingOnly(false);
+        selectedCat = null;
+        pendingCat = null;
+        setFilter(null, false);
+        field.requestFocus();
     }
 
     /** Picks the language for live lists (Kick, Odysee and Twitch say what language a stream is in). */
@@ -344,35 +360,40 @@ public class SearchActivity extends Activity {
         TextView b = chip(label, active, accent, focusText);
         b.setTag(svc == null ? "all" : svc.name());
         b.setOnClickListener(v -> {
-            if (filter == svc) return;
-            filter = svc;
-            store.setCategoryService(svc);
-            fillFilters(true);
-            labels(); // the language choice shows only for services that say a stream's language
-            // Categories only show once an explicit service is filtered on.
-            categories.clear();
-            catServices.clear();
-            pendingCat = null;
-            Service catSvc = activeCategoryService();
-            if (catSvc == null) {
-                selectedCat = null;
-            } else {
-                for (String c : startingCategories(catSvc)) addCategory(c, false, catSvc);
-                if (selectedCat != null && catSvc != Service.KICK && catSvc != Service.TWITCH && catSvc != Service.ODYSEE) {
-                    boolean has = false;
-                    for (String c : categories) has |= c.equalsIgnoreCase(selectedCat);
-                    if (!has) selectedCat = null; // e.g. Just Chatting when switching to Rumble
-                } else if (selectedCat != null) {
-                    pendingCat = selectedCat; // kept if that service's categories have it
-                }
-            }
-            fillCategories(false);
-            loadTopCategories();
-            main.removeCallbacks(runSearch);
-            refreshAll();
+            if (filter != svc) setFilter(svc, true);
         });
         filters.addView(b, chipLp());
         return b;
+    }
+
+    /** Lists only this service's streams (null: all), with its categories. */
+    private void setFilter(Service svc, boolean focusChip) {
+        filter = svc;
+        store.setCategoryService(svc);
+        fillFilters(focusChip);
+        labels(); // the language choice shows only for services that say a stream's language
+        // Categories only show once an explicit service is filtered on.
+        categories.clear();
+        catServices.clear();
+        pendingCat = null;
+        Service catSvc = activeCategoryService();
+        if (catSvc == null) {
+            selectedCat = null;
+        } else {
+            for (String c : startingCategories(catSvc)) addCategory(c, false, catSvc);
+            if (selectedCat != null && catSvc != Service.KICK && catSvc != Service.TWITCH && catSvc != Service.ODYSEE) {
+                boolean has = false;
+                for (String c : categories) has |= c.equalsIgnoreCase(selectedCat);
+                if (!has) selectedCat = null; // e.g. Just Chatting when switching to Rumble
+            } else if (selectedCat != null) {
+                pendingCat = selectedCat; // kept if that service's categories have it
+            }
+        }
+        fillCategories(false);
+        loadTopCategories();
+        main.removeCallbacks(runSearch);
+        refreshAll();
+        clearShown();
     }
 
     private TextView chip(String label, boolean active, int accent, int focusText) {
@@ -483,6 +504,7 @@ public class SearchActivity extends Activity {
                 pendingCat = null;
                 selectedCat = active ? null : cat; // choosing the selected one again clears it
                 fillCategories(true);
+                clearShown();
                 if (selectedCat == null) {
                     View again = catRow.findViewWithTag(cat.toLowerCase(Locale.ROOT));
                     if (again != null) again.requestFocus();
@@ -562,6 +584,7 @@ public class SearchActivity extends Activity {
         final boolean mine = followingOnly;
         final int gen = ++searchGen;
         if (channelJob != null) channelJob.cancel(true);
+        ProgressPill.of(this).end("channels"); // an earlier search's
         channelGrid.removeAllViews();
         if (q.isEmpty()) {
             channelTitle.setVisibility(View.GONE);
@@ -588,46 +611,39 @@ public class SearchActivity extends Activity {
             showChannels(q, res, res.isEmpty() ? "None of the channels you follow match \"" + q + "\"." : "Channels you follow");
             return;
         }
-        channelTitle.setText(only == null ? "Searching channels…" : "Searching " + only.label + "…");
+        channelTitle.setVisibility(View.GONE); // until there's something to head
+        ProgressPill.of(this).begin("channels", only == null ? I18n.t("Searching channels…") : I18n.f("Searching %s…", only.label));
         List<Provider> providers = providers();
         channelJob = io.submit(() -> {
             if (gen != searchGen) return;
-            Workers.Batch pool = Workers.batch();
-            List<Future<List<Channel>>> fs = new ArrayList<>();
-            for (Provider p : providers) fs.add(pool.submit(() -> p.search(q)));
-            List<List<Channel>> lists = new ArrayList<>();
-            List<String> errors = new ArrayList<>();
-            for (int i = 0; i < fs.size(); i++) {
-                try {
-                    lists.add(fs.get(i).get());
-                } catch (InterruptedException cancelled) {
-                    pool.shutdownNow();
-                    return;
-                } catch (Exception e) {
-                    Throwable c = e.getCause() != null ? e.getCause() : e;
-                    errors.add(providers.get(i).service().label + " (" + c.getMessage() + ")");
-                }
-            }
-            pool.shutdownNow();
-            if (gen != searchGen) return;
-            List<Channel> res = interleave(lists);
-            main.post(() -> {
-                if (gen != searchGen || isFinishing()) return;
-                String err = errors.isEmpty() ? "" : " · couldn't search " + Ui.join(errors.toArray(new String[0]));
-                String title = res.isEmpty() ? (only == null ? "No channels found." : "No " + only.label + " channels found.")
-                        : (only == null ? "Channels" : I18n.f("%s channels", only.label));
-                showChannels(q, res, title + err);
+            List<java.util.concurrent.Callable<List<Channel>>> asks = new ArrayList<>();
+            for (Provider p : providers) asks.add(() -> p.search(q));
+            // Each service's channels show as soon as it answers; the title says when all have.
+            Workers.asTheyFinish(asks, (sofar, failures, last) -> {
+                if (gen != searchGen) return false;
+                List<Channel> res = interleave(answered(sofar));
+                List<String> errors = new ArrayList<>();
+                if (last) for (int i = 0; i < sofar.size(); i++) if (sofar.get(i) == null) errors.add(providers.get(i).service().label);
+                main.post(() -> {
+                    if (gen != searchGen || isFinishing()) return;
+                    String err = errors.isEmpty() ? "" : " · couldn't search " + Ui.join(errors.toArray(new String[0]));
+                    String title = res.isEmpty() ? (only == null ? "No channels found." : "No " + only.label + " channels found.")
+                            : (only == null ? "Channels" : I18n.f("%s channels", only.label));
+                    if (last) ProgressPill.of(this).end("channels");
+                    if (last || !res.isEmpty()) {
+                        channelTitle.setVisibility(View.VISIBLE);
+                        keepFocus(channelGrid, () -> showChannels(q, res, title + err));
+                    }
+                });
+                return true;
             });
         });
     }
 
     /** Hold OK on a tile: watch, open the channel, or hide it (the tile goes). */
     private void tileOptions(Channel c, Runnable gone) {
-        Sheet.show(this, c.name, rows -> {
-            if (c.live) rows.add(new Sheet.Row("▶  Watch live", null, () -> Ui.openLive(this, c, store), false));
-            if (c.live) rows.add(new Sheet.Row("➕  Multi-view", "Watch with other live streams", () -> MultiView.open(this, c), false));
-            rows.add(new Sheet.Row("👤  Open channel", "Past streams and info", () -> ChannelActivity.open(this, c), false));
-            rows.add(Ui.hideRow(this, store, c, gone));
+        Ui.channelSheet(this, store, c, () -> {
+            if (store.isHidden(c)) gone.run();
         });
     }
 
@@ -640,6 +656,7 @@ public class SearchActivity extends Activity {
         for (Channel c : res) {
             String st = c.live ? "LIVE" : (c.followers > 0 ? I18n.f("%s followers", Ui.count(c.followers)) : "");
             LinearLayout card = Ui.channelCard(this, images, c.service, c.name, c.avatar, c.live, st);
+            card.setTag(c.key()); // focus stays on it while more results arrive
             card.setOnClickListener(v -> {
                 store.addSearch(q);
                 ChannelActivity.open(this, c);
@@ -658,6 +675,20 @@ public class SearchActivity extends Activity {
         }
     }
 
+    /** A live list as it was shown, with the categories followed channels were in (Following only). */
+    private static final class LiveList {
+        final List<Channel> channels;
+        final Map<String, Service> cats;
+
+        LiveList(List<Channel> channels, Map<String, Service> cats) {
+            this.channels = channels;
+            this.cats = cats;
+        }
+    }
+
+    /** The last few live lists, for five minutes: Clear (or a filter and back) shows them again without loading. Refresh empties it. */
+    private final Recent<LiveList> liveSeen = new Recent<>(6, 5 * 60_000);
+
     /** Live streams: in the chosen category, or about what was typed. */
     private void loadLive() {
         final String q = query();
@@ -665,64 +696,94 @@ public class SearchActivity extends Activity {
         final boolean mine = followingOnly;
         final int gen = ++liveGen;
         if (liveJob != null) liveJob.cancel(true);
+        liveLoading(false); // an earlier list's
         final Service only = filter;
         liveGrid.removeAllViews();
-        liveLoading.setVisibility(View.VISIBLE);
         String where = only == null ? "" : " on " + only.label;
         liveTitle.setText((topic == null ? I18n.t("Popular live now") : q.isEmpty() ? I18n.t(topic) : "Live now: \"" + topic + "\"") + where + (mine ? " · channels you follow" : ""));
+        final String seenKey = (topic == null ? "" : topic.toLowerCase(Locale.ROOT)) + "|" + mine + "|" + only + "|" + Provider.language();
+        LiveList seen = liveSeen.get(seenKey, System.currentTimeMillis());
+        if (seen != null) {
+            if (mine && showCategories()) frontCategories(seen.cats);
+            fillLive(topic, Store.dropHidden(seen.channels), mine, false); // hidden since: still left out
+            return;
+        }
         List<Provider> providers = providers();
         if (io.isShutdown()) return;
+        liveLoading(true);
         liveJob = io.submit(() -> {
             if (gen != liveGen) return;
-            Workers.Batch pool = Workers.batch();
-            List<List<Channel>> lists = new ArrayList<>();
-            int failures = 0;
-            List<Channel> followed;
-            try {
-                List<Future<List<Channel>>> fs = new ArrayList<>();
-                for (Provider p : providers) fs.add(pool.submit(() -> Store.dropHidden(topic == null ? p.liveNow() : p.liveInCategory(topic))));
-                followed = mine ? followedLive(only) : null;
-                for (Future<List<Channel>> f : fs) {
-                    if (gen != liveGen) return;
-                    try {
-                        lists.add(f.get());
-                    } catch (InterruptedException cancelled) {
-                        return;
-                    } catch (Exception e) { // that service didn't answer: the others still show
-                        failures++;
-                    }
-                }
-            } finally {
-                pool.shutdownNow();
-            }
-            List<Channel> res;
-            Map<String, Service> theirCats = new LinkedHashMap<>();
-            if (mine) {
-                Map<String, Channel> out = new LinkedHashMap<>();
-                String tl = topic == null ? "" : topic.toLowerCase(Locale.ROOT);
-                for (Channel c : followed) {
-                    if (topic == null || matches(c.liveCategory, topic) || (!q.isEmpty() && (c.liveTitle.toLowerCase(Locale.ROOT).contains(tl) || c.name.toLowerCase(Locale.ROOT).contains(tl)))) {
-                        out.put(c.key().toLowerCase(Locale.ROOT), c);
-                    }
-                    if (!c.liveCategory.isEmpty()) theirCats.putIfAbsent(c.liveCategory, c.service);
-                }
-                java.util.Set<String> followedKeys = store.followedKeys();
-                for (List<Channel> l : lists) for (Channel c : l) {
-                    String k = c.key().toLowerCase(Locale.ROOT);
-                    if (followedKeys.contains(k)) out.putIfAbsent(k, c);
-                }
-                res = new ArrayList<>(out.values());
-                Collections.sort(res, (a, b) -> Long.compare(b.viewers, a.viewers));
-            } else {
-                res = interleave(lists);
-            }
-            final boolean allFailed = !providers.isEmpty() && failures == providers.size();
-            main.post(() -> {
-                if (gen != liveGen || isFinishing()) return;
-                if (mine && showCategories()) frontCategories(theirCats);
-                fillLive(topic, res, mine, allFailed);
+            final List<Channel> followed = mine ? followedLive(only) : null;
+            List<java.util.concurrent.Callable<List<Channel>>> asks = new ArrayList<>();
+            for (Provider p : providers) asks.add(() -> Store.dropHidden(topic == null ? p.liveNow() : p.liveInCategory(topic)));
+            // Each service's streams show as soon as it answers (a service that didn't answer: the others still show).
+            Workers.asTheyFinish(asks, (sofar, failures, last) -> {
+                if (gen != liveGen) return false;
+                liveAnswered(gen, q, topic, mine, followed, answered(sofar), failures, last, providers.size(), seenKey);
+                return true;
             });
         });
+    }
+
+    private void liveAnswered(int gen, String q, String topic, boolean mine, List<Channel> followed, List<List<Channel>> lists,
+                              int failures, boolean last, int asked, String seenKey) {
+        List<Channel> res;
+        Map<String, Service> theirCats = new LinkedHashMap<>();
+        if (mine) {
+            Map<String, Channel> out = new LinkedHashMap<>();
+            String tl = topic == null ? "" : topic.toLowerCase(Locale.ROOT);
+            for (Channel c : followed) {
+                if (topic == null || matches(c.liveCategory, topic) || (!q.isEmpty() && (c.liveTitle.toLowerCase(Locale.ROOT).contains(tl) || c.name.toLowerCase(Locale.ROOT).contains(tl)))) {
+                    out.put(c.key().toLowerCase(Locale.ROOT), c);
+                }
+                if (!c.liveCategory.isEmpty()) theirCats.putIfAbsent(c.liveCategory, c.service);
+            }
+            java.util.Set<String> followedKeys = store.followedKeys();
+            for (List<Channel> l : lists) for (Channel c : l) {
+                String k = c.key().toLowerCase(Locale.ROOT);
+                if (followedKeys.contains(k)) out.putIfAbsent(k, c);
+            }
+            res = new ArrayList<>(out.values());
+            Collections.sort(res, (a, b) -> Long.compare(b.viewers, a.viewers));
+        } else {
+            res = interleave(lists);
+        }
+        final boolean allFailed = last && asked > 0 && failures == asked;
+        final boolean whole = last && failures == 0;
+        main.post(() -> {
+            if (gen != liveGen || isFinishing()) return;
+            if (whole) liveSeen.put(seenKey, new LiveList(res, theirCats), System.currentTimeMillis()); // a list missing a service isn't kept
+            if (mine && showCategories()) frontCategories(theirCats);
+            if (!last && res.isEmpty()) return; // still loading: not "no live streams" yet
+            keepFocus(liveGrid, () -> fillLive(topic, res, mine, allFailed));
+            if (last) liveLoading(false); // else more to come
+        });
+    }
+
+    /** The lists that came back (a service still to answer, or that failed, left out). */
+    private static List<List<Channel>> answered(List<List<Channel>> sofar) {
+        List<List<Channel>> out = new ArrayList<>();
+        for (List<Channel> l : sofar) if (l != null) out.add(l);
+        return out;
+    }
+
+    /** Redraws a grid of channels; focus inside it stays on the same channel (or its first tile, if that one's gone). */
+    private void keepFocus(GridLayout grid, Runnable redraw) {
+        View f = getCurrentFocus();
+        boolean inside = false;
+        Object key = null;
+        for (View v = f; v != null && v.getParent() instanceof View; v = (View) v.getParent()) {
+            if (v.getParent() == grid) {
+                inside = true;
+                key = v.getTag();
+                break;
+            }
+        }
+        redraw.run();
+        if (!inside) return;
+        View same = key == null ? null : grid.findViewWithTag(key);
+        if (same != null) same.requestFocus();
+        else if (grid.getChildCount() > 0) grid.getChildAt(0).requestFocus();
     }
 
     /** Following only: what followed channels are streaming now goes to the front of the chips. */
@@ -749,7 +810,6 @@ public class SearchActivity extends Activity {
 
     private void fillLive(String topic, List<Channel> list, boolean mine, boolean couldntLoad) {
         liveGrid.removeAllViews();
-        liveLoading.setVisibility(View.GONE);
         if (list.isEmpty()) {
             String where = filter == null ? "" : " on " + filter.label;
             if (couldntLoad) { // not "nothing is live": the service didn't answer
@@ -767,6 +827,7 @@ public class SearchActivity extends Activity {
         int cardWdp = availDp / LIVE_COLUMNS - 16;
         for (Channel c : list) {
             LinearLayout card = Ui.liveCard(this, cardWdp, images, c, store);
+            card.setTag(c.key()); // focus stays on it while more streams arrive
             card.setOnClickListener(v -> Ui.openLive(this, c, store));
             card.setOnLongClickListener(v -> {
                 tileOptions(c, () -> {
@@ -855,9 +916,13 @@ public class SearchActivity extends Activity {
 
     private boolean keyboardOpen, eatBackUp;
 
+    /**
+     * Asked for by a press of OK, so it's an explicit request: a full-screen keyboard (the Fire TV's) turns implicit
+     * ones down, while Android still counts the keyboard as shown.
+     */
     private void showKeyboard() {
         InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-        if (imm != null) imm.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT);
+        if (imm != null) imm.showSoftInput(field, 0);
         keyboardOpen = true;
     }
 

@@ -70,6 +70,16 @@ final class Ui {
         return g;
     }
 
+    /** A text box's background: its fill, with an accent outline (strokeDp wide) while it has focus. */
+    static StateListDrawable fieldBg(Context c, int fill, int strokeDp) {
+        GradientDrawable on = rounded(fill, dp(c, 10));
+        on.setStroke(dp(c, strokeDp), ACCENT);
+        StateListDrawable s = new StateListDrawable();
+        s.addState(new int[]{android.R.attr.state_focused}, on);
+        s.addState(new int[]{}, rounded(fill, dp(c, 10)));
+        return s;
+    }
+
     /** Card background that shows an accent ring when focused. */
     static StateListDrawable cardBg(Context c) {
         GradientDrawable focused = rounded(CARD_FOCUS, dp(c, 10));
@@ -404,8 +414,15 @@ final class Ui {
         if (days == 1) return I18n.t("Yesterday");
         if (days < 7) return I18n.f("%d days ago", days);
         java.util.Locale loc = I18n.locale();
-        String pattern = android.text.format.DateFormat.getBestDateTimePattern(loc, "MMMd");
+        String pattern = android.text.format.DateFormat.getBestDateTimePattern(loc, dateSkeleton(epochMs, b));
         return new java.text.SimpleDateFormat(pattern, loc).format(new java.util.Date(epochMs));
+    }
+
+    /** "Dec 15" this year; "Dec 15, 2022" from another year, so an old stream never reads like this week's. */
+    static String dateSkeleton(long epochMs, java.util.Calendar now) {
+        java.util.Calendar a = (java.util.Calendar) now.clone();
+        a.setTimeInMillis(epochMs);
+        return a.get(java.util.Calendar.YEAR) == now.get(java.util.Calendar.YEAR) ? "MMMd" : "yMMMd";
     }
 
     static String join(String... parts) {
@@ -458,12 +475,22 @@ final class Ui {
 
     // ---------------- playing ----------------
 
+    /** The shade under every bar and hint at the foot of a player: solid black at the bottom, fading out upwards, so
+     *  the text reads over any picture and a site player's own strip there (YouTube's paused "More videos") is covered. */
+    static final int[] BOTTOM_SHADE = {0xFF000000, 0xF2000000, 0x00000000};
+
+    static GradientDrawable bottomShade() {
+        return new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, BOTTOM_SHADE);
+    }
+
     /** Opens a video; if there is a saved position, asks whether to resume. */
     static void openVideo(Activity a, Video v, Store store) {
         Store.Progress p = store.get(v);
         if (v.live && v.startedAt > 0 && !v.liveChecked) {
             // Saved as live: check it still is (it may have ended since), then open it.
-            android.widget.Toast.makeText(a, I18n.t("Checking the stream…"), android.widget.Toast.LENGTH_SHORT).show();
+            ProgressPill pill = ProgressPill.of(a);
+            String key = ProgressPill.key("open", v); // this video's own check
+            pill.begin(key, I18n.t("Checking the stream…"));
             new Thread(() -> {
                 boolean live = true;
                 long dur = v.durationMs;
@@ -486,6 +513,7 @@ final class Ui {
                 final boolean stillLive = live;
                 final long d = dur;
                 a.runOnUiThread(() -> {
+                    pill.end(key);
                     if (a.isFinishing()) return;
                     if (!stillLive) {
                         store.markEnded(v, d);
@@ -517,14 +545,8 @@ final class Ui {
         Store.Progress p = store.get(v);
         if (p != null && p.resumable()) {
             Sheet.show(a, v.title.isEmpty() ? "Video" : v.title, rows -> {
-                rows.add(new Sheet.Row("▶  Resume", I18n.f("From %s", clock(p.positionMs)), () -> {
-                    startVideo(a, v, p.positionMs);
-                    if (opened != null) opened.run();
-                }, false));
-                rows.add(new Sheet.Row("⏮  Start from the beginning", null, () -> {
-                    startVideo(a, v, 0);
-                    if (opened != null) opened.run();
-                }, false));
+                rows.add(resumeRow(a, v, p, opened));
+                rows.add(startOverRow(a, v, opened));
             });
         } else {
             startVideo(a, v, 0);
@@ -576,12 +598,51 @@ final class Ui {
         liveChoices(a, J.first(c.liveTitle, v.title, c.name), () -> openLive(a, c), v, p);
     }
 
+    /** Resume where you left off: the same row everywhere a video can be opened. */
+    static Sheet.Row resumeRow(Activity a, Video v, Store.Progress p, Runnable opened) {
+        return new Sheet.Row("▶  Resume", I18n.f("From %s", clock(p.positionMs)), () -> {
+            startVideo(a, v, p.positionMs);
+            if (opened != null) opened.run();
+        }, false);
+    }
+
+    /** From the very start: "Watch from the start" for a stream still live, "Start from the beginning" for a past one. */
+    static Sheet.Row startOverRow(Activity a, Video v, Runnable opened) {
+        return new Sheet.Row(v.live ? "⏮  Watch from the start" : "⏮  Start from the beginning", null, () -> {
+            startVideo(a, v, 0);
+            if (opened != null) opened.run();
+        }, false);
+    }
+
     /** Watch live, Resume where you left off, or Watch from the start, for a live stream you've started. */
     private static void liveChoices(Activity a, String title, Runnable live, Video v, Store.Progress p) {
-        Sheet.show(a, title.isEmpty() ? "Live stream" : title, rows -> {
+        boolean[] off = new boolean[2]; // your place, the start: there's no replay to watch them in
+        Sheet s = Sheet.show(a, title.isEmpty() ? "Live stream" : title, rows -> {
             rows.add(new Sheet.Row("🔴  Watch live", "Where the stream is now", live, false));
-            rows.add(new Sheet.Row("▶  Resume", I18n.f("From %s", clock(p.positionMs)), () -> startVideo(a, v, p.positionMs), false));
-            rows.add(new Sheet.Row("⏮  Watch from the start", null, () -> startVideo(a, v, 0), false));
+            rows.add(replayRow(resumeRow(a, v, p, null), off[0]));
+            rows.add(replayRow(startOverRow(a, v, null), off[1]));
+        });
+        checkReplay(s, v, p, off);
+    }
+
+    private static Sheet.Row replayRow(Sheet.Row r, boolean off) {
+        return off ? r.off(Replays.NOT_AVAILABLE) : r;
+    }
+
+    /** Looks up whether a live stream's replay can be watched (your place, the start), then greys out what can't. */
+    private static void checkReplay(Sheet s, Video v, Store.Progress p, boolean[] off) {
+        if (s == null || !v.live) return;
+        Workers.run(() -> {
+            Boolean saved = Replays.saved(v.service, J.first(v.channelLogin, v.channelId), v.id);
+            long now = System.currentTimeMillis();
+            boolean place = p != null && !Replays.reachable(v.service, saved, v.startedAt, p.positionMs, now);
+            boolean start = !Replays.reachable(v.service, saved, v.startedAt, 0, now);
+            if (!place && !start) return;
+            App.MAIN.post(() -> {
+                off[0] = place;
+                off[1] = start;
+                s.refresh();
+            });
         });
     }
 
@@ -620,6 +681,11 @@ final class Ui {
         else MultiView.play(a, c, v, startMs, atLive);
     }
 
+    /** The wait {@link #watchFromStart} puts up for the stream whose threads are {@code io}. */
+    static String fromStartWait(java.util.concurrent.ExecutorService io) {
+        return ProgressPill.key("fromStart", io);
+    }
+
     /** Fetches the recording of a live stream and opens it from the start (or where you left off). */
     static void watchFromStart(Activity a, Channel c, Store store, java.util.concurrent.ExecutorService io, android.os.Handler main) {
         watchFromStart(a, c, store, io, main, null);
@@ -628,17 +694,16 @@ final class Ui {
     /** {@code opened} runs once the recording's player has been started (a live player closes itself then). */
     static void watchFromStart(Activity a, Channel c, Store store, java.util.concurrent.ExecutorService io, android.os.Handler main,
                                Runnable opened) {
+        ProgressPill pill = ProgressPill.of(a);
+        String wait = fromStartWait(io);
+        pill.begin(wait, I18n.t("Checking the stream…"));
         io.execute(() -> {
-            Video rec = null;
-            try {
-                rec = Provider.of(c.service).liveRecording(c);
-            } catch (Exception ignored) {
-            }
-            final Video v = rec;
+            final Video v = Replays.recording(c, 0);
             main.post(() -> {
+                pill.end(wait);
                 if (a.isFinishing()) return;
                 if (v == null) {
-                    android.widget.Toast.makeText(a, I18n.t("This stream's recording isn't available."), android.widget.Toast.LENGTH_LONG).show();
+                    notice(a, I18n.t(Replays.NOT_AVAILABLE));
                     return;
                 }
                 openFromStart(a, v, store, opened);
@@ -658,11 +723,13 @@ final class Ui {
 
     /** Hold OK on a video: start over, watch later, mark watched, forget position, open channel. */
     static void videoOptions(Activity a, Video v, Store store, Runnable changed) {
-        Sheet.show(a, v.title.isEmpty() ? "Video" : v.title, rows -> {
+        boolean[] off = new boolean[2]; // a live stream's place and start, when there's no replay to watch them in
+        Store.Progress saved = store.get(v);
+        Sheet s = Sheet.show(a, v.title.isEmpty() ? "Video" : v.title, rows -> {
             Store.Progress p = store.get(v);
             if (v.live && v.startedAt > 0) rows.add(new Sheet.Row("🔴  Watch live", "Where the stream is now", () -> startVideoAtLive(a, v), false));
-            rows.add(new Sheet.Row("⏮  Play from the beginning", null, () -> startVideo(a, v, 0), false));
-            if (p != null && p.resumable()) rows.add(new Sheet.Row("▶  Resume", I18n.f("From %s", clock(p.positionMs)), () -> startVideo(a, v, p.positionMs), false));
+            if (p != null && p.resumable()) rows.add(replayRow(resumeRow(a, v, p, null), off[0]));
+            rows.add(replayRow(startOverRow(a, v, null), off[1]));
             boolean queued = store.inWatchLater(v);
             if (!v.live) rows.add(new Sheet.Row(queued ? "✓  Remove from Watch later" : "🕒  Add to Watch later",
                     queued ? "In your Watch later row on home" : "Save to Watch later on home", () -> {
@@ -681,13 +748,39 @@ final class Ui {
             rows.add(new Sheet.Row("👤  " + v.channelName, "Open the channel", () -> ChannelActivity.open(a, channelOf(v)), false));
             rows.add(hideRow(a, store, channelOf(v), changed));
         });
+        if (v.live && v.startedAt > 0) checkReplay(s, v, saved, off);
     }
 
     /** "Hide channel" for a tile's hold-OK menu: it's no longer suggested or shown in live lists and past streams. */
+    /**
+     * Hold OK on a channel, wherever it shows (Home's rows, recently watched, search): the same rows everywhere, then
+     * the place's own ones ({@code extra}). {@code changed} runs after following, groups or hiding change.
+     */
+    static void channelSheet(Activity a, Store store, Channel c, Runnable changed, Sheet.Row... extra) {
+        Sheet.show(a, c.name, rows -> {
+            if (c.live) rows.add(new Sheet.Row("▶  Watch live", null, () -> openLive(a, c, store), false));
+            if (c.live) rows.add(new Sheet.Row("➕  Multi-view", "Watch with other live streams", () -> MultiView.open(a, c), false));
+            rows.add(new Sheet.Row("👤  Open channel", "Past streams and info", () -> ChannelActivity.open(a, c), false));
+            boolean fol = store.isFollowed(c);
+            if (fol) {
+                java.util.List<String> gs = store.groupsOf(c);
+                rows.add(new Sheet.Row("📁  Groups", gs.isEmpty() ? "Add to a home row" : join(gs.toArray(new String[0])),
+                        () -> groupSheet(a, store, c, changed), false));
+            }
+            rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
+                if (fol) store.unfollow(c);
+                else store.follow(c);
+                if (changed != null) changed.run();
+            }, false));
+            rows.add(hideRow(a, store, c, changed));
+            java.util.Collections.addAll(rows, extra);
+        });
+    }
+
     static Sheet.Row hideRow(Activity a, Store store, Channel c, Runnable changed) {
         return new Sheet.Row("🚫  " + I18n.t("Hide channel"), I18n.t("Not shown in live lists, past streams or zapping · Settings ▶ Watching to show again"), () -> {
             store.setHidden(c, true);
-            android.widget.Toast.makeText(a, I18n.f("%s is hidden", c.name == null || c.name.isEmpty() ? c.id : c.name), android.widget.Toast.LENGTH_LONG).show();
+            notice(a, I18n.f("%s is hidden", c.name == null || c.name.isEmpty() ? c.id : c.name));
             if (changed != null) changed.run();
         }, false);
     }
@@ -725,7 +818,7 @@ final class Ui {
             rows.add(new Sheet.Row("🔖  Bookmark this spot", "Save " + clock(at), () -> {
                 store.addBookmark(v, at);
                 if (onChanged != null) onChanged.run();
-                android.widget.Toast.makeText(a, I18n.f("Bookmarked at %s", clock(at)), android.widget.Toast.LENGTH_SHORT).show();
+                notice(a, I18n.f("Bookmarked at %s", clock(at)));
             }, true));
             java.util.List<Long> bms = store.bookmarks(v);
             for (Long ms : bms) {
@@ -836,5 +929,61 @@ final class Ui {
 
     static void fullScreenBg(Activity a) {
         a.getWindow().setBackgroundDrawable(new ColorDrawable(BG));
+    }
+
+    /**
+     * A short message ("Back to live", "Saved"): the app's pill on the screen in front, without the spinner. Any thread.
+     * Between screens it waits for the next one; with no Rewind screen showing (the sleep timer, the phone page) it's
+     * Android's toast, the only kind that shows over other apps.
+     */
+    static void notice(Context c, CharSequence text) {
+        if (text == null || text.length() == 0) return;
+        App.MAIN.post(() -> notice(text.toString(), 2));
+    }
+
+    private static void notice(String text, int tries) {
+        Activity a = App.current();
+        if (a != null && !a.isFinishing() && !a.isDestroyed()) {
+            long ms = noticeMs(text);
+            ProgressPill.of(a).note(text, ms);
+            noticeText = text;
+            noticeUntil = android.os.SystemClock.uptimeMillis() + ms;
+            noticeOn = new java.lang.ref.WeakReference<>(a);
+            return;
+        }
+        if (tries > 0) {
+            App.MAIN.postDelayed(() -> notice(text, tries - 1), 400);
+            return;
+        }
+        android.widget.Toast.makeText(Provider.app, text, text.length() > 40 ? android.widget.Toast.LENGTH_LONG : android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    /** The notice up now, so a screen opened right after it ("Back to …", then the stream) shows the rest of it. Main thread. */
+    private static String noticeText;
+    private static long noticeUntil;
+    private static java.lang.ref.WeakReference<Activity> noticeOn = new java.lang.ref.WeakReference<>(null);
+
+    /** A screen came to the front (App's tracker): the notice still up on the one before carries on here. */
+    static void carryNotice(Activity a) {
+        if (noticeText == null) return;
+        long left = noticeLeft(noticeUntil, android.os.SystemClock.uptimeMillis());
+        if (left == 0) {
+            noticeText = null;
+            return;
+        }
+        if (noticeOn.get() == a) return; // back on the screen it's on
+        ProgressPill.of(a).note(noticeText, left);
+        noticeOn = new java.lang.ref.WeakReference<>(a);
+    }
+
+    /** What's left of a notice to show on the next screen; 0 when too little is left to read. */
+    static long noticeLeft(long until, long now) {
+        long left = until - now;
+        return left < 1000 ? 0 : left;
+    }
+
+    /** Long enough to read: 3 s, more for longer messages, at most 7 s. */
+    static long noticeMs(String text) {
+        return Math.max(3000, Math.min(7000, 1500 + 50L * text.length()));
     }
 }

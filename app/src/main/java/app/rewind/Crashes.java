@@ -82,7 +82,7 @@ final class Crashes {
     static String pageHtml() {
         File[] f = list();
         StringBuilder b = new StringBuilder();
-        if (f.length == 0) return "<p class=muted style='margin:0'>" + esc(I18n.t("No crashes saved. Rewind hasn't crashed, or the reports were deleted.")) + "</p>";
+        if (f.length == 0) return "<p class=muted style='margin:0'>" + J.escHtml(I18n.t("No crashes saved. Rewind hasn't crashed, or the reports were deleted.")) + "</p>";
         for (File x : f) {
             String text;
             try {
@@ -101,10 +101,10 @@ final class Crashes {
             int nl = first.indexOf('\n');
             if (nl > 0) first = first.substring(0, nl);
             if (first.length() > 140) first = first.substring(0, 140) + "…";
-            b.append("<details class=crash><summary><b>").append(esc(when)).append("</b> <span class=muted>")
-                    .append(esc(first)).append("</span></summary><pre>").append(esc(text)).append("</pre></details>");
+            b.append("<details class=crash><summary><b>").append(J.escHtml(when)).append("</b> <span class=muted>")
+                    .append(J.escHtml(first)).append("</span></summary><pre>").append(J.escHtml(text)).append("</pre></details>");
         }
-        b.append("<div class=btns><button class=ghost onclick='clearCrashes()'>").append(esc(I18n.t("Delete crash reports"))).append("</button></div>");
+        b.append("<div class=btns><button class=ghost onclick='clearCrashes()'>").append(J.escHtml(I18n.t("Delete crash reports"))).append("</button></div>");
         return b.toString();
     }
 
@@ -118,7 +118,4 @@ final class Crashes {
         }
     }
 
-    private static String esc(String s) {
-        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;");
-    }
 }

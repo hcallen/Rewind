@@ -73,8 +73,12 @@ public class EfficiencyTest {
 
     // ---------------- home ----------------
 
-    @Test public void longTitlesScrollToTheEndButNotForGood() {
+    @Test public void longTitlesScrollToTheEndButNotForGood() throws Exception {
         assertTrue(Ui.SCROLL_TIMES >= 2 && Ui.SCROLL_TIMES <= 5);
+        File f = new File("src/main/java/app/rewind/Ui.java");
+        if (!f.isFile()) f = new File("app/src/main/java/app/rewind/Ui.java");
+        // The marquee stops after that many runs (a TextView needs a device: its use is checked in the source).
+        assertTrue(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).contains("setMarqueeRepeatLimit(SCROLL_TIMES)"));
     }
 
     private static Channel channel(String id) {
@@ -189,6 +193,7 @@ public class EfficiencyTest {
                 else if (f.getType() == String.class) f.set(o, f.getName());
                 else if (f.getType() == Service.class) f.set(o, Service.RUMBLE);
                 else if (f.getType() == Video.class) f.set(o, new Video());
+                else if (f.getType() == long[].class) f.set(o, new long[]{42, 7}); // never written into, only replaced: shared
                 else fail("how is " + f + " copied?");
             }
             Object c = o instanceof Video ? ((Video) o).copy() : ((Store.Progress) o).copy();
@@ -196,8 +201,123 @@ public class EfficiencyTest {
                 if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) || f.isSynthetic()) continue;
                 f.setAccessible(true);
                 if (f.getType() == Video.class) assertNotSame(f.get(o), f.get(c));
+                else if (f.getType() == long[].class) assertArrayEquals(f.getName(), (long[]) f.get(o), (long[]) f.get(c));
                 else assertEquals(f.getName(), f.get(o), f.get(c));
             }
         }
+    }
+
+    // ---------------- multi-view sound ----------------
+
+    /** Muted streams beside others don't decode their sound; one stream on its own keeps it ready. */
+    @Test public void multiViewDecodesSoundOnlyForTheHeardStream() {
+        assertTrue(NativeStream.decodesAudio(false, true));
+        assertFalse(NativeStream.decodesAudio(true, true));
+        assertTrue(NativeStream.decodesAudio(true, false));
+        assertTrue(NativeStream.decodesAudio(false, false));
+
+        androidx.media3.common.TrackSelectionParameters start = new androidx.media3.common.TrackSelectionParameters.Builder()
+                .setMaxVideoSize(1288, 720).setMaxVideoBitrate(2_000_000).build();
+        assertSame(start, NativeStream.withAudio(start, true)); // nothing to change: no new selection
+        androidx.media3.common.TrackSelectionParameters off = NativeStream.withAudio(start, false);
+        assertTrue(off.disabledTrackTypes.contains(androidx.media3.common.C.TRACK_TYPE_AUDIO));
+        assertEquals(720, off.maxVideoHeight); // the pane's quality limits stay
+        assertEquals(2_000_000, off.maxVideoBitrate);
+        assertSame(off, NativeStream.withAudio(off, false));
+        assertEquals(start, NativeStream.withAudio(off, true));
+    }
+
+    // ---------------- multi-view quality ----------------
+
+    /** Auto quality follows the pane's size in both layouts; web players stay a step lower. */
+    @Test public void multiViewQualityFollowsThePaneSize() {
+        // Grid
+        assertEquals(720, MultiView.autoQuality(false, 2, false, false));
+        assertEquals(480, MultiView.autoQuality(false, 3, false, false));
+        assertEquals(480, MultiView.autoQuality(false, 4, false, false));
+        assertEquals(480, MultiView.autoQuality(true, 2, false, false));
+        assertEquals(360, MultiView.autoQuality(true, 4, false, false));
+        // Focus: the main view is large, the side views small, however many there are
+        for (int n = 2; n <= 4; n++) {
+            assertEquals(720, MultiView.autoQuality(false, n, true, true));
+            assertEquals(480, MultiView.autoQuality(true, n, true, true));
+            assertEquals(360, MultiView.autoQuality(false, n, true, false));
+            assertEquals(360, MultiView.autoQuality(true, n, true, false));
+        }
+    }
+
+    /** A pane's limit is kept by the quality choice, so changing it doesn't throw the buffer away. */
+    @Test public void paneLimitPicksWithinThePaneSize() {
+        androidx.media3.common.Format p1080 = new androidx.media3.common.Format.Builder().setWidth(1920).setHeight(1080).setAverageBitrate(6_000_000).build();
+        androidx.media3.common.Format p480 = new androidx.media3.common.Format.Builder().setWidth(854).setHeight(480).setAverageBitrate(1_500_000).build();
+        androidx.media3.common.Format rateOnly = new androidx.media3.common.Format.Builder().setAverageBitrate(3_000_000).build();
+        androidx.media3.common.Format unknown = new androidx.media3.common.Format.Builder().build();
+        assertTrue(PaneSelection.fits(p1080, 0, Integer.MAX_VALUE)); // no limit
+        assertFalse(PaneSelection.fits(p1080, 720, MultiView.bitrateFor(720)));
+        assertTrue(PaneSelection.fits(p480, 720, MultiView.bitrateFor(720)));
+        assertFalse(PaneSelection.fits(p480, 360, MultiView.bitrateFor(360))); // too tall
+        assertFalse(PaneSelection.fits(rateOnly, 480, MultiView.bitrateFor(480))); // listed without a size: its rate counts
+        assertTrue(PaneSelection.fits(rateOnly, 720, MultiView.bitrateFor(720)));
+        assertTrue(PaneSelection.fits(unknown, 360, MultiView.bitrateFor(360)));
+
+        PaneSelection.Limit l = new PaneSelection.Limit();
+        assertEquals(0, l.height);
+        assertEquals(Integer.MAX_VALUE, l.rate);
+        assertTrue(l.set(480, 2_000_000));
+        assertFalse(l.set(480, 2_000_000)); // the same again changes nothing
+        assertTrue(l.set(0, Integer.MAX_VALUE));
+    }
+
+    /** Native players take the pane's limit in the quality choice, never in their track settings. */
+    @Test public void paneQualityNeverResetsTheBuffer() throws Exception {
+        File f = new File("src/main/java/app/rewind/NativeStream.java");
+        if (!f.isFile()) f = new File("app/src/main/java/app/rewind/NativeStream.java");
+        String src = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+        assertTrue(src.contains("new PaneSelection(limit)"));
+        assertFalse(src.contains("setMaxVideoSize("));
+        assertFalse(src.contains("setMaxVideoBitrate(MultiView"));
+    }
+
+    // ---------------- seeking ----------------
+
+    /** Jumps land where a part of the stream (and its first whole picture) starts, never the wrong way. */
+    @Test public void jumpsLandOnAPartStart() {
+        long[] starts = {0, 10_000, 20_000, 30_000};
+        assertEquals(10_000, NativeStream.partStart(starts, 14_000, true)); // back: the part holding it
+        assertEquals(20_000, NativeStream.partStart(starts, 14_000, false)); // forward: the next part
+        assertEquals(20_000, NativeStream.partStart(starts, 20_000, true)); // already on a start
+        assertEquals(20_000, NativeStream.partStart(starts, 20_000, false));
+        assertEquals(35_000, NativeStream.partStart(starts, 35_000, false)); // past the last start: as asked
+        assertEquals(30_000, NativeStream.partStart(starts, 35_000, true));
+        assertEquals(0, NativeStream.partStart(starts, 0, true));
+        assertEquals(5_000, NativeStream.partStart(new long[0], 5_000, true)); // no parts known: as asked
+        // From anywhere, a step back never lands later and a step forward never earlier.
+        for (long from = 0; from <= 35_000; from += 700)
+            for (long step : new long[]{5_000, 10_000, 30_000}) {
+                assertTrue(NativeStream.partStart(starts, Math.max(0, from - step), true) <= Math.max(0, from - step));
+                assertTrue(NativeStream.partStart(starts, from + step, false) >= from + step);
+            }
+    }
+
+    /** A web player's start spot counts only once it plays there: a page still loading there can move itself on to live. */
+    @Test public void startSpotCountsOnceItPlays() {
+        assertTrue(WebStream.startTrusted(60_000, 60_000, 3));
+        assertTrue(WebStream.startTrusted(74_900, 60_000, 4));
+        assertFalse(WebStream.startTrusted(75_000, 60_000, 4)); // moved on 15 s: the page went somewhere else (live)
+        assertFalse(WebStream.startTrusted(60_000, 60_000, 2)); // there, but not enough loaded to play yet
+    }
+
+    /**
+     * Seek steps pressed while a web player's jump still loads count from that jump, not from the old time the page
+     * still reports (on the Fire TV: twelve steps back from 6:49:12 got to 6:48:04, the next five back only to 6:48:07).
+     */
+    @Test public void stepsDuringAJumpCountFromIt() {
+        long page = 24_552_000, jump = 24_420_000; // the page still at 6:49:12 while a jump to 6:47:00 loads
+        assertEquals(jump, WebStream.stepFrom(-1, jump, page));
+        assertFalse(WebStream.pageTimeCounts(-1, jump)); // its old time doesn't move the bar back meanwhile
+        assertEquals(24_400_000, WebStream.stepFrom(24_400_000, jump, page)); // a spot still being chosen comes first
+        assertEquals(page, WebStream.stepFrom(-1, -1, page)); // nothing in flight: from where it plays
+        assertTrue(WebStream.pageTimeCounts(-1, -1));
+        assertFalse(WebStream.pageTimeCounts(24_400_000, -1));
     }
 }

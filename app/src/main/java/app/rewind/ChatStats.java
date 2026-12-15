@@ -70,9 +70,13 @@ final class ChatStats {
     private Service service;
     private boolean replay;
     private long began, messages, subs, gifts, bits, kicks, raids, raidViewers;
+    /** Of {@link #subs}: renewals; and subs from saved sessions that didn't tell new from renewed. */
+    private long resubs, unsplitSubs;
     private long timeouts, bans, deleted, cleared;
     private Who leader;
     private final PaidChat paidChat = new PaidChat();
+    /** Super Stickers' amounts (Super Chats' are in paidChat, which also keeps the ids seen for both). */
+    private final PaidChat paidStickers = new PaidChat();
     private final Map<String, Who> chatters = new HashMap<>();
     private final Map<String, int[]> emotes = new HashMap<>();
     /** Each emote's picture. */
@@ -116,7 +120,7 @@ final class ChatStats {
         this.io = io;
         this.health = health;
         panel = health.extraPanel();
-        view = new InfoPanel(panel, this::picture);
+        view = new InfoPanel(panel, this::picture, health::roomPx);
         out = view;
         // Switched on or off elsewhere (Settings, the phone & computer page): the panel follows at once.
         a.getSharedPreferences("settings", Activity.MODE_PRIVATE).registerOnSharedPreferenceChangeListener(prefs);
@@ -297,10 +301,11 @@ final class ChatStats {
         service = s;
         replay = isReplay;
         began = SystemClock.uptimeMillis();
-        messages = subs = gifts = bits = kicks = raids = raidViewers = rantCents = 0;
+        messages = subs = gifts = bits = kicks = raids = raidViewers = paidCents = resubs = unsplitSubs = 0;
         timeouts = bans = deleted = cleared = 0;
         support.clear();
         paidChat.clear();
+        paidStickers.clear();
         leader = null;
         sessionStart = ChatStatsHistory.nextId();
         earlier = new JSONArray();
@@ -371,13 +376,18 @@ final class ChatStats {
     }
 
     /** The emotes in a message (each counted once per message, so spam in one line doesn't count twice). */
+    /** A part Top emote counts: a named picture someone sent (a support line's badge or Cheer gem is no emote). */
+    static boolean isEmote(Emotes.Part p) {
+        return !p.support && p.url != null && !p.url.isEmpty() && p.text != null && !p.text.trim().isEmpty();
+    }
+
     void emotes(List<Emotes.Part> parts) {
         if (parts == null || !on()) return;
         synchronized (this) {
             if (repeat) return;
             // Every use counts: the same emote three times in a message is three.
             for (Emotes.Part p : parts) {
-                if (p.url == null || p.url.isEmpty() || p.text == null || p.text.trim().isEmpty()) continue;
+                if (!isEmote(p)) continue;
                 String name = p.text.trim();
                 int[] n = emotes.get(name);
                 if (n == null && emotes.size() < MAX_EMOTES) {
@@ -405,6 +415,10 @@ final class ChatStats {
         scheduleCheckpoint();
         switch (kind) {
             case SUB: subs += n; break;
+            case RESUB:
+                subs += n;
+                resubs += n;
+                break;
             case GIFT: gifts += n; break;
             case KICKS: kicks += n; break;
             default:
@@ -413,18 +427,19 @@ final class ChatStats {
         }
     }
 
-    /** Support on YouTube, Rumble or Odysee, by its name in {@link #YOUTUBE_SUPPORT} … ; {@code cents}: a Rumble rant's price. */
+    /** Support on YouTube, Rumble or Odysee, by its name in {@link #YOUTUBE_SUPPORT} … ; {@code cents}: what it cost in
+     *  US dollars (a Rumble rant, an Odysee tip in dollars). */
     synchronized void support(String kind, long n, long cents) {
         if (sessionStart == 0) return;
         scheduleCheckpoint();
         long[] c = support.get(kind);
         if (c == null) support.put(kind, c = new long[1]);
         c[0] += Math.max(0, n);
-        rantCents += Math.max(0, cents);
+        paidCents += Math.max(0, cents);
     }
 
     private final Map<String, long[]> support = new HashMap<>();
-    private long rantCents;
+    private long paidCents;
     /** For stitching saved sessions together: when this one began (wall clock), messages per minute by when they were
      *  sent (epoch minute: live now, or a replay's own send times), and the part of the stream a replay covered. */
     private long sessionStart, spanFrom, spanTo, ownFrom, ownTo;
@@ -472,7 +487,7 @@ final class ChatStats {
         }
         if (kind.equals("sticker")) {
             support("Super Stickers", 1, 0);
-            paidChat.add(J.str(m, "a"));
+            paidStickers.add(J.str(m, "a"));
         }
         else if (kind.equals("gift")) support("Gifted memberships", Math.max(1, m.optLong("g", 1)), 0);
         else support("Memberships", 1, 0);
@@ -499,14 +514,10 @@ final class ChatStats {
     private final long[] subTier = new long[4], giftTier = new long[4];
     private static final String[] TIERS = {"Prime", "Tier 1", "Tier 2", "Tier 3"};
 
-    private static int tier(String plan) {
-        if (plan == null) return 1;
-        switch (plan) {
-            case "Prime": return 0;
-            case "2000": return 2;
-            case "3000": return 3;
-            default: return 1;
-        }
+    /** The tier a sub counts under: Prime as Prime, read the same way chat names it; no or an unknown plan as Tier 1. */
+    static int tier(String plan) {
+        int t = Support.tier(plan);
+        return t < 0 ? 1 : t;
     }
 
     /** A Twitch USERNOTICE: sub, resub, subgift, raid … ; {@code plan}: the sub's tier. */
@@ -514,6 +525,7 @@ final class ChatStats {
         scheduleCheckpoint();
         if ("sub".equals(kind) || "resub".equals(kind)) {
             subs++;
+            if ("resub".equals(kind)) resubs++;
             subTier[tier(plan)]++;
         } else if ("subgift".equals(kind)) {
             gifts++;
@@ -661,20 +673,12 @@ final class ChatStats {
         return !saving && service != Service.TWITCH;
     }
 
-    /** Keep role names and percentages together. Balance short lines in the overlay only. */
-    static String breakdown(List<String> values, boolean compact, boolean small) {
-        if (!compact) return String.join("  ·  ", values);
-        int limit = small ? 2 : 3;
-        int lines = (values.size() + limit - 1) / limit;
-        int start = 0;
-        StringBuilder text = new StringBuilder();
-        for (int left = lines; left > 0; left--) {
-            int end = start + (values.size() - start + left - 1) / left;
-            if (start > 0) text.append('\n');
-            text.append(String.join(" · ", values.subList(start, end)));
-            start = end;
-        }
-        return text.toString();
+    /**
+     * The parts on one line (each kept whole by its own spaces): the panel widens to fit it as far as it can, and only
+     * a line still too long wraps, between parts. The overlay's are spaced more tightly.
+     */
+    static String breakdown(List<String> values, boolean compact) {
+        return String.join(compact ? " · " : "  ·  ", values);
     }
 
     static String roleShare(int index, String amount, boolean compact) {
@@ -756,7 +760,7 @@ final class ChatStats {
         JSONObject sup = new JSONObject();
         if (service == Service.TWITCH) {
             d.put("moderation", new JSONObject().put("bans", bans).put("timeouts", timeouts).put("deleted_messages", deleted).put("chat_cleared", cleared));
-            sup.put("subs", subs).put("gifted_subs", gifts).put("bits", bits).put("raids", raids).put("raid_viewers", raidViewers);
+            sup.put("subs", subs).put("resubs", resubs).put("gifted_subs", gifts).put("bits", bits).put("raids", raids).put("raid_viewers", raidViewers);
             JSONObject st = new JSONObject(), gt = new JSONObject();
             for (int i = 0; i < TIERS.length; i++) {
                 st.put(key(TIERS[i]), subTier[i]);
@@ -765,15 +769,15 @@ final class ChatStats {
             sup.put("subs_by_tier", st).put("gifted_subs_by_tier", gt);
         }
         if (service == Service.KICK && !replay)
-            sup.put("subs", subs).put("gifted_subs", gifts).put("kicks", kicks).put("hosts", raids).put("host_viewers", raidViewers);
+            sup.put("subs", subs).put("resubs", resubs).put("gifted_subs", gifts).put("kicks", kicks).put("hosts", raids).put("host_viewers", raidViewers);
         String[] kinds = service == Service.YOUTUBE ? YOUTUBE_SUPPORT : service == Service.RUMBLE ? RUMBLE_SUPPORT
                 : service == Service.ODYSEE ? ODYSEE_SUPPORT : new String[0];
         for (String k : kinds) {
             long[] c = support.get(k);
             sup.put(key(k), c == null ? 0 : c[0]);
         }
-        if (service == Service.YOUTUBE) sup.put("paid_chat_totals", paidChat.json());
-        if (service == Service.RUMBLE) sup.put("rant_dollars", rantCents / 100.0);
+        if (service == Service.YOUTUBE) sup.put("paid_chat_totals", paidChat.json()).put("sticker_totals", paidStickers.json());
+        if (service == Service.RUMBLE) sup.put("rant_dollars", paidCents / 100.0);
         if (sup.length() > 0) d.put("support", sup);
         Whole w = whole;
         if (replay && w != null) { // Kick: the whole stream, worked out from samples
@@ -794,14 +798,82 @@ final class ChatStats {
         return d;
     }
 
-    /** "Prime 1  ·  Tier 1 13 (10 gifted)  ·  Tier 2 0  ·  Tier 3 1" */
+    /** The site's own pictures for what's counted (support, tiers, roles), by label, once loaded; emoji for the rest. */
+    private volatile Map<String, String> sitePics = java.util.Collections.emptyMap();
+    private String sitePicsFor = "";
+
+    /**
+     * Loads the pictures for the channel being counted, once (off the main thread): Twitch's badges and Cheer gem, Kick's
+     * sub badge, and the badges chat draws for roles. The panel shows emoji till then, and keeps them where there's none.
+     */
+    private void wantPictures() {
+        if (saving || (service != Service.TWITCH && service != Service.KICK)) return;
+        final Service svc = service;
+        Channel c = channel;
+        Video v = crunchFor;
+        String id = c != null ? c.id : v != null ? v.channelId : "";
+        if (id == null || id.isEmpty() || (svc + ":" + id).equals(sitePicsFor)) return;
+        sitePicsFor = svc + ":" + id;
+        sitePics = java.util.Collections.emptyMap();
+        try {
+            io.execute(() -> {
+                Map<String, String> ready = Support.sitePictures(svc, id);
+                if (!ready.isEmpty()) main.post(() -> {
+                    if (!(svc + ":" + id).equals(sitePicsFor)) return;
+                    sitePics = ready;
+                    render();
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+        }
+    }
+
+    /** The {@link Support#STATS_ICONS} label a field starts with ("Bits 1,831" → "Bits"), or null. */
+    static String iconKey(String field) {
+        String best = null;
+        int len = 0;
+        for (String k : Support.STATS_ICONS.keySet()) {
+            String t = I18n.t(k);
+            if (t.length() > len && (field.startsWith(t + " ") || field.startsWith(t + "\u00a0") || field.startsWith(t + ":"))) {
+                best = k;
+                len = t.length();
+            }
+        }
+        return best;
+    }
+
+    /** Each field with its icon in front: Twitch's picture where it has one, else chat's emoji. On screen only: saved stats stay words. */
+    private List<String> iconed(List<String> fields) {
+        if (saving) return fields;
+        Map<String, String> pics = sitePics;
+        List<String> out = new ArrayList<>(fields.size());
+        for (String f : fields) out.add(iconed(f, pics));
+        return out;
+    }
+
+    /**
+     * A field as shown: its icon ({@code pictures}' for its label, else chat's emoji) in front, and kept on one line
+     * with it ("🚀 Raids —", never a dash left on a line of its own).
+     */
+    static String iconed(String field, Map<String, String> pictures) {
+        String k = iconKey(field), pic = k == null ? null : pictures.get(k);
+        String whole = field.replace(' ', '\u00a0');
+        return k == null ? whole : InfoPanel.icon(pic != null ? pic : Support.STATS_ICONS.get(k)) + "\u00a0" + whole;
+    }
+
+    /** "Tier 1: 33 (5 gifted)": the colon keeps a tier's number apart from its count. */
+    static String tierField(String tier, String count, long gifted) {
+        return I18n.t(tier) + ": " + count + (gifted > 0 ? " (" + I18n.f("%s gifted", num(gifted)) + ")" : "");
+    }
+
+    /** "Prime: 1  ·  Tier 1: 13 (10 gifted)  ·  Tier 2: 0  ·  Tier 3: 1" */
     private String tiersText() {
         List<String> out = new ArrayList<>();
         for (int i = 0; i < TIERS.length; i++) {
             long all = subTier[i] + giftTier[i];
-            out.add(I18n.t(TIERS[i]) + " " + num(all) + (giftTier[i] > 0 ? " (" + I18n.f("%s gifted", num(giftTier[i])) + ")" : ""));
+            out.add(tierField(TIERS[i], count(all), giftTier[i]));
         }
-        return String.join("  ·  ", out);
+        return anyData(out) ? String.join("  ·  ", iconed(out)) : NONE;
     }
 
     /** " · 3 viewing sessions" once this adds up more than one; nothing for one. */
@@ -871,7 +943,10 @@ final class ChatStats {
         JSONObject sup = d.optJSONObject("support");
         if (sup != null) {
             paidChat.merge(sup.optJSONObject("paid_chat_totals"));
+            paidStickers.merge(sup.optJSONObject("sticker_totals"));
             subs += sup.optLong("subs");
+            if (sup.has("resubs")) resubs += sup.optLong("resubs");
+            else unsplitSubs += sup.optLong("subs"); // saved before new and renewed were told apart
             gifts += sup.optLong("gifted_subs");
             bits += sup.optLong("bits");
             kicks += sup.optLong("kicks");
@@ -891,7 +966,7 @@ final class ChatStats {
                     c[0] += n;
                 }
             }
-            rantCents += Math.round(sup.optDouble("rant_dollars", 0) * 100);
+            paidCents += Math.round(sup.optDouble("rant_dollars", 0) * 100);
         }
         if (e.has("spanFrom")) {
             spanFrom = spanFrom == 0 ? e.optLong("spanFrom") : Math.min(spanFrom, e.optLong("spanFrom"));
@@ -1019,7 +1094,7 @@ final class ChatStats {
         if (keep <= 0 || service == null || sessionStart == 0 || (messages == 0 && !supported)) return;
         long counted = replay ? covered : earlierCounted + SystemClock.uptimeMillis() - began;
         if (!supported && counted < 30_000 && messages < 20) return; // only a glance: not worth keeping
-        InfoPanel copy = new InfoPanel(null, null);
+        InfoPanel copy = new InfoPanel(null, null, null);
         copy.begin();
         out = copy;
         saving = true;
@@ -1059,13 +1134,13 @@ final class ChatStats {
             if (replay && v != null) {
                 e.put("channelLogin", v.channelLogin).put("channelId", v.channelId).put("videoId", v.id);
                 e.put("streamer", J.first(v.channelName, v.channelLogin)).put("title", v.title)
-                        .put("streamStart", v.startedAt).put("streamLength", v.durationMs).put("url", QrActivity.link(v, 0));
+                        .put("streamStart", v.startedAt).put("streamLength", v.durationMs).put("url", SiteLinks.link(v, 0));
                 if (v.views > 0) e.put("views", v.views);
             } else if (c != null) {
                 e.put("channelLogin", c.login).put("channelId", c.id);
                 if (!c.liveVideoId.isEmpty()) e.put("videoId", c.liveVideoId);
                 e.put("streamer", J.first(c.name, c.login, c.id)).put("title", c.liveTitle).put("streamStart", c.liveStartedAt)
-                        .put("streamLength", c.liveStartedAt > 0 ? now - c.liveStartedAt : 0).put("url", QrActivity.link(c));
+                        .put("streamLength", c.liveStartedAt > 0 ? now - c.liveStartedAt : 0).put("url", SiteLinks.link(c));
                 if (c.viewers > 0) e.put("viewers", c.viewers);
             } else return;
             long generation = ChatStatsHistory.clearGeneration;
@@ -1113,41 +1188,47 @@ final class ChatStats {
     }
 
     private void liveRows() {
+        wantPictures();
         long counted = earlierCounted + SystemClock.uptimeMillis() - began;
         title(I18n.t("Chat stats"), (counted < 60_000 ? I18n.t("Counting for under a minute") : I18n.f("Counted over %s", span(counted))) + sessionsNote());
-        // Every row shows from the start (0, or "—" until there's something to name), so the panel doesn't jump about.
+        // Every row shows from the start ("—" until there's something counted or named), so the panel doesn't jump about.
         long viewers = channel == null ? 0 : channel.viewers;
         int people = chatters.size();
-        row(ChatMetric.CHATTERS, viewers > 0 ? I18n.f("%s of %s watching", num(people), Ui.count(viewers)) + "  (" + pct(people, viewers) + ")" : num(people));
+        row(ChatMetric.CHATTERS, people > 0 && viewers > 0 ? I18n.f("%s of %s watching", num(people), Ui.count(viewers)) + "  (" + pct(people, viewers) + ")" : count(people));
         row(ChatMetric.MESSAGES, messagesText());
         topRows();
-        // Each row only for the chats that say it (shown at 0 there, so "none" reads as none).
+        // Each row only for the chats that say it (shown with a dash there, so "none" reads as none).
         boolean twitch = service == Service.TWITCH;
         rolesRow(roleCount, people);
         supportRow();
-        if (!twitch) return;
-        row(ChatMetric.BANS, num(bans));
-        row(ChatMetric.TIMEOUTS, num(timeouts));
-        row(ChatMetric.DELETED, num(deleted));
-        row(ChatMetric.CLEARED, num(cleared));
-        row(ChatMetric.TIERS, tiersText());
+        if (!twitch) {
+            earningsRow();
+            return;
+        }
+        row(ChatMetric.BANS, count(bans));
+        row(ChatMetric.TIMEOUTS, count(timeouts));
+        row(ChatMetric.DELETED, count(deleted));
+        row(ChatMetric.CLEARED, count(cleared));
         List<String> fields = new ArrayList<>();
-        if (display(ChatMetric.SUBS)) fields.add(I18n.t("Subs") + " " + num(subs));
-        if (display(ChatMetric.GIFTS)) fields.add(I18n.t("Gifted subs") + " " + num(gifts));
-        if (display(ChatMetric.BITS)) fields.add(I18n.t("Bits") + " " + num(bits));
-        if (display(ChatMetric.RAIDS)) fields.add(I18n.t("Raids") + " " + num(raids)
+        if (display(ChatMetric.SUBS)) fields.addAll(subFields(false, " "));
+        if (display(ChatMetric.GIFTS)) fields.add(I18n.t("Gifted subs") + " " + count(gifts));
+        if (display(ChatMetric.BITS)) fields.add(I18n.t("Bits") + " " + count(bits));
+        if (display(ChatMetric.RAIDS)) fields.add(I18n.t("Raids") + " " + count(raids)
                 + (raids > 0 ? " (" + I18n.f("%s viewers", num(raidViewers)) + ")" : ""));
-        if (!fields.isEmpty()) out.row("Support", String.join("  ·  ", fields));
+        if (!fields.isEmpty()) out.row("Support", anyData(fields) ? String.join("  ·  ", iconed(fields)) : NONE);
+        row(ChatMetric.TIERS, tiersText()); // under Support, which it breaks down
+        earningsRow();
     }
 
     private void pastRows() {
+        wantPictures();
         title(I18n.t("Chat stats"), null);
         Whole w = whole;
         long views = crunchFor == null ? 0 : crunchFor.views;
         if (w != null) {
             section(I18n.t("Whole stream") + " · " + span(w.durMs), I18n.f("estimated from %d samples", w.samples));
-            row(ChatMetric.CHATTERS, I18n.f("%s seen", num(w.chatters)) + (views > 0 ? "  ·  " + I18n.f("%s views", Ui.count(views)) : ""));
-            row(ChatMetric.MESSAGES, I18n.f("About %s", num(w.total)) + "  ·  " + I18n.f("%s/min on average", num(w.avg)));
+            row(ChatMetric.CHATTERS, I18n.f("%s seen", count(w.chatters)) + (views > 0 ? "  ·  " + I18n.f("%s views", Ui.count(views)) : ""));
+            row(ChatMetric.MESSAGES, w.total > 0 || saving ? I18n.f("About %s", num(w.total)) + "  ·  " + I18n.f("%s/min on average", num(w.avg)) : NONE);
             row(ChatMetric.BUSIEST, w.busiest <= 0 ? NONE : Ui.clock(w.busiestAt) + "  ·  " + num(w.busiest) + "/min"
                     + (w.avg > 0 ? "  (" + I18n.f("%s× the average", String.format(Locale.US, "%.1f", (double) w.busiest / w.avg)) + ")" : ""));
             String best = w.top.isEmpty() ? NONE : w.top.get(0);
@@ -1168,27 +1249,43 @@ final class ChatStats {
             if (rolesZero() != null) {
                 List<String> rs = new ArrayList<>();
                 for (String r : w.roles) rs.add(roleLabel(r));
-                row(ChatMetric.ROLES, rs.isEmpty() ? rolesZero() : breakdown(rs, compact(), health.small()));
+                row(ChatMetric.ROLES, rs.isEmpty() ? noRoles() : breakdown(iconed(rs), compact()));
             }
         } else if (crunching) {
             line(I18n.t("Counting the whole stream's chat…"));
         }
         section(I18n.t("This replay so far"), span(covered) + sessionsNote());
-        row(ChatMetric.CHATTERS, num(chatters.size()) + (w == null && views > 0 ? "  ·  " + I18n.f("%s views", Ui.count(views)) : ""));
+        row(ChatMetric.CHATTERS, count(chatters.size()) + (w == null && views > 0 ? "  ·  " + I18n.f("%s views", Ui.count(views)) : ""));
         row(ChatMetric.MESSAGES, messagesText());
         if (w == null) {
             topRows();
             rolesRow(roleCount, chatters.size());
             supportRow();
+            earningsRow();
         }
     }
 
     /** Shown for a stat with nothing to name yet (no emote used). */
     private static final String NONE = "—";
 
+    /** The Support row: its kinds, or a dash while there's none (the overlay leaves out kinds still at 0). */
+    static String supportText(List<String> fields, boolean compact) {
+        return fields.isEmpty() ? NONE : breakdown(fields, compact);
+    }
+
     /** "412  ·  323/min now  ·  Peak 364/min" (the peak once a whole minute has been counted). */
     private String messagesText() {
-        return num(messages) + "  ·  " + I18n.f("%s/min now", num(pace())) + "  ·  " + (peak > 0 ? I18n.f("Peak %s/min", num(peak)) : I18n.f("Peak %s/min", NONE));
+        if (messages == 0 && !saving) return NONE;
+        return messagesText(messages, pace(), peak);
+    }
+
+    /**
+     * "1,724 · 230/min now · Peak 230/min". The peak is the busiest full minute, but never shown below the pace now
+     * (which, in a minute just begun, is worked out from what there is of it).
+     */
+    static String messagesText(long messages, int now, int peak) {
+        int top = Math.max(peak, now);
+        return num(messages) + "  ·  " + I18n.f("%s/min now", num(now)) + "  ·  " + I18n.f("Peak %s/min", top > 0 ? num(top) : NONE);
     }
 
     /** The top emote: its picture and how many messages had it (its name only when there's no picture). */
@@ -1232,11 +1329,41 @@ final class ChatStats {
         return null;
     }
 
+    /** "Of chatters" with nobody holding a role yet: a dash on screen, the zero shares in a saved copy. */
+    private String noRoles() {
+        return saving ? rolesZero() : NONE;
+    }
+
     private void rolesRow(int[] r, int people) {
         String zero = rolesZero();
         if (zero == null) return;
         List<String> rs = roleShares(r, people);
-        row(ChatMetric.ROLES, rs.isEmpty() ? zero : breakdown(rs, compact(), health.small()));
+        row(ChatMetric.ROLES, rs.isEmpty() ? noRoles() : breakdown(iconed(rs), compact()));
+    }
+
+    /**
+     * Subs, new and renewed apart: "New subs 5", "Resubs 7". Saved sessions from before they were told apart
+     * leave the split unknown: then "Subs 12 (7 resubs)". {@code skipZero}: leave out a count at 0; {@code gap}: between label and count.
+     */
+    private List<String> subFields(boolean skipZero, String gap) {
+        return subFields(subs, resubs, unsplitSubs, skipZero, gap, saving ? "0" : NONE);
+    }
+
+    static List<String> subFields(long subs, long resubs, long unsplitSubs, boolean skipZero, String gap) {
+        return subFields(subs, resubs, unsplitSubs, skipZero, gap, "0");
+    }
+
+    /** {@code zero}: what a count still at 0 shows. */
+    static List<String> subFields(long subs, long resubs, long unsplitSubs, boolean skipZero, String gap, String zero) {
+        List<String> out = new ArrayList<>();
+        if (unsplitSubs > 0) {
+            if (!(skipZero && subs == 0)) out.add(I18n.t("Subs") + gap + count(subs, zero) + (resubs > 0 ? " (" + I18n.f("%s resubs", num(resubs)) + ")" : ""));
+            return out;
+        }
+        long fresh = Math.max(0, subs - resubs);
+        if (!(skipZero && fresh == 0)) out.add(I18n.t("New subs") + gap + count(fresh, zero));
+        if (!(skipZero && resubs == 0)) out.add(I18n.t("Resubs") + gap + count(resubs, zero));
+        return out;
     }
 
     /** Kick's: subs, gifted subs, Kicks and hosts; the overlay leaves out those at 0. */
@@ -1248,12 +1375,16 @@ final class ChatStats {
         for (Object[] x : all) {
             if (!display((ChatMetric) x[0])) continue;
             enabled = true;
+            if (x[0] == ChatMetric.SUBS) {
+                fields.addAll(subFields(compact(), compact() ? "\u00a0" : " "));
+                continue;
+            }
             long n = (Long) x[2];
             if (compact() && n == 0) continue;
-            fields.add(I18n.t((String) x[1]) + (compact() ? "\u00a0" : " ") + num(n)
+            fields.add(I18n.t((String) x[1]) + (compact() ? "\u00a0" : " ") + count(n)
                     + (x[0] == ChatMetric.RAIDS && n > 0 ? " (" + I18n.f("%s viewers", num(raidViewers)) + ")" : ""));
         }
-        if (enabled) out.row("Support", fields.isEmpty() ? "0" : breakdown(fields, compact(), true));
+        if (enabled) out.row("Support", supportText(iconed(fields), compact()));
     }
 
     /** YouTube's, Rumble's and Odysee's support (Twitch's is shown with its moderator counts). */
@@ -1265,7 +1396,6 @@ final class ChatStats {
         String[] kinds = service == Service.YOUTUBE ? YOUTUBE_SUPPORT : service == Service.RUMBLE ? RUMBLE_SUPPORT
                 : service == Service.ODYSEE ? ODYSEE_SUPPORT : null;
         if (kinds == null) return;
-        if (service == Service.YOUTUBE) row(ChatMetric.PAID_TOTAL, paidChat.display());
         List<String> fields = new ArrayList<>();
         boolean enabled = false;
         for (String k : kinds) {
@@ -1278,13 +1408,45 @@ final class ChatStats {
             String label = k;
             if (compact() && k.equals("Super Stickers")) label = "Stickers";
             if (compact() && k.equals("Gifted memberships")) label = "Gifts";
-            fields.add(I18n.t(label) + (compact() ? "\u00a0" : " ") + num(count));
+            fields.add(I18n.t(label) + (compact() ? "\u00a0" : " ") + count(count));
         }
         if (!enabled) return;
-        String v = fields.isEmpty() ? "0" : breakdown(fields, compact(), health.small() || service == Service.YOUTUBE);
-        if (service == Service.RUMBLE && rantCents > 0)
-            v += " (" + (rantCents % 100 == 0 ? "$" + num(rantCents / 100) : String.format(Locale.US, "$%,.2f", rantCents / 100.0)) + ")";
-        out.row("Support", v);
+        out.row("Support", supportText(iconed(fields), compact()));
+    }
+
+    /** Support earnings: each kind of paid support with what it cost and about what the streamer gets after the cut. */
+    private void earningsRow() {
+        if (!display(ChatMetric.EARNINGS)) return;
+        row(ChatMetric.EARNINGS, supportText(iconed(Earnings.parts(earnings(), compact())), compact())); // with the Support row's icons
+    }
+
+    synchronized List<Earnings.Item> earnings() {
+        List<Earnings.Item> out = new ArrayList<>();
+        switch (service) {
+            case TWITCH:
+                out.add(Earnings.tiers("Subs", subTier));
+                out.add(Earnings.tiers("Gifted subs", giftTier));
+                out.add(Earnings.count("Bits", bits, Earnings.BITS_PRICE, Earnings.BITS_PAYOUT));
+                break;
+            case KICK:
+                out.add(Earnings.count("Subs", subs, Earnings.KICK_SUB_PRICE, Earnings.KICK_SUB_PAYOUT));
+                out.add(Earnings.count("Gifted subs", gifts, Earnings.KICK_SUB_PRICE, Earnings.KICK_SUB_PAYOUT));
+                out.add(Earnings.count("Kicks", kicks, Earnings.KICKS_PRICE, Earnings.KICKS_PAYOUT));
+                break;
+            case YOUTUBE:
+                Earnings.shares(out, "Super Chats", paidChat.totals(), Earnings.YOUTUBE_SHARE);
+                Earnings.shares(out, "Super Stickers", paidStickers.totals(), Earnings.YOUTUBE_SHARE);
+                break;
+            case RUMBLE:
+                out.add(Earnings.cents("Rants", paidCents, Earnings.RUMBLE_SHARE));
+                break;
+            case ODYSEE:
+                out.add(Earnings.cents("Tips", paidCents, Earnings.ODYSEE_SHARE));
+                break;
+            default:
+        }
+        out.removeIf(java.util.Objects::isNull);
+        return out;
     }
 
     private List<String> roleShares(int[] r, int of) {
@@ -1295,6 +1457,21 @@ final class ChatStats {
 
     private static void add(List<String> out, String label, long n) {
         if (n > 0) out.add(I18n.t(label) + " " + num(n));
+    }
+
+    /** A count as the panel shows it: a dash until there's any; a saved copy keeps the 0. */
+    private String count(long n) {
+        return count(n, saving ? "0" : NONE);
+    }
+
+    static String count(long n, String zero) {
+        return n == 0 ? zero : num(n);
+    }
+
+    /** Whether any part of a row has something counted (a part still at nothing ends in the dash). */
+    static boolean anyData(List<String> parts) {
+        for (String p : parts) if (!p.endsWith(" " + NONE) && !p.endsWith("\u00a0" + NONE)) return true;
+        return false;
     }
 
     private static String num(long n) {
@@ -1478,7 +1655,7 @@ final class ChatStats {
                 x.roles |= m.roles;
                 List<Emotes.Part> parts = m.parts == null ? null : Emotes.withWords(m.parts, words);
                 if (parts != null) for (Emotes.Part p : parts) { // every use counts, like live
-                    if (p.url == null || p.url.isEmpty() || p.text == null || p.text.trim().isEmpty()) continue;
+                    if (!isEmote(p)) continue;
                     int[] c = em.get(p.text.trim());
                     if (c == null) {
                         em.put(p.text.trim(), c = new int[1]);

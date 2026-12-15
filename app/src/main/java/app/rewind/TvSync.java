@@ -3,7 +3,6 @@ package app.rewind;
 import android.app.Activity;
 import android.os.Handler;
 import android.os.Looper;
-import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -315,7 +314,7 @@ final class TvSync {
                             int n = Backup.restore(data);
                             result.set("Accepted on " + PhoneLink.deviceName() + " (" + n + " items synced).");
                             main.post(() -> {
-                                Toast.makeText(Provider.app, I18n.t("Synced from " + from), Toast.LENGTH_LONG).show();
+                                Ui.notice(Provider.app, I18n.t("Synced from " + from));
                                 if (!a.isFinishing() && !a.isDestroyed()) a.recreate();
                             });
                         } catch (Exception e) {
@@ -377,12 +376,16 @@ final class TvSync {
         final List<Peer>[] found = new List[]{new ArrayList<>()};
         final Sheet[] ref = {null};
 
+        final int[] scans = {0};
         java.util.function.Consumer<Boolean> scan = force -> {
             scanning[0] = true;
+            String wait = "tvsync#" + (++scans[0]); // this scan's own: a rescan's wait isn't ended by the one before
+            ProgressPill.of(a).begin(wait, I18n.t("Looking for other TVs running Rewind…"));
             if (ref[0] != null) ref[0].refresh();
             io.execute(() -> {
                 List<Peer> peers = discover(force);
                 main.post(() -> {
+                    ProgressPill.of(a).end(wait);
                     scanning[0] = false;
                     found[0] = peers;
                     if (!a.isFinishing() && ref[0] != null) ref[0].refresh();
@@ -391,8 +394,8 @@ final class TvSync {
         };
 
         ref[0] = Sheet.show(a, "Sync with another TV", rows -> {
-            if (scanning[0]) {
-                rows.add(new Sheet.Row("🔎  Looking for other TVs running Rewind…", "Keep Rewind open and awake on the other TV (Wi-Fi or Ethernet)", () -> {}, true));
+            if (scanning[0]) { // the pill says it's looking; meanwhile, what helps it find them
+                rows.add(new Sheet.Row("💡  Keep Rewind open and awake on the other TV", "On the same home network", () -> {}, true));
                 return;
             }
             if (found[0].isEmpty()) {
@@ -435,11 +438,13 @@ final class TvSync {
     }
 
     private static void runTransfer(Activity a, ExecutorService io, Handler main, boolean push, Peer p, boolean withKeys) {
-        Toast.makeText(a, I18n.t(push ? "Waiting for confirmation on " + p.device + "…" : "Copying from " + p.device + "…"), Toast.LENGTH_LONG).show();
+        ProgressPill pill = ProgressPill.of(a);
+        pill.begin("transfer", I18n.t(push ? "Waiting for confirmation on " + p.device + "…" : "Copying from " + p.device + "…"));
         io.execute(() -> {
             String msg = push ? pushTo(p.ip, p.port, withKeys) : pullFrom(p.ip, p.port, withKeys);
             main.post(() -> {
-                Toast.makeText(Provider.app, J.brief(I18n.t(msg)), Toast.LENGTH_LONG).show();
+                pill.end("transfer");
+                Ui.notice(Provider.app, J.brief(I18n.t(msg)));
                 if (!push && !a.isFinishing() && msg.startsWith("Copied")) a.recreate();
             });
         });

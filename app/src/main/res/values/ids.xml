@@ -3,4 +3,7 @@
     <!-- A Twitch chat line's message id, sender and send time (LiveChat), to mark it when a moderator removes it. -->
     <item name="chat_msg" type="id" />
     <item name="chat_sender" type="id" />
+    <!-- A chat line's support label while "Show support" is off (Support.show). -->
+    <item name="chat_support" type="id" />
+    <item name="progress_pill" type="id" />
 </resources>

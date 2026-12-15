@@ -1,0 +1,107 @@
+package app.rewind;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+/**
+ * One Chat menu for every player, with its options in a sub-menu of their own. The menu is built from Android views,
+ * which unit tests can't make, so these read its source: they rely on its method names and row labels.
+ */
+public class ChatMenuTest {
+    @Test
+    public void everyPlayerUsesTheSharedMenu() throws Exception {
+        for (String player : new String[]{"NativeStream.java", "WebStream.java"}) {
+            String s = DriftTest.src(player);
+            assertTrue(player, s.contains("chatMenu.row(true)"));
+            assertTrue(player, s.contains("chatMenu.row(false)"));
+            // No chat rows of its own: they would drift apart from the shared menu.
+            for (String row : new String[]{"Chat position", "Chat width", "Chat text size", "Emote-only messages",
+                    "Bots & !commands", "Chat badges", "Chat on your phone", "Manage chat settings"})
+                assertFalse(player + " builds " + row, s.contains("\"" + row) || s.contains("  " + row + "\""));
+        }
+    }
+
+    @Test
+    public void optionsAreTheirOwnSubMenu() throws Exception {
+        String s = DriftTest.src("ChatMenu.java");
+        int options = s.indexOf("private void options(");
+        int live = s.indexOf("private void liveRows(");
+        int replay = s.indexOf("private void replayRows(");
+        assertTrue(options > 0 && live > 0 && replay > 0);
+        String optionsBody = s.substring(options, live);
+        assertTrue(optionsBody.contains("Chat position"));
+        assertTrue(optionsBody.contains("Chat width"));
+        assertTrue(optionsBody.contains("lookRows("));
+        // The Chat menu itself never grows when chat is switched on: no position or filters there.
+        String menus = s.substring(live, s.indexOf("private Sheet.Row optionsRow("));
+        assertFalse(menus.contains("Chat position"));
+        assertFalse(menus.contains("lookRows("));
+        assertEquals(2, menus.split("optionsRow\\(", -1).length - 1);
+    }
+
+    /** Back from each choice returns to Chat options on its row, and from Chat options to the Chat menu on its row. */
+    @Test
+    public void backReturnsToTheRowItCameFrom() throws Exception {
+        String s = DriftTest.src("ChatMenu.java");
+        String options = s.substring(s.indexOf("private void options("), s.indexOf("private Runnable back("));
+        assertTrue(options.contains("back(live, true, \"📍\")"));
+        assertTrue(options.contains("back(live, true, \"↔\")"));
+        assertTrue(options.contains(".onBack(back(live, false, \"⚙\"))"));
+        assertTrue(s.contains("}, back(live, true, \"🔠\"));"));
+        assertTrue(s.contains(".onBack(() -> v.reopenMenu(\"💬  Chat\"))"));
+        // Each choice sheet in the menu says where Back goes.
+        int sheets = s.split("Ui.choiceSheet\\(", -1).length - 1;
+        int backs = s.split("\\}, back\\(live, true, ", -1).length - 1;
+        assertEquals(sheets, backs);
+    }
+
+    /** A row icon that draws as a flat glyph is asked as a colour emoji, so its words line up with every other row's. */
+    @Test
+    public void rowIconsLineUp() {
+        assertEquals("⚙\uFE0F  Chat options", Sheet.colorIcon("⚙  Chat options"));
+        assertEquals("↔\uFE0F  Chat width", Sheet.colorIcon("↔  Chat width"));
+        assertEquals("⏮\uFE0F  Start from the beginning", Sheet.colorIcon("⏮  Start from the beginning"));
+        assertEquals("⚙\uFE0F  Chat options", Sheet.colorIcon("⚙\uFE0F  Chat options")); // already asked: once
+        assertEquals("📍  Chat position", Sheet.colorIcon("📍  Chat position")); // already colour
+        assertEquals("★  Unfollow", Sheet.colorIcon("★  Unfollow")); // no colour form: as is
+    }
+
+    /** A row's leading icon is found up to its two-space gap; titles without one are left alone. */
+    @Test
+    public void rowIconIsFound() {
+        assertEquals(1, Sheet.iconEnd("☆  Follow"));
+        assertEquals(2, Sheet.iconEnd("👤  Open channel"));
+        assertEquals(2, Sheet.iconEnd("⚙\uFE0F  Chat options"));
+        assertEquals(-1, Sheet.iconEnd("Right side, beside the video")); // no icon
+        assertEquals(-1, Sheet.iconEnd("Top  right")); // a letter before the gap: no icon
+        assertEquals(-1, Sheet.iconEnd("  Indented")); // nothing before the gap
+        assertEquals(-1, Sheet.iconEnd(null));
+    }
+
+    /** A narrow icon gets a wider gap and a wide one a narrower gap, so the words start at the same place. */
+    @Test
+    public void rowWordsStartTogether() {
+        float narrow = 8f + Sheet.gapWidth(20f, 8f, 10f), wide = 24f + Sheet.gapWidth(20f, 24f, 10f);
+        assertEquals(36f, narrow, 0.001f); // 20 × 1.3 = 26 slot + 10 gap
+        assertEquals(36f, wide, 0.001f);
+        assertEquals(10f, Sheet.gapWidth(20f, 40f, 10f), 0.001f); // wider than the slot: just the gap
+    }
+
+    /** Every row that shows a QR code for the phone wears the same phone icon, so the same choice looks the same everywhere. */
+    @Test
+    public void phoneRowsShareTheirIcon() throws Exception {
+        java.util.regex.Pattern row = java.util.regex.Pattern.compile("new Sheet\\.Row\\(\"([^\"]*on your phone)\"");
+        int seen = 0;
+        for (String name : new String[]{"ChatMenu.java", "StreamView.java"}) {
+            java.util.regex.Matcher m = row.matcher(DriftTest.src(name));
+            while (m.find()) {
+                seen++;
+                assertTrue(name + ": " + m.group(1), m.group(1).startsWith("📱  "));
+            }
+        }
+        assertEquals(2, seen); // "Chat on your phone" and "Open on your phone"
+    }
+}

@@ -10,7 +10,7 @@ enum ChatMetric {
     BANS("Bans"), TIMEOUTS("Timeouts"), DELETED("Deleted messages"),
     CLEARED("Chat cleared"), TIERS("Sub tiers"), SUBS("Subs"), GIFTS("Gifted subs"), BITS("Bits"), KICKS("Kicks"), RAIDS("Raids"),
     SUPER_CHATS("Super Chats"), STICKERS("Super Stickers"), MEMBERS("Memberships"),
-    GIFTED_MEMBERS("Gifted memberships"), PAID_TOTAL("Paid chat total"), SUPPORT("Support");
+    GIFTED_MEMBERS("Gifted memberships"), SUPPORT("Support"), EARNINGS("Support earnings");
 
     static final String PREFIX = "chatMetric_";
     final String label;
@@ -31,8 +31,8 @@ enum ChatMetric {
             case SUPER_CHATS:
             case STICKERS:
             case MEMBERS:
-            case GIFTED_MEMBERS:
-            case PAID_TOTAL: return s == Service.YOUTUBE;
+            case GIFTED_MEMBERS: return s == Service.YOUTUBE;
+            case EARNINGS: return s == Service.TWITCH || s == Service.KICK || s == Service.YOUTUBE || s == Service.RUMBLE || s == Service.ODYSEE;
             case SUPPORT: return s == Service.ODYSEE || s == Service.RUMBLE;
             case SUBS:
             case GIFTS:
@@ -48,7 +48,7 @@ enum ChatMetric {
 
     /** Kick only says these as they happen: a past stream doesn't have them. */
     private boolean liveOnKick() {
-        return this == SUBS || this == GIFTS || this == KICKS || this == RAIDS;
+        return this == SUBS || this == GIFTS || this == KICKS || this == RAIDS || this == EARNINGS;
     }
 
     static ChatMetric supportKind(String name) {

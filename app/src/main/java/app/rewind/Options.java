@@ -1,0 +1,41 @@
+package app.rewind;
+
+/**
+ * The choices a setting offers and how each one is named, declared once: the TV's settings, the phone page's settings
+ * and the player's menus all read them from here, so they always offer and say the same thing.
+ */
+final class Options {
+    private Options() {
+    }
+
+    /** Seconds ◀ ▶ move through a past stream. */
+    static final int[] SEEK_STEPS = {10, 15, 30};
+
+    static String seekName(int sec) {
+        return sec + " s";
+    }
+
+    /** Highest picture quality, by height; 0 is the best the stream has. */
+    static final int[] QUALITIES = {0, 1080, 720, 480, 360};
+
+    static String qualityName(int height) {
+        return height <= 0 ? "Best available" : height + "p";
+    }
+
+    /** Hours of watching before the break reminder; 0 is off. */
+    static final int[] REMINDER_HOURS = {0, 1, 2, 3, 4};
+
+    static String reminderName(int h) {
+        return h == 0 ? "Off" : "After " + h + (h == 1 ? " hour" : " hours");
+    }
+
+    /** Chat text sizes, sp. */
+    static final int[] CHAT_SIZES = {11, 13, 16, 19};
+
+    static String chatSizeName(int sp) {
+        return sp <= 11 ? "Small" : sp <= 13 ? "Medium" : sp <= 16 ? "Large" : "Extra large";
+    }
+
+    /** Speeds a live stream you're behind on catches up at. */
+    static final float[] CATCH_UP_SPEEDS = {1.25f, 1.5f, 1.75f, 2f};
+}

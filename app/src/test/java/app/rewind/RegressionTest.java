@@ -152,4 +152,36 @@ public class RegressionTest {
         int sample = Previews.sampleSize(8000, 4000);
         assertTrue(8000 / sample * (4000 / sample) * 4 <= (6 << 20));
     }
+
+    /**
+     * Search's keyboard opens on a press of OK, asked for explicitly: the Fire TV's full-screen keyboard turns down an
+     * implicit request (Android still counts it as shown, so nothing appears). Every keyboard Rewind opens itself.
+     */
+    @Test public void keyboardIsAskedForExplicitly() throws Exception {
+        String search = DriftTest.src("SearchActivity.java");
+        assertTrue(search.contains("imm.showSoftInput(field, 0)"));
+        for (File f : new File(new File("src/main/java/app/rewind").isDirectory() ? "src/main/java/app/rewind" : "app/src/main/java/app/rewind").listFiles()) {
+            String code = new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            assertFalse(f.getName(), code.contains("SHOW_IMPLICIT"));
+        }
+    }
+
+    /** The multi-view picker without past streams (adding a live one) doesn't wait forever on them, so it can say none were found. */
+    @Test
+    public void pickerWithoutPastStreamsDoesNotWaitOnThem() throws Exception {
+        String mv = DriftTest.src("MultiView.java");
+        assertTrue(mv.contains("final boolean[] loadingPast = {cachedPast == null && onPickVideo != null};"));
+        assertTrue(mv.contains("if (onPickVideo != null && cachedPast == null) {")); // the only place that clears it
+        assertTrue(mv.contains("if (!loading[0] && !loadingPast[0] && shown == 0) {"));
+    }
+
+    /** Twitch's sign-in page shows the shared loading pop-up while each of its pages loads, and hides it when done. */
+    @Test
+    public void twitchSignInShowsLoading() throws Exception {
+        String src = DriftTest.src("TwitchPlayerLogin.java");
+        int started = src.indexOf("public void onPageStarted("), finished = src.indexOf("public void onPageFinished(");
+        assertTrue(started > 0 && finished > started);
+        assertTrue(src.substring(started, finished).contains("ProgressPill.of(TwitchPlayerLogin.this).begin(\"page\", I18n.t(\"Loading…\"));"));
+        assertTrue(src.substring(finished).startsWith("public void onPageFinished(WebView view, String url) {\n                ProgressPill.of(TwitchPlayerLogin.this).end(\"page\");"));
+    }
 }

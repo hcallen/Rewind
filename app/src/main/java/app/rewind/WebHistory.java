@@ -59,33 +59,33 @@ final class WebHistory {
             String g = it.group == null ? "" : it.group;
             if (!open || !g.equals(group)) {
                 if (open) b.append("</div>");
-                if (!g.isEmpty()) b.append("<div class=grp>").append(esc(I18n.t(g))).append("</div>");
+                if (!g.isEmpty()) b.append("<div class=grp>").append(J.escHtml(I18n.t(g))).append("</div>");
                 b.append("<div class=card>");
                 open = true;
                 group = g;
             }
             String label = I18n.t(it.label);
-            b.append("<div class=hrow><div><b>").append(esc(label)).append("</b><p class=sub>")
-                    .append(esc(it.any ? I18n.t(it.note) : I18n.t("Nothing to clear"))).append("</p></div>")
+            b.append("<div class=hrow><div><b>").append(J.escHtml(label)).append("</b><p class=sub>")
+                    .append(J.escHtml(it.any ? I18n.t(it.note) : I18n.t("Nothing to clear"))).append("</p></div>")
                     .append("<button class=ghost").append(it.any ? "" : " disabled")
                     .append(" onclick=\"histDo('do=").append(it.id).append("','").append(jsq(label)).append("')\">")
-                    .append(esc(I18n.t(it.id.equals("stats") ? "Reset" : "Clear"))).append("</button></div>");
+                    .append(J.escHtml(I18n.t(it.id.equals("stats") ? "Reset" : "Clear"))).append("</button></div>");
         }
         if (open) b.append("</div>");
         savedChatStats(b);
         Diagnostics.Storage storage = new Diagnostics.Storage();
         long size = storage.cache;
         b.append(WebPage.diagnostics("Storage dashboard", storage.rows));
-        b.append("<div class=grp>").append(esc(I18n.t("Storage"))).append("</div><div class=card>")
-                .append("<div class=hrow><div><b>").append(esc(I18n.t("Clear cache"))).append(" · ").append(esc(Stats.bytes(size)))
-                .append("</b><p class=sub>").append(esc(I18n.t("Saved pictures, emotes, hype maps and web pages · they download again when needed")))
+        b.append("<div class=grp>").append(J.escHtml(I18n.t("Storage"))).append("</div><div class=card>")
+                .append("<div class=hrow><div><b>").append(J.escHtml(I18n.t("Clear cache"))).append(" · ").append(J.escHtml(Stats.bytes(size)))
+                .append("</b><p class=sub>").append(J.escHtml(I18n.t("Saved pictures, emotes, hype maps and web pages · they download again when needed")))
                 .append("</p></div><button class=ghost onclick=\"histDo('cache','").append(jsq(I18n.t("Clear cache"))).append("')\">")
-                .append(esc(I18n.t("Clear"))).append("</button></div>")
-                .append("<div class=hrow><div><b>").append(esc(SettingsActivity.label("cacheMax"))).append("</b><p class=sub>")
-                .append(esc(SettingsActivity.note("cacheMax"))).append("</p></div><select onchange=\"histDo('max='+this.value)\">");
+                .append(J.escHtml(I18n.t("Clear"))).append("</button></div>")
+                .append("<div class=hrow><div><b>").append(J.escHtml(SettingsActivity.label("cacheMax"))).append("</b><p class=sub>")
+                .append(J.escHtml(SettingsActivity.note("cacheMax"))).append("</p></div><select onchange=\"histDo('max='+this.value)\">");
         for (int mb : CacheLimit.SIZES_MB) {
             b.append("<option value=").append(mb).append(mb == CacheLimit.maxMb() ? " selected" : "").append('>')
-                    .append(esc(CacheLimit.label(mb))).append("</option>");
+                    .append(J.escHtml(CacheLimit.label(mb))).append("</option>");
         }
         b.append("</select></div></div>");
         return b.toString();
@@ -96,36 +96,33 @@ final class WebHistory {
         org.json.JSONArray all = ChatStatsHistory.all();
         if (all.length() == 0) return;
         String base = "/" + PhoneLink.key() + "/chatstats.json";
-        b.append("<div class=card><div class=hrow><div><b>").append(esc(I18n.t("Saved chat stats"))).append("</b><p class=sub>")
-                .append(esc(I18n.streams(all.length()))).append("</p></div><button class=ghost onclick=\"location.href='").append(base).append("'\">")
-                .append(esc(I18n.t("Download JSON"))).append("</button></div>");
+        b.append("<div class=card><div class=hrow><div><b>").append(J.escHtml(I18n.t("Saved chat stats"))).append("</b><p class=sub>")
+                .append(J.escHtml(I18n.streams(all.length()))).append("</p></div><button class=ghost onclick=\"location.href='").append(base).append("'\">")
+                .append(J.escHtml(I18n.t("Download JSON"))).append("</button></div>");
         for (int i = 0; i < all.length(); i++) {
             org.json.JSONObject e = all.optJSONObject(i);
             if (e == null) continue;
-            b.append("<details><summary>").append(esc(ChatStatsHistory.heading(e))).append(" — ").append(esc(J.str(e, "title")))
-                    .append("</summary><p class=sub>").append(esc(ChatStatsHistory.summary(e))).append("</p>");
+            b.append("<details><summary>").append(J.escHtml(ChatStatsHistory.heading(e))).append(" — ").append(J.escHtml(J.str(e, "title")))
+                    .append("</summary><p class=sub>").append(J.escHtml(ChatStatsHistory.summary(e))).append("</p>");
             org.json.JSONArray rows = e.optJSONArray("rows");
             for (int k = 0; rows != null && k < rows.length(); k++) {
                 org.json.JSONObject r = rows.optJSONObject(k);
                 if (r == null) continue;
-                if (r.has("section")) b.append("<div class=grp>").append(esc(J.str(r, "section"))).append(" <span class=sub>")
-                        .append(esc(J.str(r, "note"))).append("</span></div>");
-                else if (r.has("line")) b.append("<p class=sub>").append(esc(J.str(r, "line"))).append("</p>");
-                else b.append("<div class=hrow><b>").append(esc(J.str(r, "label"))).append("</b><span>").append(esc(J.str(r, "value"))).append("</span></div>");
+                if (r.has("section")) b.append("<div class=grp>").append(J.escHtml(J.str(r, "section"))).append(" <span class=sub>")
+                        .append(J.escHtml(J.str(r, "note"))).append("</span></div>");
+                else if (r.has("line")) b.append("<p class=sub>").append(J.escHtml(J.str(r, "line"))).append("</p>");
+                else b.append("<div class=hrow><b>").append(J.escHtml(J.str(r, "label"))).append("</b><span>").append(J.escHtml(J.str(r, "value"))).append("</span></div>");
             }
             String url = J.str(e, "url");
-            b.append("<div class=hrow><span class=sub>").append(esc(I18n.f("Saved %s", ChatStatsHistory.saved(e)))).append("</span><span>");
-            if (url.startsWith("https://")) b.append("<a href=\"").append(esc(url)).append("\" target=_blank rel=noopener>").append(esc(I18n.t("Open the stream"))).append("</a>");
+            b.append("<div class=hrow><span class=sub>").append(J.escHtml(I18n.f("Saved %s", ChatStatsHistory.saved(e)))).append("</span><span>");
+            if (url.startsWith("https://")) b.append("<a href=\"").append(J.escHtml(url)).append("\" target=_blank rel=noopener>").append(J.escHtml(I18n.t("Open the stream"))).append("</a>");
             b.append("</span></div></details>");
         }
         b.append("</div>");
     }
 
     private static String jsq(String s) {
-        return esc(s).replace("\\", "\\\\").replace("&#39;", "\\&#39;");
+        return J.escHtml(s).replace("\\", "\\\\").replace("&#39;", "\\&#39;");
     }
 
-    private static String esc(String s) {
-        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;");
-    }
 }

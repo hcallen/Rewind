@@ -572,6 +572,23 @@ final class Store {
         settings.edit().putString("healthPosition", StreamHealth.corner(corner)).apply();
     }
 
+    /** The Device status panel on the player screen (one per screen). */
+    boolean deviceShown() {
+        return settings.getBoolean("deviceShown", false);
+    }
+
+    void setDeviceShown(boolean on) {
+        settings.edit().putBoolean("deviceShown", on).apply();
+    }
+
+    String devicePosition() {
+        return StreamHealth.corner(settings.getString("devicePosition", "bottom-left")); // clear of the bar along the bottom
+    }
+
+    void setDevicePosition(String corner) {
+        settings.edit().putString("devicePosition", StreamHealth.corner(corner)).apply();
+    }
+
     /** Hide chat bots (Nightbot, StreamElements…) and !commands. */
     boolean hideBots() {
         return settings.getBoolean("hideBots", false);
@@ -590,12 +607,40 @@ final class Store {
         settings.edit().putBoolean("chatBadges", on).apply();
     }
 
+    /** Chatters' profile pictures before their names, where the chat has them (YouTube, Rumble): shown, like badges. */
+    boolean chatAvatars() {
+        return settings.getBoolean("chatAvatars", true);
+    }
+
+    void setChatAvatars(boolean on) {
+        settings.edit().putBoolean("chatAvatars", on).apply();
+    }
+
     boolean hideEmoteOnly() {
         return settings.getBoolean("hideEmoteOnly", false);
     }
 
     void setHideEmoteOnly(boolean on) {
         settings.edit().putBoolean("hideEmoteOnly", on).apply();
+    }
+
+    /**
+     * Subs, gifts, raids, Bits, paid messages … in chat. It starts out as "Show emote-only messages" was when first asked,
+     * and is kept from then on, so hiding emote-only messages later never hides support.
+     */
+    boolean showSupport() {
+        if (settings.contains("showSupport")) return settings.getBoolean("showSupport", true);
+        boolean on = showSupport(null, hideEmoteOnly());
+        settings.edit().putBoolean("showSupport", on).apply();
+        return on;
+    }
+
+    static boolean showSupport(Boolean chosen, boolean hideEmoteOnly) {
+        return chosen != null ? chosen : !hideEmoteOnly;
+    }
+
+    void setShowSupport(boolean on) {
+        settings.edit().putBoolean("showSupport", on).apply();
     }
 
     // ---------------- positions ----------------

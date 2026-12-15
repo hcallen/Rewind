@@ -14,7 +14,6 @@ import android.widget.GridLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -75,8 +74,9 @@ public class ChannelActivity extends Activity {
         TextView title = Ui.text(this, "Past streams", 22, Ui.TEXT, true);
         title.setPadding(Ui.dp(this, 8), Ui.dp(this, 12), 0, Ui.dp(this, 4));
         if (channel.service.pastStreams()) col.addView(title);
-        status = Ui.message(this, "Loading…");
+        status = Ui.message(this, ""); // what went wrong, or that there are none (the wait is the pill's)
         status.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), 0, 0);
+        status.setVisibility(View.GONE);
         col.addView(status);
         grid = new GridLayout(this);
         grid.setColumnCount(COLUMNS);
@@ -111,10 +111,12 @@ public class ChannelActivity extends Activity {
     private void load() {
         Provider p = Provider.of(channel.service);
         if (!p.ready()) {
-            status.setText(p.notReadyReason());
+            say(p.notReadyReason());
             return;
         }
         final Channel known = channel;
+        ProgressPill pill = ProgressPill.of(this);
+        pill.begin("channel", I18n.t("Loading…"));
         io.execute(() -> {
             Channel c = null;
             List<Video> v = null;
@@ -130,10 +132,11 @@ public class ChannelActivity extends Activity {
             final List<Video> vs = v;
             final Exception error = err;
             main.post(() -> {
+                pill.end("channel");
                 if (isFinishing()) return;
                 if (ch == null) {
                     String msg = error == null || error.getMessage() == null ? "" : error.getMessage();
-                    status.setText(I18n.f("Couldn't load this channel (%s).", msg));
+                    say(I18n.f("Couldn't load this channel (%s).", msg));
                     return;
                 }
                 boolean headerFocused = getCurrentFocus() == null || isInside(getCurrentFocus(), header);
@@ -145,12 +148,17 @@ public class ChannelActivity extends Activity {
                 if (headerFocused) header.findViewWithTag("primary").requestFocus();
                 if (vs == null) {
                     String msg = error == null || error.getMessage() == null ? "" : error.getMessage();
-                    status.setText(I18n.f("Couldn't load past streams (%s).", msg));
+                    say(I18n.f("Couldn't load past streams (%s).", msg));
                     return;
                 }
                 fillGrid();
             });
         });
+    }
+
+    private void say(String text) {
+        status.setText(text);
+        status.setVisibility(View.VISIBLE);
     }
 
     private void fillHeader() {
@@ -193,7 +201,7 @@ public class ChannelActivity extends Activity {
             TextView watch = Ui.button(this, "Watch live");
             watch.setTag("primary");
             primarySet = true;
-            watch.setOnClickListener(v -> Ui.openLive(this, c));
+            watch.setOnClickListener(v -> Ui.openLive(this, c, store));
             actions.addView(watch);
             Video rec = liveVideo();
             if (rec != null) {
@@ -216,7 +224,7 @@ public class ChannelActivity extends Activity {
         hide.setTag("hide");
         hide.setOnClickListener(v -> {
             store.setHidden(c, !store.isHidden(c));
-            Toast.makeText(this, I18n.t(store.isHidden(c) ? c.name + " won't be suggested in Categories, live lists or zapping" : c.name + " is shown again"), Toast.LENGTH_LONG).show();
+            Ui.notice(this, I18n.t(store.isHidden(c) ? c.name + " won't be suggested in Categories, live lists or zapping" : c.name + " is shown again"));
             fillHeader();
         });
         actions.addView(hide, Ui.gap(this));

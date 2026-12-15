@@ -2,13 +2,11 @@ package app.rewind;
 
 import android.app.Activity;
 import android.os.Handler;
-import android.os.Looper;
-import android.widget.Toast;
 
 /** Stops playback after a while; it carries on across streams until it goes off. */
 final class SleepTimer {
     private static final int[] STEPS = {0, 15, 30, 60, 90, 120, 150, 180};
-    private static final Handler main = new Handler(Looper.getMainLooper());
+    private static final Handler main = App.MAIN;
     private static volatile long endsAt;
     private static volatile boolean atEnd;
     private static final Runnable fire = () -> {
@@ -17,7 +15,7 @@ final class SleepTimer {
         Activity a = App.current();
         if (a instanceof MultiView) {
             a.finish();
-            Toast.makeText(Provider.app, I18n.t("Sleep timer: playback stopped"), Toast.LENGTH_LONG).show();
+            Ui.notice(Provider.app, I18n.t("Sleep timer: playback stopped"));
         }
     };
 
@@ -39,7 +37,7 @@ final class SleepTimer {
         main.removeCallbacks(fire);
         endsAt = 0;
         if (a != null && !a.isFinishing()) a.finish();
-        Toast.makeText(Provider.app, I18n.t("Sleep timer: stopped at end of video"), Toast.LENGTH_LONG).show();
+        Ui.notice(Provider.app, I18n.t("Sleep timer: stopped at end of video"));
         return true;
     }
 

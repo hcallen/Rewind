@@ -18,7 +18,6 @@ import android.text.Spanned;
 import android.text.style.BulletSpan;
 import android.text.style.RelativeSizeSpan;
 import android.text.style.StyleSpan;
-import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -43,15 +42,21 @@ final class Updater {
     /** Checks for an update on a dedicated background thread and offers it on the TV if newer. */
     static void checkAndOffer(Activity a) {
         Handler main = new Handler(Looper.getMainLooper());
+        ProgressPill pill = ProgressPill.of(a);
+        pill.begin("update", I18n.t("Checking for updates…"));
         BG.execute(() -> {
             try {
                 Release r = check();
                 main.post(() -> {
-                    if (r == null) Toast.makeText(Provider.app, I18n.f("Rewind %s is the latest version.", BuildConfig.VERSION_NAME), Toast.LENGTH_SHORT).show();
+                    pill.end("update");
+                    if (r == null) Ui.notice(Provider.app, I18n.f("Rewind %s is the latest version.", BuildConfig.VERSION_NAME));
                     else if (!a.isFinishing() && !a.isDestroyed()) offer(a, r, BG);
                 });
             } catch (Exception e) {
-                main.post(() -> Toast.makeText(Provider.app, I18n.f("Couldn't check for updates: %s", e.getMessage()), Toast.LENGTH_LONG).show());
+                main.post(() -> {
+                    pill.end("update");
+                    Ui.notice(Provider.app, I18n.f("Couldn't check for updates: %s", e.getMessage()));
+                });
             }
         });
     }
@@ -193,15 +198,16 @@ final class Updater {
     /** Downloads the APK and asks Android to install it. */
     static void install(Activity a, Release r, java.util.concurrent.ExecutorService io) {
         if (Build.VERSION.SDK_INT >= 26 && !a.getPackageManager().canRequestPackageInstalls()) {
-            Toast.makeText(a, I18n.t("Allow Rewind to install apps, then choose Install again."), Toast.LENGTH_LONG).show();
+            Ui.notice(a, I18n.t("Allow Rewind to install apps, then choose Install again."));
             try {
                 a.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.getPackageName())));
             } catch (Exception e) {
-                Toast.makeText(a, I18n.t("Turn on \"Install unknown apps\" for Rewind in the TV's settings."), Toast.LENGTH_LONG).show();
+                Ui.notice(a, I18n.t("Turn on \"Install unknown apps\" for Rewind in the TV's settings."));
             }
             return;
         }
-        Toast.makeText(a, I18n.t("Downloading Rewind " + r.version + "…"), Toast.LENGTH_SHORT).show();
+        ProgressPill pill = ProgressPill.of(a);
+        pill.begin("download", I18n.t("Downloading Rewind " + r.version + "…"));
         Context app = a.getApplicationContext();
         Handler main = new Handler(Looper.getMainLooper());
         BG.execute(() -> {
@@ -232,12 +238,16 @@ final class Updater {
                     PendingIntent done = PendingIntent.getBroadcast(app, id, new Intent(ACTION).setPackage(app.getPackageName()).putExtra("token", TOKEN), flags);
                     session.commit(done.getIntentSender());
                     committed = true;
+                    main.post(() -> pill.end("download")); // the installer takes over from here
                 }
             } catch (Exception e) {
                 if (id >= 0 && !committed) {
                     try { pi.abandonSession(id); } catch (Exception ignored) {}
                 }
-                main.post(() -> Toast.makeText(app, I18n.t("Couldn't install the update: " + e.getMessage()), Toast.LENGTH_LONG).show());
+                main.post(() -> {
+                    pill.end("download");
+                    Ui.notice(app, I18n.t("Couldn't install the update: " + e.getMessage()));
+                });
             } finally {
                 if (c != null) c.disconnect();
             }
@@ -263,7 +273,7 @@ final class Updater {
                     }
                 } else if (status != PackageInstaller.STATUS_SUCCESS) {
                     String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-                    Toast.makeText(c, I18n.t("The update wasn't installed" + (msg == null ? "." : ": " + msg)), Toast.LENGTH_LONG).show();
+                    Ui.notice(c, I18n.t("The update wasn't installed" + (msg == null ? "." : ": " + msg)));
                 }
             }
         };

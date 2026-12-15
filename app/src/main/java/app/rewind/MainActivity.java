@@ -11,7 +11,6 @@ import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -53,7 +52,7 @@ public class MainActivity extends Activity {
     private boolean followLoading;
     /** At the top of the page: when it last checked who's live. At the bottom, only while checking: a pop-up. */
     private TextView liveClock;
-    private View livePopup;
+    private ProgressPill livePopup;
     /** Covers home while it first checks who's live (the remote waits then), so it never looks stuck. */
     private View loadingScreen;
 
@@ -89,21 +88,24 @@ public class MainActivity extends Activity {
         }
     };
 
+    /** Refresh chosen in the side menu: Home's pill shows while it runs, like an automatic check with the note on. */
+    private boolean manualRefresh;
+
+    /**
+     * Whether Home's pill says it's checking who's live: while a check runs, not over the loading screen (that says so
+     * itself); with the "last checked" note on, a refresh chosen from the menu, or the first check still going once
+     * the loading screen has gone (a slow service), when there's nothing on screen yet to go by.
+     */
+    static boolean livePill(boolean noteOn, boolean manual, boolean checking, boolean loadingScreen, boolean checkedBefore) {
+        return checking && !loadingScreen && (noteOn || manual || !checkedBefore);
+    }
+
     private void showLiveClock() {
         if (liveClock == null) return;
         boolean on = Store.liveRefreshInfo();
-        // Not while the app is opening (the loading screen says so, and a slow first check stays quiet).
-        boolean pop = on && followLoading && !holdKeys && liveRefreshedAt != 0;
-        if (pop != (livePopup.getVisibility() == View.VISIBLE)) {
-            livePopup.animate().cancel();
-            if (pop) {
-                livePopup.setAlpha(0f);
-                livePopup.setVisibility(View.VISIBLE);
-                livePopup.animate().alpha(1f).setDuration(150).start();
-            } else {
-                livePopup.animate().alpha(0f).setDuration(250).withEndAction(() -> livePopup.setVisibility(View.GONE)).start();
-            }
-        }
+        if (!followLoading) manualRefresh = false;
+        if (livePill(on, manualRefresh, followLoading, holdKeys, liveRefreshedAt != 0)) livePopup.begin("live", I18n.t("Checking who's live…"));
+        else livePopup.end("live");
         if (!on || liveRefreshedAt == 0) {
             liveClock.setVisibility(View.GONE);
             return;
@@ -171,7 +173,8 @@ public class MainActivity extends Activity {
         side.item(R.drawable.ic_refresh, "Refresh", () -> {
             pastAll.lastLoad = 0;
             loadFollowing();
-            if (!Store.liveRefreshInfo()) Toast.makeText(this, I18n.t("Refreshing…"), Toast.LENGTH_SHORT).show(); // else the top-right note shows it
+            manualRefresh = true; // the pill says so even with the top-right note off
+            showLiveClock();
         });
         this.scroll = scroll;
         side.onOpen = this::fillJump;
@@ -220,22 +223,7 @@ public class MainActivity extends Activity {
 
         android.widget.FrameLayout root = side.wrap(scroll);
         // A little pop-up at the bottom, only while it's checking who's live.
-        LinearLayout pill = new LinearLayout(this);
-        pill.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        pill.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 16), Ui.dp(this, 8));
-        pill.setBackground(Ui.rounded(Ui.ACCENT, Ui.dp(this, 18)));
-        android.widget.ProgressBar popSpin = new android.widget.ProgressBar(this);
-        popSpin.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xFF0B0D0E));
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(Ui.dp(this, 16), Ui.dp(this, 16));
-        slp.rightMargin = Ui.dp(this, 10);
-        pill.addView(popSpin, slp);
-        pill.addView(Ui.rawText(this, I18n.t("Checking who's live…"), 14, 0xFF0B0D0E, true));
-        pill.setVisibility(View.GONE);
-        livePopup = pill;
-        android.widget.FrameLayout.LayoutParams plp = new android.widget.FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL);
-        plp.bottomMargin = Ui.dp(this, 24);
-        root.addView(livePopup, plp);
+        livePopup = new ProgressPill(this, root);
         loadingScreen = buildLoadingScreen();
         root.addView(loadingScreen, new android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
@@ -347,7 +335,7 @@ public class MainActivity extends Activity {
                         if (c != null && c.live) {
                             main.post(() -> {
                                 if (gone()) return;
-                                Toast.makeText(this, I18n.t("Back to " + c.name), Toast.LENGTH_SHORT).show();
+                                Ui.notice(this, I18n.t("Back to " + c.name));
                                 Ui.openLive(this, c);
                             });
                             return;
@@ -625,6 +613,7 @@ public class MainActivity extends Activity {
         main.removeCallbacks(releaseKeys);
         if (!holdKeys) return;
         holdKeys = false;
+        showLiveClock(); // a first check still going: the pill takes over from the loading screen
         if (interactive && hasWindowFocus() && !isFinishing()) startup.ready();
         loadingScreen.animate().alpha(0f).setDuration(250).withEndAction(() -> loadingScreen.setVisibility(View.GONE)).start();
         if (!startFocusSet) {
@@ -1220,21 +1209,7 @@ public class MainActivity extends Activity {
     }
 
     private void followedOptions(Channel c) {
-        Sheet.show(this, c.name, rows -> {
-            if (c.live) rows.add(new Sheet.Row("▶  Watch live", null, () -> Ui.openLive(this, c), false));
-            if (c.live) rows.add(new Sheet.Row("➕  Multi-view", "Watch with other live streams", () -> MultiView.open(this, c), false));
-            rows.add(new Sheet.Row("👤  Open channel", "Past streams and info", () -> ChannelActivity.open(this, c), false));
-            List<String> gs = store.groupsOf(c);
-            rows.add(new Sheet.Row("📁  Groups", gs.isEmpty() ? "Add to a home row" : Ui.join(gs.toArray(new String[0])),
-                    () -> Ui.groupSheet(this, store, c, this::fillFollowing), false));
-            if (store.isFollowed(c)) {
-                rows.add(new Sheet.Row("★  Unfollow", null, () -> {
-                    store.unfollow(c);
-                    fillFollowing();
-                }, false));
-            }
-            rows.add(Ui.hideRow(this, store, c, this::refreshAfterHide));
-        });
+        Ui.channelSheet(this, store, c, this::refreshAfterHide);
     }
 
     /** The group pill just picked ("group_name|SERVICE"), to keep focus on it after the rows are rebuilt. */
@@ -1487,25 +1462,16 @@ public class MainActivity extends Activity {
             LinearLayout card = Ui.channelCard(this, images, c.service, c.name, c.avatar, c.live, st);
             card.setOnClickListener(v -> ChannelActivity.open(this, c));
             card.setOnLongClickListener(v -> {
-                Sheet.show(this, c.name, rows -> {
-                    if (c.live) rows.add(new Sheet.Row("▶  Watch live", null, () -> Ui.openLive(this, c), false));
-                    rows.add(new Sheet.Row("👤  Open channel", "Past streams and info", () -> ChannelActivity.open(this, c), false));
-                    boolean fol = store.isFollowed(c);
-                    rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
-                        if (fol) store.unfollow(c);
-                        else store.follow(c);
-                        loadFollowing();
-                    }, false));
-                    rows.add(Ui.hideRow(this, store, c, this::refreshAfterHide));
-                    rows.add(new Sheet.Row("✕  Remove from recently watched", null, () -> {
-                        store.removeRecentChannel(c);
-                        fillRecent();
-                    }, false));
-                    rows.add(new Sheet.Row("🗑  Clear recently watched", null, () -> {
-                        store.clearRecentChannels();
-                        fillRecent();
-                    }, false));
-                });
+                Ui.channelSheet(this, store, c, () -> {
+                    loadFollowing();
+                    refreshAfterHide();
+                }, new Sheet.Row("✕  Remove from recently watched", null, () -> {
+                    store.removeRecentChannel(c);
+                    fillRecent();
+                }, false), new Sheet.Row("🗑  Clear recently watched", null, () -> {
+                    store.clearRecentChannels();
+                    fillRecent();
+                }, false));
                 return true;
             });
             card.setTag("c:" + c.key());

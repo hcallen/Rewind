@@ -105,6 +105,9 @@ final class TwitchProvider extends Provider {
         }
     }
 
+    /** A past stream's link, without https:// and www.: twitch.tv/videos/123 (or …/channel/video/123); group 1 is its number. */
+    static final java.util.regex.Pattern VIDEO_LINK = java.util.regex.Pattern.compile("^(?:m\\.)?twitch\\.tv/(?:[\\w]+/)?videos?/(\\d+)");
+
     private static String size(String template, int w, int h) {
         // Past streams use %{width}, live ones {width}: the longer form first, or a stray % is left behind.
         return template.replace("%{width}", String.valueOf(w)).replace("%{height}", String.valueOf(h))
@@ -338,27 +341,63 @@ final class TwitchProvider extends Provider {
         if (a == null) return out;
         for (int i = 0; i < a.length(); i++) {
             JSONObject o = a.optJSONObject(i);
-            Video v = new Video();
-            v.service = Service.TWITCH;
-            v.id = J.str(o, "id");
-            v.title = J.str(o, "title");
-            v.startedAt = J.utc(J.str(o, "created_at"));
-            v.durationMs = J.duration(J.str(o, "duration"));
-            v.views = o.optLong("view_count");
-            String thumb = J.str(o, "thumbnail_url");
-            v.thumb = vodThumb(thumb, v.id, ch);
-            v.live = ch.live && !ch.liveVideoId.isEmpty() && ch.liveVideoId.equals(J.str(o, "stream_id"));
-            if (v.live) {
-                v.durationMs = Math.max(v.durationMs, System.currentTimeMillis() - v.startedAt);
-                v.category = ch.liveCategory;
-            }
-            v.channelId = ch.id;
-            v.channelLogin = ch.login;
-            v.channelName = ch.name;
-            v.avatar = ch.avatar;
-            out.add(v);
+            if (o != null) out.add(videoOf(o, ch));
         }
         return out;
+    }
+
+    /** One past stream by its number (a twitch.tv/videos/… link); null when Twitch doesn't have it. */
+    Video video(String id) throws IOException {
+        JSONArray a = helix("videos?id=" + Http.enc(id)).optJSONArray("data");
+        JSONObject o = a == null ? null : a.optJSONObject(0);
+        if (o == null) return null;
+        return videoOf(o, channel(J.str(o, "user_id")));
+    }
+
+    /** A past stream's parts muted for copyright: start and length pairs in ms (none: empty). */
+    static long[] muted(JSONObject video) {
+        JSONArray a = video.optJSONArray("muted_segments");
+        int n = a == null ? 0 : a.length();
+        long[] out = new long[n * 2];
+        int k = 0;
+        for (int i = 0; i < n; i++) {
+            JSONObject s = a.optJSONObject(i);
+            long len = s == null ? 0 : s.optLong("duration");
+            if (len <= 0) continue;
+            out[k++] = Math.max(0, s.optLong("offset")) * 1000;
+            out[k++] = len * 1000;
+        }
+        return k == out.length ? out : java.util.Arrays.copyOf(out, k);
+    }
+
+    /** {@link #muted} for one past stream by its number, asked of Twitch now. */
+    long[] muted(String id) throws IOException {
+        JSONArray a = helix("videos?id=" + Http.enc(id.replaceFirst("^v", ""))).optJSONArray("data");
+        JSONObject o = a == null ? null : a.optJSONObject(0);
+        return o == null ? new long[0] : muted(o);
+    }
+
+    private Video videoOf(JSONObject o, Channel ch) {
+        Video v = new Video();
+        v.service = Service.TWITCH;
+        v.id = J.str(o, "id");
+        v.title = J.str(o, "title");
+        v.startedAt = J.utc(J.str(o, "created_at"));
+        v.durationMs = J.duration(J.str(o, "duration"));
+        v.views = o.optLong("view_count");
+        v.muted = muted(o);
+        String thumb = J.str(o, "thumbnail_url");
+        v.thumb = vodThumb(thumb, v.id, ch);
+        v.live = ch.live && !ch.liveVideoId.isEmpty() && ch.liveVideoId.equals(J.str(o, "stream_id"));
+        if (v.live) {
+            v.durationMs = Math.max(v.durationMs, System.currentTimeMillis() - v.startedAt);
+            v.category = ch.liveCategory;
+        }
+        v.channelId = ch.id;
+        v.channelLogin = ch.login;
+        v.channelName = ch.name;
+        v.avatar = ch.avatar;
+        return v;
     }
 
     @Override

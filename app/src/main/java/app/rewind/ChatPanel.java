@@ -25,7 +25,6 @@ import java.util.concurrent.Executors;
  * Fetches a little ahead of the playback position, and starts over after a seek.
  */
 final class ChatPanel extends ChatLines {
-    private static final int MAX_LINES = 40;
     private static final long CONTEXT_MS = 30_000; // after a seek, show the half minute before it
     private static final long AHEAD_MS = 20_000;
 
@@ -46,6 +45,11 @@ final class ChatPanel extends ChatLines {
     private String emoteChannel = "";
     private volatile java.util.Map<String, String> emoteWords;
 
+    /** Where its messages come from (null for a feed a page fills). */
+    ChatSource source() {
+        return source;
+    }
+
     ChatPanel(Context c, ChatSource source, Store store) {
         super(c);
         this.source = source;
@@ -63,6 +67,7 @@ final class ChatPanel extends ChatLines {
         emoteService = service;
         emoteChannel = channel == null ? "" : channel;
         emoteWords = null;
+        cheers = null;
         Emotes.preload(service, emoteChannel);
     }
 
@@ -142,8 +147,7 @@ final class ChatPanel extends ChatLines {
                 for (ChatSource.Message m : got) {
                     if (Thread.currentThread().isInterrupted()) break;
                     List<Emotes.Part> parts = m.parts != null ? m.parts : java.util.Collections.singletonList(new Emotes.Part(m.text, null));
-                    parts = Emotes.withWords(parts, words);
-                    m.rendered = Emotes.render(parts, true, Badges.resolve(m.badges, emoteChannel));
+                    m.rendered = rendered(Emotes.withWords(parts, words), m);
                     m.emoteOnly = m.rendered.emoteOnly;
                 }
             }
@@ -181,7 +185,7 @@ final class ChatPanel extends ChatLines {
     private void show(ChatSource.Message m) {
         ChatStats cs = stats;
         if (cs != null) {
-            cs.message(m.user, m.roles, m.at);
+            if (m.support != LiveChat.SUPPORT_ONLY) cs.message(m.user, m.roles, m.at); // a cheer alone is support, not a message
             if (m.rendered != null) cs.emotes(m.rendered.parts);
         }
         setAvailable();
@@ -203,9 +207,8 @@ final class ChatPanel extends ChatLines {
         t.setPadding(0, Ui.dp(getContext(), 3), 0, Ui.dp(getContext(), 3));
         shadow(t);
         // Filtered lines stay in the list, hidden, so switching a setting applies at once both ways.
-        LiveChat.tag(t, m.user, m.emoteOnly, LiveChat.isBot(m.user, m.text), store, emoteService);
-        addView(t);
-        trim(MAX_LINES, MAX_LINES * 4);
+        LiveChat.tag(t, m.user, m.emoteOnly, LiveChat.isBot(m.user, m.text), m.support, store, emoteService);
+        addLine(t);
     }
 
     /**
@@ -219,10 +222,30 @@ final class ChatPanel extends ChatLines {
             io.execute(() -> {
                 java.util.Map<String, String> words = emoteWords;
                 if (words == null && emoteService != null) emoteWords = words = Emotes.words(emoteService, emoteChannel);
+                java.util.Set<String> cheers = this.cheers;
+                if (cheers == null && emoteService == Service.TWITCH) this.cheers = cheers = Emotes.cheerNames(emoteChannel);
                 for (ChatSource.Message m : list) {
                     if (Thread.currentThread().isInterrupted()) return;
                     List<Emotes.Part> parts = m.parts != null ? m.parts : java.util.Collections.singletonList(new Emotes.Part(m.text, null));
-                    m.rendered = Emotes.render(Emotes.withWords(parts, words), true, Badges.resolve(m.badges, emoteChannel));
+                    Support.countPage(stats, m.user, m.text, parts, cheers);
+                    // A sub, resub or gift: Twitch's page writes it as a line from the person, starting with their own name.
+                    // It says it as live chat does ("⭐ Resubscribed · 39 months · Tier 1"), the name only once.
+                    if (cheers != null && Support.pageNotice(m.user, m.text)) {
+                        int[] kind = new int[1];
+                        m.text = Support.pageSub(m.user, m.text);
+                        parts = Support.line(m.text, null, kind);
+                        m.support = kind[0];
+                    } else if (cheers != null) { // Twitch's page writes a cheer as words: shown as support, like live chat
+                        List<List<Emotes.Part>> said = new java.util.ArrayList<>();
+                        long bits = Support.pageCheers(parts, cheers, said);
+                        if (bits > 0) {
+                            int[] kind = new int[1];
+                            m.text = LiveChat.textOf(said.get(0)).trim();
+                            parts = Support.line(Support.bits(bits), said.get(0).isEmpty() ? null : said.get(0), kind);
+                            m.support = kind[0];
+                        }
+                    }
+                    m.rendered = rendered(Emotes.withWords(parts, words), m);
                     m.emoteOnly = m.rendered.emoteOnly;
                 }
                 main.post(() -> {
@@ -235,15 +258,24 @@ final class ChatPanel extends ChatLines {
         }
     }
 
+    /** The channel's cheer names (Twitch only), loaded with its emotes. */
+    private volatile java.util.Set<String> cheers;
+
     /** After a seek: the page starts its chat over, so this does too. */
     void clearLines() {
         reset(0);
     }
 
+    /** A line's pictures loaded (off the main thread): its emotes, badges, and the channel's own pictures in its support. */
+    private Emotes.Rendered rendered(List<Emotes.Part> parts, ChatSource.Message m) {
+        return Emotes.render(Support.pictured(parts, emoteService, emoteChannel), true, Badges.resolve(m.badges, emoteChannel));
+    }
+
     private int shownFilters;
 
     private int filters() {
-        return (store.hideEmoteOnly() ? 1 : 0) | (store.hideBots() ? 2 : 0) | (store.chatBadges() ? 4 : 0);
+        return (store.hideEmoteOnly() ? 1 : 0) | (store.hideBots() ? 2 : 0) | (store.chatBadges() ? 4 : 0) | (store.showSupport() ? 8 : 0)
+                | (store.chatAvatars() ? 16 : 0);
     }
 
     /** Shows or hides the filtered lines already on screen (after a filter setting changes). */
@@ -275,11 +307,6 @@ final class ChatPanel extends ChatLines {
     }
 
     /** Very dark name colours are hard to read on the dark panel. */
-    private static int readable(int c) {
-        int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, bl = c & 0xFF;
-        return (r * 299 + g * 587 + bl * 114) / 1000 < 90 ? 0xFFB0B8BD : (c | 0xFF000000);
-    }
-
     void release() {
         generation++;
         io.shutdownNow();

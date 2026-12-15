@@ -13,6 +13,65 @@ final class Embed {
             + "<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#p,#p iframe{position:fixed;left:0;top:0;width:100vw;height:100vh;border:0}</style>"
             + "</head><body><div id=\"p\"></div>";
 
+    /**
+     * Hides what Twitch's player shows that can't be used with a remote. In the player's own frame: everything but the
+     * video (its buttons and their backings, links, offline cards, the ad's banner, countdown and "Learn More"), as
+     * Rewind draws its own loading, ended and error states; hidden with visibility, so Rewind's scripts still press
+     * Twitch's buttons. On twitch.tv's own pages (already trimmed to the video and chat): the ad's banner, countdown
+     * and button. Each box found by what it holds (:has) is its own rule. Twitch's pages only; the ad itself plays.
+     */
+    static final String TWITCH_AD_OVERLAY = "(function(){var h=location.hostname;if(h!=='player.twitch.tv'&&h!=='www.twitch.tv')return;"
+            + "var s=document.createElement('style');s.textContent=h==='player.twitch.tv'"
+            + "?'body *{visibility:hidden!important}body video{visibility:visible!important}'"
+            + ":'button[aria-label=\"Learn more about this ad\"],button[aria-label=\"Install this app\"],"
+            + "[data-a-target=\"video-ad-label\"],[data-a-target=\"video-ad-countdown\"],[data-a-target=\"ad-countdown-progress-bar\"]{display:none!important}'"
+            + "+':has(> [data-a-target=\"video-ad-label\"]){display:none!important}:has(> [data-a-target=\"video-ad-countdown\"]){display:none!important}';"
+            + "document.documentElement.appendChild(s);})();";
+
+    // Pass the helper only for visible monitors. Never let an unavailable metric break player polling.
+    static final String VIDEO_HEALTH = "function(v){var h={};try{if(!v)return h;"
+            + "h.videoResolution=v.videoWidth+'x'+v.videoHeight;h.speed=v.playbackRate;"
+            + "for(var i=0;i<v.buffered.length;i++)if(v.buffered.start(i)<=v.currentTime&&v.buffered.end(i)>=v.currentTime){"
+            + "h.bufferSize=v.buffered.end(i)-v.currentTime;break;}"
+            + "if(v.getVideoPlaybackQuality){var q=v.getVideoPlaybackQuality(),n=q.totalVideoFrames-q.droppedVideoFrames,t=Date.now(),o=v.__rwF;"
+            // Frame rate: frames shown since the last look (0.5 to 5 s ago, while playing)
+            + "if(o&&!v.paused&&t-o[1]>=500&&t-o[1]<=5000&&n>=o[0])h.fps=(n-o[0])*1000/(t-o[1]);v.__rwF=[n,t];h.skippedFrames=q.droppedVideoFrames;}"
+            + "else h.skippedFrames=v.webkitDroppedFrameCount;}catch(e){}return h;}";
+    /**
+     * Runs in YouTube's frames. YouTube's player asks whether each format plays, with its size and frame rate: the Fire
+     * TV's WebView says no to any frame rate over 30 (its decoder plays 1080p60 smoothly), so YouTube dropped 720p60 and
+     * 1080p60 and live streams stayed at 480p. A no that's only down to a frame rate (up to 60) is asked again without it.
+     * It also answers the embed page's {rwHealth} message with the video's Stream health (resolution, buffer, dropped
+     * frames), which the page can't read across frames.
+     */
+    static final String YOUTUBE_FRAME = "(function(){var h=location.hostname;if(!/(^|\\.)youtube(-nocookie)?\\.com$/.test(h))return;"
+            + "var M=window.MediaSource;if(M&&M.isTypeSupported&&!M.isTypeSupported.__rw){var o=M.isTypeSupported.bind(M);"
+            + "var f=function(t){if(o(t))return true;var s=String(t),r=/;\\s*framerate=([\\d.]+)/i.exec(s);"
+            + "if(!r||+r[1]>60)return false;return o(s.replace(/;\\s*framerate=[^;]*/ig,''));};f.__rw=1;M.isTypeSupported=f;}"
+            + "if(window.parent===window)return;var H=" + VIDEO_HEALTH + ";"
+            // Quality: YouTube's embed API ignores setPlaybackQuality, its player in here takes a range. Wq: the most
+            // asked for (0: best there is); pinned there, back to YouTube's own choice if it stalls on that.
+            + "var Wq=-1,gave=false,wt=0,HT={hd2160:2160,hd1440:1440,hd1080:1080,hd720:720,large:480,medium:360,small:240,tiny:144};"
+            + "function pin(){var p=document.getElementById('movie_player');if(Wq<0||gave||!p||!p.getAvailableQualityLevels||!p.setPlaybackQualityRange)return;"
+            + "var L=p.getAvailableQualityLevels(),k=null;for(var i=0;i<L.length;i++){var x=HT[L[i]];if(x&&(!Wq||x<=Wq)){k=L[i];break;}}"
+            + "if(k&&p.getPlaybackQuality()!==k)p.setPlaybackQualityRange(k,k);}"
+            + "document.addEventListener('playing',function(){clearTimeout(wt);pin();},true);"
+            + "document.addEventListener('waiting',function(){if(Wq<0||gave)return;clearTimeout(wt);wt=setTimeout(function(){gave=true;"
+            + "var p=document.getElementById('movie_player');if(p&&p.setPlaybackQualityRange)p.setPlaybackQualityRange('auto','auto');},6000);},true);"
+            + "window.addEventListener('message',function(e){if(e.source!==window.parent||!e.data)return;"
+            // The embed page says it again each time playback starts: only a new choice undoes giving up on a stall.
+            + "if(typeof e.data.rwQuality==='number'){if(e.data.rwQuality!==Wq){Wq=e.data.rwQuality;gave=false;}pin();return;}if(e.data.rwHealth!==1)return;"
+            + "var v=document.querySelector('video');e.source.postMessage({rwYt:H(v)},'*');});})();";
+
+    /** Adds a script to a player's WebView, run first in every frame of every page it loads (where the WebView can). */
+    static void everyFrame(android.webkit.WebView w, String js) {
+        try {
+            if (!androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.DOCUMENT_START_SCRIPT)) return;
+            androidx.webkit.WebViewCompat.addDocumentStartJavaScript(w, js, java.util.Collections.singleton("*"));
+        } catch (RuntimeException ignored) { // the page plays as it is
+        }
+    }
+
     /** A Twitch video (id digits) from startMs, or a channel live when video is null. */
     static String twitch(String channelLogin, String video, long startMs, boolean muted) {
         return twitch(channelLogin, video, startMs, muted, 0);
@@ -86,17 +145,23 @@ final class Embed {
                 + JSONObject.quote(java.util.Locale.getDefault().getLanguage()) : "0") + ",disablekb:1,fs:0,modestbranding:1,origin:'https://localhost'"
                 + (startMs > 0 ? ",start:" + (startMs / 1000) : "") + "}";
         return HEAD + "<script>"
-                + "var P=null,ready=false,CC=" + cc + ",M=" + muted + ",Q=" + Math.max(0, maxQuality) + ";"
+                + "var P=null,ready=false,E=0,CC=" + cc + ",M=" + muted + ",Q=" + Math.max(0, maxQuality) + ",YH=null;"
+                // Stream health from inside YouTube's frame (YOUTUBE_FRAME answers), a poll behind
+                + "addEventListener('message',function(e){if(e.data&&e.data.rwYt&&P&&P.getIframe&&e.source===P.getIframe().contentWindow)YH=e.data.rwYt;});"
                 + "function snd(){try{if(M){P.mute();P.setVolume(0);}else{P.unMute();P.setVolume(100);}}catch(e){}}"
                 // Captions follow the setting: YouTube would otherwise turn them on from the video's or the TV's own settings.
                 + "function nocc(){try{if(CC){P.loadModule('captions');}else{P.unloadModule('captions');P.unloadModule('cc');}}catch(e){}}"
-                + "function setQ(h){if(ready&&P.setPlaybackQuality)P.setPlaybackQuality(h>=1080?'hd1080':h>=720?'hd720':h>=480?'large':h>=360?'medium':h?'small':'default');}"
+                // The most asked for (0: best there is), to YOUTUBE_FRAME in YouTube's frame, which sets it.
+                + "function setQ(h){try{var fr=ready&&P.getIframe();if(fr&&fr.contentWindow)fr.contentWindow.postMessage({rwQuality:h},'*');}catch(e){}}"
                 + "function onYouTubeIframeAPIReady(){P=new YT.Player('p',{width:'100%',height:'100%',videoId:" + JSONObject.quote(videoId)
-                + ",playerVars:" + vars + ",events:{onReady:function(){ready=true;snd();nocc();if(Q)setQ(Q);P.playVideo();},"
-                + "onStateChange:function(e){if(e.data===1||e.data===3)snd();if(e.data===1)nocc();}}});"
+                + ",playerVars:" + vars + ",events:{onReady:function(){ready=true;snd();nocc();setQ(Q);P.playVideo();},"
+                + "onError:function(e){E=e.data;},onStateChange:function(e){if(e.data===1||e.data===3)snd();if(e.data===1){nocc();setQ(Q);}}}});"
                 + "setInterval(function(){try{if(ready&&M&&P.isMuted&&!P.isMuted())snd();}catch(e){}},1000);}"
-                + "window.__rw={state:function(health){if(!ready||!P.getPlayerState)return{f:false};var s=P.getPlayerState();"
-                + "var h=null;if(health)try{h={speed:P.getPlaybackRate()};}catch(e){}"
+                // 101, 150 and 153: the channel doesn't let the video play outside YouTube's own pages.
+                + "window.__rw={state:function(health){if(E===101||E===150||E===153)return{f:false,noembed:true};"
+                + "if(!ready||!P.getPlayerState)return{f:false};var s=P.getPlayerState();"
+                + "var h=null;if(health)try{var fr=P.getIframe();if(fr&&fr.contentWindow)fr.contentWindow.postMessage({rwHealth:1},'*');"
+                + "h=YH||{};h.speed=P.getPlaybackRate();}catch(e){}"
                 + "return{health:h,f:true,t:P.getCurrentTime()||0,d:P.getDuration()||0,p:s!==1&&s!==3,e:s===0,ad:false,r:s===1?4:(s===3?2:(s===-1||s===5?1:3))};},"
                 + "seek:function(s){if(ready)P.seekTo(s,true);},play:function(){if(ready){snd();P.playVideo();}},pause:function(){if(ready)P.pauseVideo();},"
                 + "mute:function(b){M=b;if(ready)snd();},"

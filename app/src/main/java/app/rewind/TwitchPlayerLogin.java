@@ -16,7 +16,6 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import org.json.JSONObject;
 
@@ -33,14 +32,21 @@ public class TwitchPlayerLogin extends Activity {
      * Moves a highlight through the page's fields, buttons and links ({@code d} -1 / +1), or uses the highlighted
      * one ({@code d} 0: a field gets the typing, anything else is clicked). No pointer to steer.
      */
-    private static final String NAV_JS = "(function(d){var D=document,w=window;"
+    /**
+     * Moves the green highlight on Twitch's page, over what's on screen: d = 1 / -1 steps to the next / previous item,
+     * 0 presses the one highlighted. With f (the phone's Next box) it goes to the next box to type in, or to what comes
+     * after the last box (the sign-in or Submit button). Starts from the box being typed in when there is one.
+     */
+    static final String NAV_JS = "(function(d,f){var D=document,w=window;"
             + "var els=[].slice.call(D.querySelectorAll('input:not([type=hidden]),button,a[href],[role=button],select,textarea')).filter(function(e){"
             + "var r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden'&&!e.disabled;});"
-            + "if(!els.length)return;var c=w.__rwEl,i=els.indexOf(c);"
-            + "if(d===0){if(c&&i>=0){if(c.tagName==='INPUT'||c.tagName==='TEXTAREA')c.focus();else c.click();}return;}"
-            + "i=i<0?0:(i+d+els.length)%els.length;if(c){c.style.outline=c.__rwO||'';}"
+            + "if(!els.length)return;var F=function(e){return e.tagName==='INPUT'||e.tagName==='TEXTAREA';};"
+            + "var a=D.activeElement,c=F(a||{})&&els.indexOf(a)>=0?a:w.__rwEl,i=els.indexOf(c);"
+            + "if(d===0){if(c&&i>=0){if(F(c))c.focus();else c.click();}return;}"
+            + "if(f){var j=-1;for(var k=i+1;k<els.length;k++)if(F(els[k])){j=k;break;}i=j>=0?j:(i+1)%els.length;}"
+            + "else i=i<0?0:(i+d+els.length)%els.length;var o=w.__rwEl;if(o){o.style.outline=o.__rwO||'';}"
             + "var e=els[i];e.__rwO=e.style.outline;e.style.outline='3px solid #53fc18';e.style.outlineOffset='2px';"
-            + "e.scrollIntoView({block:'center'});w.__rwEl=e;if(e.tagName==='INPUT'||e.tagName==='TEXTAREA')e.focus();else if(D.activeElement)D.activeElement.blur();})";
+            + "e.scrollIntoView({block:'center'});w.__rwEl=e;if(F(e))e.focus();else if(D.activeElement)D.activeElement.blur();})";
     private boolean done;
 
     static void open(Context c) {
@@ -108,7 +114,7 @@ public class TwitchPlayerLogin extends Activity {
                     done = true;
                     cm.flush();
                     prefs().edit().putBoolean("signed", true).apply();
-                    Toast.makeText(TwitchPlayerLogin.this, I18n.t("Twitch player signed in — Turbo & subs now apply"), Toast.LENGTH_LONG).show();
+                    Ui.notice(TwitchPlayerLogin.this, I18n.t("Twitch player signed in — Turbo & subs now apply"));
                     finish();
                     return;
                 }
@@ -138,7 +144,13 @@ public class TwitchPlayerLogin extends Activity {
         cm.setAcceptThirdPartyCookies(web, true);
         web.setWebViewClient(new WebViewClient() {
             @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                ProgressPill.of(TwitchPlayerLogin.this).begin("page", I18n.t("Loading…")); // Twitch's page, each step
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
+                ProgressPill.of(TwitchPlayerLogin.this).end("page");
                 main.removeCallbacks(check);
                 main.post(check);
                 // The first field is ready to type in (a page that loads again keeps its highlight).
@@ -181,9 +193,7 @@ public class TwitchPlayerLogin extends Activity {
                     + "if(e)setVal(e,v);})(" + JSONObject.quote(text) + ")";
             web.evaluateJavascript(js, null);
         } else if ("next".equals(what)) {
-            String js = "(function(){var ins=Array.prototype.slice.call(document.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([disabled])'));"
-                    + "if(!ins.length)return;var i=ins.indexOf(document.activeElement);var n=ins[(i+1)%ins.length];n.focus();})()";
-            web.evaluateJavascript(js, null);
+            web.evaluateJavascript(NAV_JS + "(1,1)", null); // the D-pad's own list and highlight, so the TV shows where it went
         } else if ("enter".equals(what)) {
             String js = "(function(){var b=document.querySelector('button[data-a-target=\"passport-login-button\"],button[type=submit]');if(b)b.click();})()";
             web.evaluateJavascript(js, null);

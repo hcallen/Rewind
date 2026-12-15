@@ -18,9 +18,83 @@ public class EmbedTest {
         runScript("/twitch-switch.js", script);
     }
 
+    /** A YouTube video its channel won't let play embedded is reported, so it plays on YouTube's own page. */
+    @Test
+    public void youtubeEmbeddingOff() throws Exception {
+        String html = Embed.youtube("abcdefghijk", 0, false, true);
+        String script = html.substring(html.indexOf("<script>") + "<script>".length(), html.indexOf("</script>"));
+        runScript("/youtube-noembed.js", script);
+        assertEquals("https://m.youtube.com/watch?v=abcdefghijk&t=95s", WebStream.youTubePageUrl("abcdefghijk", 95_400));
+        assertEquals("https://m.youtube.com/watch?v=abcdefghijk", WebStream.youTubePageUrl("abcdefghijk", 0));
+    }
+
     @Test
     public void youtubeSupport() throws Exception {
         runScript("/youtube-chat.js", LiveChat.YT_READ);
+    }
+
+    /** YouTube's chat replay hides support with nothing said while "Show support" is off. */
+    @Test
+    public void youtubeReplaySupportRows() throws Exception {
+        runScript("/youtube-support-only.js", WebStream.YT_SUPPORT_ONLY);
+    }
+
+    /** …and draws support with words like any other message, without its card or amount. */
+    @Test
+    public void youtubeReplayPlainSupport() throws Exception {
+        runScript("/youtube-plain-support.js", WebStream.YT_FILTER);
+        assertTrue(WebStream.YT_PLAIN_CSS.contains("[data-rw-plain] #purchase-amount-column"));
+        assertTrue(WebStream.YT_PLAIN_CSS.contains("[data-rw-plain] #header-primary-text"));
+    }
+
+    /** Twitch's past-stream chat: cheers as Bits, support, emote-only and bots hidden when asked (the real script, run). */
+    @Test
+    public void twitchReplayChat() throws Exception {
+        // The sub pattern and labels as the app sends them (Support), so the page and the panel read sub lines alike.
+        runScript("/twitch-replay-chat.js", WebStream.TWITCH_EMOTES_JS, org.json.JSONObject.quote(Support.PAGE_SUB),
+                new org.json.JSONObject(Support.pageSubLabels()).toString(), org.json.JSONObject.quote(Support.PAGE_NOTICE));
+    }
+
+    /**
+     * Twitch's player shows only its video: no buttons or the boxes behind them, links, offline cards, ad banner
+     * ("Catch … right after this ad break"), countdown ("Ad 0:15") or "Learn More"; nothing on other sites (the real script, run).
+     */
+    @Test
+    public void twitchAdButtonHidden() throws Exception {
+        runScript("/twitch-ad-overlay.js", Embed.TWITCH_AD_OVERLAY);
+        assertTrue(DriftTest.src("TwitchWarm.java").contains("Embed.everyFrame(w, Embed.TWITCH_AD_OVERLAY);")); // every player has it
+    }
+
+    /**
+     * Twitch's notices (e.g. "Audio for portions of this video has been muted…", a box a remote can't close) never show:
+     * its past-stream page hides everything but the video and the chat replay, as its player frame hides all but the video.
+     */
+    @Test
+    public void twitchPageShowsOnlyVideoAndChat() throws Exception {
+        String s = DriftTest.src("WebStream.java");
+        assertTrue(s.contains("\"html.__tw_on,html.__tw_on body{background:#000!important;overflow:hidden!important}\"\n"
+                + "                    + \"html.__tw_on body *{visibility:hidden!important}\"\n"
+                + "                    + \"html.__tw_on video.__tw_v{visibility:visible!important;"));
+        assertTrue(s.contains("html.__tw_on.__tw_showchat .__tw_chat *{visibility:visible!important;"));
+        assertTrue(s.contains("R.classList.toggle('__tw_on',on)"));
+    }
+
+    /**
+     * YouTube's 720p60 and 1080p60 are offered on a TV whose WebView says no to frame rates over 30, and YouTube's frame
+     * tells the embed page its Stream health (the real script, run).
+     */
+    @Test
+    public void youtubeFrame() throws Exception {
+        runScript("/youtube-frame.js", Embed.YOUTUBE_FRAME);
+        assertTrue(DriftTest.src("TwitchWarm.java").contains("Embed.everyFrame(w, Embed.YOUTUBE_FRAME);")); // every player has it
+        // The embed page's side (asking the frame, showing its answer) runs in youtubeEmbeddingOff's page test.
+    }
+
+    /** The phone's Next box on the TV's Twitch sign-in page: next box on screen, then the button (the real script, run). */
+    @Test
+    public void twitchSignInNextBox() throws Exception {
+        runScript("/twitch-next-box.js", TwitchPlayerLogin.NAV_JS);
+        assertTrue(DriftTest.src("TwitchPlayerLogin.java").contains("web.evaluateJavascript(NAV_JS + \"(1,1)\", null);"));
     }
 
     @Test
@@ -28,10 +102,13 @@ public class EmbedTest {
         runScript("/twitch-volume.js", EvenVolume.script(true));
     }
 
-    private void runScript(String path, String script) throws Exception {
-        try (InputStream test = getClass().getResourceAsStream(path)) {
+    /** Runs a Node.js test from the resources with the script as {@code argv[2]} and any {@code more} values after it. */
+    static void runScript(String path, String script, String... more) throws Exception {
+        try (InputStream test = EmbedTest.class.getResourceAsStream(path)) {
             assertNotNull(test);
-            Process node = new ProcessBuilder("node", "-", script).redirectErrorStream(true).start();
+            java.util.List<String> cmd = new java.util.ArrayList<>(java.util.Arrays.asList("node", "-", script));
+            cmd.addAll(java.util.Arrays.asList(more));
+            Process node = new ProcessBuilder(cmd).redirectErrorStream(true).start();
             try {
                 try (java.io.OutputStream input = node.getOutputStream()) {
                     test.transferTo(input);

@@ -9,7 +9,7 @@ import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
 /**
- * A live Kick channel's subs, gifted subs, Kicks and hosts, as they happen, for Chat stats. Kick's chat list
+ * A live Kick channel's subs, gifted subs, Kicks and hosts, as they happen, for Chat stats and for chat. Kick's chat list
  * doesn't have them, so this listens to the live feed Kick's own site uses for its alerts. Kick says where that
  * feed is each time (no sign-in, no key kept here). Only runs while the channel's chat and Chat stats do.
  */
@@ -28,10 +28,12 @@ final class KickSupport implements AutoCloseable {
     private volatile boolean closed;
     private volatile WebSocketLite socket;
 
-    KickSupport(String slug, ChatStats stats, BooleanSupplier wanted) {
+    /** {@code stats}: may be null; {@code chat}: where each one goes for live chat (off the main thread), or null. */
+    KickSupport(String slug, ChatStats stats, BooleanSupplier wanted, java.util.function.Consumer<Event> chat) {
         this.slug = slug;
         this.stats = stats;
         this.wanted = wanted;
+        this.chat = chat;
         thread = new Thread(this::run, "kick-support");
         thread.setDaemon(true);
         thread.start();
@@ -45,8 +47,15 @@ final class KickSupport implements AutoCloseable {
         thread.interrupt();
     }
 
+    private final java.util.function.Consumer<Event> chat;
+
     private boolean running() {
         return !closed && wanted.getAsBoolean();
+    }
+
+    /** Live chat takes them (a Kicks message is said nowhere else), or Chat stats are counting: else the feed isn't needed. */
+    private boolean needed() {
+        return chat != null || (stats != null && stats.on());
     }
 
     private void run() {
@@ -56,7 +65,7 @@ final class KickSupport implements AutoCloseable {
         while (running()) {
             boolean heard = false;
             try {
-                if (stats.on()) { // switched off: looked at again in a moment
+                if (needed()) { // switched off: looked at again in a moment
                     if (room == 0) {
                         JSONObject o = Http.getJsonObject(KickProvider.SITE + "/api/v2/channels/" + Http.enc(slug));
                         JSONObject r = o.optJSONObject("chatroom");
@@ -70,7 +79,7 @@ final class KickSupport implements AutoCloseable {
                 // dropped or refused: try again in a moment
             }
             if (!running()) return;
-            backoffMs = heard || !stats.on() ? 5000 : Math.min(120_000, backoffMs * 2);
+            backoffMs = heard || !needed() ? 5000 : Math.min(120_000, backoffMs * 2);
             try {
                 Thread.sleep(backoffMs);
             } catch (InterruptedException e) {
@@ -90,7 +99,7 @@ final class KickSupport implements AutoCloseable {
         try (WebSocketLite ws = new WebSocketLite(at[0], at[1], QUIET_MS)) {
             socket = ws;
             boolean asked = false;
-            while (running() && stats.on()) {
+            while (running() && needed()) {
                 String msg = ws.receiveOrQuiet();
                 if (msg == null) {
                     if (asked) break;
@@ -112,7 +121,10 @@ final class KickSupport implements AutoCloseable {
                     break;
                 } else {
                     Event e = parse(event, o.opt("data"));
-                    if (e != null && seen.first(e.id)) stats.kick(e.kind, e.count, e.viewers);
+                    if (e != null && seen.first(e.id)) {
+                        if (stats != null) stats.kick(e.kind, e.count, e.viewers);
+                        if (chat != null) chat.accept(e);
+                    }
                 }
             }
         } catch (java.io.IOException e) {
@@ -137,7 +149,8 @@ final class KickSupport implements AutoCloseable {
         return null;
     }
 
-    enum Kind {SUB, GIFT, KICKS, HOST}
+    /** SUB: a new sub; RESUB: a renewal (another month). */
+    enum Kind {SUB, RESUB, GIFT, KICKS, HOST}
 
     static final class Event {
         final Kind kind;
@@ -146,12 +159,24 @@ final class KickSupport implements AutoCloseable {
         final long viewers;
         /** Tells this one apart from the same one sent again, when Kick says enough; else empty. */
         final String id;
+        /** Who: the subscriber, gifter, sender or host; empty when Kick doesn't say. */
+        String who = "";
+        /** A renewal's month. */
+        long months;
+        /** What a Kicks sender wrote with them (Kick shows it as the gift's card, not in its chat list); else empty. */
+        String said = "";
 
         Event(Kind kind, long count, long viewers, String id) {
             this.kind = kind;
             this.count = count;
             this.viewers = viewers;
             this.id = id;
+        }
+
+        Event by(String name, long month) {
+            who = name == null ? "" : name;
+            months = month;
+            return this;
         }
     }
 
@@ -178,16 +203,22 @@ final class KickSupport implements AutoCloseable {
                 if (to == null || to.length() == 0) return null;
                 String id = J.str(d, "correlation_id");
                 JSONObject part = d.optJSONObject("chunk_details");
-                return new Event(kind, to.length(), 0, id.isEmpty() ? "" : id + "/" + (part == null ? 0 : part.optInt("chunk_index")));
+                return new Event(kind, to.length(), 0, id.isEmpty() ? "" : id + "/" + (part == null ? 0 : part.optInt("chunk_index")))
+                        .by(J.str(d, "gifter_username"), 0);
             }
             case KICKS: {
                 JSONObject g = d.optJSONObject("gift");
                 long n = g == null ? 0 : g.optLong("amount");
-                return n <= 0 ? null : new Event(kind, n, 0, J.str(d, "gift_transaction_id"));
+                JSONObject from = d.optJSONObject("sender");
+                if (n <= 0) return null;
+                Event e = new Event(kind, n, 0, J.str(d, "gift_transaction_id")).by(from == null ? "" : J.str(from, "username"), 0);
+                e.said = J.str(d, "message").trim();
+                return e;
             }
             case HOST: {
                 JSONObject m = d.optJSONObject("message");
-                return new Event(kind, 1, m == null ? 0 : Math.max(0, m.optLong("numberOfViewers")), "");
+                JSONObject u = d.optJSONObject("user");
+                return new Event(kind, 1, m == null ? 0 : Math.max(0, m.optLong("numberOfViewers")), "").by(u == null ? "" : J.str(u, "username"), 0);
             }
             default: { // a renewal can come both ways: the same person and month is one sub
                 String who = J.str(d, "username");
@@ -197,8 +228,9 @@ final class KickSupport implements AutoCloseable {
                     if (!"celebration".equals(J.str(d, "type")) || c == null || !RENEWED.equals(J.str(c, "type"))) return null;
                     who = from == null ? "" : J.str(from, "username");
                     months = c.optLong("total_months");
-                }
-                return new Event(kind, 1, 0, who.isEmpty() ? "" : "sub/" + who.toLowerCase(java.util.Locale.ROOT) + "/" + months);
+                    kind = Kind.RESUB; // only renewals are shared
+                } else if (months > 1) kind = Kind.RESUB;
+                return new Event(kind, 1, 0, who.isEmpty() ? "" : "sub/" + who.toLowerCase(java.util.Locale.ROOT) + "/" + months).by(who, months);
             }
         }
     }

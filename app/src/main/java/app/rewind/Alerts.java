@@ -2,7 +2,6 @@ package app.rewind;
 
 import android.content.Context;
 import android.os.Handler;
-import android.os.Looper;
 import android.view.Gravity;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -20,7 +19,7 @@ import java.util.concurrent.TimeUnit;
 
 /** While Rewind is on screen: a short pop-up when a channel you follow goes live. */
 final class Alerts {
-    private static final Handler main = new Handler(Looper.getMainLooper());
+    private static final Handler main = App.MAIN;
     private static ScheduledExecutorService timer;
     /** null until the first check, so channels already live don't pop up when Rewind opens. */
     private static volatile Set<String> wasLive;

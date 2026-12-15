@@ -127,9 +127,9 @@ final class Backup {
             else if (key.equals("updateCheckedAt")) expected = "l";
             else if (key.matches("mvQuality|maxQuality|chatSize|liveCheckSec|chatArea|seekStep|chatStatsKeep|groupTotal|groupPerStreamer|recentLimit|continueLimit|pastCount|pastDays|pastPerService|cacheMaxMb")) expected = "i";
             else if (key.startsWith("show_") || key.startsWith(ChatMetric.PREFIX)
-                    || key.matches("keptEndedLive|chat|chatClear|mvFocus|mvChatColumn|catFollowing|liveRefreshInfo|liveChat|captions|lowMemory|preload|autoRecover|autoNext|hypeMap|showRemoved|chatStats|chatStatsShown|evenVolume|clipsShown|replaysShown|healthShown|hideBots|chatBadges|hideEmoteOnly|watchTogetherCard|liveAlerts|updateCheck")) expected = "b";
+                    || key.matches("keptEndedLive|chat|chatClear|mvFocus|mvChatColumn|catFollowing|liveRefreshInfo|liveChat|captions|lowMemory|preload|autoRecover|autoNext|hypeMap|showRemoved|chatStats|chatStatsShown|evenVolume|clipsShown|replaysShown|healthShown|deviceShown|hideBots|chatBadges|hideEmoteOnly|showSupport|watchTogetherCard|liveAlerts|updateCheck")) expected = "b";
             else if (!key.startsWith("filter_") && !key.startsWith("hiddenChatters")
-                    && !key.matches("mvChatSide|hidden|startScreen|catService|liveSort|chatPosition|language|liveEnd|chatStatsEditor|chatStatsPosition|healthPosition|lineups|homeRows|recentChannels|watchLater|recentSearches|bookmarks|streamLanguage"))
+                    && !key.matches("mvChatSide|hidden|startScreen|catService|liveSort|chatPosition|language|liveEnd|chatStatsEditor|chatStatsPosition|healthPosition|devicePosition|lineups|homeRows|recentChannels|watchLater|recentSearches|bookmarks|streamLanguage"))
                 expected = type; // preserve settings from newer versions
         } else if (file.equals("stats")) {
             if (key.equals("sessions") || key.equals("remindHours")) expected = "i";

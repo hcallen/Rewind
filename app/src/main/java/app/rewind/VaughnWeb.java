@@ -2,7 +2,6 @@ package app.rewind;
 
 import android.annotation.SuppressLint;
 import android.os.Handler;
-import android.os.Looper;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
@@ -23,7 +22,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * taken from it. Each name is then checked with VaughnSoft's API.
  */
 final class VaughnWeb {
-    private static final Handler main = new Handler(Looper.getMainLooper());
+    private static final Handler main = App.MAIN;
     /** Site sections that look like channel names. */
     private static final Set<String> NOT_CHANNELS = new java.util.HashSet<>(java.util.Arrays.asList(
             "browse", "login", "signup", "register", "help", "howto", "about", "terms", "privacy", "tos", "dmca", "contact",

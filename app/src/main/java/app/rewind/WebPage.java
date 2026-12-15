@@ -15,16 +15,12 @@ final class WebPage {
 
     static String diagnostics(String title, java.util.Map<String, String> data) {
         StringBuilder b = new StringBuilder();
-        b.append("<details class=card><summary>").append(esc(I18n.t(title))).append("</summary>");
+        b.append("<details class=card><summary>").append(J.escHtml(I18n.t(title))).append("</summary>");
         for (java.util.Map.Entry<String, String> e : data.entrySet()) {
-            b.append("<div class=hrow><b>").append(esc(I18n.t(e.getKey()))).append("</b><span>")
-                    .append(esc(e.getValue())).append("</span></div>");
+            b.append("<div class=hrow><b>").append(J.escHtml(I18n.t(e.getKey()))).append("</b><span>")
+                    .append(J.escHtml(e.getValue())).append("</span></div>");
         }
         return b.append("</details>").toString();
-    }
-
-    private static String esc(String s) {
-        return Html.escapeHtml(s == null ? "" : s);
     }
 
     /** Text for inside a JavaScript string in single quotes. */
@@ -79,27 +75,27 @@ final class WebPage {
                 ? android.os.Build.MODEL : android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL;
         java.util.Map<String, String> vars = new java.util.HashMap<>();
         vars.put("K", k);
-        vars.put("DEVICE", esc(device));
+        vars.put("DEVICE", J.escHtml(device));
         vars.put("DEVICE_JS", js(device));
-        vars.put("MODEL", esc(model));
-        vars.put("IP", esc(PhoneLink.localIp()));
-        vars.put("ADDR", esc(PhoneLink.address()));
-        vars.put("VERSION", esc(BuildConfig.VERSION_NAME));
+        vars.put("MODEL", J.escHtml(model));
+        vars.put("IP", J.escHtml(PhoneLink.localIp()));
+        vars.put("ADDR", J.escHtml(PhoneLink.address()));
+        vars.put("VERSION", J.escHtml(BuildConfig.VERSION_NAME));
         StringBuilder priv = new StringBuilder();
-        for (String line : SettingsActivity.PRIVACY) priv.append("<li>").append(esc(line)).append("</li>");
+        for (String line : SettingsActivity.PRIVACY) priv.append("<li>").append(J.escHtml(line)).append("</li>");
         // The page's sections: its own first, then the TV's Settings list in the same order and names.
         StringBuilder nav = new StringBuilder("<a href='#home'><i>🎮</i>Home &amp; remote</a><a href='#following'><i>👥</i>Following</a><a href='#stats'><i>📊</i>Stats</a><span class=navsep>Settings</span>");
         java.util.Map<String, String> hash = new java.util.HashMap<>();
         hash.put("home", "homescreen"); // #home is Home & remote
         for (String[] sec : SettingsActivity.SECTIONS) {
             String id = hash.containsKey(sec[0]) ? hash.get(sec[0]) : sec[0];
-            nav.append("<a href='#").append(id).append("'><i>").append(sec[1]).append("</i>").append(esc(sec[2])).append("</a>");
+            nav.append("<a href='#").append(id).append("'><i>").append(sec[1]).append("</i>").append(J.escHtml(sec[2])).append("</a>");
         }
         vars.put("NAV", nav.toString());
         vars.put("PRIVACY", priv.toString());
         vars.put("FOLLOWS", follows + (follows == 1 ? " channel" : " channels"));
-        vars.put("TODAY", esc(Stats.time(Stats.today())));
-        vars.put("TW_STATE", esc(twState));
+        vars.put("TODAY", J.escHtml(Stats.time(Stats.today())));
+        vars.put("TW_STATE", J.escHtml(twState));
         vars.put("TW_CLASS", signed || secret ? "ok" : "warn");
         vars.put("NAMES", names());
         vars.put("IMPORT_OPTIONS", importOptions());
@@ -163,7 +159,7 @@ final class WebPage {
         // 2. sign in
         b.append("<li class='").append(signed ? "done" : hasId ? "now" : "later").append("'><div class=sn>").append(signed ? "✓" : "2").append("</div><div class=sb><b>Sign in to Twitch</b>");
         if (signed) {
-            b.append("<p>Signed in").append(user.isEmpty() ? "" : " as <b>" + esc(user) + "</b>").append(".</p>")
+            b.append("<p>Signed in").append(user.isEmpty() ? "" : " as <b>" + J.escHtml(user) + "</b>").append(".</p>")
                     .append("<button class=ghost onclick=\"if(confirm('Sign out of Twitch on this TV?'))go('twitch/signout','','Signed out').then(function(){location.reload()})\">Sign out</button>");
         } else {
             b.append("<p>").append(secret ? "Twitch already works. Sign in too, to import the channels you follow."
@@ -201,7 +197,7 @@ final class WebPage {
             String ph = !set ? "Not set"
                     : Keys.entered(n) ? "Saved — click eye to view, or paste a new one"
                     : "Built into the app — paste to override";
-            b.append("<label class=lbl for=k_").append(n).append(">").append(esc(Keys.label(n))).append(" <span class=ks id='s_").append(n).append("'></span></label>")
+            b.append("<label class=lbl for=k_").append(n).append(">").append(J.escHtml(Keys.label(n))).append(" <span class=ks id='s_").append(n).append("'></span></label>")
                     .append("<div class=pw><input type=text id=k_").append(n).append(" data-key=").append(n)
                     .append(" oninput=\"this.dataset.dirty='1'\"")
                     .append(" autocomplete=off autocorrect=off autocapitalize=none spellcheck=false data-1p-ignore data-lpignore=true data-bwignore=true placeholder='").append(ph).append("'>")
@@ -217,14 +213,14 @@ final class WebPage {
         for (String n : Keys.ALL) if (Keys.entered(n)) set.add(Keys.label(n));
         if (set.isEmpty()) return "<p class=muted>No API keys are entered on this TV, so the backup has none to include.</p>";
         return "<label class=check><input type=checkbox id=bakKeys onchange=\"$('dl').href='" + k + "/backup'+(this.checked?'?keys=1':'')\"> Include my API keys ("
-                + esc(android.text.TextUtils.join(", ", set)) + ")</label>";
+                + J.escHtml(android.text.TextUtils.join(", ", set)) + ")</label>";
     }
 
     private static final String EYE = "<svg width=22 height=22 viewBox='0 0 24 24' fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d='M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z'/><circle cx=12 cy=12 r=3 /><path class=slash d='M4 4l16 16'/></svg>";
 
     private static final String TWITCH_GLYPH = "<svg width=18 height=18 viewBox='0 0 24 24' fill='currentColor' style='vertical-align:-3px'><path d='M4 2 2.5 6v14h5v2.5h3L13 20h4l5-5V2H4zm16 12-3 3h-5l-2.5 2.5V17H5.5V4H20v10zM15 7.5h2v5.5h-2zm-5 0h2v5.5h-2z'/></svg>";
 
-    private static final String PAGE = """
+    static final String PAGE = """
 <!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>
 <meta name=theme-color content='#0e1012'><link rel=icon type='image/png' href='{{K}}/icon.png'><link rel=apple-touch-icon href='{{K}}/icon.png'><title>Rewind · {{DEVICE}}</title><style>
 :root{--bg:#0e1012;--card:#1b1f22;--card2:#2a3035;--sel:#1e3224;--line:#262c31;--text:#f2f4f5;--muted:#9aa3a8;--acc:#5ee37a;--accd:#06210d;--warn:#f0b429;--tw:#9146ff;--bad:#ff6b6b}

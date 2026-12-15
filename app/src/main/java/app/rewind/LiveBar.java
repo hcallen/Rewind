@@ -1,7 +1,6 @@
 package app.rewind;
 
 import android.app.Activity;
-import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.ViewGroup;
@@ -28,7 +27,7 @@ final class LiveBar extends LinearLayout {
         this.multi = multi;
         setOrientation(VERTICAL);
         setPadding(Ui.dp(a, 36), Ui.dp(a, 32), Ui.dp(a, 36), Ui.dp(a, 24));
-        setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xEE000000, 0x99000000, 0x00000000}));
+        setBackground(Ui.bottomShade());
     }
 
     /** Says the stream is paused, and that OK plays it. */

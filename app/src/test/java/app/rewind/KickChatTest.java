@@ -79,7 +79,7 @@ public class KickChatTest {
     @Test public void theStartOfAChatAndAnEmptyOneEnd() throws Exception {
         Chat small = new Chat(30), none = new Chat(0);
         assertEquals(30, LiveChat.kickLines(small, new HashSet<>(), LiveChat.KICK_PAGES).size());
-        assertTrue(small.reads <= 3);
+        assertEquals(3, small.reads); // 30 lines: the newest list of 25, the older one, then one that's empty
         assertTrue(LiveChat.kickLines(none, new HashSet<>(), LiveChat.KICK_PAGES).isEmpty());
         assertEquals(1, none.reads);
         assertTrue(LiveChat.kickLines(c -> new JSONObject(), new HashSet<>(), LiveChat.KICK_PAGES).isEmpty());
@@ -99,7 +99,6 @@ public class KickChatTest {
     }
 
     @Test public void aBatchIsNeverTooBigToShowAndItsLaterLinesWaitForPictures() {
-        assertTrue(LiveChat.MAX_WAITING >= 25 * LiveChat.KICK_PAGES);
         assertFalse(LiveChat.rushed(100, 5000)); // due in 5 s: time enough
         assertTrue(LiveChat.rushed(100, 0));
         assertTrue(LiveChat.rushed(16, -2_000_000)); // no set time (other services)
@@ -113,7 +112,7 @@ public class KickChatTest {
         for (int batch = 0; batch < 200; batch++) {
             now += usual + rnd.nextInt(2001) - 1000;
             int fresh = 20 + rnd.nextInt(80);
-            long base = Math.max(now, due);
+            long base = LiveChat.kickBase(now, due, usual); // as runKick works it out
             assertTrue("behind by " + (base - now), base - now <= 2500);
             long spacing = LiveChat.kickSpacing(now, base, usual, fresh);
             assertTrue(spacing > 50); // no bursts
@@ -124,6 +123,13 @@ public class KickChatTest {
             }
         }
         assertTrue("longest pause " + longest, longest <= 1000);
+    }
+
+    /** Fallen more than a batch behind (a pause, a slow network): the next batch starts now, not after the backlog. */
+    @Test public void aBatchFarBehindCatchesUp() {
+        assertEquals(12_000, LiveChat.kickBase(10_000, 12_000, 10_000)); // a little behind: after the last line
+        assertEquals(10_000, LiveChat.kickBase(10_000, 10_000 + 10_000 + LiveChat.KICK_SLACK_MS + 1, 10_000));
+        assertEquals(10_000, LiveChat.kickBase(10_000, 5_000, 10_000)); // all shown already: now
     }
 
     @Test public void aQuietChatIsNotHeldBack() {

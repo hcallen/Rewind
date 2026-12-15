@@ -10,7 +10,6 @@ import android.view.Gravity;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -63,7 +62,7 @@ public class CodeLogin extends Activity {
         TextView scan = Ui.text(this, "or scan this with your phone", 14, Ui.MUTED, false);
         scan.setPadding(0, Ui.dp(this, 6), 0, 0);
         col.addView(scan);
-        status = Ui.text(this, "Getting a code…", 15, Ui.MUTED, false);
+        status = Ui.text(this, "", 15, Ui.MUTED, false); // getting the code is the pill's
         status.setPadding(0, Ui.dp(this, 20), 0, 0);
         col.addView(status);
         setContentView(col, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -71,10 +70,13 @@ public class CodeLogin extends Activity {
     }
 
     private void start() {
+        ProgressPill pill = ProgressPill.of(this);
+        pill.begin("code", I18n.t("Getting a code…"));
         io.execute(() -> {
             try {
                 OAuth.DeviceCode c = auth.start();
                 main.post(() -> {
+                    pill.end("code");
                     if (done || isFinishing() || isDestroyed()) return;
                     code = c;
                     url.setText(c.verifyUrl.replaceFirst("^https?://(www\\.)?", "").replaceFirst("\\?.*$", ""));
@@ -85,9 +87,15 @@ public class CodeLogin extends Activity {
                     main.postDelayed(this::poll, c.intervalSec * 1000L);
                 });
             } catch (Http.HttpError e) {
-                main.post(() -> status.setText("Couldn't start sign-in: " + OAuth.friendlyError(e)));
+                main.post(() -> {
+                    pill.end("code");
+                    status.setText("Couldn't start sign-in: " + OAuth.friendlyError(e));
+                });
             } catch (Exception e) {
-                main.post(() -> status.setText("Couldn't start sign-in: " + e.getMessage()));
+                main.post(() -> {
+                    pill.end("code");
+                    status.setText("Couldn't start sign-in: " + e.getMessage());
+                });
             }
         });
     }
@@ -95,7 +103,7 @@ public class CodeLogin extends Activity {
     private void poll() {
         if (done || isFinishing() || code == null) return;
         if (System.currentTimeMillis() > code.expiresAt) {
-            status.setText(I18n.t("The code expired. Getting a new one…"));
+            status.setText(I18n.t("The code expired."));
             start();
             return;
         }
@@ -113,7 +121,7 @@ public class CodeLogin extends Activity {
                 final String msg = "Signed in to Twitch. To follow the same channels here: Settings ▶ Twitch ▶ Import my follows.";
                 main.post(() -> {
                     if (isFinishing() || isDestroyed() || auth.generation() != code.generation) return;
-                    Toast.makeText(this, I18n.t(msg), Toast.LENGTH_LONG).show();
+                    Ui.notice(this, I18n.t(msg));
                     if (!isFinishing() && !isDestroyed()) finish();
                 });
             } catch (Exception e) {

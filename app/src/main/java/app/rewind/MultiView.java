@@ -16,7 +16,6 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -58,6 +57,8 @@ public class MultiView extends Activity implements StreamView.Host {
     private boolean focusLayout;
     private boolean allMuted;
     private boolean started;
+    /** Device status: one panel for the screen, in the stream at its corner. */
+    private DevicePanel device;
     private TextView hint;
 
     /** Followed live streams for multi-view add/change and channel switcher. */
@@ -130,6 +131,13 @@ public class MultiView extends Activity implements StreamView.Host {
         return b.toString();
     }
 
+    /** The stream picker's wait on the screen's pill: this text, or none (null). */
+    private static void pickerWait(Activity a, String text) {
+        ProgressPill pill = ProgressPill.of(a);
+        if (text == null) pill.end("picker");
+        else pill.begin("picker", text);
+    }
+
     /** Dedicated background pool for live-stream picker fetches so single-thread player executors never block. */
     private static final ExecutorService pickerPool = Executors.newCachedThreadPool();
 
@@ -151,7 +159,8 @@ public class MultiView extends Activity implements StreamView.Host {
                 && System.currentTimeMillis() - followedPastCachedAt < 5 * 60_000
                 ? new ArrayList<>(followedPastCache) : null;
         final boolean[] loading = {cached == null};
-        final boolean[] loadingPast = {cachedPast == null};
+        // Past streams load only when the picker offers them: otherwise there's nothing to wait for (or "nothing found" never shows)
+        final boolean[] loadingPast = {cachedPast == null && onPickVideo != null};
         final List<Channel>[] followedRef = new List[]{cached != null ? cached : new ArrayList<>()};
         final List<Video>[] pastRef = new List[]{cachedPast != null ? cachedPast : new ArrayList<>()};
         final String[] qRef = {""};
@@ -187,37 +196,30 @@ public class MultiView extends Activity implements StreamView.Host {
             List<Provider> ps = new ArrayList<>();
             for (Provider p : Provider.readyOnes()) if (f == null || p.service() == f) ps.add(p);
             pickerPool.execute(() -> {
-                List<Future<List<Channel>>> fs = new ArrayList<>();
-                Workers.Batch pool = Workers.batch();
-                List<List<Channel>> lists = new ArrayList<>();
-                try {
-                    for (Provider p : ps) fs.add(pool.submit(() -> p.search(q)));
-                    for (Future<List<Channel>> fut : fs) {
-                        try {
-                            lists.add(fut.get(6, java.util.concurrent.TimeUnit.SECONDS));
-                        } catch (Exception ignored) {
+                List<java.util.concurrent.Callable<List<Channel>>> asks = new ArrayList<>();
+                for (Provider p : ps) asks.add(() -> p.search(q));
+                // Each service's channels are listed as soon as it answers: a slow one doesn't hold back the rest.
+                Workers.asTheyFinish(asks, (lists, failures, last) -> {
+                    if (gen != genRef[0]) return false;
+                    List<Channel> live = new ArrayList<>(), off = new ArrayList<>();
+                    for (int i = 0; ; i++) {
+                        boolean any = false;
+                        for (List<Channel> l : lists) if (l != null && i < l.size()) {
+                            any = true;
+                            Channel c = l.get(i);
+                            c.bio = "";
+                            (c.live ? live : off).add(c);
                         }
+                        if (!any) break;
                     }
-                } finally {
-                    pool.shutdownNow();
-                }
-                List<Channel> live = new ArrayList<>(), off = new ArrayList<>();
-                for (int i = 0; ; i++) {
-                    boolean any = false;
-                    for (List<Channel> l : lists) if (i < l.size()) {
-                        any = true;
-                        Channel c = l.get(i);
-                        c.bio = "";
-                        (c.live ? live : off).add(c);
-                    }
-                    if (!any) break;
-                }
-                live.addAll(off);
-                main.post(() -> {
-                    if (gen != genRef[0] || sheetRef[0] == null || a.isFinishing()) return;
-                    searching[0] = false;
-                    foundRef[0] = live;
-                    sheetRef[0].refresh();
+                    live.addAll(off);
+                    main.post(() -> {
+                        if (gen != genRef[0] || sheetRef[0] == null || a.isFinishing()) return;
+                        searching[0] = !last;
+                        foundRef[0] = live;
+                        sheetRef[0].refresh();
+                    });
+                    return true;
                 });
             });
         };
@@ -225,10 +227,11 @@ public class MultiView extends Activity implements StreamView.Host {
         sheetRef[0] = Sheet.show(a, title, rows -> {
             String q = qRef[0].toLowerCase(java.util.Locale.ROOT);
             Service f = filterRef[0];
+            // What's still on its way: the screen's pill says so, while the rows already here stay put.
+            pickerWait(a, searching[0] ? (f == null ? I18n.t("Searching channels…") : I18n.f("Searching %s…", f.label))
+                    : q.isEmpty() && loading[0] ? I18n.t("Checking who you follow is live…")
+                    : q.isEmpty() && loadingPast[0] && onPickVideo != null ? I18n.t("Loading followed past streams…") : null);
             if (q.isEmpty()) {
-                if (loading[0]) {
-                    rows.add(new Sheet.Row("⏳  Checking who you follow is live…", "Type above to search any streamer", () -> {}, true));
-                }
                 Set<String> added = new HashSet<>(excludeKeys);
                 int shown = 0;
                 // 1. Live followed channels FIRST
@@ -242,9 +245,6 @@ public class MultiView extends Activity implements StreamView.Host {
                 }
                 // 2. Recent past streams from followed channels NEXT
                 if (onPickVideo != null) {
-                    if (loadingPast[0] && !loading[0]) {
-                        rows.add(new Sheet.Row("⏳  Loading followed past streams…", null, () -> {}, true));
-                    }
                     Set<String> addedVid = new HashSet<>(excludeKeys);
                     for (Video v : pastRef[0]) {
                         if (v.live || !Provider.shown(v.service)) continue;
@@ -266,9 +266,6 @@ public class MultiView extends Activity implements StreamView.Host {
                     }, true));
                 }
                 return;
-            }
-            if (searching[0]) {
-                rows.add(new Sheet.Row("🔍  Searching " + (f == null ? "all services" : f.label) + "…", null, () -> {}, true));
             }
             Set<String> added = new HashSet<>(excludeKeys);
             int shown = 0;
@@ -309,7 +306,7 @@ public class MultiView extends Activity implements StreamView.Host {
                         : liveKnown ? "Offline" : "Plays its live stream if it has one";
                 rows.add(new Sheet.Row(rowTitle, value, () -> {
                     if (!c.live && liveKnown) {
-                        Toast.makeText(a, I18n.t(c.name + " doesn't seem to be live; trying anyway…"), Toast.LENGTH_SHORT).show();
+                        Ui.notice(a, I18n.t(c.name + " doesn't seem to be live; trying anyway…"));
                     }
                     onPickLive.accept(c);
                 }, false));
@@ -342,6 +339,7 @@ public class MultiView extends Activity implements StreamView.Host {
         }).onClose(() -> {
             genRef[0]++;
             main.removeCallbacks(runSearch);
+            pickerWait(a, null);
         });
 
         if (cached == null) {
@@ -516,7 +514,7 @@ public class MultiView extends Activity implements StreamView.Host {
         for (int i = 0; i < live.size(); i++) if (live.get(i).key().equalsIgnoreCase(current.key())) { idx = i; break; }
         int next = idx < 0 ? 0 : (idx + dir + live.size()) % live.size();
         Channel target = live.get(next);
-        Toast.makeText(a, I18n.t(target.name + " · " + target.service.label), Toast.LENGTH_SHORT).show();
+        Ui.notice(a, I18n.t(target.name + " · " + target.service.label));
         Ui.openLive(a, target);
     }
 
@@ -565,11 +563,23 @@ public class MultiView extends Activity implements StreamView.Host {
     private static final String COLUMN_NOTE_IN_PAGE = "Twitch shows this past stream's chat in its own player: watch it full screen to see the chat";
     /** The column's side or width changed in a stream's chat options. */
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener columnPrefs = (sp, key) -> {
-        if (key != null && key.startsWith("hiddenChatters")) main.post(() -> {
+        if (chatFilterKey(key)) main.post(() -> {
             for (Pane pane : panes) if (pane.s != null && !pane.s.released) pane.s.refreshChatFilters();
         });
         if (("mvChatSide".equals(key) || "chatArea".equals(key)) && columnShown()) main.post(this::settle);
     };
+
+    /** Settings that change what chat lines already shown look like (changed on the phone page, say): hidden chatters,
+     *  badges, profile pictures and the filters. */
+    static boolean chatFilterKey(String key) {
+        if (key == null) return false;
+        switch (key) {
+            case "chatBadges": case "chatAvatars": case "hideEmoteOnly": case "hideBots": case "showSupport": case "showRemoved":
+                return true;
+            default:
+                return key.startsWith("hiddenChatters");
+        }
+    }
 
     private boolean columnShown() {
         return store.multiChatColumn() && panes.size() > 1;
@@ -637,7 +647,7 @@ public class MultiView extends Activity implements StreamView.Host {
         hint = Ui.keys(this, openedTogether ? HINT_LEAVE : HINT_KEEP, 13, 0xFFD0D7DE, false);
         hint.setGravity(Gravity.CENTER);
         hint.setPadding(Ui.dp(this, 24), Ui.dp(this, 16), Ui.dp(this, 24), Ui.dp(this, 16));
-        hint.setBackground(new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xE6000000, 0x00000000}));
+        hint.setBackground(Ui.bottomShade());
         hint.setVisibility(View.GONE);
         root.addView(hint, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         chatColumn = new FrameLayout(this);
@@ -650,6 +660,7 @@ public class MultiView extends Activity implements StreamView.Host {
         root.addView(chatColumn, 0, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
         getSharedPreferences("settings", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(columnPrefs);
         setContentView(root);
+        device = new DevicePanel(this, store, () -> main.post(this::placeDevice));
         root.addOnLayoutChangeListener((v, l, t, r, bt, ol, ot, or, ob) -> {
             if (r - l != or - ol || bt - t != ob - ot) layout();
         });
@@ -972,12 +983,12 @@ public class MultiView extends Activity implements StreamView.Host {
                 settle();
             }, () -> s.reopenMenu("📐")), false));
             int chosen = store.multiQuality();
-            rows.add(new Sheet.Row("🎚  Quality, all streams", chosen < 0 ? I18n.t("Auto") : qualityName(chosen), () -> {
-                String[] names = new String[SHARED_QUALITIES.length + 1];
+            rows.add(new Sheet.Row("🎚  Quality, all streams", chosen < 0 ? I18n.t("Auto") : Options.qualityName(chosen), () -> {
+                String[] names = new String[Options.QUALITIES.length + 1];
                 names[0] = "Auto";
-                for (int k = 0; k < SHARED_QUALITIES.length; k++) names[k + 1] = qualityName(SHARED_QUALITIES[k]);
-                Ui.choiceSheet(this, "Quality, all streams", names, chosen < 0 ? 0 : indexOf(SHARED_QUALITIES, chosen) + 1, i -> {
-                    store.setMultiQuality(i == 0 ? -1 : SHARED_QUALITIES[i - 1]);
+                for (int k = 0; k < Options.QUALITIES.length; k++) names[k + 1] = Options.qualityName(Options.QUALITIES[k]);
+                Ui.choiceSheet(this, "Quality, all streams", names, chosen < 0 ? 0 : indexOf(Options.QUALITIES, chosen) + 1, i -> {
+                    store.setMultiQuality(i == 0 ? -1 : Options.QUALITIES[i - 1]);
                     for (Pane p : panes) p.s.applyQuality();
                     styleBadges();
                 }, () -> s.reopenMenu("🎚  Quality, all"));
@@ -993,6 +1004,7 @@ public class MultiView extends Activity implements StreamView.Host {
         }
         List<Store.Lineup> saved = store.lineups();
         if (!saved.isEmpty()) rows.add(new Sheet.Row("📋  Saved line-ups", saved.size() + " saved", this::lineupsSheet, false));
+        rows.add(DevicePanel.row(this, store, () -> s.reopenMenu("🖥")));
     }
 
     @Override
@@ -1002,14 +1014,20 @@ public class MultiView extends Activity implements StreamView.Host {
 
     @Override
     public int autoQuality(StreamView s) {
+        Pane p = paneOf(s);
         int n = panes.size();
-        // Embedded web players (Twitch/YouTube) decode inside one shared renderer: keep 3–4 of them at 360p
-        // (480p on the large Focus main pane) so TVs stay smooth.
-        if (s instanceof WebStream) {
-            if (n == 2) return 480;
-            Pane p = paneOf(s);
-            return focusLayout && p != null && panes.indexOf(p) == mainPane ? 480 : 360;
-        }
+        boolean focus = focusLayout && n >= 2;
+        return autoQuality(s instanceof WebStream, n, focus, focus && p != null && panes.indexOf(p) == Math.min(mainPane, n - 1));
+    }
+
+    /**
+     * Auto quality for a pane. Grid: two side by side at 720p, three or four at 480p. Focus: the main
+     * view (about 3/4 of the screen) at 720p, the side views (under a third of its height) at 360p.
+     * Embedded web players (Twitch/YouTube) decode inside one shared renderer, so they stay a step lower.
+     */
+    static int autoQuality(boolean web, int n, boolean focus, boolean main) {
+        if (focus) return !main ? 360 : web ? 480 : 720;
+        if (web) return n == 2 ? 480 : 360;
         return n == 2 ? 720 : 480;
     }
 
@@ -1109,17 +1127,25 @@ public class MultiView extends Activity implements StreamView.Host {
             p.box.setLayoutParams(lp);
         }
         if (outlined != null && (n <= 1 || outlined != activePane())) dropOutline();
+        placeDevice(r);
+    }
+
+    private void placeDevice() {
+        placeDevice(rects());
+    }
+
+    /** Device status goes to the stream at its corner of the screen ({@code r}: the panes' places), so it shows once. */
+    private void placeDevice(int[][] r) {
+        if (device == null) return;
+        int i = r.length != panes.size() ? -1
+                : DevicePanel.cornerPane(r, java.util.Arrays.asList(StreamHealth.CORNERS).indexOf(store.devicePosition()), root.getWidth(), root.getHeight());
+        device.hostIn(i < 0 || panes.get(i).s.released ? null : panes.get(i).s.health());
     }
 
     static int bitrateFor(int h) {
         return h >= 1080 ? 8_000_000 : h >= 720 ? 4_500_000 : h >= 480 ? 2_000_000 : 1_200_000;
     }
 
-    static String qualityName(int h) {
-        return h <= 0 ? "Best" : h + "p";
-    }
-
-    private static final int[] SHARED_QUALITIES = {0, 1080, 720, 480, 360};
 
     private static int indexOf(int[] a, int v) {
         for (int i = 0; i < a.length; i++) if (a[i] == v) return i;
@@ -1133,7 +1159,7 @@ public class MultiView extends Activity implements StreamView.Host {
             StreamView s = p.s;
             p.badge.setText((on && !allMuted ? "🔊  " : "🔇  ") + s.name() + "  ·  " + s.service().label
                     + (s.video() != null ? "  ·  " + I18n.t("Past") : "")
-                    + "  ·  " + qualityName(s.quality()) + (s.qualityOverride >= 0 ? " ✱" : ""));
+                    + "  ·  " + Options.qualityName(s.quality()) + (s.qualityOverride >= 0 ? " ✱" : ""));
             p.badge.setTextColor(on ? 0xFFFFFFFF : Ui.MUTED);
             GradientDrawable bg = Ui.rounded(on ? 0xD91E3A28 : 0xCC0D1117, Ui.dp(this, 8));
             bg.setStroke(Ui.dp(this, 1), on ? Ui.ACCENT : 0x33FFFFFF);
@@ -1234,7 +1260,7 @@ public class MultiView extends Activity implements StreamView.Host {
                     if (c != null) l.channels.add(c);
                 }
                 store.saveLineup(l);
-                Toast.makeText(this, I18n.t("Saved line-up \"" + name + "\""), Toast.LENGTH_SHORT).show();
+                Ui.notice(this, I18n.t("Saved line-up \"" + name + "\""));
             }, false));
         }).search("Name (optional — or type from phone)", text -> {
             saveName = text;
@@ -1259,7 +1285,7 @@ public class MultiView extends Activity implements StreamView.Host {
             for (Store.Lineup l : store.lineups()) {
                 rows.add(new Sheet.Row("🗑  " + l.name, I18n.streams(l.channels.size()), () -> {
                     store.deleteLineup(l.name);
-                    Toast.makeText(this, I18n.t("Deleted \"" + l.name + "\""), Toast.LENGTH_SHORT).show();
+                    Ui.notice(this, I18n.t("Deleted \"" + l.name + "\""));
                 }, true));
             }
         });
@@ -1272,7 +1298,7 @@ public class MultiView extends Activity implements StreamView.Host {
         if (all.isEmpty()) return;
         lineupIdx = (lineupIdx + dir + all.size()) % all.size();
         Store.Lineup l = all.get(lineupIdx);
-        Toast.makeText(this, I18n.t("Line-up: " + l.name), Toast.LENGTH_SHORT).show();
+        Ui.notice(this, I18n.t("Line-up: " + l.name));
         loadLineup(l);
     }
 
@@ -1417,6 +1443,7 @@ public class MultiView extends Activity implements StreamView.Host {
         super.onStart();
         started = true;
         layout(); // the chat column again, if it's on
+        device.started(true);
         for (Pane p : panes) {
             p.s.resume();
             p.s.resetProgress();
@@ -1433,6 +1460,7 @@ public class MultiView extends Activity implements StreamView.Host {
     protected void onStop() {
         super.onStop();
         started = false;
+        device.started(false);
         main.removeCallbacks(preload);
         if (preloadTask != null) preloadTask.cancel(true);
         ChatLayout.clearColumn(chatColumn); // other screens place their chat as usual
@@ -1446,6 +1474,7 @@ public class MultiView extends Activity implements StreamView.Host {
         main.removeCallbacksAndMessages(null);
         getSharedPreferences("settings", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(columnPrefs);
         ChatLayout.clearColumn(chatColumn);
+        device.release();
         for (Pane p : panes) p.s.release();
         panes.clear();
         super.onDestroy();

@@ -1,0 +1,64 @@
+package app.rewind;
+
+import androidx.media3.common.Format;
+import androidx.media3.common.TrackGroup;
+import androidx.media3.common.util.Clock;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection;
+import androidx.media3.exoplayer.upstream.BandwidthMeter;
+
+import com.google.common.collect.ImmutableList;
+
+/**
+ * Picks a stream's quality within what its pane is worth showing. The limit moves with the pane (streams
+ * added or removed, another layout, a stream put in the main view) and the quality follows at the next
+ * segment. A limit in the player's track settings would instead throw the buffer away: live HLS then
+ * stalls for a moment every time the panes change.
+ */
+@UnstableApi
+final class PaneSelection extends AdaptiveTrackSelection.Factory {
+    /** Set on the main thread, read on the player's while it loads. */
+    static final class Limit {
+        /** The tallest picture; 0 for any. */
+        volatile int height;
+        /** The highest rate; Integer.MAX_VALUE for any. */
+        volatile int rate = Integer.MAX_VALUE;
+
+        /** Whether this changed anything. */
+        boolean set(int height, int rate) {
+            if (this.height == height && this.rate == rate) return false;
+            this.height = height;
+            this.rate = rate;
+            return true;
+        }
+    }
+
+    private final Limit limit;
+
+    PaneSelection(Limit limit) {
+        this.limit = limit;
+    }
+
+    /** Whether a quality is within the limit. One listed without a size or rate can't be judged there, and is. */
+    static boolean fits(Format f, int height, int rate) {
+        if (height > 0 && f.height != Format.NO_VALUE && f.height > height) return false;
+        return f.bitrate == Format.NO_VALUE || f.bitrate <= rate;
+    }
+
+    @Override
+    protected AdaptiveTrackSelection createAdaptiveTrackSelection(TrackGroup group, int[] tracks, int type,
+            BandwidthMeter meter, ImmutableList<AdaptiveTrackSelection.AdaptationCheckpoint> checkpoints) {
+        // The settings of AdaptiveTrackSelection.Factory(), as before.
+        return new AdaptiveTrackSelection(group, tracks, type, meter,
+                AdaptiveTrackSelection.DEFAULT_MIN_DURATION_FOR_QUALITY_INCREASE_MS, AdaptiveTrackSelection.DEFAULT_MAX_DURATION_FOR_QUALITY_DECREASE_MS,
+                AdaptiveTrackSelection.DEFAULT_MIN_DURATION_TO_RETAIN_AFTER_DISCARD_MS, AdaptiveTrackSelection.DEFAULT_MAX_WIDTH_TO_DISCARD,
+                AdaptiveTrackSelection.DEFAULT_MAX_HEIGHT_TO_DISCARD, AdaptiveTrackSelection.DEFAULT_BANDWIDTH_FRACTION,
+                AdaptiveTrackSelection.DEFAULT_BUFFERED_FRACTION_TO_LIVE_EDGE_FOR_QUALITY_INCREASE, checkpoints, Clock.DEFAULT) {
+            @Override
+            protected boolean canSelectFormat(Format format, int trackBitrate, long effectiveBitrate) {
+                // When nothing fits, the lowest quality plays.
+                return fits(format, limit.height, limit.rate) && super.canSelectFormat(format, trackBitrate, effectiveBitrate);
+            }
+        };
+    }
+}

@@ -74,11 +74,6 @@ public class LifecycleTest {
         current.shutdownNow();
     }
 
-    @Test public void syncAllowsFullConfirmationAndWriteTime() {
-        assertTrue(TvSync.OFFER_TIMEOUT_MS > 1000 * (TvSync.CONFIRM_SECONDS + TvSync.RESTORE_SECONDS));
-        assertEquals(8 << 20, PhoneLink.MAX_BODY_BYTES);
-    }
-
     private static SharedPreferences.Editor editor(boolean succeeds, AtomicInteger writes) {
         Class<?> type = SharedPreferences.Editor.class;
         return (SharedPreferences.Editor) Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},

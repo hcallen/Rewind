@@ -26,14 +26,16 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 - **Channel surfing:** CH+ / CH− switches between the channels you follow that are live.
 - **Live alerts:** a pop-up when a channel you follow goes live.
 - **When a stream ends:** follow a Twitch raid while signed in, go to the live channel you follow with the most viewers, choose a channel or stay put.
-- **Quality, captions and audio only:** chosen while you watch, with captions on YouTube. Twitch picks the highest available quality within your limit.
+- **Quality, captions and audio only:** chosen while you watch, YouTube included, with captions on YouTube. Twitch picks the highest available quality within your limit.
 - **Even volume:** loud and quiet streams play at about the same volume.
+- **Clean Twitch player:** no ad banners or links a remote can't reach.
 
 ### Past streams
 - **Continue watching:** pick up any stream where you left off.
-- **Watch later:** queue streams from the TV or your phone.
-- **Seek previews and bookmarks:** see where you're going and save the moments you like.
+- **Watch later:** queue streams from the TV or your phone, including Twitch past-stream links.
+- **Seek previews and bookmarks:** see where you're going and save the moments you like. Jumps land quickly, with a note if one takes a moment.
 - **Chat replay:** chat in sync with the video on Kick, Twitch and YouTube.
+- **Muted parts:** parts of Twitch past streams muted for copyright show in red on the seek bar.
 - **Hype map:** see and jump to the busiest chat moments on Kick and YouTube.
 - **Clips:** see where people clipped on Kick and Twitch, and jump to any clip.
 - **Most replayed:** see and jump to the parts of YouTube videos people watch again most.
@@ -43,6 +45,7 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 ### Multi-view
 - **Up to four at once:** mix live and past streams from any service.
 - **Grid or Focus:** all the same size, or one large with the rest beside it.
+- **Fits each tile:** every stream plays at a quality that suits its size, so four at once stay smooth.
 - **Select a stream:** sound and chat follow it, and each stream has its own controls.
 - **Watch together:** one press opens the live channels from **Live now** or a follow group side by side.
 - **Line-ups:** save your favorite combinations and switch between them with CH+ / CH−.
@@ -50,19 +53,23 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 ### Finding things
 - **Home screen:** Live now, past streams, follow groups and line-ups. Reorder, hide or filter any row.
 - **Live now:** shows who was live last time straight away, then refreshes as often as you choose.
-- **Search:** channels on all seven services, and live streams by category or language.
+- **Search:** channels on all seven services, and live streams by category or language. **Clear** resets the search and filters at once, in pop-up lists too.
 - **Follow groups:** sort channels into your own lists.
 - **Hide channels:** hold OK on a tile.
 
 ### Chat
 - **Beside or over the video:** in a column, or as a transparent overlay.
 - **Badges and emotes:** including 7TV, BetterTTV and FrankerFaceZ.
-- **Filters:** hide bots, commands, emote-only messages or chatters you name.
+- **Support in chat:** subs (with Prime or tier), gifts, raids, Bits, Kicks, Super Chats, rants and tips, with the same icons as Chat stats (the channel's own badges on Twitch and Kick), above what the person said.
+- **Profile pictures:** beside names in YouTube and Rumble chat. Turn them off in Settings or the chat options.
+- **Filters:** hide bots, commands, emote-only messages, support or chatters you name.
 - **Chat from your phone:** scan the QR code on the TV.
 
 ### Chat stats
 - **Live panel:** chatters, message rate, top chatter, top emote and moderator actions, in the corner you choose, with chat on screen or hidden.
-- **Support:** Twitch subs, bits and raids; Kick subs, gifted subs, Kicks and hosts; YouTube memberships, Super Chats and Super Stickers; Rumble rants; and Odysee tips.
+- **Support:** Twitch new subs, resubs, bits and raids; Kick new subs, resubs, gifted subs, Kicks and hosts; YouTube memberships, Super Chats and Super Stickers; Rumble rants; and Odysee tips.
+- **Support earnings:** what viewers paid for each kind of support, and an estimate of what the streamer gets after the service's cut (a range for Twitch subs, whose cut varies by streamer).
+- **Icons:** sub tiers, support and chatter roles wear the channel's own badges, or matching icons.
 - **History:** look back at your last 5 to 50 streams, or download them as JSON.
 
 ### Made for a remote
@@ -72,6 +79,7 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 - **Automatic recovery:** frozen streams are retried.
 - **Low memory mode:** lighter on older TVs and sticks.
 - **Stream health:** resolution, frame rate, bitrate, buffer, dropped frames (total and recent rate per second), live delay and Even volume's adjustment in a corner.
+- **Device status:** memory, CPU, network, storage and heat in a corner, shown once in multi-view.
 
 ### Stats, languages and more
 - **Stats:** watch time, streaks, top channels and data used by service, all kept on the TV.

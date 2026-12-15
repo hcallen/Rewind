@@ -52,10 +52,17 @@ final class Emotes {
     static final class Part {
         final String text;
         final String url;
+        /** The line's support ("💰 $5"), not something said: see {@link Support}. */
+        final boolean support;
 
         Part(String text, String url) {
+            this(text, url, false);
+        }
+
+        Part(String text, String url, boolean support) {
             this.text = text;
             this.url = url;
+            this.support = support;
         }
 
         boolean emote() {
@@ -460,14 +467,32 @@ final class Emotes {
             old.getParentFile().delete();
         }
         File probe = diskFile(PICS, "x");
-        File[] files = probe == null ? null : probe.getParentFile().listFiles();
+        if (probe != null) pruneDir(probe.getParentFile(), DISK_MAX, DISK_KEEP);
+    }
+
+    /** Trimmed again after this many pictures are saved: a long chat brings a new profile picture with each chatter. */
+    static final int PRUNE_EVERY = 300;
+    private static final java.util.concurrent.atomic.AtomicInteger savedSincePrune = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** A picture was saved: trims the saved pictures in the background now and then. */
+    private static void saved() {
+        if (savedSincePrune.incrementAndGet() % PRUNE_EVERY != 0) return;
+        try {
+            preloadPool.execute(Emotes::pruneDisk);
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+        }
+    }
+
+    /** Above {@code max} bytes, deletes the oldest files until {@code keep} remain. */
+    static void pruneDir(File dir, long max, long keep) {
+        File[] files = dir == null ? null : dir.listFiles();
         if (files == null) return;
         long total = 0;
         for (File f : files) total += f.length();
-        if (total <= DISK_MAX) return;
+        if (total <= max) return;
         java.util.Arrays.sort(files, (x, y) -> Long.compare(x.lastModified(), y.lastModified()));
         for (File f : files) {
-            if (total <= DISK_KEEP) break;
+            if (total <= keep) break;
             total -= f.length();
             //noinspection ResultOfMethodCallIgnored
             f.delete();
@@ -475,6 +500,68 @@ final class Emotes {
     }
 
     /** Twitch's API (needs Twitch set up; nothing otherwise). */
+    /** Twitch's cheers anyone can use, for when Twitch can't be asked (not signed in). */
+    static final String[] GLOBAL_CHEERS = {"cheer", "doodlecheer", "biblethump", "cheerwhal", "corgo", "scoops", "uni", "showlove", "party",
+            "seemsgood", "pride", "kappa", "frankerz", "heyguys", "dansgame", "elegiggle", "trihard", "kreygasm", "4head", "swiftrage",
+            "notlikethis", "failfish", "vohiyo", "pjsalt", "mrdestructoid", "bday", "ripcheer", "shamrock", "holidaycheer", "charity", "anon"};
+
+    /**
+     * The names of the cheers a Twitch channel's chat can use (lower case), global and its own: a past stream's chat writes
+     * them as plain words ("Cheer100"), without the Bits they sent.
+     */
+    static java.util.Set<String> cheerNames(String channelId) {
+        java.util.Set<String> out = new java.util.HashSet<>(java.util.Arrays.asList(GLOBAL_CHEERS));
+        if (channelId == null || !channelId.matches("\\d+")) return out;
+        out.addAll(cheermotes(channelId).keySet());
+        return out;
+    }
+
+    /** Twitch's Bits gem (the plain "Cheer" at 1 Bit) as the channel's chat shows it: its picture's address, or null. */
+    static String cheerGem(String channelId) {
+        if (channelId == null || !channelId.matches("\\d+")) return null;
+        String url = cheermotes(channelId).get("cheer");
+        return url == null || url.isEmpty() ? null : url;
+    }
+
+    /** The channel's cheers (lower-case name → the picture of its 1-Bit tier, or empty), one call for names and pictures. */
+    private static Map<String, String> cheermotes(String channelId) {
+        return cached("cheers:" + channelId, () -> {
+            Provider p = Provider.of(Service.TWITCH);
+            Map<String, String> got = new HashMap<>();
+            if (!(p instanceof TwitchProvider) || !p.ready()) return got;
+            JSONArray a = ((TwitchProvider) p).api("bits/cheermotes?broadcaster_id=" + Http.enc(channelId)).optJSONArray("data");
+            for (int i = 0; a != null && i < a.length(); i++) {
+                String name = J.str(a.optJSONObject(i), "prefix").toLowerCase(java.util.Locale.ROOT);
+                if (name.matches("[a-z0-9]{1,40}")) got.put(name, J.first(firstTier(a.optJSONObject(i)), ""));
+            }
+            return got;
+        });
+    }
+
+    /**
+     * A cheer's picture at its lowest tier (1 Bit), still (the moving one shrinks and drops each loop, so it never sits
+     * centred on the text) and on a dark background: Twitch's answer, or null.
+     */
+    static String firstTier(JSONObject cheer) {
+        JSONArray tiers = cheer == null ? null : cheer.optJSONArray("tiers");
+        JSONObject low = null;
+        for (int i = 0; tiers != null && i < tiers.length(); i++) {
+            JSONObject t = tiers.optJSONObject(i);
+            if (t != null && (low == null || t.optLong("min_bits") < low.optLong("min_bits"))) low = t;
+        }
+        JSONObject images = low == null ? null : low.optJSONObject("images"), dark = images == null ? null : images.optJSONObject("dark");
+        return largest(dark == null ? null : dark.optJSONObject("static"));
+    }
+
+    /** The largest https picture of a cheer's sizes ("4" down to "1"), or null. */
+    private static String largest(JSONObject sizes) {
+        for (String scale : new String[]{"4", "3", "2", "1"}) {
+            String url = sizes == null ? "" : J.str(sizes, scale);
+            if (url.startsWith("https://")) return url;
+        }
+        return null;
+    }
+
     private static Map<String, String> twitchList(String path) throws Exception {
         Provider p = Provider.of(Service.TWITCH);
         if (!(p instanceof TwitchProvider) || !p.ready()) return Collections.emptyMap();
@@ -673,7 +760,7 @@ final class Emotes {
         if (words == null || words.isEmpty()) return parts;
         List<Part> out = new ArrayList<>();
         for (Part p : parts) {
-            if (p.emote()) {
+            if (p.emote() || p.support) { // its words aren't the sender's: none of them is an emote
                 out.add(p);
                 continue;
             }
@@ -884,6 +971,7 @@ final class Emotes {
         if (f == null) return;
         try (FileOutputStream out = new FileOutputStream(f)) {
             b.compress(Bitmap.CompressFormat.PNG, 100, out);
+            saved();
         } catch (Exception ignored) {
             //noinspection ResultOfMethodCallIgnored
             f.delete();
@@ -899,7 +987,26 @@ final class Emotes {
             tmp.delete();
             return false;
         }
-        return tmp.renameTo(f);
+        if (!tmp.renameTo(f)) return false;
+        saved();
+        return true;
+    }
+
+    /**
+     * A playing copy of a moving picture, its own (one drawable can't show at two sizes): Android's copy where it
+     * makes one, else decoded again from its file on disk; null when there's neither.
+     */
+    static Drawable ownCopy(String url, Pic pic) {
+        if (pic == null || pic.moving == null) return null;
+        Drawable.ConstantState cs = pic.moving.getConstantState();
+        if (cs != null) {
+            Drawable d = cs.newDrawable();
+            if (d instanceof android.graphics.drawable.Animatable) ((android.graphics.drawable.Animatable) d).start();
+            return d;
+        }
+        if (Build.VERSION.SDK_INT < 28) return null; // older Android shows still pictures only
+        File anim = diskFile(PICS, pictureName(url) + ".anim");
+        return anim != null && anim.isFile() ? animate(ImageDecoder.createSource(anim)) : null; // animated pictures have no copy of their own
     }
 
     /** A moving picture at chat size, playing; null when it doesn't move or won't open. */
@@ -973,14 +1080,24 @@ final class Emotes {
         if (m.badges != null) for (Part p : m.badges) {
             Pic pic = m.pictures.get(p.url);
             if (pic == null) continue;
-            // A moving picture is shared with other lines at emote size, so a badge uses a copy of its own.
-            Drawable d = pic.moving == null ? new BitmapDrawable(c.getResources(), pic.still)
-                    : pic.moving.getConstantState() != null ? pic.moving.getConstantState().newDrawable() : null;
-            if (d == null) continue;
-            int size = Math.round(textPx * 1.1f);
-            d.setBounds(0, 0, Math.max(1, Math.round(size * (pic.w / (float) pic.h))), size);
+            boolean avatar = Badges.AVATAR.equals(p.text);
+            int size = Math.round(textPx * (avatar ? 1.3f : 1.1f));
+            Drawable d;
+            if (avatar) { // a profile picture: round, its still picture
+                if (pic.still == null) continue;
+                androidx.core.graphics.drawable.RoundedBitmapDrawable r = androidx.core.graphics.drawable.RoundedBitmapDrawableFactory.create(c.getResources(), pic.still);
+                r.setCircular(true);
+                r.setAntiAlias(true);
+                d = r;
+                d.setBounds(0, 0, size, size);
+            } else { // a moving picture is shared with other lines at emote size, so a badge uses a copy of its own
+                d = pic.moving == null ? new BitmapDrawable(c.getResources(), pic.still) : ownCopy(p.url, pic);
+                if (d == null) continue;
+                d.setBounds(0, 0, Math.max(1, Math.round(size * (pic.w / (float) pic.h))), size);
+            }
             b.append("\uFFFC");
-            b.setSpan(new Badges.Span(d, Math.round(textPx * 0.25f), store::chatBadges), b.length() - 1, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            b.setSpan(new Badges.Span(d, Math.round(textPx * (avatar ? 0.35f : 0.25f)), avatar ? store::chatAvatars : store::chatBadges),
+                    b.length() - 1, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         int name = b.length();
         b.append(user);
@@ -988,7 +1105,13 @@ final class Emotes {
         b.setSpan(new StyleSpan(Typeface.BOLD), name, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         b.append("  ");
         int h = Math.round(textPx * 1.6f);
+        int supportFrom = -1; // the support label so far: one Label over all of it, pictures included
         for (Part p : m.parts) {
+            if (supportFrom >= 0 && !p.support) {
+                b.setSpan(new Support.Label(), supportFrom, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                supportFrom = -1;
+            }
+            if (p.support && supportFrom < 0) supportFrom = b.length();
             Pic pic = p.emote() ? m.pictures.get(p.url) : null;
             if (pic == null) {
                 b.append(p.text);
@@ -996,11 +1119,20 @@ final class Emotes {
             }
             int start = b.length();
             b.append(p.text.isEmpty() ? "￼" : p.text);
+            if (p.support) { // the channel's own picture for it, as big as a badge
+                Drawable d = pic.moving == null ? new BitmapDrawable(c.getResources(), pic.still) : ownCopy(p.url, pic);
+                if (d == null) continue; // its emoji stays
+                int size = Math.round(textPx * 1.1f);
+                d.setBounds(0, 0, Math.max(1, Math.round(size * (pic.w / (float) pic.h))), size);
+                b.setSpan(new Badges.Span(d, 0, () -> true), start, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                continue;
+            }
             Drawable d = pic.moving != null ? pic.moving : new BitmapDrawable(c.getResources(), pic.still);
             int w = Math.max(1, Math.round(h * (pic.w / (float) pic.h)));
             d.setBounds(0, 0, w, h);
             b.setSpan(new ImageSpan(d, ImageSpan.ALIGN_BOTTOM), start, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
+        if (supportFrom >= 0) b.setSpan(new Support.Label(), supportFrom, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         return b;
     }
 }

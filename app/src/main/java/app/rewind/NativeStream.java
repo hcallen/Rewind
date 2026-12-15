@@ -16,7 +16,6 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
@@ -39,17 +38,27 @@ import java.util.concurrent.Executors;
  */
 @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
 final class NativeStream extends StreamView {
-    private static final long LIVE_OVERLAY_MS = 6000;
     private static final long OVERLAY_MS = 4000;
     /** While playing (pausing, seeking and leaving save at once): each save rewrites the positions file. */
     private static final long SAVE_EVERY_MS = 15_000;
     private static final long SEEK_APPLY_MS = 700;
+    /** Buffer kept by a stream beside others (or on a TV low on memory): both the least and the most. */
+    static final int MULTI_BUFFER_MS = 15_000;
 
     private ImageLoader images;
 
     private Channel channel; // live mode
     private Video video;     // video mode
     private long startMs;
+    private TextView startText;
+
+    /** The loading spinner's size, the same in both players. */
+    static final int SPINNER_DP = 56;
+
+    /** What a stream says while it starts, in both players. */
+    static String startLabel(boolean atLive, long startMs) {
+        return atLive ? "Joining where the stream is now…" : startMs > 0 ? "Resuming at " + Ui.clock(startMs) + "…" : "Loading…";
+    }
 
     private ExoPlayer player;
     private FrameLayout outer;
@@ -97,7 +106,6 @@ final class NativeStream extends StreamView {
     /** The player's renderers, with Even volume in the audio path. */
     private EvenVolume.Renderers evenVolume;
     private ChatSource chatSrc;
-    private static final String SEEK_HINT = "OK  pause  ·  ◀ ▶  seek  ·  Hold OK  options";
 
     private VideoSize lastSize;
     private float speed = 1f;
@@ -128,6 +136,10 @@ final class NativeStream extends StreamView {
     private final Recovery recovery = new Recovery();
 
     private boolean startApplied;
+    /** The start position was moved to where a picture starts (or, for a growing stream, applied) once the playlist was in. */
+    private boolean startOnPicture;
+    /** After a reload that carries on (a retry, a newer Kick snapshot): start exactly where it was. */
+    private boolean exactStart;
     private boolean started;
     private long pendingSeekMs = -1;
     private long lastSave;
@@ -141,6 +153,7 @@ final class NativeStream extends StreamView {
             long at = startApplied ? streamPos() : startMs;
             startMs = at;
             startApplied = false;
+            exactStart = true; // carry on where it was
             playVideo();
         }
     };
@@ -151,7 +164,7 @@ final class NativeStream extends StreamView {
     };
     private final Runnable applySeek = () -> {
         if (pendingSeekMs < 0) return;
-        seekStream(pendingSeekMs);
+        seekStream(pendingSeekMs, pendingSeekMs > streamPos());
         pendingSeekMs = -1;
         updateSeekBar();
         scheduleHide();
@@ -174,13 +187,13 @@ final class NativeStream extends StreamView {
             if (catchUp && video.live && reachedLive()) {
                 catchUp = false;
                 setSpeed(1f);
-                Toast.makeText(a, I18n.t("Caught up with live"), Toast.LENGTH_SHORT).show();
+                Ui.notice(a, I18n.t("Caught up with live"));
             }
             if (seekBar.getVisibility() == View.VISIBLE) updateSeekBar();
         }
     };
 
-    NativeStream(Activity a, Host host, FrameLayout box, Store store, Channel c, Video v, long startMs) {
+    NativeStream(Activity a, Host host, FrameLayout box, Store store, Channel c, Video v, long startMs, boolean atLive) {
         super(a, host, box, store);
         images = new ImageLoader();
         channel = v == null ? c : null;
@@ -198,7 +211,13 @@ final class NativeStream extends StreamView {
         surface = new SurfaceView(a);
         root.addView(surface, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
         spinner = new ProgressBar(a);
-        root.addView(spinner, new FrameLayout.LayoutParams(Ui.dp(a, 64), Ui.dp(a, 64), Gravity.CENTER));
+        root.addView(spinner, new FrameLayout.LayoutParams(Ui.dp(a, SPINNER_DP), Ui.dp(a, SPINNER_DP), Gravity.CENTER));
+        // Under the spinner until the picture first shows: the same words the web player's loading cover uses.
+        startText = Ui.text(a, startLabel(atLive, startMs), 18, Ui.TEXT, false);
+        startText.setGravity(Gravity.CENTER);
+        FrameLayout.LayoutParams stl = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        stl.topMargin = Ui.dp(a, SPINNER_DP / 2 + 14 + 12); // half the spinner, the web cover's gap, half a line
+        root.addView(startText, stl);
         message = Ui.text(a, "", 18, Ui.TEXT, false);
         message.setGravity(Gravity.CENTER);
         message.setVisibility(View.GONE);
@@ -225,14 +244,11 @@ final class NativeStream extends StreamView {
             seekBar.setVisibility(View.GONE);
             root.addView(seekBar, bottom);
             // Synchronized chat replay (Kick), with the channel's emotes.
-            ChatSource src = Provider.of(video.service).chat(video);
-            if (src != null && video.startedAt > 0) {
-                chat = new ChatPanel(a, src, store);
-                chat.emotesFor(video.service, J.first(video.channelLogin, video.channelId));
-                outer.addView(chat, new FrameLayout.LayoutParams(Ui.dp(a, 300), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END));
-                chat.lookForChat(video.startedAt, video.live ? System.currentTimeMillis() - video.startedAt : video.durationMs, this::relayout);
-                chatSrc = src;
-            }
+            replayChat(video, p -> {
+                chat = p;
+                chatSrc = p.source();
+                outer.addView(p, new FrameLayout.LayoutParams(Ui.dp(a, CHAT_W), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END));
+            }, this::relayout);
             maps = new SeekMaps(a, store, video, chatSrc, new SeekMaps.Player() {
                 @Override
                 public long pos() {
@@ -278,7 +294,8 @@ final class NativeStream extends StreamView {
 
         store.evenVolume(); // read now: the audio thread only reads EvenVolume.on
         evenVolume = new EvenVolume.Renderers(a);
-        ExoPlayer.Builder pb = new ExoPlayer.Builder(a, evenVolume);
+        ExoPlayer.Builder pb = new ExoPlayer.Builder(a, evenVolume)
+                .setTrackSelector(new androidx.media3.exoplayer.trackselection.DefaultTrackSelector(a, new PaneSelection(limit)));
         // Data used: the player counts what it downloads as it arrives (the stats ticker collects it).
         androidx.media3.datasource.DefaultHttpDataSource.Factory http = new androidx.media3.datasource.DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true);
@@ -305,18 +322,25 @@ final class NativeStream extends StreamView {
                     }
                 })));
         // Smaller buffers when it joins other streams: several players share a TV with little memory.
+        // Kept topped up rather than drained to a few seconds first: a slow server then can't stall it.
         if (host.count() > 1 || store.lowMemory()) pb.setLoadControl(new androidx.media3.exoplayer.DefaultLoadControl.Builder()
-                .setBufferDurationsMs(4000, 15000, 1500, 2500).build());
+                .setBufferDurationsMs(MULTI_BUFFER_MS, MULTI_BUFFER_MS, 1500, 2500).build());
         player = pb.build();
         applyQuality();
         player.setVolume(muted ? 0f : 1f);
+        soundAskedAt = 0; // a stream starting isn't a pane being chosen
+        decodeAudio(decodesAudio(muted, several()));
+        player.addAnalyticsListener(soundTimer);
         player.setVideoSurfaceView(surface);
         player.setPlayWhenReady(true);
         player.addListener(new Player.Listener() {
             @Override
             public void onPlaybackStateChanged(int state) {
-                spinner.setVisibility(state == Player.STATE_BUFFERING ? View.VISIBLE : View.GONE);
+                spinner.setVisibility(state == Player.STATE_BUFFERING && !jumping ? View.VISIBLE : View.GONE);
+                if (state == Player.STATE_BUFFERING && player.getCurrentPosition() > 0) android.util.Log.i("Rewind", "Waiting for data: " + name());
+                if (state == Player.STATE_READY || state == Player.STATE_ENDED || state == Player.STATE_IDLE) jumpLanded();
                 if (state == Player.STATE_READY) {
+                    startText.setVisibility(View.GONE); // playing: it's not needed again (later waits show the spinner or the pill)
                     player.setVolume(muted ? 0f : 1f);
                     message.setVisibility(View.GONE);
                     if (video == null && livePlayStartMs == 0) {
@@ -327,8 +351,8 @@ final class NativeStream extends StreamView {
                         long d = player.getDuration();
                         // It was live when it was saved and has ended since: not past its end.
                         long at = NativeStream.this.startMs; // where it was, when this is another try after an error
-                        if (startAfterLoad) seekStream(video.live || d == C.TIME_UNSET ? at : Math.min(at, Math.max(0, windowOffset() + d - 10_000)));
-                        if (snapshot && d != C.TIME_UNSET && at > d - 10_000) player.seekTo(Math.max(0, d - 10_000));
+                        if (startAfterLoad && !startOnPicture) seekStream(video.live || d == C.TIME_UNSET ? at : Math.min(at, Math.max(0, windowOffset() + d - 10_000)));
+                        if (snapshot && d != C.TIME_UNSET && at > d - 10_000) player.seekTo(onPicture(Math.max(0, d - 10_000), false));
                         if (!growing() && speed != 1f) setSpeed(speed);
                         showOverlay();
                     }
@@ -346,6 +370,20 @@ final class NativeStream extends StreamView {
 
             @Override
             public void onTimelineChanged(Timeline timeline, int reason) {
+                if (video != null && !startOnPicture && !timeline.isEmpty() && player.getCurrentManifest() != null) {
+                    Timeline.Window w0 = timeline.getWindow(player.getCurrentMediaItemIndex(), new Timeline.Window());
+                    if (!w0.isPlaceholder) {
+                        startOnPicture = true;
+                        if (startAfterLoad) { // a growing stream: go there now, not once its live end has loaded
+                            long d = w0.getDurationMs(), at = NativeStream.this.startMs;
+                            seekStream(video.live || d == C.TIME_UNSET ? at : Math.min(at, Math.max(0, windowOffset() + d - 10_000)));
+                        } else if (!exactStart && player.getCurrentPosition() > 0) {
+                            long at = player.getCurrentPosition(), to = onPicture(at, false);
+                            if (to < at) player.seekTo(to);
+                        }
+                        exactStart = false;
+                    }
+                }
                 // Rumble closes the playlist when a stream ends: from then on it's a past stream, with no live to jump to.
                 if (video == null || !growing() || timeline.isEmpty()) return;
                 Timeline.Window w = timeline.getWindow(player.getCurrentMediaItemIndex(), new Timeline.Window());
@@ -428,7 +466,59 @@ final class NativeStream extends StreamView {
     void setMuted(boolean m) {
         stats.changed();
         muted = m;
-        if (player != null) player.setVolume(m ? 0f : 1f);
+        if (player == null) return;
+        decodeAudio(decodesAudio(m, several()));
+        player.setVolume(m ? 0f : 1f);
+    }
+
+    /**
+     * Streams beside others that aren't heard leave their sound undecoded. Muted, each still kept an
+     * audio decoder and a silent track in the TV's mixer busy, which with four streams slowed the whole TV.
+     * One stream on its own keeps its sound ready, even muted.
+     */
+    static boolean decodesAudio(boolean muted, boolean several) {
+        return !muted || !several;
+    }
+
+    /** The same parameters with sound on or off; the very same object when nothing changes. */
+    static androidx.media3.common.TrackSelectionParameters withAudio(androidx.media3.common.TrackSelectionParameters p, boolean on) {
+        if (p.disabledTrackTypes.contains(C.TRACK_TYPE_AUDIO) != on) return p;
+        return p.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, !on).build();
+    }
+
+    private void decodeAudio(boolean on) {
+        androidx.media3.common.TrackSelectionParameters now = player.getTrackSelectionParameters(), next = withAudio(now, on);
+        if (next == now) return;
+        soundAskedAt = on ? SystemClock.elapsedRealtime() : 0;
+        player.setTrackSelectionParameters(next);
+    }
+
+    /** When a muted stream's sound was switched on, until it plays; 0 otherwise. */
+    private long soundAskedAt;
+
+    /** For checking: how long a stream chosen in multi-view takes to be heard, and the picture size it plays at. */
+    private final androidx.media3.exoplayer.analytics.AnalyticsListener soundTimer = new androidx.media3.exoplayer.analytics.AnalyticsListener() {
+        @Override
+        public void onVideoInputFormatChanged(androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime t, androidx.media3.common.Format f,
+                                              androidx.media3.exoplayer.DecoderReuseEvaluation reuse) {
+            android.util.Log.i("Rewind", "Video " + f.width + "x" + f.height + " (limit " + limit.height + "p) " + name());
+        }
+
+
+
+
+
+        @Override
+        public void onAudioPositionAdvancing(androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime t, long playoutStartSystemTimeMs) {
+            if (soundAskedAt == 0) return;
+            android.util.Log.i("Rewind", "Sound after " + (SystemClock.elapsedRealtime() - soundAskedAt) + " ms");
+            soundAskedAt = 0;
+        }
+    };
+
+    @Override
+    StreamHealth health() {
+        return health;
     }
 
     @Override
@@ -602,7 +692,7 @@ final class NativeStream extends StreamView {
         boolean gone = player.getPlaybackState() == Player.STATE_IDLE;
         liveLagMs = 0;
         endPause();
-        Toast.makeText(a, I18n.t("Back to live"), Toast.LENGTH_SHORT).show();
+        Ui.notice(a, I18n.t("Back to live"));
         if (gone) {
             loadLive();
             return;
@@ -637,13 +727,12 @@ final class NativeStream extends StreamView {
         if (channel == null) return;
         centerLongPressed = false;
         main.removeCallbacks(hideOverlay);
-        Sheet.show(a, channel.name, rows -> {
-            topRows(rows);
+        Sheet.show(a, channel.name, all -> menuRows(all, rows -> {
             if (qualityAdjustable()) rows.add(qualityRow());
             rows.add(audioOnlyRow(this::audioOnlyOn));
             if (!several() && channel.live && behindFromPause() > 8000) rows.add(new Sheet.Row("🔴  Jump to live", "The stream is still live: go to where it is now", this::playAtLive, false));
             if (channel.live && channel.service.liveRecordings()) rows.add(new Sheet.Row("⏮  Watch from the start", "The stream so far, saved as you go", this::watchFromStart, false));
-            if (channel.live && channel.service.liveChat()) rows.add(new Sheet.Row("💬  Chat", "Manage chat settings", () -> chatMenu(true), false));
+            if (channel.live && channel.service.liveChat()) rows.add(chatMenu.row(true));
             boolean fol = store.isFollowed(channel);
             rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
                 if (store.isFollowed(channel)) store.unfollow(channel);
@@ -651,117 +740,10 @@ final class NativeStream extends StreamView {
                 liveBar.show(channel);
             }, true));
             if (channel.service.pastStreams()) rows.add(new Sheet.Row("🎞  Past streams", null, () -> ChannelActivity.open(a, channel), false));
-            rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this channel", () -> QrActivity.open(a, channel.name, QrActivity.link(channel)), false));
+            rows.add(phoneRow(null));
             rows.add(health.row(a, backTo(true, "📊")));
             if (!several()) rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(true, "🌙")), false));
-            bottomRows(rows);
-        });
-    }
-
-    /** Emote-only messages, bots and text size (the app's own chat panels). */
-    // ---------------- chat sub-menu ----------------
-
-    /** Every chat setting in one sub-menu; Back returns to the options menu, on its Chat row. */
-    private void chatMenu(boolean live) {
-        Sheet.show(a, live ? "Live chat" : "Chat replay", rows -> {
-            if (live) liveChatRows(rows);
-            else replayChatRows(rows);
-        }).onBack(backTo(live, "💬  Chat"));
-    }
-
-    private Runnable backToChat(boolean live, String rowStart) {
-        return () -> {
-            chatMenu(live);
-            Sheet s = Sheet.current(a);
-            if (s != null) s.focusRow(rowStart);
-        };
-    }
-
-    private void liveChatRows(List<Sheet.Row> rows) {
-        if (channel.live) rows.add(new Sheet.Row("💬  Live chat", store.liveChat() ? "Shown" : "Hidden", () -> {
-            store.setLiveChat(!store.liveChat());
-            relayout();
-        }, true));
-        if (channel.live && store.liveChat()) {
-            rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(ChatLayout.menuPlace(store)), () -> Ui.choiceSheet(a, "Chat position",
-                ChatLayout.menuLabels(), ChatLayout.menuIndex(store), i -> {
-                ChatLayout.menuSet(store, i);
-                liveChat.relayout();
-            }, backToChat(true, "📍")), false));
-            rows.add(new Sheet.Row("↔  Chat width", ChatLayout.sizeLabel(store.chatArea()), () -> Ui.choiceSheet(a, "Chat width",
-                ChatLayout.sizeLabels(), store.chatArea(), i -> {
-                store.setChatArea(i);
-                liveChat.relayout();
-            }, backToChat(true, "↔")), false));
-            chatLookRows(rows, true, () -> liveChat.relayout());
-        }
-        if (liveChat != null && channel.live && channel.service.liveChat()) rows.add(chatStats.row(channel.service, false,
-                backToChat(true, "📈"), () -> chatStats.live(channel)));
-        rows.add(new Sheet.Row("💬  Chat on your phone", "A QR code to open the channel and chat there",
-                () -> Sheet.qr(a, "Chat on your phone", channel.name, QrActivity.link(channel), backToChat(true, "💬  Chat on your phone")), false));
-    }
-
-    private void replayChatRows(List<Sheet.Row> rows) {
-        if (chat != null && chat.available()) {
-            rows.add(new Sheet.Row("💬  Chat replay", store.chatVisible() ? "Shown" : "Hidden", () -> {
-                store.setChatVisible(!store.chatVisible());
-                relayout();
-            }, true));
-            if (store.chatVisible()) {
-                rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(ChatLayout.menuPlace(store)), () -> Ui.choiceSheet(a, "Chat position",
-                    ChatLayout.menuLabels(), ChatLayout.menuIndex(store), i -> {
-                    ChatLayout.menuSet(store, i);
-                    relayout();
-                }, backToChat(false, "📍")), false));
-                rows.add(new Sheet.Row("↔  Chat width", ChatLayout.sizeLabel(store.chatArea()), () -> Ui.choiceSheet(a, "Chat width",
-                    ChatLayout.sizeLabels(), store.chatArea(), i -> {
-                    store.setChatArea(i);
-                    relayout();
-                }, backToChat(false, "↔")), false));
-                chatLookRows(rows, false, this::relayout);
-            }
-            rows.add(chatStats.row(video.service, true, backToChat(false, "📈"),
-                    () -> chatStats.past(video, chatSrc)));
-        }
-    }
-
-    private Sheet.Row textSizeRow(boolean live, Runnable apply) {
-        return new Sheet.Row("🔠  Chat text size", SettingsActivity.chatSizeLabel(store.chatSize()), () -> {
-            int[] steps = {11, 13, 16, 19};
-            int now = 1;
-            String[] names = new String[steps.length];
-            for (int k = 0; k < steps.length; k++) {
-                if (steps[k] == store.chatSize()) now = k;
-                names[k] = SettingsActivity.chatSizeLabel(steps[k]);
-            }
-            Ui.choiceSheet(a, "Chat text size", names, now, i -> {
-                store.setChatSize(steps[i]);
-                if (chat != null) chat.applyTextSize();
-                apply.run();
-            }, backToChat(live, "🔠"));
-        }, false);
-    }
-
-    /** The chat's look, under its position and width. */
-    private void chatLookRows(List<Sheet.Row> rows, boolean live, Runnable apply) {
-        rows.add(textSizeRow(live, apply));
-        rows.add(new Sheet.Row("😀  Emote-only messages", store.hideEmoteOnly() ? "Hidden" : "Shown",
-                () -> {
-                    store.setHideEmoteOnly(!store.hideEmoteOnly());
-                    if (chat != null) chat.applyEmoteOnly();
-                    if (liveChat != null) liveChat.applyEmoteOnly();
-                }, true));
-        rows.add(new Sheet.Row("🤖  Bots & !commands", store.hideBots() ? "Hidden" : "Shown", () -> {
-            store.setHideBots(!store.hideBots());
-            if (chat != null) chat.applyEmoteOnly();
-            if (liveChat != null) liveChat.applyEmoteOnly();
-        }, true));
-        if (hasBadges()) rows.add(new Sheet.Row("🏷  Chat badges", store.chatBadges() ? "Shown" : "Hidden", () -> {
-            store.setChatBadges(!store.chatBadges());
-            if (chat != null) chat.applyEmoteOnly();
-            if (liveChat != null) liveChat.applyEmoteOnly();
-        }, true));
-
+        }));
     }
 
     private void updateHealth() {
@@ -845,6 +827,8 @@ final class NativeStream extends StreamView {
     }
 
     private void start(String url) {
+        startOnPicture = false;
+        jumping = false;
         startAfterLoad = growing();
         if (startAfterLoad) player.setMediaItem(mediaItem(url));
         else player.setMediaItem(mediaItem(url), startMs);
@@ -891,7 +875,7 @@ final class NativeStream extends StreamView {
                 if (isFinishing() || video != v) return;
                 if (!started || pendingSeekMs >= 0 || player == null || !ranOut(snapshot, v.live, player.getPlaybackState())) return;
                 if (stillLive) {
-                    Toast.makeText(a, I18n.t("Caught up with live"), Toast.LENGTH_SHORT).show();
+                    Ui.notice(a, I18n.t("Caught up with live"));
                     jumpToLive();
                 } else {
                     video.live = false;
@@ -914,6 +898,7 @@ final class NativeStream extends StreamView {
         snapshotDur = d;
         startMs = Math.max(0, d - 2000);
         startApplied = false;
+        exactStart = true; // carry on where it was
         playVideo();
         return true;
     }
@@ -950,12 +935,82 @@ final class NativeStream extends StreamView {
         return d == C.TIME_UNSET ? video.durationMs : windowOffset() + d;
     }
 
-    private void seekStream(long ms) {
+    /** Jumps to {@code ms}; a step forward may land a little further on, a step back a little further back. */
+    private void seekStream(long ms, boolean forward) {
+        if (startApplied) { // a jump (not the start): say so if the picture takes a moment
+            jumpTo = ms;
+            jumping = true;
+            spinner.setVisibility(View.GONE);
+            main.removeCallbacks(jumpSlow);
+            main.postDelayed(jumpSlow, JUMP_PILL_AFTER_MS);
+        }
         long off = windowOffset();
         if (ms < off) {
-            Toast.makeText(a, I18n.t("Rumble keeps the last " + Ui.clock(streamDur() - off) + " of a live stream; starting at the earliest point."), Toast.LENGTH_LONG).show();
+            Ui.notice(a, I18n.t("Rumble keeps the last " + Ui.clock(streamDur() - off) + " of a live stream; starting at the earliest point."));
         }
-        player.seekTo(Math.max(0, ms - off));
+        long to = Math.max(0, ms - off);
+        player.seekTo(onPicture(to, forward));
+    }
+
+    /** Where a jump is going, while it loads (see JUMP_PILL_AFTER_MS). */
+    private long jumpTo;
+    /** A jump is loading: the pill (after a moment) says so, not the spinner, so there's one sign of waiting, as on Home. */
+    private boolean jumping;
+    private ProgressPill jumpPill;
+    private final Runnable jumpSlow = () -> {
+        if (player == null) return;
+        if (player.getPlaybackState() != Player.STATE_BUFFERING) { // landed without waiting (it was buffered)
+            jumpLanded();
+            return;
+        }
+        if (jumpPill == null) jumpPill = new ProgressPill(a, root);
+        jumpPill.begin("jump", I18n.f("Jumping to %s…", Ui.clock(jumpTo)));
+    };
+
+    private void jumpLanded() {
+        jumping = false;
+        main.removeCallbacks(jumpSlow);
+        if (jumpPill != null) jumpPill.end("jump");
+    }
+
+    /** Jumps to a chosen point (a bookmark, a chapter, the start): landing on or just before it, never after. */
+    private void seekStream(long ms) {
+        seekStream(ms, false);
+    }
+
+    /**
+     * Where to land for a jump to {@code ms}: the nearest point at which a whole picture starts, back
+     * from it when going back and on from it when going forward. Landing anywhere else means fetching and
+     * decoding everything from the picture before it first (up to a whole 10 s part of a Kick recording),
+     * which made rewinding and jumping ahead take seconds.
+     */
+    private long onPicture(long ms, boolean forward) {
+        long at = player.getCurrentPosition();
+        // Already downloaded: the player lands exactly there without fetching anything.
+        if (ms >= at && ms < player.getBufferedPosition() - 1000) {
+            player.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT);
+            return ms;
+        }
+        boolean back = !forward;
+        Object m = player.getCurrentManifest();
+        if (m instanceof androidx.media3.exoplayer.hls.HlsManifest) {
+            List<androidx.media3.exoplayer.hls.playlist.HlsMediaPlaylist.Segment> parts = ((androidx.media3.exoplayer.hls.HlsManifest) m).mediaPlaylist.segments;
+            long[] starts = new long[parts.size()];
+            for (int i = 0; i < starts.length; i++) starts[i] = parts.get(i).relativeStartTimeUs / 1000;
+            return partStart(starts, ms, back);
+        }
+        // Other kinds: the player finds its pictures itself.
+        player.setSeekParameters(back ? androidx.media3.exoplayer.SeekParameters.PREVIOUS_SYNC : androidx.media3.exoplayer.SeekParameters.NEXT_SYNC);
+        return ms;
+    }
+
+    /** The start of the part holding {@code ms} going back, or of the next one going forward; {@code ms} when there is none. */
+    static long partStart(long[] starts, long ms, boolean back) {
+        int i = java.util.Arrays.binarySearch(starts, ms);
+        if (i >= 0) return ms;
+        int next = -i - 1; // the first part starting after ms
+        if (back) return next == 0 ? ms : starts[next - 1];
+        return next >= starts.length ? ms : starts[next];
     }
 
     /**
@@ -1082,8 +1137,7 @@ final class NativeStream extends StreamView {
         menuLive = false;
         centerLongPressed = false; // the release of this press goes to the panel
         main.removeCallbacks(hideOverlay);
-        Sheet.show(a, video.title.isEmpty() ? "Past stream" : video.title, rows -> {
-            topRows(rows);
+        Sheet.show(a, video.title.isEmpty() ? "Past stream" : video.title, all -> menuRows(all, rows -> {
             rows.add(new Sheet.Row("⏩  Speed", speed == 1f ? "Normal" : speedLabel(speed), () -> Ui.choiceSheet(a, "Speed", speedNames(), speedIndex(speed), i -> {
                 catchUp = false;
                 setSpeed(SPEEDS[i]);
@@ -1105,9 +1159,9 @@ final class NativeStream extends StreamView {
                 seekStream(ms);
                 updateSeekBar();
             }, () -> seekBar.setBookmarks(store.bookmarks(video)), this::backToOptions), false));
-            if (chat != null && chat.available()) rows.add(new Sheet.Row("💬  Chat", "Manage chat settings", () -> chatMenu(false), false));
+            if (chat != null && chat.available()) rows.add(chatMenu.row(false));
             rows.add(new Sheet.Row("👤  " + video.channelName, "Open the channel", () -> ChannelActivity.open(a, Ui.channelOf(video)), false));
-            rows.add(new Sheet.Row("📱  Open on your phone", "A QR code for this stream at this moment", () -> QrActivity.open(a, video.title, QrActivity.link(video, streamPos())), false));
+            rows.add(phoneRow(streamPos()));
             rows.add(health.row(a, backTo(false, "📊")));
             if (!several()) rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, backTo(false, "🌙")), false));
             rows.add(new Sheet.Row("✓  Mark as watched and close", null, () -> {
@@ -1115,8 +1169,7 @@ final class NativeStream extends StreamView {
                 startApplied = false; // keep the watched mark
                 finish();
             }, false));
-            bottomRows(rows);
-        }).onClose(this::scheduleHide);
+        })).onClose(this::scheduleHide);
     }
 
     /** A stream that's still live: its live stream takes this one's place. */
@@ -1133,6 +1186,31 @@ final class NativeStream extends StreamView {
     }
 
     @Override
+    LiveChat liveChatView() {
+        return liveChat;
+    }
+
+    @Override
+    ChatStats chatStatsView() {
+        return chatStats;
+    }
+
+    @Override
+    boolean replayChatHere() {
+        return chat != null && chat.available();
+    }
+
+    @Override
+    ChatSource replayChatSource() {
+        return chatSrc;
+    }
+
+    @Override
+    void chatTextSizeChanged() {
+        if (chat != null) chat.applyTextSize();
+    }
+
+    @Override
     void refreshChatFilters() {
         if (chat != null) chat.applyEmoteOnly();
         if (liveChat != null) liveChat.applyEmoteOnly();
@@ -1142,11 +1220,13 @@ final class NativeStream extends StreamView {
     void applyQuality() {
         if (player == null) return;
         int q = quality();
-        androidx.media3.common.TrackSelectionParameters.Builder b = player.getTrackSelectionParameters().buildUpon();
-        if (q > 0) b.setMaxVideoSize(q * 16 / 9 + 8, q).setMaxVideoBitrate(MultiView.bitrateFor(q));
-        else b.clearVideoSizeConstraints().setMaxVideoBitrate(Integer.MAX_VALUE);
-        player.setTrackSelectionParameters(b.build());
+        // The limit goes to the quality choice itself (PaneSelection), not to the player's settings, so
+        // the quality follows at the next segment instead of the buffer being thrown away.
+        limit.set(q > 0 ? q : 0, q > 0 ? MultiView.bitrateFor(q) : Integer.MAX_VALUE);
     }
+
+    /** What this stream's quality choice keeps to: the pane's size, or the chosen quality. */
+    private final PaneSelection.Limit limit = new PaneSelection.Limit();
 
     // ---------------- overlay ----------------
 
@@ -1173,6 +1253,7 @@ final class NativeStream extends StreamView {
 
     private void showMessage(String s) {
         spinner.setVisibility(View.GONE);
+        startText.setVisibility(View.GONE);
         message.setText(s);
         message.setVisibility(View.VISIBLE);
     }
@@ -1182,13 +1263,9 @@ final class NativeStream extends StreamView {
         float ratio = s.width * s.pixelWidthHeightRatio / s.height;
         int w = root.getWidth(), h = root.getHeight();
         if (w == 0 || h == 0) return;
-        int vw = w, vh = Math.round(w / ratio);
-        if (vh > h) {
-            vh = h;
-            vw = Math.round(h * ratio);
-        }
-        surface.setLayoutParams(new FrameLayout.LayoutParams(vw, vh, Gravity.CENTER));
-        health.place(several(), (w - vw) / 2, (h - vh) / 2);
+        int[] box = fit(w, h, ratio);
+        surface.setLayoutParams(new FrameLayout.LayoutParams(box[2], box[3], Gravity.CENTER));
+        health.place(several(), box[0], box[1]);
     }
 
     // ---------------- keys ----------------
@@ -1251,7 +1328,7 @@ final class NativeStream extends StreamView {
             return false;
         }
         if (down) {
-            if (k == KeyEvent.KEYCODE_BACK && visible && channel != null && channel.live) {
+            if (k == KeyEvent.KEYCODE_BACK && visible) { // Back hides the bar first, as on every player
                 main.removeCallbacks(hideOverlay);
                 liveBar.setVisibility(View.GONE);
                 return true;
@@ -1359,9 +1436,9 @@ final class NativeStream extends StreamView {
     void reportNow() {
         if (!host.isActive(this)) return;
         if (video != null) {
-            PhoneLink.setNow(a, J.first(video.title, video.channelName), video.channelName, video.service.label, video.live, QrActivity.link(video, streamPos()));
+            PhoneLink.setNow(a, J.first(video.title, video.channelName), video.channelName, video.service.label, video.live, SiteLinks.link(video, streamPos()));
         } else if (channel != null) {
-            PhoneLink.setNow(a, J.first(channel.liveTitle, channel.name), channel.name, channel.service.label, channel.live, QrActivity.link(channel));
+            PhoneLink.setNow(a, J.first(channel.liveTitle, channel.name), channel.name, channel.service.label, channel.live, SiteLinks.link(channel));
         }
     }
 
@@ -1424,6 +1501,7 @@ final class NativeStream extends StreamView {
         if (released) return;
         if (started) pause();
         released = true;
+        endWaits();
         if (maps != null) maps.release();
         if (scrub != null) scrub.release();
         main.removeCallbacksAndMessages(null);

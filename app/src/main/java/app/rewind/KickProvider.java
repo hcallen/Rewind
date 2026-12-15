@@ -290,27 +290,37 @@ final class KickProvider extends Provider {
             JSONArray a = data == null ? null : data.optJSONArray("messages");
             if (a == null) return out;
             for (int i = 0; i < a.length(); i++) {
-                JSONObject m = a.optJSONObject(i);
-                if (m == null) continue;
-                ChatSource.Message x = new ChatSource.Message();
-                x.id = J.str(m, "id");
-                x.at = J.utc(J.str(m, "created_at"));
-                String raw = J.str(m, "content");
-                x.parts = Emotes.kickParts(raw);
-                x.emoteOnly = Emotes.emoteOnly(x.parts);
-                x.text = raw.replaceAll("\\[emote:\\d+:([^\\]]+)\\]", "$1");
-                JSONObject s = m.optJSONObject("sender");
-                if (s != null) {
-                    x.user = J.str(s, "username");
-                    JSONObject id = s.optJSONObject("identity");
-                    if (id != null) x.color = J.color(J.str(id, "color"), x.color);
-                    x.badges = Badges.kick(id);
-                    x.roles = ChatStats.kickRoles(id);
-                }
-                out.add(x);
+                ChatSource.Message x = chatLine(a.optJSONObject(i));
+                if (x != null) out.add(x);
             }
             return out;
         };
+    }
+
+    /**
+     * One Kick chat message, live or replayed, read the same way for both: null for what isn't a chat line (no sender,
+     * or a type other than a message or a reply).
+     */
+    static ChatSource.Message chatLine(JSONObject m) {
+        if (m == null) return null;
+        String type = J.str(m, "type");
+        if (!type.isEmpty() && !"message".equals(type) && !"reply".equals(type)) return null;
+        JSONObject s = m.optJSONObject("sender");
+        String user = s == null ? "" : J.str(s, "username");
+        if (user.isEmpty()) return null;
+        ChatSource.Message x = new ChatSource.Message();
+        x.id = J.str(m, "id");
+        x.at = J.utc(J.str(m, "created_at"));
+        String raw = J.str(m, "content");
+        x.parts = Emotes.kickParts(raw);
+        x.emoteOnly = Emotes.emoteOnly(x.parts);
+        x.text = raw.replaceAll("\\[emote:\\d+:([^\\]]+)\\]", "$1");
+        x.user = user;
+        JSONObject id = s.optJSONObject("identity");
+        x.color = LiveChat.nameColor(id == null ? "" : J.str(id, "color"), user);
+        x.badges = Badges.kick(id);
+        x.roles = ChatStats.kickRoles(id);
+        return x;
     }
 
     // ---------------- parsing ----------------
