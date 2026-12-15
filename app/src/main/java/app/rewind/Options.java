@@ -18,6 +18,12 @@ final class Options {
     /** Highest picture quality, by height; 0 is the best the stream has. */
     static final int[] QUALITIES = {0, 1080, 720, 480, 360};
 
+    /** Where {@code height} is in {@link #QUALITIES}; -1 when it isn't offered (any more: 540p once was). */
+    static int qualityIndex(int height) {
+        for (int i = 0; i < QUALITIES.length; i++) if (QUALITIES[i] == height) return i;
+        return -1;
+    }
+
     static String qualityName(int height) {
         return height <= 0 ? "Best available" : height + "p";
     }

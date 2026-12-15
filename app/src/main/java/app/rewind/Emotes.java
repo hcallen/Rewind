@@ -486,12 +486,14 @@ final class Emotes {
     /** Above {@code max} bytes, deletes the oldest files until {@code keep} remain. */
     static void pruneDir(File dir, long max, long keep) {
         File[] files = dir == null ? null : dir.listFiles();
-        if (files == null) return;
+        if (files != null) prune(files, max, keep);
+    }
+
+    static void prune(File[] files, long max, long keep) {
         long total = 0;
         for (File f : files) total += f.length();
         if (total <= max) return;
-        java.util.Arrays.sort(files, (x, y) -> Long.compare(x.lastModified(), y.lastModified()));
-        for (File f : files) {
+        for (File f : CacheLimit.oldestFirst(files)) { // pictures are saved meanwhile: see oldestFirst
             if (total <= keep) break;
             total -= f.length();
             //noinspection ResultOfMethodCallIgnored

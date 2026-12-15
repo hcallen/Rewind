@@ -438,7 +438,7 @@ final class Ui {
     /** Subtitle under a past-stream card, including where you left off. */
     static String videoSubtitle(Context c, Video v, Store.Progress p) {
         if (v.live) {
-            return p != null && p.resumable() ? join("Live now", I18n.f("you\'re at %s", clock(p.positionMs))) : join("Live now · joins where it is now", v.category);
+            return p != null && p.resumable() ? join("Live now", I18n.f("you're at %s", clock(p.positionMs))) : join("Live now · joins where it is now", v.category);
         }
         if (p != null && p.finished()) return join("Watched", when(c, v.startedAt), v.category);
         if (p != null && p.resumable()) return join(I18n.f("%s left", clock(p.durationMs - p.positionMs)), when(c, v.startedAt));

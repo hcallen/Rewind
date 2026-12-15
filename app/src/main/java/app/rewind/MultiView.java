@@ -1016,7 +1016,7 @@ public class MultiView extends Activity implements StreamView.Host {
             lp.topMargin = Ui.dp(this, 16);
             root.addView(seekBanner, lp);
         }
-        seekBanner.setText(android.text.TextUtils.concat(I18n.f("⏪ ⏩  %s", p.s.name()), "      ", KeyHints.of("◀ ▶  move"), "    ", KeyHints.of("OK  done")));
+        seekBanner.setText(android.text.TextUtils.concat("⏪ ⏩  " + p.s.name(), "      ", KeyHints.of("◀ ▶  move"), "    ", KeyHints.of("OK  done")));
         seekBanner.setVisibility(View.VISIBLE);
         seekBanner.bringToFront();
         hideHud.run();
@@ -1103,9 +1103,12 @@ public class MultiView extends Activity implements StreamView.Host {
                 String[] names = new String[Options.QUALITIES.length + 1];
                 names[0] = "Auto";
                 for (int k = 0; k < Options.QUALITIES.length; k++) names[k + 1] = Options.qualityName(Options.QUALITIES[k]);
-                Ui.choiceSheet(this, "Quality, all streams", names, chosen < 0 ? 0 : indexOf(Options.QUALITIES, chosen) + 1, i -> {
+                Ui.choiceSheet(this, "Quality, all streams", names, chosen < 0 ? 0 : Options.qualityIndex(chosen) + 1, i -> {
                     store.setMultiQuality(i == 0 ? -1 : Options.QUALITIES[i - 1]);
-                    for (Pane p : panes) p.s.applyQuality();
+                    for (Pane p : panes) {
+                        if (i == 0) p.s.clearDropCap();
+                        p.s.applyQuality();
+                    }
                     styleBadges();
                 }, () -> s.reopenMenu("🎚  Quality, all"));
             }, false));
@@ -1384,11 +1387,6 @@ public class MultiView extends Activity implements StreamView.Host {
         return h >= 1080 ? 8_000_000 : h >= 720 ? 4_500_000 : h >= 480 ? 2_000_000 : 1_200_000;
     }
 
-
-    private static int indexOf(int[] a, int v) {
-        for (int i = 0; i < a.length; i++) if (a[i] == v) return i;
-        return -1;
-    }
 
     private void styleBadges() {
         for (int i = 0; i < panes.size(); i++) {

@@ -536,8 +536,9 @@ final class WebStream extends StreamView {
         @Override
         public void run() {
             if (web == null || liveGone) return;
+            boolean numbers = health.shown() || (!twitchVodPage && dropsDue()); // Stream health, or a look at dropped frames
             String code = twitchVodPage ? twitchVodPollJs() : sitePlayer() ? String.format(java.util.Locale.ROOT, SITE_POLL, muted,
-                    health.shown() ? Embed.VIDEO_HEALTH : "null") : EMBED_POLL.replace("%b", Boolean.toString(health.shown()));
+                    numbers ? Embed.VIDEO_HEALTH : "null") : EMBED_POLL.replace("%b", Boolean.toString(numbers));
             int generation = loadGeneration;
             store.evenVolume(); // brings EvenVolume.on up to date (it can be changed from the phone page)
             web.evaluateJavascript(EvenVolume.syncJs() + code, result -> {
@@ -1516,6 +1517,10 @@ final class WebStream extends StreamView {
             health.evenVolume = !EvenVolume.on ? null : EvenVolume.webSupported() ? EvenVolume.label(evenDb) : "—"; // off: no row
             health.web(state, found && !ad ? o.optJSONObject("health") : null, video == null);
         }
+        JSONObject numbers = found && !ad ? o.optJSONObject("health") : null;
+        if (numbers != null && numbers.has("skippedFrames") && !twitchVodPage) // that page is looked at only with Stream health
+            noteDrops(numbers.optLong("skippedFrames", -1), !paused && readyState >= 2 && speed == 1f,
+                    StreamHealth.height(numbers.optString("videoResolution", "")));
         if (isStream && found && !paused && !ad && readyState >= 2) {
             if (waitingForSwitch) {
                 waitingForSwitch = false;
@@ -1899,7 +1904,7 @@ final class WebStream extends StreamView {
         found = false;
         overlay.setVisibility(View.GONE);
         cover.setVisibility(View.VISIBLE);
-        coverText.setText("Loading the stream at " + Ui.clock(ms) + "…");
+        coverText.setText(I18n.f("Loading the stream at %s…", Ui.clock(ms)));
         openedAt = SystemClock.uptimeMillis();
         load(ms);
     }
@@ -2080,7 +2085,8 @@ final class WebStream extends StreamView {
      * Twice at most, a little apart; after that the loading screen says how to move on.
      */
     private void passGate() {
-        long waited = SystemClock.uptimeMillis() - openedAt;
+        long waited = waited(openedAt, SystemClock.uptimeMillis());
+        if (waited < 0) return; // not begun yet: multi-view starts its web players a little apart
         if (gateTapAt < openedAt) gateTaps = 0; // loaded again since
         if (twitchVodPage) {
             web.evaluateJavascript(GATE_JS, null);
@@ -2090,11 +2096,24 @@ final class WebStream extends StreamView {
             gateTapAt = SystemClock.uptimeMillis();
             tap(web.getWidth() / 2f, web.getHeight() * (gateTaps == 1 ? 0.62f : 0.5f));
         }
-        if (waited > PAGE_HELP_AFTER_MS && coverText != null) {
+        if (waited > helpAfterMs(several()) && coverText != null) {
             // the site's own reason where it gave one (YouTube: "This live stream recording is not available")
             String why = video != null && video.unplayable != null && !video.unplayable.isEmpty() ? video.service.label + ": " + video.unplayable : "";
             coverText.setText(why.isEmpty() ? I18n.t("This stream isn't starting · Hold OK for options") : why + "  ·  " + I18n.t("Hold OK for options"));
         }
+    }
+
+    /**
+     * When the loading screen says how to move on. Streams started together share the TV (a Fire Stick takes 30 to 50 s
+     * to start four Twitch players), so in multi-view each gets longer before it's called stuck.
+     */
+    static long helpAfterMs(boolean several) {
+        return several ? 2 * PAGE_HELP_AFTER_MS : PAGE_HELP_AFTER_MS;
+    }
+
+    /** How long it has been loading, from when it began; -1 before it has begun (nothing to wait for yet). */
+    static long waited(long openedAt, long now) {
+        return openedAt <= 0 ? -1 : now - openedAt;
     }
 
     private void tap(float x, float y) {

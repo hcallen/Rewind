@@ -675,9 +675,67 @@ abstract class StreamView {
     int quality() {
         if (audioOnly) return AUDIO_ONLY_HEIGHT;
         if (qualityOverride >= 0) return qualityOverride;
-        if (host.count() <= 1) return Math.max(0, store.maxQuality());
+        if (dropCapFor != host.count()) dropCap = 0; // lowered for dropping frames at another number of streams: fresh
+        if (host.count() <= 1) return capped(Math.max(0, store.maxQuality()), dropCap);
         int chosen = store.multiQuality();
-        return chosen >= 0 ? chosen : host.autoQuality(this);
+        return capped(chosen >= 0 ? chosen : host.autoQuality(this), dropCap);
+    }
+
+    // ---------------- Auto quality steps down when the picture keeps dropping frames ----------------
+
+    /** The quality Auto was lowered to here for dropping frames (0: not lowered), and at how many streams on screen. */
+    private int dropCap, dropCapFor;
+    private final FrameDrops drops = new FrameDrops();
+
+    /** {@code q} (0: best), kept to {@code cap} (0: none). */
+    static int capped(int q, int cap) {
+        return cap > 0 && (q <= 0 || q > cap) ? cap : q;
+    }
+
+    /** The next quality down from {@code height} (0 or less: from the best); 0 when there's none lower. */
+    static int lower(int height) {
+        for (int q : DROP_STEPS) if (height <= 0 || q < height) return q;
+        return 0;
+    }
+
+    private static final int[] DROP_STEPS = {1080, 720, 480, 360};
+
+    /** Quality is left to Rewind here (Auto, or Best available on its own): only then does it go down by itself. */
+    private boolean autoQualityHere() {
+        if (audioOnly || qualityOverride >= 0 || !qualityAdjustable()) return false;
+        return host.count() <= 1 ? store.maxQuality() <= 0 : store.multiQuality() < 0;
+    }
+
+    /** Auto chosen again (here, or for all streams): it starts from the full Auto quality. */
+    final void clearDropCap() {
+        dropCap = 0;
+        drops.reset();
+    }
+
+    /** Whether the player's dropped-frame count is worth reading now (every few seconds, with Auto quality). */
+    final boolean dropsDue() {
+        return autoQualityHere() && drops.due(android.os.SystemClock.uptimeMillis());
+    }
+
+    /**
+     * The player's dropped-frame count so far (-1: unknown) and the picture's height now (0: unknown). Too many for a
+     * while: one step lower, said in a notice.
+     */
+    final void noteDrops(long total, boolean playing, int height) {
+        if (!autoQualityHere()) {
+            drops.reset();
+            return;
+        }
+        if (!drops.sample(total, playing, android.os.SystemClock.uptimeMillis())) return;
+        int now = quality();
+        if (now <= 0 && height <= 0) return; // the best, at a size it doesn't say: no step that would surely be lower
+        int next = lower(now > 0 ? now : height);
+        if (next <= 0) return; // already at the lowest
+        dropCap = next;
+        dropCapFor = host.count();
+        applyQuality();
+        host.changed(this);
+        Ui.notice(a, I18n.f("%s was dropping frames: lowered to %s", name(), Options.qualityName(next)));
     }
 
     private static final int[] QUALITIES = {-1, 0, 1080, 720, 480, 360};
@@ -714,6 +772,7 @@ abstract class StreamView {
             }
             Ui.choiceSheet(a, "Quality", names, now, i -> {
                 qualityOverride = QUALITIES[i];
+                if (qualityOverride < 0) clearDropCap();
                 applyQuality();
                 host.changed(this);
             }, () -> reopenMenu("🎚"));

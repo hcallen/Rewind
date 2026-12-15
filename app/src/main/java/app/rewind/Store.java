@@ -106,7 +106,8 @@ final class Store {
 
     /** Multi-view picture height for every stream: -1 automatic (by how many are on), 0 best, else e.g. 720. */
     int multiQuality() {
-        return settings.getInt("mvQuality", -1);
+        int h = settings.getInt("mvQuality", -1);
+        return Options.qualityIndex(h) >= 0 ? h : -1; // one no longer offered (540p): Auto, as its menu says
     }
 
     void setMultiQuality(int h) {
@@ -222,7 +223,8 @@ final class Store {
 
     /** Highest quality for a single stream: 0 = best available, else 1080 / 720 / 480. */
     int maxQuality() {
-        return settings.getInt("maxQuality", 0);
+        int h = settings.getInt("maxQuality", 0);
+        return Options.qualityIndex(h) >= 0 ? h : 0; // one no longer offered: the best, as its menu says
     }
 
     void setMaxQuality(int h) {

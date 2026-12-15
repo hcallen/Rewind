@@ -1714,11 +1714,7 @@ final class ChatStats {
     }
 
     private static void prune(File dir) {
-        File[] fs = dir.listFiles();
-        if (fs == null || fs.length <= KEEP_FILES) return;
-        Arrays.sort(fs, (x, y) -> Long.compare(y.lastModified(), x.lastModified()));
-        for (int i = KEEP_FILES; i < fs.length; i++) //noinspection ResultOfMethodCallIgnored
-            fs[i].delete();
+        CacheLimit.keepNewest(dir, KEEP_FILES);
     }
 
     /** A stored role share ("0:41%") for the screen. */

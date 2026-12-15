@@ -525,6 +525,12 @@ final class StreamHealth {
                 stats.optDouble("bufferSize", -1), live ? stats.optDouble("hlsLatencyBroadcaster", -1) : -1, stats.optLong("skippedFrames", -1));
     }
 
+    /** The height in a "852x480" resolution; 0 when there's none. */
+    static int height(String resolution) {
+        if (resolution == null || !RESOLUTION.matcher(resolution).matches()) return 0;
+        return (int) J.parseLong(resolution.substring(resolution.indexOf('x') + 1));
+    }
+
     // Player counters include earlier playback. Only compare consecutive playing samples.
     static String droppedFrames(long total, long prior, long elapsedMs) {
         if (prior < 0 || total < prior || elapsedMs < 250 || elapsedMs > 2500)

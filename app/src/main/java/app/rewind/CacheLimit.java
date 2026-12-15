@@ -92,6 +92,34 @@ final class CacheLimit {
         }, "cache-trim").start();
     }
 
+    /**
+     * The files, oldest first, each one's date read once: files are saved and touched while sorting (chats save
+     * pictures), and a date that changed mid-sort broke the sort ("Comparison method violates its general
+     * contract!"), which closed Rewind.
+     */
+    static File[] oldestFirst(File[] files) {
+        int n = files.length;
+        long[] when = new long[n];
+        Integer[] order = new Integer[n];
+        for (int i = 0; i < n; i++) {
+            when[i] = files[i].lastModified();
+            order[i] = i;
+        }
+        java.util.Arrays.sort(order, (a, b) -> Long.compare(when[a], when[b]));
+        File[] out = new File[n];
+        for (int i = 0; i < n; i++) out[i] = files[order[i]];
+        return out;
+    }
+
+    /** Keeps the newest {@code keep} files in {@code dir}; the older ones go. */
+    static void keepNewest(File dir, int keep) {
+        File[] fs = dir == null ? null : dir.listFiles();
+        if (fs == null || fs.length <= keep) return;
+        File[] old = oldestFirst(fs);
+        for (int i = 0; i < old.length - keep; i++) //noinspection ResultOfMethodCallIgnored
+            old[i].delete();
+    }
+
     private static void trimNow(boolean allowWeb) {
         File dir = Provider.app.getCacheDir();
         long max = maxMb() * (1L << 20);
@@ -105,18 +133,8 @@ final class CacheLimit {
         lastTotal = total;
         if (total <= max) return;
         long keep = max / 10 * 9;
-        // Dates read once: a file saved while sorting mustn't change the order mid-sort (the sort would fail).
-        int n = files.size();
-        long[] when = new long[n];
-        Integer[] order = new Integer[n];
-        for (int i = 0; i < n; i++) {
-            when[i] = files.get(i).lastModified();
-            order[i] = i;
-        }
-        java.util.Arrays.sort(order, (a, b) -> Long.compare(when[a], when[b]));
-        for (int i : order) {
+        for (File f : oldestFirst(files.toArray(new File[0]))) {
             if (total <= keep) break;
-            File f = files.get(i);
             long len = f.length();
             if (f.delete()) total -= len;
         }

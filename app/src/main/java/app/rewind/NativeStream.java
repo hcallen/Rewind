@@ -178,6 +178,12 @@ final class NativeStream extends StreamView {
             if (player.isPlaying()) noteProgress(player.getCurrentPosition());
             else if (!expectPlaying()) resetProgress();
             if (started && health.shown()) updateHealth();
+            if (dropsDue()) {
+                androidx.media3.exoplayer.DecoderCounters dc = player.getVideoDecoderCounters();
+                if (dc != null) dc.ensureUpdated();
+                androidx.media3.common.Format vf = player.getVideoFormat();
+                noteDrops(dc == null ? -1 : dc.droppedBufferCount, player.isPlaying() && speed == 1f, vf == null ? 0 : vf.height);
+            }
             if (video == null) {
                 if (liveRec != null && livePlayStartMs > 0 && SystemClock.uptimeMillis() - lastSave > SAVE_EVERY_MS) saveLive();
                 return;
@@ -362,7 +368,7 @@ final class NativeStream extends StreamView {
                 }
                 if (state == Player.STATE_ENDED) {
                     if (video == null) {
-                        showMessage("The stream has ended.");
+                        showMessage(I18n.t("The stream has ended."));
                         liveEnded();
                     }
                     else if (snapshot && video.live && refreshSnapshot()) save();
@@ -427,7 +433,7 @@ final class NativeStream extends StreamView {
                     main.removeCallbacks(retryLoad);
                     main.postDelayed(retryLoad, 1500);
                 } else {
-                    showMessage("Playback stopped: " + error.getErrorCodeName() + "\nPress OK to try again.");
+                    showMessage(I18n.f("Playback stopped: %s", error.getErrorCodeName()) + tryAgain());
                 }
             }
 
@@ -569,7 +575,7 @@ final class NativeStream extends StreamView {
     void recover() {
         if (!started) return;
         if (!recovery.retry()) { // it keeps stalling: say so (hidden again if it starts moving by itself)
-            showMessage("Playback stopped\nPress OK to try again.");
+            showMessage(I18n.t("Playback stopped") + tryAgain());
             return;
         }
         main.removeCallbacks(retryLoad);
@@ -605,6 +611,15 @@ final class NativeStream extends StreamView {
     // ---------------- live ----------------
 
     private void loadLive() {
+        loadLive(++liveLoads, 0);
+    }
+
+    /** Counts live loads: a newer one (OK pressed again) ends the older one's retries. */
+    private int liveLoads;
+    private Runnable liveRetry;
+
+    private void loadLive(int load, int attempt) {
+        if (liveRetry != null) main.removeCallbacks(liveRetry);
         spinner.setVisibility(View.VISIBLE);
         message.setVisibility(View.GONE);
         livePaused = false;
@@ -618,15 +633,28 @@ final class NativeStream extends StreamView {
                 c = Provider.of(c0.service).channel(c0.id);
             } catch (Exception e) {
                 err = e;
+                android.util.Log.w("Rewind", "live stream: " + c0.service.label + " didn't answer (" + e.getClass().getSimpleName() + ")");
                 // The service didn't answer, but the list it came from already gave the stream's address: play that.
                 if (c0.live && !c0.playUrl.isEmpty()) c = c0;
             }
             final Channel ch = c;
             final Exception error = err;
             main.post(() -> {
-                if (isFinishing()) return;
+                if (isFinishing() || load != liveLoads) return;
                 if (ch == null) {
-                    showMessage("Couldn't load the stream (" + (error == null ? "" : error.getMessage()) + ").\nPress OK to try again.");
+                    // Asked again before saying so: with several streams starting at once, a busy TV or service can
+                    // be slow to answer one of them, which loads fine a moment later. The wait is here, on the main
+                    // thread's clock, so the stream's own thread (chat, Chat stats) isn't held up.
+                    long wait = loadRetryDelay(attempt);
+                    if (wait >= 0) {
+                        liveRetry = () -> {
+                            if (!isFinishing() && load == liveLoads) loadLive(load, attempt + 1);
+                        };
+                        main.postDelayed(liveRetry, wait);
+                        return;
+                    }
+                    String why = error == null || error.getMessage() == null ? "" : error.getMessage().trim();
+                    showMessage((why.isEmpty() ? I18n.t("Couldn't load the stream.") : I18n.f("Couldn't load the stream (%s).", why)) + tryAgain());
                     return;
                 }
                 channel = ch;
@@ -635,7 +663,7 @@ final class NativeStream extends StreamView {
                 liveBar.show(ch);
                 if (liveChat != null) liveChat.show(ch, chatHere());
                 if (!ch.live || ch.playUrl.isEmpty()) {
-                    showMessage(ch.name + " is offline.");
+                    showMessage(I18n.f("%s is offline.", ch.name));
                     showOverlay();
                     if (c0.live && !ch.live) liveEnded(); // it was live a moment ago
                     return;
@@ -796,7 +824,7 @@ final class NativeStream extends StreamView {
                 final String url = u;
                 main.post(() -> {
                     if (isFinishing() || isDestroyed() || player == null || video != v) return;
-                    if (url == null) showMessage("This video can't be played.");
+                    if (url == null) showMessage(I18n.t("This video can't be played."));
                     else start(url);
                 });
             });
@@ -814,7 +842,7 @@ final class NativeStream extends StreamView {
                 final String url = u;
                 main.post(() -> {
                     if (isFinishing() || isDestroyed() || player == null || video != v) return;
-                    if (url == null) showMessage("This video can't be played.");
+                    if (url == null) showMessage(I18n.t("This video can't be played."));
                     else {
                         v.playUrl = url;
                         start(url);
@@ -824,7 +852,7 @@ final class NativeStream extends StreamView {
             return;
         }
         if (video.playUrl.isEmpty()) {
-            showMessage("This video can't be played.");
+            showMessage(I18n.t("This video can't be played."));
             return;
         }
         start(video.playUrl);
@@ -1262,6 +1290,17 @@ final class NativeStream extends StreamView {
         main.postDelayed(hideOverlay, OVERLAY_MS);
     }
 
+    /** How long to wait before asking for a live stream again ({@code attempt}: 0 after the first try); -1: say it failed. */
+    static long loadRetryDelay(int attempt) {
+        return attempt == 0 ? 1000 : attempt == 1 ? 2500 : -1;
+    }
+
+    /** The line under a message that OK tries again. */
+    private static String tryAgain() {
+        return "\n" + I18n.t("Press OK to try again.");
+    }
+
+    /** A message over the picture (already translated). */
     private void showMessage(String s) {
         spinner.setVisibility(View.GONE);
         startText.setVisibility(View.GONE);

@@ -344,9 +344,6 @@ final class Hype {
 
     /** Keeps the newest 200 maps. */
     private static void pruneOld(File dir) {
-        File[] fs = dir == null ? null : dir.listFiles();
-        if (fs == null || fs.length <= 200) return;
-        Arrays.sort(fs, (x, y) -> Long.compare(y.lastModified(), x.lastModified()));
-        for (int i = 200; i < fs.length; i++) fs[i].delete();
+        CacheLimit.keepNewest(dir, 200);
     }
 }

@@ -46,6 +46,7 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 - **Up to four at once:** mix live and past streams from any service.
 - **Grid or Focus:** all the same size (two stacked or side by side), or one large with the rest beside it.
 - **Fits each tile:** every stream plays at a quality that suits its size, so four at once stay smooth.
+- **Steps down when it stutters:** on Auto, a stream that keeps dropping frames moves to a lower quality, with a short notice.
 - **Select a stream:** sound, chat and its panels follow it, and each stream has its own controls.
 - **Chat beside the streams:** never over a video, on the side you choose.
 - **Merge chats:** every stream's chat in one, each line marked with its streamer's picture or initials. Each stream keeps its own chat on/off choice and filters.

@@ -68,4 +68,32 @@ public class TranslationsTest {
                 "Rumble keeps the last %s of a live stream; starting at the earliest point."})
             assertTrue(key, keys.contains(key));
     }
+
+    /**
+     * Every text the code hands to I18n.t or I18n.f as written ("Playback stopped") has its row: one without a row
+     * shows in English in every language. Texts built at run time are covered by their own tests.
+     */
+    @Test
+    public void everyTextInTheCodeHasARow() throws Exception {
+        Set<String> keys = new HashSet<>();
+        for (String row : rows()) keys.add(row.split("\t", -1)[0]);
+        java.util.regex.Pattern call = java.util.regex.Pattern.compile("I18n\\.[tf]\\(\\s*\"((?:[^\"\\\\]|\\\\.)*)\"\\s*[,)]");
+        File dir = new File("src/main/java/app/rewind");
+        if (!dir.exists()) dir = new File("app/src/main/java/app/rewind");
+        StringBuilder missing = new StringBuilder();
+        int seen = 0;
+        for (File f : dir.listFiles()) {
+            java.util.regex.Matcher m = call.matcher(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+            while (m.find()) {
+                seen++;
+                String text = m.group(1).replace("\\n", "\n").replace("\\\"", "\"").replace("\\'", "'").replace("\\\\", "\\");
+                String words = text.replaceAll("%[sd]", "").replaceFirst("^[^\\p{L}]+", ""); // as I18n.t looks it up: after an emoji or mark
+                if (!words.isEmpty() && !keys.contains(text) && !keys.contains(text.replaceFirst("^[^\\p{L}]+", ""))
+                        && !keys.contains(text.replaceFirst("( \\(\\d+\\)| ›| ✓| ▾|…)$", ""))) // as I18n.t: a mark at the end
+                    missing.append(f.getName()).append(": ").append(text).append('\n');
+            }
+        }
+        assertTrue("found only " + seen + " texts: the pattern no longer matches the calls", seen > 200);
+        assertEquals("", missing.toString());
+    }
 }
