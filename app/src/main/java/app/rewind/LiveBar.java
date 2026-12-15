@@ -35,7 +35,28 @@ final class LiveBar extends LinearLayout {
         if (paused == on) return;
         paused = on;
         if (pauseBadge != null) pauseBadge.setVisibility(on ? VISIBLE : GONE);
-        if (hint != null) hint.setText(KeyHints.of(on ? "OK  play  ·  Hold OK  options" : "OK  pause  ·  Hold OK  options"));
+        showHint();
+    }
+
+    /** One stream of several: the screen's own bar says what the keys do, so this one doesn't (it'd sit under it). */
+    void setSeveral(boolean on) {
+        if (several == on) return;
+        several = on;
+        showHint();
+    }
+
+    private boolean several;
+
+    private void showHint() {
+        if (hint == null) return;
+        String h = hint(paused, several);
+        hint.setVisibility(h == null ? GONE : VISIBLE);
+        if (h != null) hint.setText(KeyHints.of(h));
+    }
+
+    /** What the keys do on a live stream's bar; null with several streams (multi-view's own bar says it). */
+    static String hint(boolean paused, boolean several) {
+        return several ? null : paused ? "OK  play  ·  Hold OK  options" : "OK  pause  ·  Hold OK  options";
     }
 
     void show(Channel c) {
@@ -100,9 +121,10 @@ final class LiveBar extends LinearLayout {
         first = null;
         // While a stream plays, hold OK / Menu has all of these (and more), so the bar only says what's on.
         if (c.live) {
-            hint = Ui.keys(a, paused ? "OK  play  ·  Hold OK  options" : "OK  pause  ·  Hold OK  options", 13, Ui.MUTED, false);
+            hint = Ui.keys(a, hint(paused, false), 13, Ui.MUTED, false);
             hint.setPadding(0, Ui.dp(a, 10), 0, 0);
             addView(hint);
+            showHint();
             return;
         }
 

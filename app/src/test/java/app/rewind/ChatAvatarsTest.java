@@ -58,8 +58,9 @@ public class ChatAvatarsTest {
         assertTrue(DriftTest.src("WebStream.java").contains("(store.chatAvatars() ? \"\" : \"#author-photo{display:none!important}"));
         // In the chat options of live chat and of chat replay, YouTube's own replay page included
         String menu = DriftTest.src("ChatMenu.java");
-        assertEquals(2, menu.split("if \\(v.hasAvatars\\(\\)\\) rows.add\\(avatarsRow\\(live\\)\\);", -1).length - 1);
-        assertTrue(menu.indexOf("if (v.hasAvatars()) rows.add(avatarsRow(live));", menu.indexOf("a page's own chat replay")) > 0);
+        assertTrue(menu.contains("avatars |= s.hasAvatars();")); // the app's own panels: where any stream has them
+        assertTrue(menu.contains("if (avatars) rows.add(avatarsRow(all));"));
+        assertTrue(menu.indexOf("if (v.hasAvatars()) rows.add(avatarsRow(all));", menu.indexOf("a page's own chat replay")) > 0);
     }
 
     /** Its own switch, on by default like badges, drawn round, and lines already shown follow a change. */
@@ -92,7 +93,10 @@ public class ChatAvatarsTest {
     public void youTubeLiveChatReadsPictures() throws Exception {
         assertTrue(LiveChat.YT_READ.contains("ph=e.querySelector('#author-photo img')"));
         assertTrue(LiveChat.YT_READ.contains("ph:ph&&ph.src&&ph.src.indexOf('https://')==0?ph.src:''"));
-        assertTrue(DriftTest.src("LiveChat.java").contains("post(user, color, parts, Badges.withAvatar(J.str(m, \"ph\"), null, user, color), Service.YOUTUBE,"));
+        // each line read gets its picture first (see MergedChatTest for the whole line), and live chat posts it so
+        org.json.JSONObject m = new org.json.JSONObject("{\"u\":\"Comet Kid\",\"p\":[[\"hi\"]],\"ph\":\"https://yt4.ggpht.com/c.jpg\"}");
+        assertEquals("https://yt4.ggpht.com/c.jpg", LiveChat.youTubeMessage(m).badges.get(0).url);
+        assertTrue(DriftTest.src("LiveChat.java").contains("post(line.user, line.color, line.parts, line.badges, Service.YOUTUBE,"));
     }
 
     /** A picture per chatter fills the saved pictures quickly: the oldest go once over the limit, in a long chat too. */

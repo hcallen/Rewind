@@ -44,9 +44,12 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 
 ### Multi-view
 - **Up to four at once:** mix live and past streams from any service.
-- **Grid or Focus:** all the same size, or one large with the rest beside it.
+- **Grid or Focus:** all the same size (two stacked or side by side), or one large with the rest beside it.
 - **Fits each tile:** every stream plays at a quality that suits its size, so four at once stay smooth.
-- **Select a stream:** sound and chat follow it, and each stream has its own controls.
+- **Select a stream:** sound, chat and its panels follow it, and each stream has its own controls.
+- **Chat beside the streams:** never over a video, on the side you choose.
+- **Merge chats:** every stream's chat in one, each line marked with its streamer's picture or initials. Each stream keeps its own chat on/off choice and filters.
+- **Rewind & fast-forward:** move through any stream from its options, while ◀ ▶ keep moving between streams.
 - **Watch together:** one press opens the live channels from **Live now** or a follow group side by side.
 - **Line-ups:** save your favorite combinations and switch between them with CH+ / CH−.
 
@@ -70,6 +73,7 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 - **Support:** Twitch new subs, resubs, bits and raids; Kick new subs, resubs, gifted subs, Kicks and hosts; YouTube memberships, Super Chats and Super Stickers; Rumble rants; and Odysee tips.
 - **Support earnings:** what viewers paid for each kind of support, and an estimate of what the streamer gets after the service's cut (a range for Twitch subs, whose cut varies by streamer).
 - **Icons:** sub tiers, support and chatter roles wear the channel's own badges, or matching icons.
+- **Every stream in multi-view:** each one is counted, selected or not, so its stats are ready when you select it.
 - **History:** look back at your last 5 to 50 streams, or download them as JSON.
 
 ### Made for a remote
@@ -80,11 +84,12 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 - **Low memory mode:** lighter on older TVs and sticks.
 - **Stream health:** resolution, frame rate, bitrate, buffer, dropped frames (total and recent rate per second), live delay and Even volume's adjustment in a corner.
 - **Device status:** memory, CPU, network, storage and heat in a corner, shown once in multi-view.
+- **Panels in multi-view:** Stream health, Chat stats and Device status sit in the screen's corners for the selected stream, with its streamer's picture and site icon.
 
 ### Stats, languages and more
 - **Stats:** watch time, streaks, top channels and data used by service, all kept on the TV.
 - **13 menu languages:** English, Español, Français, Deutsch, Português, Italiano, 中文（简体）, 日本語, 한국어, हिन्दी, Tiếng Việt, ไทย and Bahasa Indonesia.
-- **Companion page:** a remote, links, Watch later, follow imports, settings and backups, from a phone or computer on your home network. Open **Phone & computer** in the side menu and scan the QR code, or visit `http://<tv-ip>:13390/rewind`.
+- **Companion page:** a remote, links, Watch later, follow imports, settings and backups, from a phone or computer on your home network. It shows what's on the TV (every stream in multi-view), each with a link to open it on your phone or computer. Open **Phone & computer** in the side menu and scan the QR code, or visit `http://<tv-ip>:13390/rewind`.
 - **History & storage:** see and clear what's saved, and set the cache size.
 - **Sync with another TV:** copy your setup to another TV on your home network.
 - **Diagnostics:** startup and Twitch playback times on the TV, and crash reports on the companion page.

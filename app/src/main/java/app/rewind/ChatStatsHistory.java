@@ -451,7 +451,7 @@ final class ChatStatsHistory {
         return f.format(new Date(ms));
     }
 
-    /** "asmongold · Kick" */
+    /** "starchess · Kick" */
     static String heading(JSONObject e) {
         return J.str(e, "streamer") + " · " + J.str(e, "service");
     }

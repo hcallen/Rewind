@@ -1,11 +1,13 @@
 package app.rewind;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
  * The player's Chat menu, one for every player and service: Chat shown or hidden, then a "Chat options" sub-menu
  * (position, width, text size, filters), chat stats and chat on your phone. Back from each sub-menu returns to the
- * menu it came from, on the row it came from.
+ * menu it came from, on the row it came from. With chats merged in multi-view, the Chat options are the merged chat's,
+ * for every stream at once ({@link #merged}): each stream's own Chat menu keeps only what is its own.
  */
 final class ChatMenu {
     private final StreamView v;
@@ -26,26 +28,49 @@ final class ChatMenu {
         }).onBack(() -> v.reopenMenu("💬  Chat"));
     }
 
+    /** The merged chat's options, for every stream in it ({@code all}); back returns to {@code back}. */
+    static void merged(List<StreamView> all, Runnable back) {
+        if (all.isEmpty()) return;
+        all.get(0).chatMenu.options(all.get(0).video() == null, all, back);
+    }
+
     private void options(boolean live) {
-        Sheet.show(v.a, "Chat options", rows -> {
+        List<StreamView> one = new ArrayList<>();
+        one.add(v);
+        options(live, one, back(live, false, "⚙"));
+    }
+
+    /** Chat options for {@code all} (this stream alone, or every stream in the merged chat). */
+    private void options(boolean live, List<StreamView> all, Runnable onBack) {
+        boolean several = all.size() > 1;
+        Runnable again = () -> options(live, all, onBack);
+        Sheet.show(v.a, several ? "Merged chat options" : "Chat options", rows -> {
             rows.add(new Sheet.Row("📍  Chat position", ChatLayout.label(ChatLayout.menuPlace(v.store)), () -> Ui.choiceSheet(v.a, "Chat position",
                     ChatLayout.menuLabels(), ChatLayout.menuIndex(v.store), i -> {
                         ChatLayout.menuSet(v.store, i);
-                        apply(live);
-                    }, back(live, true, "📍")), false));
+                        apply(all);
+                    }, back(again, "📍")), false));
             rows.add(new Sheet.Row("↔  Chat width", ChatLayout.sizeLabel(v.store.chatArea()), () -> Ui.choiceSheet(v.a, "Chat width",
                     ChatLayout.sizeLabels(), v.store.chatArea(), i -> {
                         v.store.setChatArea(i);
-                        apply(live);
-                    }, back(live, true, "↔")), false));
-            if (live || v.ownReplayPanel()) lookRows(rows, live);
+                        apply(all);
+                    }, back(again, "↔")), false));
+            if (several || live || v.ownReplayPanel()) lookRows(rows, all, again);
             else { // a page's own chat replay (YouTube): only its badges, profile pictures and support
-                rows.add(badgesRow(live));
-                if (v.hasAvatars()) rows.add(avatarsRow(live));
-                Video video = v.video();
-                if (video != null) v.addSupportRow(rows, video.service, true);
+                rows.add(badgesRow(all));
+                if (v.hasAvatars()) rows.add(avatarsRow(all));
+                supportRow(rows, all);
             }
-        }).onBack(back(live, false, "⚙"));
+        }).onBack(onBack);
+    }
+
+    /** Back to the options sheet {@code again} reopens, on a row. */
+    private Runnable back(Runnable again, String rowStart) {
+        return () -> {
+            again.run();
+            Sheet s = Sheet.current(v.a);
+            if (s != null) s.focusRow(rowStart);
+        };
     }
 
     /** Back to the Chat menu, or to Chat options, on a row. */
@@ -58,19 +83,23 @@ final class ChatMenu {
         };
     }
 
-    private void apply(boolean live) {
-        if (live) v.applyLiveChat();
-        else v.applyReplayChat();
+    /** Lays each stream's chat out again (live or replay, whichever it is). */
+    private static void apply(List<StreamView> all) {
+        for (StreamView s : all) {
+            if (s.video() == null) s.applyLiveChat();
+            else s.applyReplayChat();
+        }
+    }
+
+    private static void refresh(List<StreamView> all) {
+        for (StreamView s : all) s.refreshChatFilters();
     }
 
     private void liveRows(List<Sheet.Row> rows) {
         Channel c = v.channel();
         LiveChat lc = v.liveChatView();
-        if (c.live) rows.add(new Sheet.Row("💬  Live chat", v.store.liveChat() ? "Shown" : "Hidden", () -> {
-            v.store.setLiveChat(!v.store.liveChat());
-            v.relayout();
-        }, true));
-        if (c.live && lc != null) rows.add(optionsRow(true));
+        if (c.live) rows.add(new Sheet.Row("💬  Live chat", v.chatWanted(true) ? "Shown" : "Hidden", () -> v.toggleChat(true), true));
+        if (c.live && lc != null && !v.merging()) rows.add(optionsRow(true)); // merged: under All streams
         ChatStats stats = v.chatStatsView();
         if (lc != null && stats != null && c.live && c.service.liveChat())
             rows.add(stats.row(c.service, false, back(true, false, "📈"), () -> stats.live(c)));
@@ -80,8 +109,8 @@ final class ChatMenu {
 
     private void replayRows(List<Sheet.Row> rows) {
         if (!v.replayChatHere()) return;
-        rows.add(new Sheet.Row("💬  Chat replay", v.store.chatVisible() ? "Shown" : "Hidden", v::toggleReplayChat, true));
-        rows.add(optionsRow(false));
+        rows.add(new Sheet.Row("💬  Chat replay", v.chatWanted(false) ? "Shown" : "Hidden", v::toggleReplayChat, true));
+        if (!v.merging()) rows.add(optionsRow(false)); // merged: under All streams
         ChatStats stats = v.chatStatsView();
         Video video = v.video();
         if (stats != null && video != null)
@@ -92,48 +121,69 @@ final class ChatMenu {
         return new Sheet.Row("⚙  Chat options", "Position, size and filters", () -> options(live), false);
     }
 
-    /** Text size and what chat leaves out, for the app's own chat panels. */
-    private void lookRows(List<Sheet.Row> rows, boolean live) {
-        rows.add(textSizeRow(live));
+    /**
+     * Text size and what chat leaves out, for the app's own chat panels: each row where any of {@code all} can use it,
+     * changing it for all of them.
+     */
+    private void lookRows(List<Sheet.Row> rows, List<StreamView> all, Runnable again) {
+        rows.add(textSizeRow(all, again));
         rows.add(new Sheet.Row("😀  Emote-only messages", v.store.hideEmoteOnly() ? "Hidden" : "Shown", () -> {
             v.store.setHideEmoteOnly(!v.store.hideEmoteOnly());
-            v.refreshChatFilters();
+            refresh(all);
         }, true));
         rows.add(new Sheet.Row("🤖  Bots & !commands", v.store.hideBots() ? "Hidden" : "Shown", () -> {
             v.store.setHideBots(!v.store.hideBots());
-            v.refreshChatFilters();
+            refresh(all);
         }, true));
-        Channel c = v.channel();
-        Video video = v.video();
-        LiveChat lc = v.liveChatView();
-        if (live && c != null) v.addSupportRow(rows, c.service, false);
-        else if (!live && video != null) v.addSupportRow(rows, video.service, true);
-        if (live && lc != null && c != null && c.service == Service.TWITCH)
+        supportRow(rows, all);
+        boolean removals = false, badges = false, avatars = false;
+        for (StreamView s : all) {
+            Channel c = s.channel();
+            removals |= s.video() == null && s.liveChatView() != null && c != null && c.service == Service.TWITCH;
+            badges |= s.hasBadges();
+            avatars |= s.hasAvatars();
+        }
+        if (removals)
             rows.add(new Sheet.Row("🛡  Messages moderators remove", v.store.showRemoved() ? "Shown" : "Hidden", () -> {
                 v.store.setShowRemoved(!v.store.showRemoved());
-                v.refreshChatFilters();
+                refresh(all);
             }, true));
-        if (v.hasBadges()) rows.add(badgesRow(live));
-        if (v.hasAvatars()) rows.add(avatarsRow(live));
+        if (badges) rows.add(badgesRow(all));
+        if (avatars) rows.add(avatarsRow(all));
     }
 
-    private Sheet.Row avatarsRow(boolean live) {
+    /** Support in chat, where any of {@code all} shows it. */
+    private static void supportRow(List<Sheet.Row> rows, List<StreamView> all) {
+        for (StreamView s : all) {
+            Video video = s.video();
+            Channel c = s.channel();
+            if (video != null ? Support.inChat(video.service, true) : c != null && Support.inChat(c.service, false)) {
+                rows.add(new Sheet.Row("💰  Support", s.store.showSupport() ? "Shown" : "Hidden", () -> {
+                    s.store.setShowSupport(!s.store.showSupport());
+                    refresh(all);
+                }, true));
+                return;
+            }
+        }
+    }
+
+    private Sheet.Row avatarsRow(List<StreamView> all) {
         return new Sheet.Row("👤  Profile pictures", v.store.chatAvatars() ? "Shown" : "Hidden", () -> {
             v.store.setChatAvatars(!v.store.chatAvatars());
-            v.refreshChatFilters();
-            apply(live);
+            refresh(all);
+            apply(all);
         }, true);
     }
 
-    private Sheet.Row badgesRow(boolean live) {
+    private Sheet.Row badgesRow(List<StreamView> all) {
         return new Sheet.Row("🏷  Chat badges", v.store.chatBadges() ? "Shown" : "Hidden", () -> {
             v.store.setChatBadges(!v.store.chatBadges());
-            v.refreshChatFilters();
-            apply(live);
+            refresh(all);
+            apply(all);
         }, true);
     }
 
-    private Sheet.Row textSizeRow(boolean live) {
+    private Sheet.Row textSizeRow(List<StreamView> all, Runnable again) {
         return new Sheet.Row("🔠  Chat text size", Options.chatSizeName(v.store.chatSize()), () -> {
             int[] steps = Options.CHAT_SIZES;
             int now = 1;
@@ -144,9 +194,9 @@ final class ChatMenu {
             }
             Ui.choiceSheet(v.a, "Chat text size", names, now, i -> {
                 v.store.setChatSize(steps[i]);
-                v.chatTextSizeChanged();
-                apply(live);
-            }, back(live, true, "🔠"));
+                for (StreamView s : all) s.chatTextSizeChanged();
+                apply(all);
+            }, back(again, "🔠"));
         }, false);
     }
 }

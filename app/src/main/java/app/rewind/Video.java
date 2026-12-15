@@ -25,6 +25,8 @@ final class Video implements Serializable {
     long views;
     /** Twitch: the parts muted for copyright, as start and length pairs in ms; null until known. */
     long[] muted;
+    /** YouTube: why its page won't play it ("This live stream recording is not available"), where it says; else "". */
+    String unplayable = "";
 
     Video copy() {
         Video v = new Video();
@@ -44,6 +46,7 @@ final class Video implements Serializable {
         v.playUrl = playUrl;
         v.views = views;
         v.muted = muted;
+        v.unplayable = unplayable;
         return v;
     }
 

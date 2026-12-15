@@ -30,6 +30,16 @@ final class SeekBar extends LinearLayout {
     private final android.graphics.RectF previewBox = new android.graphics.RectF();
     private final android.graphics.Paint previewPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG | android.graphics.Paint.FILTER_BITMAP_FLAG);
 
+    private final TextView hint;
+    private String hintShown;
+
+    /** Changes the keys shown under the bar (only when they differ). */
+    void hint(String text) {
+        if (text.equals(hintShown)) return;
+        hintShown = text;
+        hint.setText(KeyHints.of(text));
+    }
+
     SeekBar(Context c, Video v, String hintText) {
         super(c);
         setOrientation(VERTICAL);
@@ -84,7 +94,8 @@ final class SeekBar extends LinearLayout {
         left = Ui.text(c, "", 15, Ui.TEXT, true);
         left.setSingleLine(true);
         times.addView(left, new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView hint = Ui.keys(c, hintText, 13, Ui.MUTED, false);
+        hint = Ui.keys(c, hintText, 13, Ui.MUTED, false);
+        hintShown = hintText;
         hint.setSingleLine(true);
         hint.setEllipsize(android.text.TextUtils.TruncateAt.END);
         hint.setGravity(Gravity.CENTER);

@@ -42,4 +42,30 @@ public class TranslationsTest {
         assertFalse("no longer used", keys.contains("Play from the beginning"));
         assertFalse("no longer used", keys.contains("Paid chat total"));
     }
+
+    /**
+     * Text with a name or number in it is a template ("Back to %s") filled in by I18n.f: text glued together before
+     * it's translated ("Back to " + name) never matches a row, so it stays English in every language.
+     */
+    @Test
+    public void namesGoIntoTemplates() throws Exception {
+        java.util.regex.Pattern glued = java.util.regex.Pattern.compile(
+                "I18n\\.[tf]\\(\\s*(\"[^\"]*\\p{L}[^\"]*\"\\s*\\+|[^\"(),]+\\+\\s*\"[^\"]*\\p{L})");
+        File dir = new File("src/main/java/app/rewind");
+        if (!dir.exists()) dir = new File("app/src/main/java/app/rewind");
+        StringBuilder found = new StringBuilder();
+        for (File f : dir.listFiles()) {
+            java.util.List<String> lines = Files.readAllLines(f.toPath(), StandardCharsets.UTF_8);
+            for (int n = 0; n < lines.size(); n++)
+                if (glued.matcher(lines.get(n)).find()) found.append(f.getName()).append(':').append(n + 1).append(' ');
+        }
+        assertEquals("", found.toString());
+        Set<String> keys = new HashSet<>();
+        for (String row : rows()) keys.add(row.split("\t", -1)[0]);
+        for (String key : new String[]{"Back to %s", "Save as \"%s\"", "Line-up: %s", "Synced from %s", "Saved to Watch later: %s",
+                "You've watched %s today", "Downloading Rewind %s…", "Couldn't install the update: %s",
+                "The update wasn't installed.", "The update wasn't installed: %s", "%s doesn't seem to be live; trying anyway…",
+                "Rumble keeps the last %s of a live stream; starting at the earliest point."})
+            assertTrue(key, keys.contains(key));
+    }
 }

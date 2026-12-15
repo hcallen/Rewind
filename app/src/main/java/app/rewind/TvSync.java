@@ -314,7 +314,7 @@ final class TvSync {
                             int n = Backup.restore(data);
                             result.set("Accepted on " + PhoneLink.deviceName() + " (" + n + " items synced).");
                             main.post(() -> {
-                                Ui.notice(Provider.app, I18n.t("Synced from " + from));
+                                Ui.notice(Provider.app, I18n.f("Synced from %s", from));
                                 if (!a.isFinishing() && !a.isDestroyed()) a.recreate();
                             });
                         } catch (Exception e) {

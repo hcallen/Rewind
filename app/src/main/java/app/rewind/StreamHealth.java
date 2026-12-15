@@ -14,7 +14,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
-/** Per-pane diagnostics. Only samples while visible, on the player's normal update cycle. */
+/**
+ * Per-pane diagnostics. Only samples while visible, on the player's normal update cycle. Its corner panels (Stream
+ * health, Chat stats, Device status) sit in the stream's corners; in multi-view with several streams, only the
+ * highlighted stream's show, at the corners of the whole screen.
+ */
 final class StreamHealth {
     enum State {
         LOADING("Loading…", 0xFFEBC16B), PLAYING("Playing", Ui.ACCENT),
@@ -47,6 +51,18 @@ final class StreamHealth {
     private final LinearLayout[] columns = new LinearLayout[CORNERS.length];
     private boolean small;
     private int left, top;
+    /** Multi-view with several streams: the whole screen the corners are at, else null (the stream's own view). */
+    private FrameLayout screen;
+    /** On the screen: this stream is the highlighted one (the only one whose panels show). */
+    private boolean picked = true;
+    /** On the screen: this stream's place {left, top, width, height}, and the chat column's width at each side. */
+    private int[] pane;
+    private int insetL, insetR;
+    /**
+     * On the screen: each corner's size {width, height} so far, shared by every stream's panels there (from
+     * multi-view), so a corner keeps its size when another stream is highlighted; null in a stream's own view.
+     */
+    private int[][] kept;
     private State previous;
     /** Even volume's gain now ("+4.5 dB", "Off"), set by the player before each render; null: not shown. */
     String evenVolume;
@@ -58,7 +74,7 @@ final class StreamHealth {
         this.store = store;
         Context c = root.getContext();
         panel = box(c);
-        view = new InfoPanel(panel, null, this::roomPx);
+        view = new InfoPanel(panel, null, () -> roomPx(store.healthPosition()));
         place(false, 0, 0);
         sync();
         // Chat shown, hidden or moved, or a panel grew: check the panels still keep clear of it.
@@ -79,6 +95,7 @@ final class StreamHealth {
     /** Stops following the settings (the view is closing). */
     void release() {
         if (device != null) dropDevice(device);
+        if (screen != null) for (LinearLayout col : columns) if (col != null && col.getParent() == screen) screen.removeView(col);
         root.getContext().getSharedPreferences("settings", Context.MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(prefs);
         root.removeOnLayoutChangeListener(relaid);
     }
@@ -121,11 +138,31 @@ final class StreamHealth {
         if (device == box) device = null;
     }
 
-    /** The width a panel may take (px): its view's (one pane in multi-view) beside any chat in it; 0 before it's laid out. */
-    int roomPx() {
-        if (root == null || root.getWidth() == 0) return 0;
-        Context c = root.getContext();
-        return room(root.getWidth(), left, pad(c), chatInView() ? ChatLayout.widthIn(root, store) + Ui.dp(c, 18) : 0, Ui.dp(c, 160));
+    /**
+     * The width the panel in {@code corner} may take (null: any of them): the view's (on the screen: the screen's, less
+     * the chat column), and half of it where another panel shows in the other corner of its row, so they never overlap.
+     */
+    int roomPx(String corner) {
+        boolean onScreen = screen != null && pane != null;
+        View in = onScreen ? screen : root;
+        if (in == null || in.getWidth() == 0) return 0;
+        Context c = in.getContext();
+        int full = onScreen ? room(in.getWidth() - insetL - insetR, 0, pad(c), 0, Ui.dp(c, 160))
+                : room(in.getWidth(), left, pad(c), chatInView() ? ChatLayout.widthIn(root, store) + Ui.dp(c, 18) : 0, Ui.dp(c, 160));
+        java.util.List<String> shown = new java.util.ArrayList<>();
+        if (store.healthShown()) shown.add(store.healthPosition());
+        if (store.chatStatsPanel()) shown.add(store.chatStatsPosition());
+        if (store.deviceShown()) shown.add(store.devicePosition());
+        return rowShared(corner, shown) ? Math.max(Ui.dp(c, 160), (full - Ui.dp(c, 12)) / 2) : full;
+    }
+
+    /** A panel in {@code corner} (null: any) has another, in the other corner of its row, among those {@code shown}. */
+    static boolean rowShared(String corner, java.util.List<String> shown) {
+        for (String a : shown) {
+            if (corner != null && !corner.equals(a)) continue;
+            for (String b : shown) if (!a.equals(b) && a.startsWith("top") == b.startsWith("top")) return true;
+        }
+        return false;
     }
 
     /**
@@ -162,9 +199,105 @@ final class StreamHealth {
         col.setDividerDrawable(gap);
         col.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
         int g = (i < 2 ? Gravity.TOP : Gravity.BOTTOM) | (i % 2 == 0 ? Gravity.START : Gravity.END);
-        root.addView(col, new FrameLayout.LayoutParams(-2, -2, g));
+        col.setGravity(i < 2 ? Gravity.TOP : Gravity.BOTTOM); // held larger (on the screen): the panels stay at the edge
+        col.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> keep(i, v));
+        frame().addView(col, new FrameLayout.LayoutParams(-2, -2, g));
         columns[i] = col;
         return col;
+    }
+
+    /** What the corner columns sit in: the whole screen in multi-view, else the stream's own view. */
+    private FrameLayout frame() {
+        return screen != null ? screen : root;
+    }
+
+    /** Only the highlighted stream's panels show when several share the screen. */
+    static boolean panelsShow(boolean several, boolean picked) {
+        return !several || picked;
+    }
+
+    /**
+     * Multi-view: {@code s} is the whole screen when there are several streams (null: one), {@code picked} whether
+     * this one is highlighted, {@code at} its place on the screen, {@code left}/{@code right} the chat column's width there.
+     */
+    void onScreen(FrameLayout s, boolean picked, int[] at, int left, int right, int[][] kept) {
+        this.kept = s != null ? kept : null;
+        if (s != screen) {
+            for (LinearLayout col : columns) {
+                if (col == null) continue;
+                if (col.getParent() != null) ((android.view.ViewGroup) col.getParent()).removeView(col);
+                (s != null ? s : root).addView(col, col.getLayoutParams());
+            }
+            screen = s;
+        }
+        boolean was = shown();
+        if (s != null && !small) { // several streams: the panels' smaller size, even before the stream places itself
+            small = true;
+            pad(panel);
+            if (extra != null) pad(extra);
+            if (device != null) pad(device);
+        }
+        boolean back = picked && !this.picked;
+        this.picked = picked;
+        pane = at;
+        insetL = left;
+        insetR = right;
+        arrange();
+        if (shown() && !was) previous = null; // sampling starts over (its gaps aren't buffering)
+        if (back && onShown != null) onShown.run();
+    }
+
+    /**
+     * A corner's column laid out on the screen: it never gets narrower there, whichever stream's panels it holds; at
+     * the top, never shorter either (at the bottom its panels sit on the screen's corner, as tall as they are).
+     */
+    private void keep(int i, View col) {
+        if (kept == null || col.getVisibility() != View.VISIBLE || col.getWidth() <= 0) return;
+        int[] k = steady(kept[i], col.getWidth(), col.getHeight(), i < 2);
+        if (k[0] == kept[i][0] && k[1] == kept[i][1]) return;
+        kept[i] = k;
+        col.setMinimumWidth(k[0]);
+        col.setMinimumHeight(k[1]);
+        fillTo((LinearLayout) col, k[1]);
+    }
+
+    /** The corner's last panel takes the height its column is held at, so the panels' backgrounds keep their size too. */
+    private static void fillTo(LinearLayout col, int h) {
+        View last = null;
+        int used = 0, shown = 0;
+        for (int j = 0; j < col.getChildCount(); j++) {
+            View v = col.getChildAt(j);
+            if (v.getVisibility() != View.VISIBLE) continue;
+            if (last != null) {
+                if (last.getMinimumHeight() != 0) last.setMinimumHeight(0); // only the last one is held
+                used += last.getHeight();
+            }
+            last = v;
+            shown++;
+        }
+        if (last == null) return;
+        android.graphics.drawable.Drawable gap = col.getDividerDrawable();
+        used += (shown - 1) * (gap == null ? 0 : gap.getIntrinsicHeight());
+        int min = h <= 0 ? 0 : Math.max(0, h - used);
+        if (last.getMinimumHeight() != min) last.setMinimumHeight(min); // (a new value lays it out again)
+    }
+
+    /** A corner's size so far, grown to fit {@code w} × {@code h}; a bottom corner ({@code top} false) holds no height. */
+    static int[] steady(int[] kept, int w, int h, boolean top) {
+        return new int[]{Math.max(kept[0], w), top ? Math.max(kept[1], h) : 0};
+    }
+
+    /** Its panels can show: one stream, or the highlighted one of several. */
+    boolean panelsShown() {
+        return panelsShow(screen != null, picked);
+    }
+
+    /** Runs when its panels come back (its stream is highlighted again): Chat stats counts on screen again. */
+    Runnable onShown;
+
+    /** The view's left and right edge (on the screen: its place) touch the screen's usable edge on that side. */
+    static boolean atSide(int[] pane, int width, int insetL, int insetR, boolean right) {
+        return right ? pane[0] + pane[2] >= width - insetR - 2 : pane[0] <= insetL + 2;
     }
 
     /** Puts each panel in its corner's column: Stream health first. */
@@ -176,6 +309,15 @@ final class StreamHealth {
         if (device != null) {
             int d = java.util.Arrays.asList(CORNERS).indexOf(store.devicePosition());
             move(device, d, (d == h ? 1 : 0) + (extra != null && d == x ? 1 : 0));
+        }
+        int vis = panelsShow(screen != null, picked) ? View.VISIBLE : View.GONE;
+        for (int i = 0; i < columns.length; i++) {
+            LinearLayout col = columns[i];
+            if (col == null) continue;
+            if (col.getVisibility() != vis) col.setVisibility(vis);
+            col.setMinimumWidth(kept == null ? 0 : kept[i][0]);
+            col.setMinimumHeight(kept == null ? 0 : kept[i][1]);
+            fillTo(col, kept == null ? 0 : kept[i][1]);
         }
         margins();
     }
@@ -215,24 +357,68 @@ final class StreamHealth {
         if (shown()) view.end(small); // the text size follows at once
     }
 
+    /** Whose stream it is (set by the stream): named under the title of each of its panels. */
+    java.util.function.Supplier<String> who;
+
+    /**
+     * Whose stream it is: the streamer's picture ({@code picture}, an address; round) in place of their name, and the
+     * service's site icon ({@code icon}) in place of its name, where they're loaded.
+     */
+    static String who(String name, String picture, Service service, String icon) {
+        boolean pic = picture != null && !picture.isEmpty(), site = icon != null && !icon.isEmpty();
+        String who = pic ? InfoPanel.icon(InfoPanel.ROUND + picture) : name == null ? "" : name;
+        String where = site ? InfoPanel.icon(icon) : service == null ? "" : service.label;
+        if (who.isEmpty() || where.isEmpty()) return who + where;
+        return who + (pic || site ? "  " : " · ") + where; // a dot only between two words
+    }
+
+    /** Under a panel's title: whose stream it's about (Stream health, Chat stats). */
+    void whoLine(InfoPanel v) {
+        String w = who == null ? "" : who.get();
+        if (w != null && !w.isEmpty()) v.line(w);
+    }
+
     /** Whether this view's chat is on screen (set by the stream): the panels keep clear of it. */
     java.util.function.BooleanSupplier chatShown;
     /** Bars along the bottom (seek bar, channel bar): panels in the bottom corners sit above them while they show. */
     final List<View> bottomBars = new ArrayList<>();
 
+    /** Multi-view's key bar shows along the screen's bottom, over this stream's (px; 0 when it's gone): its bars sit above it. */
+    void liftBars(int px) {
+        for (View bar : bottomBars) {
+            if (!(bar.getLayoutParams() instanceof android.view.ViewGroup.MarginLayoutParams)) continue;
+            android.view.ViewGroup.MarginLayoutParams lp = (android.view.ViewGroup.MarginLayoutParams) bar.getLayoutParams();
+            if (lp.bottomMargin == px) continue;
+            lp.bottomMargin = px;
+            bar.setLayoutParams(lp);
+        }
+    }
+
+    /** How far a bar reaches up from the bottom: its height, and what lifts it. */
+    private static int reach(View bar) {
+        android.view.ViewGroup.LayoutParams lp = bar.getLayoutParams();
+        return bar.getHeight() + (lp instanceof android.view.ViewGroup.MarginLayoutParams ? ((android.view.ViewGroup.MarginLayoutParams) lp).bottomMargin : 0);
+    }
+
     /** Each column at its corner, moved sideways off the chat when they'd overlap. */
     private void margins() {
         Context c = root.getContext();
-        int pad = pad(c), edge = Ui.dp(c, small ? 6 : 10), h = root.getHeight();
+        boolean onScreen = screen != null && pane != null;
+        int pad = pad(c), edge = Ui.dp(c, small ? 6 : 10), h = onScreen ? screen.getHeight() : root.getHeight();
+        int w = onScreen ? screen.getWidth() : root.getWidth();
+        // On the screen the corners are the screen's: no black bars to keep inside; the stream's chat is at its place.
+        int vl = onScreen ? 0 : left, vt = onScreen ? 0 : top, py = onScreen ? pane[1] : 0, ph = onScreen ? pane[3] : h;
         boolean chat = chatInView() && h > 0;
         String pos = store.chatPosition();
         boolean chatRight = pos.endsWith("right"), chatSide = ChatLayout.isSide(pos);
         int chatW = chat ? ChatLayout.widthIn(root, store) : 0, m = Ui.dp(c, 18);
-        int chatH = Math.round(h * ChatLayout.CORNER_HEIGHT);
-        int chatTop = pos.startsWith("top") ? m : h - m - chatH;
-        int bars = 0;
-        for (View bar : bottomBars) if (bar.getVisibility() == View.VISIBLE && bar.getParent() == root) bars = Math.max(bars, bar.getHeight());
-        int topT = Math.max(top + edge, small ? Ui.dp(c, 54) : 0);
+        int chatH = Math.round(ph * ChatLayout.CORNER_HEIGHT);
+        int chatTop = py + (pos.startsWith("top") ? m : ph - m - chatH);
+        int bars = 0; // the stream's bars run along the screen's bottom only when it's at the bottom
+        if (!onScreen || py + ph >= h - 2)
+            for (View bar : bottomBars) if (bar.getVisibility() == View.VISIBLE && bar.getParent() == root) bars = Math.max(bars, reach(bar));
+        // in a small pane, below its name; on the screen, the same small gap from the top as from the bottom
+        int topT = onScreen ? edge : Math.max(vt + edge, small ? Ui.dp(c, 54) : 0);
         for (int i = 0; i < columns.length; i++) {
             LinearLayout col = columns[i];
             if (col == null) continue;
@@ -240,16 +426,19 @@ final class StreamHealth {
             // The same small gap from the top and the bottom edge (or the bar along the bottom, while it shows).
             LinearLayout above = topCorner ? null : columns[i - 2]; // the top corner on the same side
             int aboveEnd = above == null || above.getMeasuredHeight() == 0 ? 0 : topT + above.getMeasuredHeight();
-            int t = topCorner ? topT : 0, bm = topCorner ? 0 : bottomGap(top + edge, bars + edge, h, col.getMeasuredHeight(), aboveEnd);
+            // On the screen, the stream's bars are under this corner only when the stream reaches this side.
+            int barsHere = onScreen && !atSide(pane, w, insetL, insetR, right) ? 0 : bars;
+            int t = topCorner ? topT : 0, bm = topCorner ? 0 : bottomGap(vt + edge, barsHere + edge, h, col.getMeasuredHeight(), aboveEnd);
             int away = 0; // how far to move off the chat
-            if (chat && chatRight == right) {
+            if (chat && chatRight == right && (!onScreen || atSide(pane, w, insetL, insetR, right))) {
                 if (chatSide) away = chatW;
                 else {
                     int ch = col.getMeasuredHeight(), y = topCorner ? t : h - bm - ch;
                     if (ch == 0 || (y < chatTop + chatH && y + ch > chatTop)) away = chatW + m;
                 }
             }
-            int l = left + pad + (right ? 0 : away), r = left + pad + (right ? away : 0);
+            if (onScreen) away += right ? insetR : insetL; // never over the chat column
+            int l = vl + pad + (right ? 0 : away), r = vl + pad + (right ? away : 0);
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) col.getLayoutParams();
             if (lp.leftMargin == l && lp.topMargin == t && lp.rightMargin == r && lp.bottomMargin == bm) continue;
             lp.setMargins(l, t, r, bm);
@@ -257,15 +446,16 @@ final class StreamHealth {
         }
     }
 
+    /** Stream health shows (and samples): set on, and on the screen only for the highlighted stream. */
     boolean shown() {
-        return panel.getVisibility() == View.VISIBLE;
+        return panel.getVisibility() == View.VISIBLE && panelsShow(screen != null, picked);
     }
 
     /** Shows, hides and places the panel to match the settings. */
     void sync() {
         arrange();
         boolean want = store.healthShown();
-        if (want == shown()) return;
+        if (want == (panel.getVisibility() == View.VISIBLE)) return;
         if (want) {
             previous = null;
             bufferedMs = 0;
@@ -354,6 +544,7 @@ final class StreamHealth {
         lastSample = now;
         view.begin();
         view.title(I18n.t("Stream health"), "●  " + I18n.t(state.label), state.color);
+        whoLine(view);
         for (String[] r : info) view.row(r[0], r[1]);
         if (evenVolume != null) view.row("Even volume", evenVolume);
         if (buffer >= 0) view.row("Buffer", seconds(buffer));

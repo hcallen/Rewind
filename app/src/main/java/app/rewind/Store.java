@@ -122,13 +122,22 @@ final class Store {
         settings.edit().putBoolean("mvFocus", on).apply();
     }
 
-    /** Multi-view: chat in a column of its own beside the streams, never over them. */
-    boolean multiChatColumn() {
-        return settings.getBoolean("mvChatColumn", false);
+    /** Multi-view with two streams (Grid): side by side, or (default) stacked one above the other. */
+    boolean multiSideBySide() {
+        return settings.getBoolean("mvSideBySide", false);
     }
 
-    void setMultiChatColumn(boolean on) {
-        settings.edit().putBoolean("mvChatColumn", on).apply();
+    void setMultiSideBySide(boolean on) {
+        settings.edit().putBoolean("mvSideBySide", on).apply();
+    }
+
+    /** Multi-view: every stream's chat in one, each line marked with its stream (off: the highlighted stream's chat). */
+    boolean multiMergeChat() {
+        return settings.getBoolean("mvMergeChat", false);
+    }
+
+    void setMultiMergeChat(boolean on) {
+        settings.edit().putBoolean("mvMergeChat", on).apply();
     }
 
     /** Which side of the streams that column is on: "right" or "left". */
@@ -1120,9 +1129,10 @@ final class Store {
     static final class Lineup {
         String name = "";
         boolean focus;
-        /** Chat in its own column, and on which side; null for line-ups saved before there was one (they keep the current choice). */
-        Boolean chatColumn;
-        String chatSide = "right";
+        /** Which side of the streams chat is on; null for line-ups saved before (they keep the current side). */
+        String chatSide;
+        /** Two streams side by side (else stacked); null: saved without it (they keep the current choice). */
+        Boolean sideBySide;
         List<Channel> channels = new ArrayList<>();
     }
 
@@ -1131,25 +1141,7 @@ final class Store {
         try {
             JSONArray a = new JSONArray(settings.getString("lineups", "[]"));
             for (int i = 0; i < a.length(); i++) {
-                JSONObject o = a.getJSONObject(i);
-                Lineup l = new Lineup();
-                l.name = o.optString("name", "");
-                l.focus = o.optBoolean("focus", false);
-                if (o.has("chatColumn")) l.chatColumn = o.optBoolean("chatColumn");
-                l.chatSide = "left".equals(o.optString("chatSide")) ? "left" : "right";
-                JSONArray cs = o.optJSONArray("channels");
-                if (cs != null) {
-                    for (int j = 0; j < cs.length(); j++) {
-                        JSONObject co = cs.getJSONObject(j);
-                        Channel c = new Channel();
-                        c.service = Service.of(co.optString("service", "KICK"));
-                        c.id = co.optString("id", "");
-                        c.login = co.optString("login", c.id);
-                        c.name = co.optString("name", c.id);
-                        c.avatar = co.optString("avatar", "");
-                        if (!c.id.isEmpty()) l.channels.add(c);
-                    }
-                }
+                Lineup l = lineupOf(a.getJSONObject(i));
                 if (!l.name.isEmpty() && !l.channels.isEmpty()) out.add(l);
             }
         } catch (JSONException ignored) {
@@ -1178,30 +1170,77 @@ final class Store {
     private void writeLineups(List<Lineup> list) {
         JSONArray a = new JSONArray();
         try {
-            for (Lineup l : list) {
-                JSONObject o = new JSONObject();
-                o.put("name", l.name);
-                o.put("focus", l.focus);
-                if (l.chatColumn != null) {
-                    o.put("chatColumn", l.chatColumn.booleanValue());
-                    o.put("chatSide", l.chatSide);
-                }
-                JSONArray cs = new JSONArray();
-                for (Channel c : l.channels) {
-                    JSONObject co = new JSONObject();
-                    co.put("service", c.service.name());
-                    co.put("id", c.id);
-                    co.put("login", c.login);
-                    co.put("name", c.name);
-                    co.put("avatar", c.avatar);
-                    cs.put(co);
-                }
-                o.put("channels", cs);
-                a.put(o);
-            }
+            for (Lineup l : list) a.put(lineupJson(l));
         } catch (JSONException ignored) {
         }
         settings.edit().putString("lineups", a.toString()).apply();
+    }
+
+    /** A line-up as saved (a saved one, or the last multi-view). */
+    static JSONObject lineupJson(Lineup l) throws JSONException {
+        JSONObject o = new JSONObject();
+        o.put("name", l.name);
+        o.put("focus", l.focus);
+        if (l.chatSide != null) o.put("chatSide", l.chatSide);
+        if (l.sideBySide != null) o.put("sideBySide", l.sideBySide.booleanValue());
+        JSONArray cs = new JSONArray();
+        for (Channel c : l.channels) {
+            JSONObject co = new JSONObject();
+            co.put("service", c.service.name());
+            co.put("id", c.id);
+            co.put("login", c.login);
+            co.put("name", c.name);
+            co.put("avatar", c.avatar);
+            cs.put(co);
+        }
+        o.put("channels", cs);
+        return o;
+    }
+
+    static Lineup lineupOf(JSONObject o) throws JSONException {
+        Lineup l = new Lineup();
+        l.name = o.optString("name", "");
+        l.focus = o.optBoolean("focus", false);
+        if (o.has("chatSide")) l.chatSide = "left".equals(o.optString("chatSide")) ? "left" : "right";
+        if (o.has("sideBySide")) l.sideBySide = o.optBoolean("sideBySide");
+        JSONArray cs = o.optJSONArray("channels");
+        if (cs != null) {
+            for (int j = 0; j < cs.length(); j++) {
+                JSONObject co = cs.getJSONObject(j);
+                Channel c = new Channel();
+                c.service = Service.of(co.optString("service", "KICK"));
+                c.id = co.optString("id", "");
+                c.login = co.optString("login", c.id);
+                c.name = co.optString("name", c.id);
+                c.avatar = co.optString("avatar", "");
+                if (!c.id.isEmpty()) l.channels.add(c);
+            }
+        }
+        return l;
+    }
+
+    /**
+     * The streams of the last multi-view (two or more), for "When Rewind starts: last live channel"; null when the
+     * last thing watched was one stream.
+     */
+    Lineup lastMulti() {
+        String s = settings.getString("lastMulti", "");
+        if (s.isEmpty()) return null;
+        try {
+            Lineup l = lineupOf(new JSONObject(s));
+            return l.channels.size() > 1 ? l : null;
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
+    void setLastMulti(Lineup l) {
+        String s = "";
+        try {
+            if (l != null && l.channels.size() > 1) s = lineupJson(l).toString();
+        } catch (JSONException ignored) {
+        }
+        if (!s.equals(settings.getString("lastMulti", ""))) settings.edit().putString("lastMulti", s).apply();
     }
 
     // ---------------- follow groups ----------------

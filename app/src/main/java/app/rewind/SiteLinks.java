@@ -26,6 +26,20 @@ final class SiteLinks {
         }
     }
 
+    /** The service's own site icon (its favicon), to tell streams apart in multi-view's panels; "" where none loads. */
+    static String favicon(Service s) {
+        if (s == null) return "";
+        switch (s) {
+            case KICK: return KickProvider.SITE + "/favicon.ico";
+            case TWITCH: return "https://www.twitch.tv/favicon.ico";
+            case YOUTUBE: return "https://www.youtube.com/favicon.ico";
+            case RUMBLE: return RumbleProvider.SITE + "/favicon.ico";
+            case ODYSEE: return OdyseeProvider.SITE + "/public/favicon_128.png";
+            case BITCHUTE: return BitChuteProvider.SITE + "/static/icons/favicon-96x96.png";
+            default: return ""; // Vaughn's site doesn't hand its icon to apps
+        }
+    }
+
     /** A live channel's page. */
     static String link(Channel c) {
         switch (c.service) {

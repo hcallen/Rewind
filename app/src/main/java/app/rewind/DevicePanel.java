@@ -10,9 +10,9 @@ import android.widget.LinearLayout;
 import java.util.Map;
 
 /**
- * Device status: the TV's own state (memory, CPU, network…), one panel for the whole player screen. It sits in one
- * stream's corner with that stream's other panels: in multi-view, the stream at that corner of the screen, so it's
- * never shown twice. It samples only while shown and the screen is in front.
+ * Device status: the TV's own state (memory, CPU, network…), one panel for the whole player screen. It sits in its
+ * corner with the stream's other panels: in multi-view, the highlighted stream's, which are at the corners of the whole
+ * screen, so it's never shown twice. It samples only while shown and the screen is in front.
  */
 final class DevicePanel {
     static final long EVERY_MS = 2000;
@@ -33,7 +33,7 @@ final class DevicePanel {
         this.store = store;
         this.moved = moved;
         panel = StreamHealth.box(a);
-        view = new InfoPanel(panel, null, () -> host == null ? 0 : host.roomPx());
+        view = new InfoPanel(panel, null, () -> host == null ? 0 : host.roomPx(store.devicePosition()));
         a.getSharedPreferences("settings", Context.MODE_PRIVATE).registerOnSharedPreferenceChangeListener(prefs);
     }
 
@@ -94,20 +94,5 @@ final class DevicePanel {
     /** The options row: its own page (show it, and where it sits); {@code back} returns to the options. */
     static Sheet.Row row(Activity a, Store store, Runnable back) {
         return StreamHealth.panelRow(a, "🖥", "Device status", "Show device status", store::deviceShown, store::setDeviceShown, store::devicePosition, store::setDevicePosition, back);
-    }
-
-    /** Which pane's corner is nearest the screen's {@code corner} (an index into {@link StreamHealth#CORNERS}); panes as {left, top, width, height}. */
-    static int cornerPane(int[][] panes, int corner, int width, int height) {
-        int x = corner % 2 == 0 ? 0 : width, y = corner < 2 ? 0 : height, best = -1;
-        long bestD = Long.MAX_VALUE;
-        for (int i = 0; i < panes.length; i++) {
-            int[] r = panes[i];
-            long dx = (corner % 2 == 0 ? r[0] : r[0] + r[2]) - x, dy = (corner < 2 ? r[1] : r[1] + r[3]) - y, d = dx * dx + dy * dy;
-            if (d < bestD) {
-                bestD = d;
-                best = i;
-            }
-        }
-        return best;
     }
 }

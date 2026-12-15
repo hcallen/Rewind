@@ -441,6 +441,8 @@ final class YouTubeWeb {
         return v;
     }
 
+    /** Why the page won't play it: a status other than OK, with YouTube's own words for it. */
+    private static final Pattern UNPLAYABLE = Pattern.compile("\"playabilityStatus\":\\{\"status\":\"(UNPLAYABLE|ERROR|LOGIN_REQUIRED|CONTENT_CHECK_REQUIRED|AGE_CHECK_REQUIRED)\",\"reason\":\"((?:[^\"\\\\]|\\\\.)*)\"");
     private static final Pattern STARTED = Pattern.compile("\"startTimestamp\":\"([^\"]+)\"");
     private static final Pattern DVR = Pattern.compile("\"isLiveDvrEnabled\":(true|false)");
     private static final Pattern OWNER_PICTURE = Pattern.compile(
@@ -476,6 +478,14 @@ final class YouTubeWeb {
             if (p.find()) v.startedAt = J.utc(p.group(1).length() == 10 ? p.group(1) + "T00:00:00Z" : p.group(1));
         }
         if (v.live && v.startedAt > 0) v.durationMs = now - v.startedAt;
+        Matcher u = UNPLAYABLE.matcher(h);
+        if (u.find()) {
+            try {
+                v.unplayable = (String) new JSONTokener("\"" + u.group(2) + "\"").nextValue();
+            } catch (Exception e) {
+                v.unplayable = u.group(2);
+            }
+        }
         return v;
     }
 

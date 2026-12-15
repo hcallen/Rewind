@@ -98,7 +98,12 @@ final class Badges {
         if (name == null || name.trim().isEmpty()) return null;
         String t = name.trim();
         String letter = new String(Character.toChars(Character.toUpperCase(t.codePointAt(0))));
-        return DRAWN + INITIAL + ":" + String.format(java.util.Locale.ROOT, "%06X", color & 0xFFFFFF) + ":" + letter;
+        return drawnText(letter, color);
+    }
+
+    /** The drawn picture for a few letters (one to three) on a circle in a colour. */
+    static String drawnText(String letters, int color) {
+        return DRAWN + INITIAL + ":" + String.format(java.util.Locale.ROOT, "%06X", color & 0xFFFFFF) + ":" + letters.replace(":", "");
     }
 
     /**
@@ -262,7 +267,8 @@ final class Badges {
         fg.setColor(0xFFFFFFFF);
         fg.setTypeface(Typeface.DEFAULT_BOLD);
         fg.setTextAlign(Paint.Align.CENTER);
-        fg.setTextSize(px * 0.55f);
+        int n = letter.codePointCount(0, letter.length()); // two or three letters (streams in a merged chat) fit the circle
+        fg.setTextSize(px * (n <= 1 ? 0.55f : n == 2 ? 0.42f : 0.32f));
         c.drawText(letter, px / 2f, px / 2f - (fg.ascent() + fg.descent()) / 2, fg);
         return b;
     }

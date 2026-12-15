@@ -212,6 +212,7 @@ public class SupportTest {
         assertEquals("💰 $3", Support.odysee(3, true));
         assertEquals("💰 12.50 LBC", Support.odysee(12.5, false));
         assertNull(Support.odysee(0, false));
+        assertEquals("💰 $100000000000000000000", Support.odysee(1e20, true)); // every digit, not cut to the largest long
         assertEquals("💰 US$4.99", Support.youTube("", "US$4.99", 1));
         assertNull(Support.youTube("", "", 1)); // a plain message
         assertEquals("💰 ₹100 · Super Sticker", Support.youTube("sticker", "₹100", 1));
@@ -410,5 +411,30 @@ public class SupportTest {
         for (java.util.Map<String, String> byPlan : Support.pageSubLabels().values())
             for (String label : byPlan.values()) assertEquals(label, Support.keep(label)); // the page's labels too
         assertTrue(DriftTest.src("WebStream.java").contains("JSONObject.quote(Support.keep(Support.bits(1)))"));
+    }
+
+    /**
+     * Cheer names are looked for in time that grows only with the line, even in long runs of digits or letters that
+     * never make a cheer: a name only starts after a space, so no run is tried again from inside itself.
+     */
+    @Test(timeout = 3000)
+    public void cheerNamesFoundQuickly() {
+        String zeros = "0".repeat(400_000), letterThenZeros = "a" + "0".repeat(400_000);
+        assertEquals(zeros + " hi", cheer(zeros + " Cheer100 hi", "", 100));
+        assertEquals(letterThenZeros, cheer(letterThenZeros + " Cheer100", "", 100));
+        assertEquals("1".repeat(400_000), cheer("1".repeat(400_000) + " Cheer100", "", 100));
+    }
+
+    /** A cheer line's words end without trailing spaces, quickly even after a long run of spaces (it was time squared). */
+    @Test(timeout = 3000)
+    public void cheerWordsTrimmedQuickly() {
+        assertEquals("hi there", Support.trimEnd("hi there \t \n"));
+        assertEquals("", Support.trimEnd(" \t"));
+        assertEquals(" a", Support.trimEnd(" a"));
+        String many = "\t".repeat(200_000) + "x";
+        assertEquals(many, Support.trimEnd(many));
+        assertEquals("hi", cheer("Cheer100 hi     ", "", 100));
+        String said = "hi" + " \t".repeat(100_000) + "x Cheer100";
+        assertTrue(cheer(said, "", 100).endsWith("x"));
     }
 }

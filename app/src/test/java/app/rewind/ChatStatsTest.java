@@ -398,4 +398,26 @@ public class ChatStatsTest {
         assertTrue(DriftTest.src("Emotes.java").contains(": ownCopy(p.url, pic);")); // chat badges
         assertTrue(DriftTest.src("Emotes.java").contains("return anim != null && anim.isFile() ? animate(ImageDecoder.createSource(anim)) : null;"));
     }
+
+    /**
+     * A saved copy (History & storage, the phone page) shows plain text: the multi-view line under the title that
+     * names the stream by its round picture and site icon is left out, and a picture inside a value is taken out of it.
+     */
+    @Test
+    public void savedRowsHoldNoPictures() throws Exception {
+        String pic = InfoPanel.icon(InfoPanel.ROUND + "https://img.example/streamer.png");
+        String site = InfoPanel.icon("https://kick.example/favicon.ico");
+        InfoPanel p = new InfoPanel(null, null, null);
+        p.begin();
+        p.title("Chat stats", "live", 0);
+        p.line(pic + "  " + site); // whose stream it is, as multi-view shows it
+        p.line("Sample streamer · Kick"); // a line in words stays
+        p.row("Messages", "About 120");
+        p.row("Top emote", site + " 12");
+        org.json.JSONArray rows = ChatStats.savedRows(p.items());
+        assertEquals(3, rows.length());
+        assertEquals("Sample streamer · Kick", rows.getJSONObject(0).getString("line"));
+        assertEquals("About 120", rows.getJSONObject(1).getString("value"));
+        assertEquals("12", rows.getJSONObject(2).getString("value"));
+    }
 }

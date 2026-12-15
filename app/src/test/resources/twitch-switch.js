@@ -18,9 +18,11 @@ class Player {
     play() { paused = false; }
 }
 for (const key of ['READY', 'ONLINE', 'ENDED', 'PLAYING']) Player[key] = key;
-const page = { Twitch: {Player}, setTimeout: fn => timers.push(fn), setInterval() {} };
+const page = { Twitch: {Player}, setTimeout: fn => timers.push(fn), setInterval() {}, innerWidth: 960, innerHeight: 540,
+    addEventListener() {} }; // the page's own events (its size changing): not part of switching
 page.window = page;
 vm.runInNewContext(process.argv[2], page);
+timers.splice(0).forEach(fn => fn()); // a full-size frame: the player is made (after its size is checked)
 const player = page.__rw;
 events.READY();
 events.PLAYING();

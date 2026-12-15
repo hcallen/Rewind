@@ -73,6 +73,10 @@ final class LiveChat {
     private volatile java.util.Map<String, String> words;
     private volatile String wordsFor = "";
     Runnable onVisibilityChanged;
+    /** Whether its lines are wanted (set by the stream: in multi-view with merged chats, each stream's own choice). */
+    java.util.function.BooleanSupplier wanted;
+    /** One of several streams (set by the stream): its chat is counted for Chat stats even while another is highlighted. */
+    java.util.function.BooleanSupplier several;
     /** Counts this chat for Chat stats (set by the stream view; may be null). */
     ChatStats stats;
     private String statsKey = "";
@@ -125,8 +129,8 @@ final class LiveChat {
         if (nativePanel == null) return;
         currentChannel = c;
         this.here = here;
-        lines = here && store.liveChat();
-        boolean on = lines || (here && stats != null && store.chatStatsPanel());
+        lines = here && (wanted != null ? wanted.getAsBoolean() : store.liveChat());
+        boolean on = runs(lines, here, stats != null, several != null && several.getAsBoolean(), store.chatStats(), store.chatStatsPanel());
         // Already showing this channel's chat: keep it running (a new generation would stop its reader).
         if (on && c != null && c.live && ircActive && ircThread != null && ircThread.isAlive()
                 && nativeKey(c).equals(ircLogin)) {
@@ -183,6 +187,22 @@ final class LiveChat {
         else startNative(nativeKey(c), () -> runVaughn(c, g));
     }
 
+    /**
+     * Whether a live chat is read: its lines are wanted, or Chat stats counts it. One stream counts while its panel
+     * shows; with several, every stream counts while Chat stats collects, highlighted or not, so each one's stats are
+     * there when it's picked (its lines then show at once, already read).
+     */
+    static boolean runs(boolean lines, boolean here, boolean counts, boolean several, boolean collecting, boolean panelShown) {
+        if (lines) return true;
+        if (!counts) return false;
+        return several ? collecting : here && panelShown;
+    }
+
+    /** Its own column of lines (null before {@link #attach}). */
+    ChatLines panel() {
+        return nativePanel;
+    }
+
     boolean visible() {
         return nativePanel != null && nativePanel.getVisibility() == View.VISIBLE;
     }
@@ -192,7 +212,7 @@ final class LiveChat {
         running = on;
         if (stats != null) stats.active(on);
         if (nativePanel != null) {
-            boolean shown = on && lines;
+            boolean shown = on && lines && !nativePanel.merged(); // merged: its lines show in the one chat for all streams
             nativePanel.setVisibility(shown ? View.VISIBLE : View.GONE);
             ChatLayout.place(nativePanel, video, shown, ChatLayout.overVideo(store), store);
         }
@@ -201,7 +221,7 @@ final class LiveChat {
 
     void pause(boolean p) {
         if (p) stopIrc();
-        else if (here && currentChannel != null && currentChannel.live) show(currentChannel, true);
+        else if (currentChannel != null && currentChannel.live) show(currentChannel, here); // it decides: shown, or counted for Chat stats
     }
 
     /** After the position, size, background or text size changes in options. */
@@ -268,6 +288,7 @@ final class LiveChat {
 
     static void tag(View line, String user, boolean emoteOnly, boolean bot, int support, Store store, Service service) {
         line.setTag(R.id.chat_sender, user);
+        line.setTag(R.id.chat_service, service); // in the merged chat, lines of several services sit together
         int f = flags(emoteOnly, bot, support, store.chatterHidden(service, user));
         line.setTag(f == 0 ? null : f);
         line.setVisibility(hidden(f, store) ? View.GONE : View.VISIBLE);
@@ -290,7 +311,7 @@ final class LiveChat {
     }
 
     /** Shows or hides the lines already on screen (after a filter setting changes). */
-    static void applyFilters(android.view.ViewGroup panel, Store store, Service service) {
+    static void applyFilters(android.view.ViewGroup panel, Store store, Service defaultService) {
         if (panel == null) return;
         for (int i = 0; i < panel.getChildCount(); i++) {
             View v = panel.getChildAt(i);
@@ -300,6 +321,7 @@ final class LiveChat {
             }
             Object sender = v.getTag(R.id.chat_sender);
             if (!(sender instanceof String)) continue;
+            Service service = v.getTag(R.id.chat_service) instanceof Service ? (Service) v.getTag(R.id.chat_service) : defaultService;
             int flags = v.getTag() instanceof Integer ? (Integer) v.getTag() : 0;
             flags &= ~HIDDEN_USER;
             if (store.chatterHidden(service, (String) sender)) flags |= HIDDEN_USER;
@@ -310,7 +332,7 @@ final class LiveChat {
     }
 
     void applyEmoteOnly() {
-        applyFilters(nativePanel, store, currentChannel == null ? null : currentChannel.service);
+        applyFilters(nativePanel == null ? null : nativePanel.lines(), store, currentChannel == null ? null : currentChannel.service);
     }
 
     private void applyNativeStyle() {
@@ -319,8 +341,9 @@ final class LiveChat {
         boolean clear = ChatLayout.overVideo(store);
         ChatLayout.background(nativePanel, clear);
         int sz = store.chatSize();
-        for (int i = 0; i < nativePanel.getChildCount(); i++) {
-            View v = nativePanel.getChildAt(i);
+        ChatLines at = nativePanel.lines();
+        for (int i = 0; i < at.getChildCount(); i++) {
+            View v = at.getChildAt(i);
             if (v instanceof TextView) {
                 TextView tv = (TextView) v;
                 if (tv != nativeEmpty) tv.setTextSize(sz);
@@ -367,8 +390,7 @@ final class LiveChat {
         if (ircActive && key.equals(ircLogin) && ircThread != null && ircThread.isAlive()) return;
         stopIrc();
         if (!key.equals(ircLogin)) {
-            nativePanel.removeAllViews();
-            nativePanel.addView(nativeEmpty);
+            nativePanel.startOver(nativeEmpty); // its lines in the merged chat go too
             synchronized (rumbleSeen) {
                 rumbleSeen.clear();
             }
@@ -667,34 +689,51 @@ final class LiveChat {
                     if (m == null) continue;
                     ChatStats cs = statsFor(first);
                     if (cs != null && myGen == gen) cs.youTube(m); // counted here: support, roles and all
-                    String user = J.str(m, "u").replaceFirst("^@", "");
-                    if (user.isEmpty()) continue;
-                    java.util.List<Emotes.Part> parts = new java.util.ArrayList<>();
-                    String support = Support.youTube(J.str(m, "k"), J.str(m, "a"), m.optLong("g", 1));
-                    if (!J.str(m, "k").isEmpty() && !J.str(m, "x").isEmpty()) parts.add(new Emotes.Part(J.str(m, "x"), null)); // a member's or sticker's words
-                    org.json.JSONArray p = m.optJSONArray("p");
-                    for (int k = 0; p != null && k < p.length(); k++) {
-                        org.json.JSONArray q = p.optJSONArray(k);
-                        if (q == null) continue;
-                        String text = q.optString(0, "");
-                        String pic = q.length() > 1 ? q.optString(1, null) : null;
-                        if (pic != null) parts.add(new Emotes.Part(text, pic));
-                        else if (!text.isEmpty()) parts.add(new Emotes.Part(text, null));
-                    }
-                    int[] kind = new int[1];
-                    parts = Support.line(support, parts, kind);
-                    if (parts.isEmpty()) continue;
-                    String type = J.str(m, "t");
-                    // YouTube's own colours for the channel owner, moderators and members.
-                    int color = "owner".equals(type) ? 0xFFFFD600 : "moderator".equals(type) ? 0xFF5E84F1
-                            : "member".equals(type) ? 0xFF2BA640 : parseColor("", user);
+                    ChatSource.Message line = youTubeMessage(m);
+                    if (line == null) continue;
                     due = base + spacing * n++;
-                    post(user, color, parts, Badges.withAvatar(J.str(m, "ph"), null, user, color), Service.YOUTUBE, c0.id, myGen, due, null, ChatStats.NOT_COUNTED, kind[0]);
+                    post(line.user, line.color, line.parts, line.badges, Service.YOUTUBE, c0.id, myGen, due, null, ChatStats.NOT_COUNTED, line.support);
                 }
                 first = false;
             } catch (Exception ignored) {
             }
         }
+    }
+
+    /**
+     * One line read off YouTube's chat page ({@link #YT_READ}), live or replay: name, YouTube's own colours, profile
+     * picture, words and emoji pictures, and support; null when there's nothing to show.
+     */
+    static ChatSource.Message youTubeMessage(org.json.JSONObject m) {
+        String user = J.str(m, "u").replaceFirst("^@", "");
+        if (user.isEmpty()) return null;
+        java.util.List<Emotes.Part> parts = new java.util.ArrayList<>();
+        String support = Support.youTube(J.str(m, "k"), J.str(m, "a"), m.optLong("g", 1));
+        if (!J.str(m, "k").isEmpty() && !J.str(m, "x").isEmpty()) parts.add(new Emotes.Part(J.str(m, "x"), null)); // a member's or sticker's words
+        org.json.JSONArray p = m.optJSONArray("p");
+        for (int k = 0; p != null && k < p.length(); k++) {
+            org.json.JSONArray q = p.optJSONArray(k);
+            if (q == null) continue;
+            String text = q.optString(0, "");
+            String pic = q.length() > 1 ? q.optString(1, null) : null;
+            if (pic != null) parts.add(new Emotes.Part(text, pic));
+            else if (!text.isEmpty()) parts.add(new Emotes.Part(text, null));
+        }
+        int[] kind = new int[1];
+        parts = Support.line(support, parts, kind);
+        if (parts.isEmpty()) return null;
+        String type = J.str(m, "t");
+        ChatSource.Message out = new ChatSource.Message();
+        out.id = J.str(m, "id");
+        out.user = user;
+        // YouTube's own colours for the channel owner, moderators and members.
+        out.color = "owner".equals(type) ? 0xFFFFD600 : "moderator".equals(type) ? 0xFF5E84F1
+                : "member".equals(type) ? 0xFF2BA640 : parseColor("", user);
+        out.parts = parts;
+        out.text = textOf(parts);
+        out.badges = Badges.withAvatar(J.str(m, "ph"), null, user, out.color);
+        out.support = kind[0];
+        return out;
     }
 
     /** Rumble: its chat page's feed, one line for each batch of messages. It says something at least every 25 s. */
@@ -1208,9 +1247,10 @@ final class LiveChat {
             } else if (who.isEmpty()) clearedAt = when;
             else removedUsers.put(who, new Object[]{when, label});
             if (nativePanel == null) return;
-            for (int i = 0; i < nativePanel.getChildCount(); i++) {
-                View v = nativePanel.getChildAt(i);
-                if (!(v instanceof TextView) || !(v.getTag(R.id.chat_msg) instanceof String[])) continue;
+            ChatLines shownIn = nativePanel.lines();
+            for (int i = 0; i < shownIn.getChildCount(); i++) {
+                View v = shownIn.getChildAt(i);
+                if (!(v instanceof TextView) || !(v.getTag(R.id.chat_msg) instanceof String[]) || !nativePanel.owns(v)) continue;
                 String[] m = (String[]) v.getTag(R.id.chat_msg);
                 boolean hit = one ? id.equals(m[0]) : (who.isEmpty() || who.equals(m[1])) && J.parseLong(m[2]) <= when;
                 if (hit) markRemoved((TextView) v, label);

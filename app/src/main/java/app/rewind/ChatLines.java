@@ -29,6 +29,124 @@ class ChatLines extends LinearLayout {
         while (getChildCount() > keep) removeViewAt(0);
     }
 
+    // ---------------- multi-view: several streams' chats merged into one ----------------
+
+    /** Where this chat's lines go instead of here (the merged chat), or null; and what marks each one as this stream's. */
+    private ChatLines into;
+    private CharSequence mark;
+
+    /** Sends the lines from now on to {@code target} (null or this: back here), each starting with {@code mark}. */
+    void mergeInto(ChatLines target, CharSequence mark) {
+        if (target == this) target = null;
+        if (into != target) {
+            if (into != null) into.dropLinesOf(this); // they'd stay there, unmarked as gone, until scrolled away
+            into = target;
+        }
+        this.mark = target == null ? null : mark; // a new mark (its picture came) for the lines from now on
+    }
+
+    /** Its lines go to the merged chat. */
+    boolean merged() {
+        return into != null;
+    }
+
+    /** Where this chat's lines are now: here, or the merged chat (where only those {@link #owns} are its own). */
+    ChatLines lines() {
+        return into != null ? into : this;
+    }
+
+    /** A line of this chat (in the merged chat, other streams' lines are there too). */
+    boolean owns(View line) {
+        return into == null ? line.getParent() == this : line.getTag(R.id.chat_owner) == this;
+    }
+
+    /** Takes out the lines {@code source} sent here (its chat starts over, or leaves). */
+    void dropLinesOf(ChatLines source) {
+        for (int i = getChildCount() - 1; i >= 0; i--) if (getChildAt(i).getTag(R.id.chat_owner) == source) removeViewAt(i);
+        if (getChildCount() == 0 && note != null) addView(note); // none left: the note again
+    }
+
+    /** Clears this chat's lines, here or in the merged chat; {@code keep} (its note) stays here. */
+    void startOver(View keep) {
+        if (into != null) into.dropLinesOf(this);
+        removeAllViews();
+        if (keep != null) addView(keep);
+    }
+
+    /**
+     * What tells the streams apart in the merged chat when a streamer has no picture: the start of each handle, one
+     * letter (or digit) where that's enough, more where two start alike ("Ch", "Cl"); the same handle twice gets a number.
+     */
+    static String[] shortHandles(String[] names) {
+        int n = names.length;
+        String[] up = new String[n], out = new String[n];
+        for (int i = 0; i < n; i++) up[i] = clean(names[i]);
+        for (int i = 0; i < n; i++) {
+            String u = up[i];
+            int len = 1;
+            for (; len < Math.min(3, u.length()); len++) {
+                boolean clash = false;
+                for (int j = 0; j < n && !clash; j++) clash = j != i && prefix(up[j], len).equals(prefix(u, len));
+                if (!clash) break;
+            }
+            out[i] = prefix(u, len);
+        }
+        String[] first = out.clone();
+        java.util.Set<String> taken = new java.util.HashSet<>();
+        boolean[] alike = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < n; j++) alike[i] |= j != i && first[j].equals(first[i]);
+            if (!alike[i]) taken.add(out[i]);
+        }
+        for (int i = 0; i < n; i++) { // still alike (the same handle, or alike for three letters): numbered in order
+            if (!alike[i]) continue;
+            int k = 1;
+            while (taken.contains(prefix(first[i], 1) + k)) k++; // never one another stream's handle already reads
+            out[i] = prefix(first[i], 1) + k;
+            taken.add(out[i]);
+        }
+        return out;
+    }
+
+    /** A handle's letters and digits, upper case ("@lofi_room" → "LOFIROOM"); "?" without any. */
+    private static String clean(String name) {
+        StringBuilder b = new StringBuilder();
+        if (name != null) for (int i = 0; i < name.length(); ) {
+            int cp = name.codePointAt(i);
+            if (Character.isLetterOrDigit(cp)) b.appendCodePoint(Character.toUpperCase(cp));
+            i += Character.charCount(cp);
+        }
+        return b.length() == 0 ? "?" : b.toString();
+    }
+
+    private static String prefix(String s, int len) {
+        return s.substring(0, s.offsetByCodePoints(0, Math.min(len, s.codePointCount(0, s.length()))));
+    }
+
+    /** Until its picture is ready: the stream's letters, bold in its colour. */
+    static CharSequence mark(String letters, int color) {
+        android.text.SpannableString m = new android.text.SpannableString(letters + "  ");
+        m.setSpan(new android.text.style.ForegroundColorSpan(readable(color)), 0, letters.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        m.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, letters.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return m;
+    }
+
+    /** A mark (a picture in a span, see {@link StreamView#chatMark}) and a little gap after it. */
+    static CharSequence mark(android.graphics.drawable.Drawable d, int gap) {
+        android.text.SpannableString m = new android.text.SpannableString("\uFFFC ");
+        m.setSpan(new Badges.Span(d, gap, () -> true), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return m;
+    }
+
+    /** The merged chat's note until a line comes ("Chat from every stream"). */
+    private View note;
+
+    void note(View v) {
+        if (note != null) removeView(note);
+        note = v;
+        if (v != null) addView(v);
+    }
+
     /** Lines kept on show, live and in replays alike. */
     static final int MAX_LINES = 45;
 
@@ -37,6 +155,16 @@ class ChatLines extends LinearLayout {
      * up by its height instead of jumping.
      */
     void addLine(android.widget.TextView t) {
+        if (into != null) {
+            t.setTag(R.id.chat_owner, this);
+            if (mark != null) {
+                t.setText(android.text.TextUtils.concat(mark, t.getText()));
+                Support.shift(t, mark.length()); // support taken out comes back after the mark
+            }
+            into.addLine(t);
+            return;
+        }
+        if (note != null && note.getParent() == this) removeView(note); // kept: back when its lines are all gone
         addView(t);
         trim(MAX_LINES, MAX_LINES * 4);
         if (t.getVisibility() == GONE) return;

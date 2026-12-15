@@ -121,7 +121,12 @@ final class Embed {
                 + "channel:function(c,b,h){M=b;Q=h;lastPick='';reopening=target===c&&!ended;target=c;played=false;switching=true;ready=false;ended=false;wantPlay=true;t0=Date.now();"
                 + "if(reopening){applyMute();P.play();}else P.setChannel(c);},"
                 + "quality:function(h){lastPick='';Q=h;if(ready)setQ();}};"
-                + "if(window.Twitch)start();else window.addEventListener('load',start);"
+                // Twitch's player won't start in a frame under 400x300 (a small pane, 2x density): lay the page out that big, scaled down to fit
+                + "function fit(){var w=innerWidth,h=innerHeight;if(!w||!h)return false;if(w<400||h<300)document.querySelector('meta[name=viewport]').setAttribute('content','width='+Math.max(400,Math.ceil(300*w/h)));return true;}"
+                + "function go(){if(!fit()){setTimeout(go,100);return;}setTimeout(start,100);}"
+                // and again whenever the pane shrinks later (a stream added, Focus, a kept player moved into a small pane)
+                + "window.addEventListener('resize',fit);"
+                + "if(window.Twitch)go();else window.addEventListener('load',go);"
                 + "</script></body></html>";
     }
 

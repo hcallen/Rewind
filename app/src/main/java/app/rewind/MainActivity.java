@@ -325,7 +325,33 @@ public class MainActivity extends Activity {
             }
         } else if (start.equals("last")) {
             List<Channel> recent = store.recentChannels();
+            Store.Lineup multi = store.lastMulti();
             io.execute(() -> {
+                // Several streams at once last time: those of them live now, together again.
+                if (multi != null) {
+                    List<Channel> live = new ArrayList<>();
+                    for (Channel r : multi.channels) {
+                        if (!Provider.usable(r.service)) { // its live state can't be asked here (no key): back as it was
+                            if (Provider.shown(r.service)) live.add(r);
+                            continue;
+                        }
+                        try {
+                            Channel c = Provider.of(r.service).channel(r.id);
+                            if (c != null && c.live) live.add(c);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                    if (!live.isEmpty()) {
+                        StringBuilder names = new StringBuilder();
+                        for (Channel c : live) names.append(names.length() == 0 ? "" : ", ").append(c.name);
+                        main.post(() -> {
+                            if (gone()) return;
+                            Ui.notice(this, I18n.f("Back to %s", names));
+                            MultiView.reopenLast(this, multi, live);
+                        });
+                        return;
+                    }
+                }
                 // The most recent of the last few channels you watched that is live now.
                 for (int i = 0; i < Math.min(3, recent.size()); i++) {
                     Channel r = recent.get(i);
@@ -335,7 +361,7 @@ public class MainActivity extends Activity {
                         if (c != null && c.live) {
                             main.post(() -> {
                                 if (gone()) return;
-                                Ui.notice(this, I18n.t("Back to " + c.name));
+                                Ui.notice(this, I18n.f("Back to %s", c.name));
                                 Ui.openLive(this, c);
                             });
                             return;

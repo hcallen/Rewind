@@ -183,7 +183,7 @@ final class NativeStream extends StreamView {
                 return;
             }
             if (startApplied && SystemClock.uptimeMillis() - lastSave > SAVE_EVERY_MS) save();
-            if (chat != null && startApplied && (chat.getVisibility() == View.VISIBLE || ((store.chatVisible() || store.chatStatsPanel()) && chatHere()))) chat.update(video.startedAt + streamPos());
+            if (chat != null && startApplied && (chat.getVisibility() == View.VISIBLE || (chatWanted(false) && chatHere()) || statsCount())) chat.update(video.startedAt + streamPos());
             if (catchUp && video.live && reachedLive()) {
                 catchUp = false;
                 setSpeed(1f);
@@ -227,6 +227,8 @@ final class NativeStream extends StreamView {
         if (video == null) {
             liveChat = new LiveChat(a, io, main);
             liveChat.onVisibilityChanged = this::syncLiveBarMargin;
+            liveChat.wanted = () -> chatWanted(true);
+            liveChat.several = this::several;
             liveChat.attach(outer, root);
             liveBar = new LiveBar(a, images, store, this::watchFromStart, () -> host.addStream(this), this::showOverlay);
             scrub = new LiveScrub(a, root, store, io, main, () -> {
@@ -277,6 +279,7 @@ final class NativeStream extends StreamView {
         health = new StreamHealth(root, store);
         if (liveBar != null) health.bottomBars.add(liveBar);
         if (seekBar != null) health.bottomBars.add(seekBar);
+        health.who = this::whoLabel;
         health.chatShown = () -> (liveChat != null && liveChat.visible()) || (chat != null && chat.getVisibility() == View.VISIBLE);
         chatStats = new ChatStats(a, store, io, health);
         chatStats.onSwitched = this::relayout;
@@ -523,9 +526,10 @@ final class NativeStream extends StreamView {
 
     @Override
     void relayout() {
+        routeChat();
         if (liveChat != null && channel != null && started) liveChat.show(channel, chatHere());
         if (chat != null) {
-            boolean on = store.chatVisible() && chatHere() && chat.available();
+            boolean on = chatWanted(false) && chatHere() && chat.available() && !chat.merged();
             chat.setVisibility(on ? View.VISIBLE : View.GONE);
             boolean clear = ChatLayout.overVideo(store);
             chat.setClear(clear);
@@ -946,7 +950,7 @@ final class NativeStream extends StreamView {
         }
         long off = windowOffset();
         if (ms < off) {
-            Ui.notice(a, I18n.t("Rumble keeps the last " + Ui.clock(streamDur() - off) + " of a live stream; starting at the earliest point."));
+            Ui.notice(a, I18n.f("Rumble keeps the last %s of a live stream; starting at the earliest point.", Ui.clock(streamDur() - off)));
         }
         long to = Math.max(0, ms - off);
         player.seekTo(onPicture(to, forward));
@@ -1206,6 +1210,12 @@ final class NativeStream extends StreamView {
     }
 
     @Override
+    void rehint() {
+        if (seekBar != null) seekBar.hint(seekHint());
+        if (liveBar != null) liveBar.setSeveral(several());
+    }
+
+    @Override
     void chatTextSizeChanged() {
         if (chat != null) chat.applyTextSize();
     }
@@ -1241,6 +1251,7 @@ final class NativeStream extends StreamView {
             if (channel.live && !livePaused) main.postDelayed(hideOverlay, LIVE_OVERLAY_MS);
             return;
         }
+        seekBar.hint(seekHint());
         seekBar.setVisibility(View.VISIBLE);
         updateSeekBar();
         scheduleHide();
@@ -1433,13 +1444,8 @@ final class NativeStream extends StreamView {
     }
 
     @Override
-    void reportNow() {
-        if (!host.isActive(this)) return;
-        if (video != null) {
-            PhoneLink.setNow(a, J.first(video.title, video.channelName), video.channelName, video.service.label, video.live, SiteLinks.link(video, streamPos()));
-        } else if (channel != null) {
-            PhoneLink.setNow(a, J.first(channel.liveTitle, channel.name), channel.name, channel.service.label, channel.live, SiteLinks.link(channel));
-        }
+    long playedMs() {
+        return streamPos();
     }
 
     // ---------------- lifecycle ----------------
@@ -1497,8 +1503,17 @@ final class NativeStream extends StreamView {
     private static final long RESUME_WITHIN_MS = 30 * 60_000L;
 
     @Override
+    java.util.List<ChatLines> chatPanels() {
+        java.util.List<ChatLines> out = new java.util.ArrayList<>(2);
+        if (liveChat != null && liveChat.panel() != null) out.add(liveChat.panel());
+        if (chat != null) out.add(chat);
+        return out;
+    }
+
+    @Override
     void release() {
         if (released) return;
+        leaveMergedChat();
         if (started) pause();
         released = true;
         endWaits();

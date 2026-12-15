@@ -39,30 +39,6 @@ final class PhoneLink {
     private static volatile boolean running;
     private static volatile String status = "";
     private static String url;
-    private static volatile java.lang.ref.WeakReference<Activity> nowOwner = new java.lang.ref.WeakReference<>(null);
-    private static volatile String nowTitle = "", nowChannel = "", nowService = "", nowUrl = "";
-    private static volatile boolean nowLive;
-
-    static void setNow(Activity owner, String title, String channel, String service, boolean live, String link) {
-        nowOwner = new java.lang.ref.WeakReference<>(owner);
-        nowTitle = title == null ? "" : title;
-        nowChannel = channel == null ? "" : channel;
-        nowService = service == null ? "" : service;
-        nowLive = live;
-        nowUrl = link == null ? "" : link;
-    }
-
-    static void clearNow(Activity owner) {
-        if (nowOwner.get() == owner) {
-            nowOwner = new java.lang.ref.WeakReference<>(null);
-            nowTitle = "";
-            nowChannel = "";
-            nowService = "";
-            nowUrl = "";
-            nowLive = false;
-        }
-    }
-
     private PhoneLink() {
     }
 
@@ -298,14 +274,7 @@ final class PhoneLink {
                 send(out, "200 OK", "application/json; charset=utf-8", TvSync.discoverJson(query.contains("force=1")).toString());
                 return;
             case "/now": {
-                JSONObject o = new JSONObject();
-                boolean watching = nowOwner.get() != null && !nowTitle.isEmpty();
-                o.put("watching", watching);
-                o.put("title", watching ? nowTitle : "");
-                o.put("channel", watching ? nowChannel : "");
-                o.put("service", watching ? nowService : "");
-                o.put("live", watching && nowLive);
-                o.put("url", watching ? nowUrl : "");
+                JSONObject o = NowOnTv.json();
                 o.put("sleep", SleepTimer.label());
                 o.put("twitchPlayer", TwitchPlayerLogin.signedIn());
                 o.put("twitchLoginOpen", App.current() instanceof TwitchPlayerLogin);

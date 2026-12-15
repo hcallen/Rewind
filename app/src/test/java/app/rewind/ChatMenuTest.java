@@ -47,14 +47,15 @@ public class ChatMenuTest {
     public void backReturnsToTheRowItCameFrom() throws Exception {
         String s = DriftTest.src("ChatMenu.java");
         String options = s.substring(s.indexOf("private void options("), s.indexOf("private Runnable back("));
-        assertTrue(options.contains("back(live, true, \"📍\")"));
-        assertTrue(options.contains("back(live, true, \"↔\")"));
-        assertTrue(options.contains(".onBack(back(live, false, \"⚙\"))"));
-        assertTrue(s.contains("}, back(live, true, \"🔠\"));"));
+        assertTrue(options.contains("back(again, \"📍\")"));
+        assertTrue(options.contains("back(again, \"↔\")"));
+        assertTrue(options.contains("options(live, one, back(live, false, \"⚙\"));")); // a stream's own: to its Chat menu
+        assertTrue(options.contains("}).onBack(onBack);"));
+        assertTrue(s.contains("}, back(again, \"🔠\"));"));
         assertTrue(s.contains(".onBack(() -> v.reopenMenu(\"💬  Chat\"))"));
-        // Each choice sheet in the menu says where Back goes.
+        // Each choice sheet in the menu says where Back goes: the options sheet it came from, on its row.
         int sheets = s.split("Ui.choiceSheet\\(", -1).length - 1;
-        int backs = s.split("\\}, back\\(live, true, ", -1).length - 1;
+        int backs = s.split("\\}, back\\(again, ", -1).length - 1;
         assertEquals(sheets, backs);
     }
 

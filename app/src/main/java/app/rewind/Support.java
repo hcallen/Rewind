@@ -65,6 +65,12 @@ final class Support {
         private int at;
     }
 
+    /** The line's text got {@code by} characters in front (the merged chat's mark): support taken out goes back after them. */
+    static void shift(TextView line, int by) {
+        Object out = line.getTag(R.id.chat_support);
+        if (out instanceof Label) ((Label) out).at += by;
+    }
+
     /**
      * Words sent with support, while support is shown or not: without it nothing says it was support, only who and what
      * they said. Lines already on screen change too.
@@ -546,10 +552,17 @@ final class Support {
         }
         int end = out.size() - 1;
         if (end >= 0 && !out.get(end).emote()) {
-            String left = out.remove(end).text.replaceFirst("\\s+$", "");
+            String left = trimEnd(out.remove(end).text);
             if (!left.isEmpty()) out.add(new Emotes.Part(left, null));
         }
         return out;
+    }
+
+    /** Without the spaces at its end (a loop: "\\s+$" tries every space in a long run, so it takes time squared). */
+    static String trimEnd(String s) {
+        int e = s.length();
+        while (e > 0 && Character.isWhitespace(s.charAt(e - 1))) e--;
+        return s.substring(0, e);
     }
 
     /** The names whose amounts make up the Bits sent, trying those called a cheer first; empty when none do. */
@@ -598,7 +611,7 @@ final class Support {
     /** An Odysee tip: in dollars, or in its own credits (LBC). */
     static String odysee(double amount, boolean dollars) {
         if (amount <= 0) return null;
-        String n = amount == Math.rint(amount) ? String.valueOf((long) amount) : String.format(Locale.US, "%.2f", amount);
+        String n = String.format(Locale.US, amount == Math.rint(amount) ? "%.0f" : "%.2f", amount); // whole: every digit, however large
         return dollars ? PAID_ICON + " $" + n : PAID_ICON + " " + n + " LBC";
     }
 

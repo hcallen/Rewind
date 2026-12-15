@@ -120,8 +120,12 @@ final class ChatStats {
         this.io = io;
         this.health = health;
         panel = health.extraPanel();
-        view = new InfoPanel(panel, this::picture, health::roomPx);
+        view = new InfoPanel(panel, this::picture, () -> health.roomPx(store.chatStatsPosition()));
         out = view;
+        health.onShown = () -> { // its stream highlighted again (multi-view): counting on screen goes on
+            main.removeCallbacks(tick);
+            if (shown()) tick.run();
+        };
         // Switched on or off elsewhere (Settings, the phone & computer page): the panel follows at once.
         a.getSharedPreferences("settings", Activity.MODE_PRIVATE).registerOnSharedPreferenceChangeListener(prefs);
     }
@@ -165,8 +169,9 @@ final class ChatStats {
         return store.chatStats();
     }
 
+    /** On screen: its panel is on, and its stream's panels show (with several streams, only the highlighted one's). */
     boolean shown() {
-        return panel.getVisibility() == View.VISIBLE;
+        return panel.getVisibility() == View.VISIBLE && health.panelsShown();
     }
 
     /** Bind to the selected player, independent of the service selected in Settings. */
@@ -216,7 +221,7 @@ final class ChatStats {
     /** Shows or hides the panel to match the settings (call after they may have changed). */
     void sync() {
         boolean want = active && on() && store.chatStatsShown() && !visible.isEmpty();
-        if (want == shown()) return;
+        if (want == (panel.getVisibility() == View.VISIBLE)) return;
         panel.setVisibility(want ? View.VISIBLE : View.GONE);
         main.removeCallbacks(tick);
         if (want) {
@@ -695,8 +700,24 @@ final class ChatStats {
         return I18n.t(name) + (compact ? "\u00a0" : " ") + amount;
     }
 
+    /**
+     * A panel's items as saved rows (History & storage, the phone page), which show plain text: the title left out,
+     * pictures taken out of the text, and a line left with nothing else dropped.
+     */
+    static JSONArray savedRows(List<String[]> items) throws org.json.JSONException {
+        JSONArray rows = new JSONArray();
+        for (String[] it : items) {
+            if (InfoPanel.isTitle(it)) continue;
+            if (InfoPanel.isSection(it)) rows.put(new JSONObject().put("section", InfoPanel.plain(it[1])).put("note", InfoPanel.plain(it[2])));
+            else if (InfoPanel.isRow(it)) rows.put(new JSONObject().put("label", InfoPanel.plain(it[1])).put("value", InfoPanel.plain(it[2])));
+            else if (!InfoPanel.plain(it[1]).trim().isEmpty()) rows.put(new JSONObject().put("line", InfoPanel.plain(it[1])));
+        }
+        return rows;
+    }
+
     private void title(String text, String note) {
         out.title(text, note, 0);
+        if (!saving) health.whoLine(out); // saved: the entry names the streamer itself
     }
 
     private void section(String text, String note) {
@@ -1109,13 +1130,7 @@ final class ChatStats {
             saving = false;
         }
         try {
-            JSONArray rows = new JSONArray();
-            for (String[] it : copy.items()) {
-                if (InfoPanel.isTitle(it)) continue;
-                if (InfoPanel.isSection(it)) rows.put(new JSONObject().put("section", it[1]).put("note", it[2]));
-                else if (InfoPanel.isRow(it)) rows.put(new JSONObject().put("label", it[1]).put("value", it[2]));
-                else rows.put(new JSONObject().put("line", it[1]));
-            }
+            JSONArray rows = savedRows(copy.items());
             long now = System.currentTimeMillis();
             JSONObject e = new JSONObject().put("id", sessionStart).put("service", service.label).put("live", !replay)
                     .put("counted", counted).put("savedAt", now).put("rows", rows).put("data", numbers());

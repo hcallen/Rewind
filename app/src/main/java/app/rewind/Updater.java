@@ -207,7 +207,7 @@ final class Updater {
             return;
         }
         ProgressPill pill = ProgressPill.of(a);
-        pill.begin("download", I18n.t("Downloading Rewind " + r.version + "…"));
+        pill.begin("download", I18n.f("Downloading Rewind %s…", r.version));
         Context app = a.getApplicationContext();
         Handler main = new Handler(Looper.getMainLooper());
         BG.execute(() -> {
@@ -246,7 +246,7 @@ final class Updater {
                 }
                 main.post(() -> {
                     pill.end("download");
-                    Ui.notice(app, I18n.t("Couldn't install the update: " + e.getMessage()));
+                    Ui.notice(app, I18n.f("Couldn't install the update: %s", e.getMessage()));
                 });
             } finally {
                 if (c != null) c.disconnect();
@@ -273,7 +273,7 @@ final class Updater {
                     }
                 } else if (status != PackageInstaller.STATUS_SUCCESS) {
                     String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-                    Ui.notice(c, I18n.t("The update wasn't installed" + (msg == null ? "." : ": " + msg)));
+                    Ui.notice(c, msg == null ? I18n.t("The update wasn't installed.") : I18n.f("The update wasn't installed: %s", msg));
                 }
             }
         };

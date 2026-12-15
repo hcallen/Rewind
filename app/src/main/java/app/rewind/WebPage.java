@@ -334,7 +334,7 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 </aside><main>
 
 <section class=tab id=t_home><h1>Home &amp; remote</h1><p class=desc>Type text, send links, or control Rewind on {{DEVICE}} straight from here. Pick a section on the left for the rest.</p>
-<div id=nowBox class=card hidden><div style='display:flex;align-items:center;gap:10px;flex-wrap:wrap'><span class=sv id=nowBadge></span><b id=nowTitle style='flex:1;min-width:140px'></b><a id=nowOpen class='b ghost' target=_blank rel=noopener style='margin:0;padding:7px 12px;font-size:14px' hidden>Open here ↗</a></div><p class=muted id=nowSub style='margin:4px 0 0'></p></div>
+<div id=nowBox class=card hidden><div id=nowRows style='display:grid;gap:12px'></div></div>
 <div class=grp>Send to {{DEVICE}}</div>
 <div class=card><h2>Type, search or open a link on the TV</h2><p class=sub>Type text into whatever box is open on the TV (searches, passwords, login screens), paste a stream link to open it, or save a video to Watch later.</p>
 <input id=v type=text placeholder='Link, search or text…' autocomplete=off autocapitalize=none autocorrect=off enterkeyhint=send>
@@ -487,11 +487,20 @@ function sendSmart(){var e=$('v'),v=e.value;if(!v.trim()){say('Type or paste som
 function sendAs(a){var e=$('v'),v=e.value.trim();if(!v){say(a=='watchlater'?'Paste a video link first':'Type a search first');return}
  go(a,v,a=='watchlater'?'Saved to Watch later':'Searching on the TV');e.value=''}
 function cycleSleep(){go('sleep','','Sleep timer updated').then(pollNow)}
+// One row per stream on the TV (each of several in multi-view, the one with the sound marked 🔊): what it is, and a link to open it here.
+function nowRow(s,several){var d=document.createElement('div'),top=document.createElement('div');top.style.cssText='display:flex;align-items:center;gap:10px;flex-wrap:wrap';
+ var bg=document.createElement('span');bg.className='sv';bg.textContent=s.live?'LIVE':s.service;bg.style.background=s.live?'#e03e3e':'var(--acc)';bg.style.color=s.live?'#fff':'var(--accd)';top.appendChild(bg);
+ var t=document.createElement('b');t.style.cssText='flex:1;min-width:140px';t.textContent=(several&&s.active?'🔊 ':'')+s.title;top.appendChild(t);
+ var u=s.url&&/^https?:\\/\\//i.test(s.url)?s.url:'';
+ if(u){var op=document.createElement('a');op.className='b ghost';op.target='_blank';op.rel='noopener';op.style.cssText='margin:0;padding:7px 12px;font-size:14px';op.textContent='Open here ↗';op.href=u;top.appendChild(op)}
+ var sub=document.createElement('p');sub.className='muted';sub.style.margin='4px 0 0';sub.textContent=(s.channel&&s.channel!=s.title?s.channel+' · ':'')+s.service+(s.live?' · LIVE':'');
+ d.appendChild(top);d.appendChild(sub);return d}
+var nowKey='';
 function pollNow(){fetch(K+'/now',{cache:'no-store'}).then(function(r){return r.json()}).then(function(o){
  var b=$('nowBox');b.hidden=!o.watching;
- if(o.watching){$('nowTitle').textContent=o.title;$('nowSub').textContent=(o.channel&&o.channel!=o.title?o.channel+' · ':'')+o.service+(o.live?' · LIVE':'');
-  var bg=$('nowBadge');bg.textContent=o.live?'LIVE':o.service;bg.style.background=o.live?'#e03e3e':'var(--acc)';bg.style.color=o.live?'#fff':'var(--accd)';
-  var op=$('nowOpen');var safeUrl=o.url&&/^https?:\\/\\//i.test(o.url)?o.url:'';op.hidden=!safeUrl;if(safeUrl)op.href=safeUrl}
+ if(o.watching){var list=o.streams&&o.streams.length?o.streams:[o],k=JSON.stringify(list);
+  if(k!=nowKey){nowKey=k;var rows=$('nowRows');rows.textContent='';list.forEach(function(s){rows.appendChild(nowRow(s,list.length>1))})}}
+ else nowKey='';
  var sb=$('sleepBtn');if(sb)sb.textContent='🌙 Sleep: '+(o.sleep||'Off');
  var tw=$('twTurboWrap'),td=$('twTurboDone'),tb=$('twTypeBtn');if(typeof o.twitchPlayer=='boolean'){if(tw)tw.hidden=o.twitchPlayer;if(td)td.hidden=!o.twitchPlayer}
  if(tb&&typeof o.twitchLoginOpen=='boolean')tb.hidden=!o.twitchLoginOpen;

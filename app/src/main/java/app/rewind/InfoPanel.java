@@ -42,6 +42,9 @@ final class InfoPanel {
     private int picPx;
 
     /** An icon in a row's value: a picture's address (one already loaded), a drawn badge's, or an emoji, drawn as tall as the row's pictures. */
+    /** Before an icon's address: drawn round (a profile picture). */
+    static final String ROUND = "round:";
+
     static String icon(String pictureOrEmoji) {
         return ICON + pictureOrEmoji + ICON_END;
     }
@@ -61,6 +64,14 @@ final class InfoPanel {
             at = close + 1;
         }
         return out;
+    }
+
+    /** A value's text without its icons (trimmed where they were taken out: "" when it was only icons). */
+    static String plain(String value) {
+        if (value.indexOf(ICON) < 0) return value;
+        StringBuilder b = new StringBuilder();
+        for (String[] p : pieces(value)) if (p[0].equals("text")) b.append(p[1]);
+        return b.toString().trim();
     }
 
     private static final java.util.regex.Pattern PARTS = java.util.regex.Pattern.compile("\\s+·\\s+");
@@ -108,10 +119,13 @@ final class InfoPanel {
                 b.append(p[1]);
                 continue;
             }
-            Emotes.Pic pic = Emotes.cached(p[1]); // a picture, or a badge chat draws
-            Drawable d = pic == null ? null : pic.moving == null ? new BitmapDrawable(c.getResources(), pic.still) : moving(p[1], pic);
+            boolean round = p[1].startsWith(ROUND);
+            String url = round ? p[1].substring(ROUND.length()) : p[1];
+            Emotes.Pic pic = Emotes.cached(url); // a picture, or a badge chat draws
+            Drawable d = pic == null ? null : round && pic.still != null ? Emotes.round(c, pic.still, picPx)
+                    : pic.moving == null ? new BitmapDrawable(c.getResources(), pic.still) : moving(url, pic);
             if (d != null) {
-                d.setBounds(0, 0, Math.max(1, Math.round(picPx * (pic.w / (float) pic.h))), picPx);
+                d.setBounds(0, 0, round ? picPx : Math.max(1, Math.round(picPx * (pic.w / (float) pic.h))), picPx);
                 b.append("\uFFFC");
                 b.setSpan(new ImageSpan(d, PIC_ALIGN), from, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             } else if (p[1].indexOf(':') < 0) { // an emoji (a picture still loading shows nothing)
@@ -280,7 +294,9 @@ final class InfoPanel {
         int width = widest(); // read each time: a multi-view pane can change size without new rows
         if (type != ROW) {
             ((TextView) v).setMaxWidth(width);
-            SpannableString s = new SpannableString(it[1] + (it[2].isEmpty() ? "" : "   " + it[2]));
+            // a line may hold a picture (the streamer's, under a panel's title)
+            android.text.SpannableStringBuilder s = new android.text.SpannableStringBuilder(type == LINE ? styled(v.getContext(), it[1]) : it[1]);
+            if (!it[2].isEmpty()) s.append("   ").append(it[2]);
             int n = it[1].length();
             if (type == TITLE) s.setSpan(new ForegroundColorSpan(Ui.ACCENT), 0, n, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             if (type == TITLE || type == SECTION) s.setSpan(new StyleSpan(Typeface.BOLD), 0, n, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);

@@ -195,7 +195,7 @@ final class Links {
             if (v == null || v.id.isEmpty()) return "Paste a BitChute, Kick, Odysee, Rumble, Twitch or YouTube video link to save to Watch later.";
             main.post(() -> {
                 new Store(Provider.app).addWatchLater(v);
-                Ui.notice(Provider.app, I18n.t("Saved to Watch later: " + J.first(v.title, v.channelName)));
+                Ui.notice(Provider.app, I18n.f("Saved to Watch later: %s", J.first(v.title, v.channelName)));
                 Activity a = activity();
                 if (a instanceof MainActivity) a.recreate();
             });

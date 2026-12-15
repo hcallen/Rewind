@@ -37,7 +37,7 @@ final class ChatPanel extends ChatLines {
     private static final int MAX_SEEN = 5000;
     private long fetchedUntil = -1;
     private long lastNow = -1;
-    private int generation;
+    private volatile int generation;
     private boolean fetching;
     private final TextView empty;
     /** The channel's emote words (Twitch / 7TV), loaded with the first batch. */
@@ -125,8 +125,7 @@ final class ChatPanel extends ChatLines {
         fetching = false;
         pending.clear();
         seen.clear();
-        removeAllViews();
-        addView(empty);
+        startOver(empty);
         fetchedUntil = Math.max(0, from);
     }
 
@@ -281,13 +280,14 @@ final class ChatPanel extends ChatLines {
     /** Shows or hides the filtered lines already on screen (after a filter setting changes). */
     void applyEmoteOnly() {
         shownFilters = filters();
-        LiveChat.applyFilters(this, store, emoteService);
+        LiveChat.applyFilters(lines(), store, emoteService);
     }
 
     /** After the text size changes: resize the lines already shown. */
     void applyTextSize() {
-        for (int i = 0; i < getChildCount(); i++) {
-            View v = getChildAt(i);
+        ChatLines at = lines();
+        for (int i = 0; i < at.getChildCount(); i++) {
+            View v = at.getChildAt(i);
             if (v instanceof TextView && v != empty) ((TextView) v).setTextSize(store.chatSize());
         }
     }
@@ -298,7 +298,8 @@ final class ChatPanel extends ChatLines {
     void setClear(boolean on) {
         clear = on;
         ChatLayout.background(this, on);
-        for (int i = 0; i < getChildCount(); i++) if (getChildAt(i) instanceof TextView) shadow((TextView) getChildAt(i));
+        ChatLines at = lines();
+        for (int i = 0; i < at.getChildCount(); i++) if (at.getChildAt(i) instanceof TextView) shadow((TextView) at.getChildAt(i));
     }
 
     private void shadow(TextView t) {

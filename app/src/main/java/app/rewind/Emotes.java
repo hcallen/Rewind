@@ -1073,6 +1073,15 @@ final class Emotes {
         return s;
     }
 
+    /** A picture drawn round, {@code size} px across (profile pictures in chat, streams in the merged chat). */
+    static Drawable round(Context c, Bitmap still, int size) {
+        androidx.core.graphics.drawable.RoundedBitmapDrawable r = androidx.core.graphics.drawable.RoundedBitmapDrawableFactory.create(c.getResources(), still);
+        r.setCircular(true);
+        r.setAntiAlias(true);
+        r.setBounds(0, 0, size, size);
+        return r;
+    }
+
     /** The line as shown: badges (when on), the name in its colour and bold, then the message with its emote pictures. */
     static SpannableStringBuilder spannable(Context c, String user, int color, Rendered m, Store store) {
         SpannableStringBuilder b = new SpannableStringBuilder();
@@ -1085,11 +1094,7 @@ final class Emotes {
             Drawable d;
             if (avatar) { // a profile picture: round, its still picture
                 if (pic.still == null) continue;
-                androidx.core.graphics.drawable.RoundedBitmapDrawable r = androidx.core.graphics.drawable.RoundedBitmapDrawableFactory.create(c.getResources(), pic.still);
-                r.setCircular(true);
-                r.setAntiAlias(true);
-                d = r;
-                d.setBounds(0, 0, size, size);
+                d = round(c, pic.still, size);
             } else { // a moving picture is shared with other lines at emote size, so a badge uses a copy of its own
                 d = pic.moving == null ? new BitmapDrawable(c.getResources(), pic.still) : ownCopy(p.url, pic);
                 if (d == null) continue;
