@@ -181,6 +181,11 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 
 For a private build, set `TWITCH_CLIENT_ID` in `~/.config/rewind/keys.properties`. The APK includes this value.
 
+Your build is signed with your own key, which Gradle creates at `~/.android/debug.keystore`. Keep that file and build on the same computer so each new build installs over the last. Android only updates an app with an APK signed by the same key, so:
+
+- Install your build on a TV that doesn't have the downloaded release, or uninstall that first (back up on the companion page to keep your follows and settings).
+- Update your build by building again, and turn off automatic checks in **Settings ▶︎ About & updates**.
+
 ## Privacy
 
 Rewind stores follows, history, stats, settings and keys on your TV. The companion page runs on your home network. Rewind adds no ads, analytics or telemetry.
