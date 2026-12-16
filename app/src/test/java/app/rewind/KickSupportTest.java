@@ -49,7 +49,7 @@ public class KickSupportTest {
         String line = "{\"type\":\"%s\",\"content\":\"hi\",\"sender\":{\"username\":\"Demo\"},\"metadata\":{\"celebration\":{\"type\":\"subscription_renewed\",\"total_months\":%d}}}";
         KickSupport.Event shared = ev("App\\Events\\ChatMessageEvent", String.format(line, "celebration", 3));
         assertEquals(KickSupport.Kind.RESUB, shared.kind);
-        KickSupport.Seen seen = new KickSupport.Seen();
+        Seen seen = new Seen(KickSupport.SEEN);
         assertTrue(seen.first(ev("App\\Events\\SubscriptionEvent", "{\"username\":\"demo\",\"months\":3}").id));
         assertFalse(seen.first(shared.id));
         assertTrue(seen.first(ev("App\\Events\\ChatMessageEvent", String.format(line, "celebration", 4)).id));
@@ -64,7 +64,7 @@ public class KickSupportTest {
         assertNull(ev("KicksGiftedDeleted", "{\"gifted_transaction_id\":\"t1\"}"));
         assertNull(ev("KicksGifted", "{\"gift\":{}}"));
         assertNull(ev("GiftedSubscriptionsEvent", "not json"));
-        KickSupport.Seen seen = new KickSupport.Seen();
+        Seen seen = new Seen(KickSupport.SEEN);
         assertTrue(seen.first("t1"));
         assertFalse(seen.first("t1"));
         assertTrue(seen.first(""));

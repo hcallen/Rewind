@@ -44,10 +44,8 @@ final class VaughnWeb {
                 + "if(m)o.push(m[1]);});return JSON.stringify(o);})()";
         main.post(() -> {
             try {
-                WebView w = new WebView(Provider.app);
+                WebView w = WebContext.page(new WebView(Provider.app));
                 holder.set(w);
-                w.getSettings().setJavaScriptEnabled(true);
-                w.getSettings().setDomStorageEnabled(true);
                 w.getSettings().setMediaPlaybackRequiresUserGesture(true); // nothing plays
                 w.getSettings().setBlockNetworkImage(true); // the links are all that's wanted
                 w.setWebViewClient(new WebViewClient() {
@@ -77,12 +75,7 @@ final class VaughnWeb {
         } catch (InterruptedException ignored) {
         }
         main.post(() -> {
-            WebView w = holder.getAndSet(null);
-            if (w != null) {
-                w.stopLoading();
-                w.loadUrl("about:blank");
-                w.destroy();
-            }
+            WebContext.destroy(holder.getAndSet(null));
         });
         Set<String> out = new LinkedHashSet<>();
         try {

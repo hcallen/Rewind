@@ -17,16 +17,6 @@ final class WebFollows {
     private WebFollows() {
     }
 
-    static Channel channel(Store.Followed f) {
-        Channel c = new Channel();
-        c.service = f.service;
-        c.id = f.id;
-        c.login = f.id;
-        c.name = f.name;
-        c.avatar = f.avatar;
-        return c;
-    }
-
     /** {follows: [{key, service, label, name, id, avatar, hidden, groups}], groups: [{name, count}]} */
     static JSONObject list() throws JSONException {
         Importer.repairNames();
@@ -55,7 +45,7 @@ final class WebFollows {
      * hide, unhide, open (the channel's page on the TV), group_add, group_remove, group_create, group_delete.
      */
     static String edit(String body) throws JSONException {
-        JSONObject o = new JSONObject(body);
+        JSONObject o = PhoneGuard.json(body);
         String action = o.optString("action");
         String group = o.optString("group", "").trim();
         Store s = new Store(Provider.app);
@@ -65,7 +55,7 @@ final class WebFollows {
             for (Store.Followed f : s.followed()) {
                 for (int i = 0; i < keys.length(); i++) {
                     if (f.key().equalsIgnoreCase(keys.optString(i))) {
-                        chosen.add(channel(f));
+                        chosen.add(f.channel());
                         break;
                     }
                 }

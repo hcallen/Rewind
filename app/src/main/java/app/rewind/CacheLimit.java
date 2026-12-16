@@ -93,6 +93,19 @@ final class CacheLimit {
     }
 
     /**
+     * A whole file's bytes, {@code most} at the most (a longer file is cut there). One reader for the small files the
+     * app keeps: lists, saved stats, maps.
+     */
+    static byte[] read(File f, int most) throws java.io.IOException {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+            byte[] b = new byte[(int) Math.max(0, Math.min(f.length(), most))];
+            int n = 0, r;
+            while (n < b.length && (r = in.read(b, n, b.length - n)) > 0) n += r;
+            return n == b.length ? b : java.util.Arrays.copyOf(b, n);
+        }
+    }
+
+    /**
      * The files, oldest first, each one's date read once: files are saved and touched while sorting (chats save
      * pictures), and a date that changed mid-sort broke the sort ("Comparison method violates its general
      * contract!"), which closed Rewind.

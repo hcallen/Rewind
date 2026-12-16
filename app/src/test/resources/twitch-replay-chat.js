@@ -69,6 +69,8 @@ const lines = {
     otherName: line('CedarLoop', 'Party100 nice'),
     plain: line('RiverAtlas', 'good game'),
     ownName: line('BirchKite', 'BirchKite is here, good game'), // starts with their own name, but only chatting
+    // Words every JavaScript object has something under: they're words, not emotes.
+    objectWords: line('TealOrchard', 'constructor toString valueOf hasOwnProperty __proto__'),
 };
 Object.values(lines).forEach(l => ul.appendChild(l));
 const document = {
@@ -119,6 +121,9 @@ assert.equal(said(lines.ownName), 'BirchKite is here, good game');
 // Emote words become pictures; a line of nothing else is emote-only.
 assert.equal(lines.emoteOnly.querySelectorAll('img').length, 1);
 assert.equal(lines.emoteOnly.__rwOnly, true);
+assert.equal(lines.objectWords.querySelectorAll('img').length, 0, 'no picture for a word that only JavaScript knows');
+assert.equal(said(lines.objectWords), 'constructor toString valueOf hasOwnProperty __proto__');
+assert.ok(!lines.objectWords.__rwOnly);
 assert.ok(Object.values(lines).every(shown), 'nothing hidden while nothing is asked');
 
 run({hide: true, bots: true, nosup: true});

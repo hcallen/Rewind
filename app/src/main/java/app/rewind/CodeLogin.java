@@ -42,7 +42,7 @@ public class CodeLogin extends Activity {
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER);
         col.setPadding(Ui.dp(this, 48), Ui.dp(this, 24), Ui.dp(this, 48), Ui.dp(this, 24));
-        TextView title = Ui.text(this, "Sign in to " + service.label, 26, Ui.TEXT, true);
+        TextView title = Ui.text(this, I18n.f("Sign in to %s", service.label), 26, Ui.TEXT, true);
         col.addView(title);
         TextView step = Ui.text(this, "On your phone or computer, go to", 16, Ui.MUTED, false);
         step.setPadding(0, Ui.dp(this, 18), 0, Ui.dp(this, 4));
@@ -89,12 +89,12 @@ public class CodeLogin extends Activity {
             } catch (Http.HttpError e) {
                 main.post(() -> {
                     pill.end("code");
-                    status.setText("Couldn't start sign-in: " + OAuth.friendlyError(e));
+                    status.setText(I18n.f("Couldn't start sign-in: %s", OAuth.friendlyError(e)));
                 });
             } catch (Exception e) {
                 main.post(() -> {
                     pill.end("code");
-                    status.setText("Couldn't start sign-in: " + e.getMessage());
+                    status.setText(I18n.f("Couldn't start sign-in: %s", e.getMessage()));
                 });
             }
         });
@@ -125,7 +125,7 @@ public class CodeLogin extends Activity {
                     if (!isFinishing() && !isDestroyed()) finish();
                 });
             } catch (Exception e) {
-                main.post(() -> status.setText(e.getMessage() + " Press Back and try again."));
+                main.post(() -> status.setText(I18n.f("%s Press Back and try again.", e.getMessage())));
             }
         });
     }

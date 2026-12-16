@@ -14,27 +14,33 @@ import java.util.Map;
  * (client ID only), or an app token from a client ID + secret (no account). Channel id = user id.
  */
 final class TwitchProvider extends Provider {
-    private String token = "", tokenFor = "";
-    private long tokenUntil;
-    private OAuth auth;
+    private final AppToken appToken = new AppToken();
+    private volatile OAuth auth;
+    private final Object authMaking = new Object();
 
     /**
      * Sign-in with a code: for everything when no client secret is entered, and always for reading
      * the channels your account follows. A secret, when there is one, goes along with the code.
+     * Screens ask this while drawing (is Twitch ready?), so it never waits for a request.
      */
-    synchronized OAuth auth() {
-        String secret = Keys.get(Keys.TWITCH_CLIENT_SECRET);
-        if (auth == null || !auth.clientIs(Keys.get(Keys.TWITCH_CLIENT_ID), secret.isEmpty() ? null : secret)) {
-            OAuth.Config c = new OAuth.Config();
-            c.deviceUrl = "https://id.twitch.tv/oauth2/device";
-            c.tokenUrl = "https://id.twitch.tv/oauth2/token";
-            c.clientId = Keys.get(Keys.TWITCH_CLIENT_ID);
-            c.clientSecret = secret.isEmpty() ? null : secret;
-            c.scope = "user:read:follows";
-            c.scopeParam = "scopes";
-            auth = new OAuth("twitch", c);
+    OAuth auth() {
+        String id = Keys.get(Keys.TWITCH_CLIENT_ID), secret = Keys.get(Keys.TWITCH_CLIENT_SECRET);
+        OAuth a = auth;
+        if (a != null && a.clientIs(id, secret.isEmpty() ? null : secret)) return a;
+        synchronized (authMaking) {
+            a = auth;
+            if (a == null || !a.clientIs(id, secret.isEmpty() ? null : secret)) {
+                OAuth.Config c = new OAuth.Config();
+                c.deviceUrl = "https://id.twitch.tv/oauth2/device";
+                c.tokenUrl = "https://id.twitch.tv/oauth2/token";
+                c.clientId = id;
+                c.clientSecret = secret.isEmpty() ? null : secret;
+                c.scope = "user:read:follows";
+                c.scopeParam = "scopes";
+                auth = a = new OAuth("twitch", c);
+            }
+            return a;
         }
-        return auth;
     }
 
     boolean hasSecret() {
@@ -65,23 +71,66 @@ final class TwitchProvider extends Provider {
         return "Sign in to Twitch in Settings.";
     }
 
-    /** An app token: lasts about two months, renewed when it runs out or the keys change. */
-    private synchronized String token(boolean renew) throws IOException {
+    /**
+     * An app token: lasts about two months, renewed when it runs out or the keys change. One request at a time,
+     * under a lock of its own: nothing that only reads (is Twitch ready?) ever waits for it.
+     */
+    static final class AppToken {
+        interface Request {
+            /** Twitch's answer: "access_token" and "expires_in" (seconds). */
+            JSONObject send() throws IOException;
+        }
+
+        private static final class Held {
+            final String token, forKeys;
+            final long until;
+
+            Held(String token, String forKeys, long until) {
+                this.token = token;
+                this.forKeys = forKeys;
+                this.until = until;
+            }
+        }
+
+        private volatile Held held;
+        private final Object renewing = new Object();
+
+        /** The token made for these keys if it is still good at {@code now}, else null. Never waits. */
+        String current(String forKeys, long now) {
+            Held h = held;
+            return h != null && !h.token.isEmpty() && h.forKeys.equals(forKeys) && now < h.until ? h.token : null;
+        }
+
+        /** The current token, or a new one. {@code renew}: Twitch refused the current one, so it is replaced. */
+        String get(String forKeys, boolean renew, Request request) throws IOException {
+            Held refused = held;
+            String t = renew ? null : current(forKeys, System.currentTimeMillis());
+            if (t != null) return t;
+            synchronized (renewing) {
+                // Someone else renewed it while this waited: theirs, not one more request.
+                if (!renew || held != refused) t = current(forKeys, System.currentTimeMillis());
+                if (t != null) return t;
+                JSONObject o = request.send();
+                Held h = new Held(J.str(o, "access_token"), forKeys,
+                        System.currentTimeMillis() + Math.max(60, o.optLong("expires_in", 3600) - 300) * 1000L);
+                held = h;
+                return h.token;
+            }
+        }
+    }
+
+    private String token(boolean renew) throws IOException {
         if (!hasSecret()) return auth().token(renew);
         String id = Keys.get(Keys.TWITCH_CLIENT_ID), secret = Keys.get(Keys.TWITCH_CLIENT_SECRET);
-        String forKeys = id + "\n" + secret;
-        if (!renew && !token.isEmpty() && forKeys.equals(tokenFor) && System.currentTimeMillis() < tokenUntil) return token;
         if (id.isEmpty() || secret.isEmpty()) throw new IOException(notReadyReason());
-        Map<String, String> f = new java.util.LinkedHashMap<>();
-        f.put("client_id", id);
-        f.put("client_secret", secret);
-        f.put("grant_type", "client_credentials");
         try {
-            JSONObject o = Http.postFormObject("https://id.twitch.tv/oauth2/token", f);
-            token = J.str(o, "access_token");
-            tokenFor = forKeys;
-            tokenUntil = System.currentTimeMillis() + Math.max(60, o.optLong("expires_in", 3600) - 300) * 1000L;
-            return token;
+            return appToken.get(id + "\n" + secret, renew, () -> {
+                Map<String, String> f = new java.util.LinkedHashMap<>();
+                f.put("client_id", id);
+                f.put("client_secret", secret);
+                f.put("grant_type", "client_credentials");
+                return Http.postFormObject("https://id.twitch.tv/oauth2/token", f);
+            });
         } catch (Http.HttpError e) {
             throw new IOException("Twitch didn't accept the client ID and secret. Check them in Settings ▶ Twitch.");
         }
@@ -93,10 +142,15 @@ final class TwitchProvider extends Provider {
     }
 
     private JSONObject helix(String path) throws IOException {
+        return helix(path, false);
+    }
+
+    /** {@code own}: with the signed-in account's own token (needed for its follows) rather than the app's. */
+    private JSONObject helix(String path, boolean own) throws IOException {
         for (int attempt = 0; ; attempt++) {
             Map<String, String> h = new HashMap<>();
             h.put("Client-Id", Keys.get(Keys.TWITCH_CLIENT_ID));
-            h.put("Authorization", "Bearer " + token(attempt > 0));
+            h.put("Authorization", "Bearer " + (own ? auth().token(attempt > 0) : token(attempt > 0)));
             try {
                 return Http.getJsonObject("https://api.twitch.tv/helix/" + path, h);
             } catch (Http.HttpError e) {
@@ -151,7 +205,7 @@ final class TwitchProvider extends Provider {
     /** Looks up which account is signed in and remembers it; returns its display name. */
     String loadUser() throws IOException {
         long generation = auth().generation();
-        JSONArray a = userHelix("users").optJSONArray("data");
+        JSONArray a = helix("users", true).optJSONArray("data");
         JSONObject u = a == null ? null : a.optJSONObject(0);
         if (u == null) throw new IOException("Twitch didn't say which account is signed in.");
         auth().setUser(generation, J.str(u, "id"), J.str(u, "display_name"));
@@ -169,7 +223,7 @@ final class TwitchProvider extends Provider {
         List<Channel> out = new ArrayList<>();
         String cursor = "";
         for (int page = 0; page < 50; page++) {
-            JSONObject o = userHelix("channels/followed?first=100&user_id=" + Http.enc(me) + (cursor.isEmpty() ? "" : "&after=" + Http.enc(cursor)));
+            JSONObject o = helix("channels/followed?first=100&user_id=" + Http.enc(me) + (cursor.isEmpty() ? "" : "&after=" + Http.enc(cursor)), true);
             JSONArray a = o.optJSONArray("data");
             if (a == null || a.length() == 0) break;
             for (int i = 0; i < a.length(); i++) {
@@ -189,28 +243,21 @@ final class TwitchProvider extends Provider {
         return out;
     }
 
-    /** Helix with the signed-in account's own token (needed for its follows). */
-    private JSONObject userHelix(String path) throws IOException {
-        for (int attempt = 0; ; attempt++) {
-            Map<String, String> h = new HashMap<>();
-            h.put("Client-Id", Keys.get(Keys.TWITCH_CLIENT_ID));
-            h.put("Authorization", "Bearer " + auth().token(attempt > 0));
-            try {
-                return Http.getJsonObject("https://api.twitch.tv/helix/" + path, h);
-            } catch (Http.HttpError e) {
-                if (e.code != 401 || attempt > 0) throw e;
-            }
+    /** Twitch's accounts for up to 100 logins or ids ({@code by} says which) in one request; null when there's nothing to ask. */
+    private JSONArray users(String by, List<String> values) throws IOException {
+        StringBuilder q = new StringBuilder();
+        for (String v : values) {
+            if (v == null || v.isEmpty()) continue;
+            q.append(q.length() == 0 ? "?" : "&").append(by).append('=').append(Http.enc(v));
         }
+        return q.length() == 0 ? null : helix("users" + q).optJSONArray("data");
     }
 
-    /** Fills names and pictures for up to 100 channels in one request. */
     /** Channels by their exact login names (100 a request). Names that don't exist are left out. */
     List<Channel> byLogins(List<String> logins) throws IOException {
         List<Channel> out = new ArrayList<>();
         for (int i = 0; i < logins.size(); i += 100) {
-            StringBuilder q = new StringBuilder();
-            for (int j = i; j < Math.min(logins.size(), i + 100); j++) q.append(q.length() == 0 ? "?" : "&").append("login=").append(Http.enc(logins.get(j)));
-            JSONArray a = helix("users" + q).optJSONArray("data");
+            JSONArray a = users("login", logins.subList(i, Math.min(logins.size(), i + 100)));
             if (a == null) continue;
             for (int k = 0; k < a.length(); k++) {
                 JSONObject u = a.optJSONObject(k);
@@ -227,42 +274,84 @@ final class TwitchProvider extends Provider {
         return out;
     }
 
-    private void addUsers(List<Channel> list) throws IOException {
-        for (int i = 0; i < list.size(); i += 100) {
-            StringBuilder q = new StringBuilder();
-            for (int j = i; j < Math.min(list.size(), i + 100); j++) {
-                String id = list.get(j).id;
-                if (id == null || id.isEmpty()) continue;
-                q.append(q.length() == 0 ? "?" : "&").append("id=").append(Http.enc(id));
+    /**
+     * Names and pictures of channels a check of who's live has asked about, kept for a while: the next checks ask
+     * Twitch only about the channels they don't have here, instead of about every followed channel every time.
+     */
+    static final class Known {
+        static final long KEEP_MS = 6 * 3_600_000L;
+        private static final int MAX = 2000;
+        /** Channel id → login, name, picture, description, then when it was asked. */
+        private final Map<String, Object[]> byId = new HashMap<>();
+
+        synchronized void put(String id, String login, String name, String avatar, String bio, long now) {
+            if (byId.size() >= MAX) byId.clear();
+            byId.put(id, new Object[]{login, name, avatar, bio, now});
+        }
+
+        /** Fills in the channels it has; returns the ones Twitch still has to be asked about. */
+        synchronized List<Channel> fill(List<Channel> list, long now) {
+            List<Channel> ask = new ArrayList<>();
+            for (Channel c : list) {
+                Object[] u = byId.get(c.id);
+                long age = u == null ? -1 : now - (Long) u[4];
+                if (age < 0 || age >= KEEP_MS) ask.add(c);
+                else apply(c, (String) u[0], (String) u[1], (String) u[2], (String) u[3]);
             }
-            if (q.length() == 0) continue;
-            JSONArray a = helix("users" + q).optJSONArray("data");
+            return ask;
+        }
+    }
+
+    private final Known known = new Known();
+
+    private static void apply(Channel c, String login, String name, String avatar, String bio) {
+        c.login = J.first(c.login, login);
+        c.name = J.first(name, c.name, c.login);
+        c.avatar = avatar;
+        c.bio = bio;
+    }
+
+    private void addUsers(List<Channel> list) throws IOException {
+        addUsers(list, false);
+    }
+
+    /** Fills in names and pictures, 100 channels a request. {@code keep}: followed channels, remembered for the next check. */
+    private void addUsers(List<Channel> list, boolean keep) throws IOException {
+        long now = System.currentTimeMillis();
+        for (int i = 0; i < list.size(); i += 100) {
+            List<Channel> part = list.subList(i, Math.min(list.size(), i + 100));
+            List<String> ids = new ArrayList<>();
+            for (Channel c : part) ids.add(c.id);
+            JSONArray a = users("id", ids);
             if (a == null) continue;
             Map<String, JSONObject> byId = new HashMap<>();
             for (int k = 0; k < a.length(); k++) {
                 JSONObject obj = a.optJSONObject(k);
                 if (obj != null) byId.put(J.str(obj, "id"), obj);
             }
-            for (int j = i; j < Math.min(list.size(), i + 100); j++) {
-                Channel c = list.get(j);
+            for (Channel c : part) {
                 JSONObject u = byId.get(c.id);
                 if (u == null) continue;
-                c.login = J.first(c.login, J.str(u, "login"));
-                c.name = J.first(J.str(u, "display_name"), c.name, c.login);
-                c.avatar = J.str(u, "profile_image_url");
-                c.bio = J.str(u, "description");
+                apply(c, J.str(u, "login"), J.str(u, "display_name"), J.str(u, "profile_image_url"), J.str(u, "description"));
+                if (keep) known.put(c.id, J.str(u, "login"), J.str(u, "display_name"), c.avatar, c.bio, now);
             }
         }
     }
 
-    @Override
-    List<Channel> liveNow() throws IOException {
-        JSONArray a = helix("streams?first=24" + lang()).optJSONArray("data");
+    /** The live channels in a "streams" answer. */
+    private static List<Channel> streams(JSONObject answer) {
+        JSONArray a = answer.optJSONArray("data");
         List<Channel> out = new ArrayList<>();
         if (a != null) for (int i = 0; i < a.length(); i++) {
             JSONObject obj = a.optJSONObject(i);
             if (obj != null) out.add(fromStream(obj));
         }
+        return out;
+    }
+
+    @Override
+    List<Channel> liveNow() throws IOException {
+        List<Channel> out = streams(helix("streams?first=24" + lang()));
         addUsers(out);
         return out;
     }
@@ -289,12 +378,7 @@ final class TwitchProvider extends Provider {
             if (sc != null && sc.length() > 0) gid = J.str(sc.optJSONObject(0), "id");
         }
         if (gid.isEmpty()) return new ArrayList<>();
-        JSONArray a = helix("streams?first=20&game_id=" + Http.enc(gid) + lang()).optJSONArray("data");
-        List<Channel> out = new ArrayList<>();
-        if (a != null) for (int i = 0; i < a.length(); i++) {
-            JSONObject obj = a.optJSONObject(i);
-            if (obj != null) out.add(fromStream(obj));
-        }
+        List<Channel> out = streams(helix("streams?first=20&game_id=" + Http.enc(gid) + lang()));
         addUsers(out);
         return out;
     }
@@ -393,11 +477,7 @@ final class TwitchProvider extends Provider {
             v.durationMs = Math.max(v.durationMs, System.currentTimeMillis() - v.startedAt);
             v.category = ch.liveCategory;
         }
-        v.channelId = ch.id;
-        v.channelLogin = ch.login;
-        v.channelName = ch.name;
-        v.avatar = ch.avatar;
-        return v;
+        return v.by(ch);
     }
 
     @Override
@@ -437,13 +517,7 @@ final class TwitchProvider extends Provider {
         for (int i = 0; i < list.size(); i += 100) {
             StringBuilder q = new StringBuilder("streams?first=100");
             for (int j = i; j < Math.min(list.size(), i + 100); j++) q.append("&user_id=").append(Http.enc(list.get(j).id));
-            JSONArray a = helix(q.toString()).optJSONArray("data");
-            if (a != null) for (int k = 0; k < a.length(); k++) {
-                JSONObject obj = a.optJSONObject(k);
-                if (obj == null) continue;
-                Channel c = fromStream(obj);
-                live.put(c.id, c);
-            }
+            for (Channel c : streams(helix(q.toString()))) live.put(c.id, c);
         }
         for (Store.Followed f : list) {
             Channel c = live.get(f.id);
@@ -455,7 +529,7 @@ final class TwitchProvider extends Provider {
             }
             out.add(c);
         }
-        addUsers(out);
+        addUsers(known.fill(out, System.currentTimeMillis()), true); // only the ones not asked about lately
         return out;
     }
 }

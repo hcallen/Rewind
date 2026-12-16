@@ -4,7 +4,6 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
@@ -52,11 +51,8 @@ final class ChatStatsHistory {
     static synchronized JSONArray all() {
         File f = file();
         if (!f.exists()) return new JSONArray();
-        try (FileInputStream in = new FileInputStream(f)) {
-            byte[] b = new byte[(int) Math.min(f.length(), 8 << 20)];
-            int n = 0, r;
-            while (n < b.length && (r = in.read(b, n, b.length - n)) > 0) n += r;
-            return new JSONArray(new String(b, 0, n, StandardCharsets.UTF_8));
+        try {
+            return new JSONArray(new String(CacheLimit.read(f, 8 << 20), StandardCharsets.UTF_8));
         } catch (Exception e) {
             return new JSONArray();
         }
@@ -70,7 +66,19 @@ final class ChatStatsHistory {
         return new File(details(), e.optLong("id") + (e.optBoolean("alternate") ? ".alt.json" : ".json"));
     }
 
-    /** {@code replaces}: the entry this one was stitched from (it now holds that one's sessions too), or 0. */
+    /**
+     * Which of an entry's two detail files a save points at: one that writes the detail takes the other one (the old
+     * index still points at its matching counters if it's interrupted); one that saves only the index keeps the file
+     * the last detail went to. A first save: the plain one.
+     */
+    static boolean alternate(boolean saved, boolean priorAlternate, boolean writesDetail) {
+        return saved && (writesDetail != priorAlternate);
+    }
+
+    /**
+     * {@code replaces}: the entry this one was stitched from (it now holds that one's sessions too), or 0.
+     * {@code detail} null: only the index is saved (a checkpoint between the full ones); its detail stays as last written.
+     */
     static synchronized void add(JSONObject entry, JSONObject detail, int keep, long replaces, long generation) {
         if (keep <= 0 || generation != clearGeneration) return;
         //noinspection ResultOfMethodCallIgnored
@@ -83,7 +91,7 @@ final class ChatStatsHistory {
             JSONObject prior = old.optJSONObject(i);
             if (prior != null && prior.optLong("id") == entry.optLong("id")) {
                 try {
-                    entry.put("alternate", !prior.optBoolean("alternate"));
+                    entry.put("alternate", alternate(true, prior.optBoolean("alternate"), detail != null));
                 } catch (org.json.JSONException invalid) {
                     return;
                 }
@@ -178,11 +186,8 @@ final class ChatStatsHistory {
 
     private static JSONObject read(File f) {
         if (!f.exists()) return null;
-        try (FileInputStream in = new FileInputStream(f)) {
-            byte[] b = new byte[(int) Math.min(f.length(), 32 << 20)];
-            int n = 0, r;
-            while (n < b.length && (r = in.read(b, n, b.length - n)) > 0) n += r;
-            return new JSONObject(new String(b, 0, n, StandardCharsets.UTF_8));
+        try {
+            return new JSONObject(new String(CacheLimit.read(f, 32 << 20), StandardCharsets.UTF_8));
         } catch (Exception e) {
             return null;
         }
@@ -445,10 +450,7 @@ final class ChatStatsHistory {
     }
 
     private static Object iso(long ms) {
-        if (ms <= 0) return JSONObject.NULL;
-        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.ROOT);
-        f.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
-        return f.format(new Date(ms));
+        return ms <= 0 ? JSONObject.NULL : Clips.iso(ms);
     }
 
     /** "starchess · Kick" */

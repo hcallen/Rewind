@@ -5,7 +5,6 @@ import android.os.Handler;
 import android.os.Looper;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -238,20 +237,10 @@ final class Hype {
         return Math.round((hi - lo) * 60_000f / Math.max(1000, ts[hi] - ts[lo]));
     }
 
-    private static final int FULL_BATCH = 25;
-
     private static int batch(ChatSource src, long at) {
         for (int tries = 0; tries < 2 && !Thread.currentThread().isInterrupted(); tries++) {
             try {
-                List<ChatSource.Message> ms = src.after(at);
-                int k = ms.size();
-                if (k < FULL_BATCH) return k;
-                long lo = Long.MAX_VALUE, hi = Long.MIN_VALUE;
-                for (ChatSource.Message m : ms) {
-                    lo = Math.min(lo, m.at);
-                    hi = Math.max(hi, m.at);
-                }
-                return Math.round(k * 5000f / Math.max(1000, hi - lo + 1000));
+                return (int) Math.round(ChatSource.perWindow(src.after(at)));
             } catch (Exception ignored) {
             }
         }
@@ -269,32 +258,12 @@ final class Hype {
         float median = known[known.length / 2];
         float[] c = new float[n];
         for (int i = 0; i < n; i++) c[i] = counts[i] < 0 ? median : counts[i];
-        float[] s = new float[n];
-        float max = 0;
-        for (int i = 0; i < n; i++) {
-            float l = c[Math.max(0, i - 1)], r = c[Math.min(n - 1, i + 1)];
-            s[i] = (l + 2 * c[i] + r) / 4f;
-            max = Math.max(max, s[i]);
-        }
+        float[] s = smooth(c);
+        float max = max(s);
         if (max <= 0) return null;
         float smoothedMedian = median(s);
         float floor = Math.max(smoothedMedian * 1.6f, smoothedMedian + 3);
-        List<Integer> tops = new ArrayList<>();
-        for (int i = 0; i < n; i++) {
-            boolean localMax = (i == 0 || s[i] >= s[i - 1]) && (i == n - 1 || s[i] > s[i + 1]);
-            if (localMax && s[i] >= floor) tops.add(i);
-        }
-        Collections.sort(tops, (x, y) -> Float.compare(s[y], s[x]));
-        boolean[] peak = new boolean[n];
-        List<Integer> kept = new ArrayList<>();
-        for (int i : tops) {
-            if (kept.size() >= MAX_MOMENTS) break;
-            boolean near = false;
-            for (int k : kept) if (Math.abs(k - i) < 3) near = true;
-            if (near) continue;
-            kept.add(i);
-            peak[i] = true;
-        }
+        boolean[] peak = peaks(s, i -> s[i] >= floor, MAX_MOMENTS);
         // Where each moment began: back from its busiest slice while chat was still well above usual.
         int[] from = new int[n];
         for (int i = 0; i < n; i++) {
@@ -311,6 +280,45 @@ final class Hype {
         return new Map(levels, peak, from);
     }
 
+    /** Each slice evened out with its neighbours (1-2-1), so one odd slice isn't a moment. Shared with the clips map. */
+    static float[] smooth(float[] c) {
+        int n = c.length;
+        float[] s = new float[n];
+        for (int i = 0; i < n; i++) s[i] = (c[Math.max(0, i - 1)] + 2 * c[i] + c[Math.min(n - 1, i + 1)]) / 4f;
+        return s;
+    }
+
+    static float max(float[] s) {
+        float max = 0;
+        for (float x : s) max = Math.max(max, x);
+        return max;
+    }
+
+    /**
+     * The moments in a smoothed map: its local tops that are {@code enough}, the highest first, {@code most} at the
+     * most and none within three slices of a higher one.
+     */
+    static boolean[] peaks(float[] s, java.util.function.IntPredicate enough, int most) {
+        int n = s.length;
+        List<Integer> tops = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            boolean localMax = (i == 0 || s[i] >= s[i - 1]) && (i == n - 1 || s[i] > s[i + 1]);
+            if (localMax && enough.test(i)) tops.add(i);
+        }
+        Collections.sort(tops, (x, y) -> Float.compare(s[y], s[x]));
+        boolean[] peak = new boolean[n];
+        List<Integer> kept = new ArrayList<>();
+        for (int i : tops) {
+            if (kept.size() >= most) break;
+            boolean near = false;
+            for (int k : kept) if (Math.abs(k - i) < 3) near = true;
+            if (near) continue;
+            kept.add(i);
+            peak[i] = true;
+        }
+        return peak;
+    }
+
     private static float median(float[] a) {
         float[] b = a.clone();
         Arrays.sort(b);
@@ -319,10 +327,8 @@ final class Hype {
 
     private static int[] read(File f) {
         if (!f.isFile()) return null;
-        try (FileInputStream in = new FileInputStream(f)) {
-            byte[] b = new byte[(int) Math.min(f.length(), 8192)];
-            int len = in.read(b);
-            String[] parts = new String(b, 0, Math.max(0, len), StandardCharsets.US_ASCII).trim().split(",");
+        try {
+            String[] parts = new String(CacheLimit.read(f, 8192), StandardCharsets.US_ASCII).trim().split(",");
             int[] out = new int[parts.length];
             for (int i = 0; i < parts.length; i++) out[i] = Integer.parseInt(parts[i].trim());
             return out.length >= MIN_SLICES ? out : null;

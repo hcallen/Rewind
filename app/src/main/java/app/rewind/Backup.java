@@ -19,21 +19,31 @@ final class Backup {
     }
 
     static JSONObject export(boolean withKeys) throws Exception {
+        Store.flushPositions(); // the playing stream's place, kept in its own small file until then
         JSONObject o = new JSONObject();
         o.put("app", "Rewind");
         o.put("version", BuildConfig.VERSION_NAME);
         o.put("savedAt", System.currentTimeMillis());
         for (String f : FILES) o.put(f, dump(prefs(f)));
         if (withKeys) {
-            // Only keys that are actually set: an empty one would wipe the other TV's key.
-            JSONObject k = dump(prefs("keys")), set = new JSONObject();
-            for (Iterator<String> it = k.keys(); it.hasNext(); ) {
-                String name = it.next();
-                if (!k.getJSONObject(name).optString("v").trim().isEmpty()) set.put(name, k.getJSONObject(name));
-            }
+            JSONObject set = keysToSend(dump(prefs("keys")));
             if (set.length() > 0) o.put("keys", set);
         }
         return o;
+    }
+
+    /**
+     * The saved keys that go into a backup or to another TV: only ones actually set (an empty one would
+     * wipe the other TV's key), and never the client secret, which stays on this TV as on the phone page.
+     */
+    static JSONObject keysToSend(JSONObject saved) throws org.json.JSONException {
+        JSONObject set = new JSONObject();
+        for (Iterator<String> it = saved.keys(); it.hasNext(); ) {
+            String name = it.next();
+            if (name.equals(Keys.TWITCH_CLIENT_SECRET)) continue;
+            if (!saved.getJSONObject(name).optString("v").trim().isEmpty()) set.put(name, saved.getJSONObject(name));
+        }
+        return set;
     }
 
     /** Replaces what's on this TV with the backup; returns how many values were restored. */
@@ -78,6 +88,7 @@ final class Backup {
         synchronized (Store.WRITE_LOCK) {
             synchronized (Stats.class) {
                 try {
+                    if (ready.containsKey(prefs("progress"))) Store.dropUnsavedPositions(); // they'd be laid over the restored ones
                     commit(ready);
                 } catch (Exception failure) {
                     Store.invalidateCaches();
@@ -127,7 +138,7 @@ final class Backup {
             else if (key.equals("updateCheckedAt")) expected = "l";
             else if (key.matches("mvQuality|maxQuality|chatSize|liveCheckSec|chatArea|seekStep|chatStatsKeep|groupTotal|groupPerStreamer|recentLimit|continueLimit|pastCount|pastDays|pastPerService|cacheMaxMb")) expected = "i";
             else if (key.startsWith("show_") || key.startsWith(ChatMetric.PREFIX)
-                    || key.matches("keptEndedLive|chat|chatClear|mvFocus|mvMergeChat|mvSideBySide|catFollowing|liveRefreshInfo|liveChat|captions|lowMemory|preload|autoRecover|autoNext|hypeMap|showRemoved|chatStats|chatStatsShown|evenVolume|clipsShown|replaysShown|healthShown|deviceShown|hideBots|chatBadges|hideEmoteOnly|showSupport|watchTogetherCard|liveAlerts|updateCheck")) expected = "b";
+                    || key.matches("keptEndedLive|chat|chatClear|mvFocus|mvMergeChat|mvSideBySide|catFollowing|liveRefreshInfo|liveChat|captions|lowMemory|preload|autoRecover|autoNext|hypeMap|showRemoved|chatStats|chatAvatars|chatStatsShown|evenVolume|clipsShown|replaysShown|healthShown|deviceShown|hideBots|chatBadges|hideEmoteOnly|showSupport|watchTogetherCard|liveAlerts|updateCheck")) expected = "b";
             else if (!key.startsWith("filter_") && !key.startsWith("hiddenChatters")
                     && !key.matches("mvChatSide|lastMulti|hidden|startScreen|catService|liveSort|chatPosition|language|liveEnd|chatStatsEditor|chatStatsPosition|healthPosition|devicePosition|lineups|homeRows|recentChannels|watchLater|recentSearches|bookmarks|streamLanguage"))
                 expected = type; // preserve settings from newer versions

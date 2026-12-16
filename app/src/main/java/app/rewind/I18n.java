@@ -2,8 +2,6 @@ package app.rewind;
 
 import android.content.Context;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashMap;
@@ -54,18 +52,58 @@ final class I18n {
             locale = Locale.ENGLISH;
             return;
         }
-        Map<String, String> m = new HashMap<>();
-        try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getAssets().open("i18n.tsv"), StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = r.readLine()) != null) {
-                if (line.isEmpty() || line.startsWith("#")) continue;
-                String[] p = line.split("\t", -1);
-                if (p.length > col + 1 && !p[col + 1].isEmpty()) m.put(p[0], p[col + 1]);
-            }
+        Map<String, String> m = Collections.emptyMap();
+        try (java.io.InputStream in = c.getAssets().open("i18n.tsv")) {
+            java.io.ByteArrayOutputStream all = new java.io.ByteArrayOutputStream(Math.max(1 << 16, in.available()));
+            byte[] buf = new byte[1 << 16];
+            for (int n; (n = in.read(buf)) > 0; ) all.write(buf, 0, n);
+            m = parse(all.toByteArray(), col);
         } catch (Exception ignored) {
         }
-        table = m;
+        use(m, lang);
+    }
+
+    /** The words and the locale that go with them (numbers, dates, capitals). */
+    static void use(Map<String, String> words, String lang) {
+        table = words;
         locale = lang.equals("zh") ? Locale.SIMPLIFIED_CHINESE : new Locale(lang);
+    }
+
+    /**
+     * One language out of the file: English → column {@code col} of {@link #COLUMNS}. The file holds every language,
+     * so only the English text and the one wanted column of each line are made into text; the rest is stepped over
+     * as bytes (a tab or line end is never part of another character in UTF-8). Empty cells keep the English.
+     */
+    static Map<String, String> parse(byte[] tsv, int col) {
+        Map<String, String> m = new HashMap<>(2048);
+        int n = tsv.length, at = 0;
+        while (at < n) {
+            int end = at;
+            while (end < n && tsv[end] != '\n') end++;
+            int stop = end > at && tsv[end - 1] == '\r' ? end - 1 : end; // the line without its ending
+            if (stop > at && tsv[at] != '#') {
+                int keyEnd = at;
+                while (keyEnd < stop && tsv[keyEnd] != '\t') keyEnd++;
+                int from = keyEnd + 1;
+                for (int skip = col; skip > 0 && from <= stop; skip--) { // past the columns before it
+                    while (from < stop && tsv[from] != '\t') from++;
+                    from++;
+                }
+                if (from < stop) {
+                    int to = from;
+                    while (to < stop && tsv[to] != '\t') to++;
+                    if (to > from) m.put(new String(tsv, at, keyEnd - at, StandardCharsets.UTF_8), new String(tsv, from, to - from, StandardCharsets.UTF_8));
+                }
+            }
+            at = end + 1;
+        }
+        return m;
+    }
+
+    /** A heading in capitals: translated first (the table holds the text as written), then by the menu language's rules. */
+    static String upper(String en) {
+        String t = t(en);
+        return t == null ? "" : t.toUpperCase(locale);
     }
 
     static Locale locale() {
@@ -130,6 +168,11 @@ final class I18n {
     /** "1 channel" / "12 channels". */
     static String channels(int n) {
         return n == 1 ? t("1 channel") : f("%d channels", n);
+    }
+
+    /** "1 group" / "3 groups". */
+    static String groups(int n) {
+        return n == 1 ? t("1 group") : f("%d groups", n);
     }
 
     static CharSequence t(CharSequence s) {

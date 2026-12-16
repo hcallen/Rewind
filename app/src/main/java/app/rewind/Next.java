@@ -60,13 +60,13 @@ final class Next {
                     if (cancelled[0] || !eligible(source.isFinishing(), source.leads(), a.hasWindowFocus())) return;
                     open.accept(primary);
                 };
-                String heading = primaryFromWl ? "Up next in Watch later" : "Up next from " + primary.channelName;
+                String heading = primaryFromWl ? "Up next in Watch later" : I18n.f("Up next from %s", primary.channelName);
                 Sheet.show(a, heading, rows -> {
                     rows.add(new Sheet.Row("▶  " + primary.title,
-                            (primaryFromWl ? primary.channelName + " · " : "") + "Starts in 10 seconds · OK plays now",
+                            (primaryFromWl ? primary.channelName + " · " : "") + I18n.t("Starts in 10 seconds · OK plays now"),
                             () -> open.accept(primary), false));
                     if (secondary != null) {
-                        rows.add(new Sheet.Row("🕒  Watch later: " + secondary.title, secondary.channelName,
+                        rows.add(new Sheet.Row(I18n.f("🕒  Watch later: %s", secondary.title), secondary.channelName,
                                 () -> open.accept(secondary), false));
                     }
                     rows.add(new Sheet.Row("✕  Don't play it", null, () -> cancelled[0] = true, false));

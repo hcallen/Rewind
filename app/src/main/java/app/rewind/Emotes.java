@@ -41,8 +41,9 @@ import java.util.regex.Pattern;
  * - 7TV: the channel's and the global 7TV emotes, on both.
  * - BetterTTV and FrankerFaceZ: the channel's and the global ones, on Twitch.
  * Animated emotes move (Android 9 and up; a still first frame before that).
- * Lists are cached per channel for half an hour; pictures in a small shared cache. Network calls block:
- * call {@link #words} and {@link #render} off the main thread, then {@link #spannable} on it.
+ * Lists are cached per channel for half an hour; pictures in a small shared cache. Network calls block: a chat line
+ * never makes one. It is drawn with the lists and pictures already here ({@link #wordsNow}, {@link Load#LOCAL}), and
+ * what's missing loads in the background ({@link #warm}, {@link #fill}). {@link #spannable} runs on the main thread.
  */
 final class Emotes {
     private Emotes() {
@@ -98,6 +99,8 @@ final class Emotes {
         final boolean emoteOnly;
         /** Shown before the name; may be null. */
         List<Part> badges;
+        /** Some of its pictures weren't loaded when it was drawn ({@link #spannable} marks their places for {@link #fill}). */
+        boolean pending;
 
         Rendered(List<Part> parts, Map<String, Pic> pictures, boolean emoteOnly) {
             this.parts = parts;
@@ -133,6 +136,11 @@ final class Emotes {
     };
     private static final Pattern KICK_EMOTE = Pattern.compile("\\[emote:(\\d+):([^\\]]*)\\]");
 
+    /** Kick's message text as plain words: each {@code [emote:id:name]} is its name. */
+    static String kickText(String raw) {
+        return raw == null ? "" : KICK_EMOTE.matcher(raw).replaceAll("$2");
+    }
+
     // ---------------- emote lists ----------------
 
     /**
@@ -164,14 +172,17 @@ final class Emotes {
 
     private static final java.util.regex.Pattern RUMBLE_CODE = java.util.regex.Pattern.compile(":([\\w+-]+)(?=:)");
 
-    private static Map<String, String> rumbleEmotes(String chatId) {
-        return cached("rumble:" + chatId, () -> RumbleProvider.chatEmotes(chatId));
+    private static Map<String, String> rumbleEmotes(String chatId, boolean wait) {
+        return list("rumble:" + chatId, () -> RumbleProvider.chatEmotes(chatId), false, wait);
     }
 
-    /** A Rumble chat line split into text and emotes (":r+usa:"); may load the chat's emote list. */
+    /** A Rumble chat line split into text and emotes (":r+usa:"), with the chat's emote list as far as it's loaded (never waits). */
     static List<Part> rumbleParts(String text, String chatId) {
+        return rumbleParts(text, rumbleEmotes(chatId, false));
+    }
+
+    static List<Part> rumbleParts(String text, Map<String, String> m) {
         List<Part> out = new ArrayList<>();
-        Map<String, String> m = rumbleEmotes(chatId);
         java.util.regex.Matcher c = RUMBLE_CODE.matcher(text);
         int from = 0, at = 0;
         while (at < text.length() && c.find(at)) {
@@ -234,47 +245,233 @@ final class Emotes {
         return out;
     }
 
-    static Map<String, String> words(Service service, String id) {
-        if (id == null || id.isEmpty() || (service != Service.TWITCH && service != Service.KICK)) return Collections.emptyMap();
-        Map<String, String> out = new HashMap<>();
-        out.putAll(cachedDaily("7tv:global:moving", Emotes::sevenTvGlobal));
-        if (service == Service.TWITCH) {
-            out.putAll(cachedDaily("bttv:global", Emotes::bttvGlobal));
-            out.putAll(cachedDaily("ffz:global", Emotes::ffzGlobal));
-            out.putAll(cachedDaily("twitch:global:moving", () -> twitchList("chat/emotes/global")));
-            out.putAll(cached("ffz:" + id, () -> ffzRoom(id)));
-            out.putAll(cached("bttv:" + id, () -> bttvUser(id)));
-            out.putAll(cached("7tv:twitch:" + id, () -> sevenTvUser("twitch", id)));
-            out.putAll(cached("twitch:" + id, () -> twitchList("chat/emotes?broadcaster_id=" + Http.enc(id))));
-        } else {
-            out.putAll(cached("7tv:kick:" + id, () -> {
-                String user = kickUserId(id);
-                return user.isEmpty() ? Collections.emptyMap() : sevenTvUser("kick", user);
-            }));
-        }
-        return out;
+    /** Whether a service's chat has lists to load (emote words, badges; Rumble's chat emotes). */
+    private static boolean listed(Service service, String id) {
+        return id != null && !id.isEmpty() && (service == Service.TWITCH || service == Service.KICK || service == Service.RUMBLE);
     }
 
-    private interface Loader {
+    /** A channel's emote words put together, and when. */
+    private static final class Words {
+        final Map<String, String> map;
+        final long at;
+        /** Every list answered (else it's put together again sooner). */
+        final boolean complete;
+
+        Words(Map<String, String> map, boolean complete) {
+            this.map = map;
+            this.complete = complete;
+            at = System.currentTimeMillis();
+        }
+    }
+
+    /** The last few channels' words, ready for their chat lines. */
+    private static final int MAX_WORDS = 8;
+    private static final Map<String, Words> merged = new ConcurrentHashMap<>();
+    /** Channels whose lists are loading now: who waits for the first load ({@link #awaitLists}) waits on these. */
+    private static final Map<String, java.util.concurrent.CountDownLatch> warming = new ConcurrentHashMap<>();
+
+    /**
+     * Word → picture for a channel's chat: global emotes, then the channel's own (which win). Loads what isn't here
+     * (blocks: never for a chat line, which uses {@link #wordsNow}).
+     * {@code id}: Twitch's numeric user id, or Kick's channel slug. Never null; empty when nothing loaded.
+     */
+    static Map<String, String> words(Service service, String id) {
+        if (!listed(service, id) || service == Service.RUMBLE) return Collections.emptyMap();
+        return build(service, id).map;
+    }
+
+    /**
+     * The same for a chat line, which never waits: the words as far as they're loaded (none at first), while what's
+     * missing or old loads in the background for the lines after.
+     */
+    static Map<String, String> wordsNow(Service service, String id) {
+        if (!listed(service, id) || service == Service.RUMBLE) return Collections.emptyMap();
+        Words w = merged.get(service + ":" + id);
+        if (w == null || stale(w.at, w.complete, System.currentTimeMillis())) warm(service, id);
+        return w == null ? Collections.emptyMap() : w.map;
+    }
+
+    /** Words put together this long ago are put together again: 5 minutes when a list didn't answer, else half an hour. */
+    static boolean stale(long at, boolean complete, long now) {
+        return now - at >= (complete ? LIST_TTL_MS : FAIL_TTL_MS);
+    }
+
+    private static Words build(Service service, String id) {
+        List<String> keys = new ArrayList<>();
+        List<java.util.concurrent.Callable<Map<String, String>>> loads = new ArrayList<>(); // in this order: later ones win
+        keys.add("7tv:global:moving");
+        loads.add(() -> cachedDaily("7tv:global:moving", Emotes::sevenTvGlobal));
+        if (service == Service.TWITCH) {
+            keys.addAll(java.util.Arrays.asList("bttv:global", "ffz:global", "twitch:global:moving", "ffz:" + id, "bttv:" + id, "7tv:twitch:" + id, "twitch:" + id));
+            loads.add(() -> cachedDaily("bttv:global", Emotes::bttvGlobal));
+            loads.add(() -> cachedDaily("ffz:global", Emotes::ffzGlobal));
+            loads.add(() -> cachedDaily("twitch:global:moving", () -> twitchList("chat/emotes/global")));
+            loads.add(() -> cached("ffz:" + id, () -> ffzRoom(id)));
+            loads.add(() -> cached("bttv:" + id, () -> bttvUser(id)));
+            loads.add(() -> cached("7tv:twitch:" + id, () -> sevenTvUser("twitch", id)));
+            loads.add(() -> cached("twitch:" + id, () -> twitchList("chat/emotes?broadcaster_id=" + Http.enc(id))));
+        } else {
+            keys.add("7tv:kick:" + id);
+            loads.add(() -> cached("7tv:kick:" + id, () -> {
+                String user = kickUserId(id);
+                if (user.isEmpty()) throw new java.io.IOException("Kick didn't say who the channel is"); // asked again soon
+                return sevenTvUser("kick", user);
+            }));
+        }
+        Map<String, String> out = new HashMap<>();
+        boolean complete = true;
+        try {
+            for (Map<String, String> m : Workers.atOnce(4, loads)) { // together: a channel's lists come from four sites
+                if (m == null) complete = false;
+                else out.putAll(m);
+            }
+        } catch (java.io.InterruptedIOException stopped) {
+            Thread.currentThread().interrupt();
+            complete = false;
+        }
+        for (String k : keys) complete &= !failedLists.contains(k);
+        Words w = new Words(Collections.unmodifiableMap(out), complete);
+        merged.put(service + ":" + id, w);
+        if (merged.size() > MAX_WORDS) { // the longest-unused channel's go
+            String oldest = null;
+            long oldestAt = Long.MAX_VALUE;
+            for (Map.Entry<String, Words> e : merged.entrySet()) if (e.getValue().at < oldestAt) {
+                oldestAt = e.getValue().at;
+                oldest = e.getKey();
+            }
+            if (oldest != null) merged.remove(oldest);
+        }
+        return w;
+    }
+
+    /**
+     * Loads everything a channel's chat lines look up (emote words, badges, cheers; Rumble's chat emotes) in the
+     * background, once at a time per channel. Returns at once.
+     */
+    static void warm(Service service, String id) {
+        if (!listed(service, id)) return;
+        String key = service + ":" + id;
+        java.util.concurrent.CountDownLatch mine = new java.util.concurrent.CountDownLatch(1);
+        if (warming.putIfAbsent(key, mine) != null) return;
+        try {
+            listPool.execute(() -> {
+                try {
+                    loadLists(service, id);
+                } finally {
+                    warming.remove(key, mine);
+                    mine.countDown();
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            warming.remove(key, mine);
+            mine.countDown();
+        }
+    }
+
+    private static void loadLists(Service service, String id) {
+        if (service == Service.RUMBLE) {
+            rumbleEmotes(id, true);
+            merged.put(service + ":" + id, new Words(Collections.emptyMap(), !failedLists.contains("rumble:" + id)));
+            return;
+        }
+        build(service, id);
+        if (service == Service.TWITCH) {
+            twitchBadge("", id, true); // the channel's badges and Twitch's own
+            cheermotes(id, true);
+        } else kickSubBadges(id, true);
+    }
+
+    /**
+     * For a chat's first lines: waits, {@code maxMs} at most, while the channel's lists load for the first time, so
+     * the lines shown on joining have their emotes and badges. True when they're here. Once they have loaded (or
+     * failed) it never waits again.
+     */
+    static boolean awaitLists(Service service, String id, long maxMs) {
+        if (!listed(service, id)) return true;
+        String key = service + ":" + id;
+        if (merged.containsKey(key)) return true;
+        warm(service, id);
+        java.util.concurrent.CountDownLatch l = warming.get(key);
+        if (l == null) return merged.containsKey(key);
+        try {
+            return l.await(maxMs, java.util.concurrent.TimeUnit.MILLISECONDS) && merged.containsKey(key);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    interface Loader {
         Map<String, String> load() throws Exception;
     }
 
-    private static Map<String, String> cached(String key, Loader loader) {
+    /** Lists that didn't answer the last time they were asked for. */
+    private static final java.util.Set<String> failedLists = ConcurrentHashMap.newKeySet();
+    /** One request per list at a time: whoever else wants it waits for that answer. */
+    private static final Workers.PerKey loadingLists = new Workers.PerKey();
+    /** Lists being loaded in the background for chat lines ({@link #list}). */
+    private static final java.util.Set<String> refreshing = ConcurrentHashMap.newKeySet();
+
+    /** The list in memory while it's still good, else null. A global one is good for a day, empty or not (a failed load is stamped to be asked again in minutes). */
+    private static Map<String, String> fresh(String key, boolean daily, long now) {
         Long at = listAt.get(key);
         Map<String, String> have = lists.get(key);
-        long now = System.currentTimeMillis();
-        if (have != null && at != null && now - at < (have.isEmpty() ? FAIL_TTL_MS : LIST_TTL_MS)) return have;
-        Map<String, String> got;
-        try {
-            got = loader.load();
-        } catch (Exception e) {
-            got = null;
+        if (have == null || at == null) return null;
+        return now - at < (daily ? GLOBAL_TTL_MS : have.isEmpty() ? FAIL_TTL_MS : LIST_TTL_MS) ? have : null;
+    }
+
+    /**
+     * A list for a chat line or for a loader. {@code wait}: loads it when it isn't here (blocks). Else never waits: what's
+     * in memory (old, or nothing yet) while it loads in the background for the lines after.
+     */
+    private static Map<String, String> list(String key, Loader loader, boolean daily, boolean wait) {
+        if (wait) return daily ? cachedDaily(key, loader) : cached(key, loader);
+        Map<String, String> have = fresh(key, daily, System.currentTimeMillis());
+        if (have != null) return have;
+        if (refreshing.add(key)) {
+            try {
+                listPool.execute(() -> {
+                    try {
+                        list(key, loader, daily, true);
+                    } finally {
+                        refreshing.remove(key);
+                    }
+                });
+            } catch (java.util.concurrent.RejectedExecutionException e) {
+                refreshing.remove(key);
+            }
         }
-        if (got == null) got = have != null ? have : Collections.emptyMap();
-        lists.put(key, got);
-        listAt.put(key, now);
-        forgetOldChannels();
-        return got;
+        have = lists.get(key);
+        return have != null ? have : Collections.emptyMap();
+    }
+
+    static Map<String, String> cached(String key, Loader loader) {
+        Map<String, String> good = fresh(key, false, System.currentTimeMillis());
+        if (good != null) return good;
+        try {
+            return loadingLists.run(key, () -> {
+                long now = System.currentTimeMillis();
+                Map<String, String> have = fresh(key, false, now); // loaded by someone else while this waited
+                if (have != null) return have;
+                have = lists.get(key);
+                Map<String, String> got;
+                try {
+                    got = loader.load();
+                } catch (Exception e) {
+                    got = null;
+                }
+                if (got == null) {
+                    failedLists.add(key);
+                    got = have != null ? have : Collections.emptyMap();
+                } else failedLists.remove(key);
+                lists.put(key, got);
+                listAt.put(key, now);
+                forgetOldChannels();
+                return got;
+            });
+        } catch (Exception e) {
+            return Collections.emptyMap();
+        }
     }
 
     /** Channel lists kept in memory; the longest-unused go first (each can hold a thousand emotes). */
@@ -294,43 +491,55 @@ final class Emotes {
         if (oldest != null) {
             lists.remove(oldest);
             listAt.remove(oldest);
+            failedLists.remove(oldest);
         }
     }
 
     /** A global list: from memory, else from disk while under a day old, else fetched (and saved). */
-    private static Map<String, String> cachedDaily(String key, Loader loader) {
-        Long at = listAt.get(key);
-        Map<String, String> have = lists.get(key);
-        long now = System.currentTimeMillis();
-        if (have != null && !have.isEmpty() && at != null && now - at < GLOBAL_TTL_MS) return have;
-        File f = diskFile("lists", key.replace(':', '_') + ".json");
-        Map<String, String> disk = f == null ? null : readList(f);
-        if (disk != null && !disk.isEmpty() && now - f.lastModified() < GLOBAL_TTL_MS) {
-            lists.put(key, disk);
-            listAt.put(key, f.lastModified());
-            return disk;
-        }
-        Map<String, String> got;
+    static Map<String, String> cachedDaily(String key, Loader loader) {
+        Map<String, String> good = fresh(key, true, System.currentTimeMillis());
+        if (good != null) return good;
         try {
-            got = loader.load();
+            return loadingLists.run(key, () -> {
+                long now = System.currentTimeMillis();
+                Map<String, String> have = fresh(key, true, now);
+                if (have != null) return have;
+                have = lists.get(key);
+                File f = diskFile("lists", key.replace(':', '_') + ".json");
+                Map<String, String> disk = f == null ? null : readList(f);
+                if (disk != null && !disk.isEmpty() && now - f.lastModified() < GLOBAL_TTL_MS) {
+                    lists.put(key, disk);
+                    listAt.put(key, f.lastModified());
+                    failedLists.remove(key);
+                    return disk;
+                }
+                Map<String, String> got;
+                try {
+                    got = loader.load();
+                } catch (Exception e) {
+                    got = null;
+                }
+                if (got != null && !got.isEmpty()) {
+                    if (f != null) writeList(f, got);
+                    failedLists.remove(key);
+                } else {
+                    failedLists.add(key);
+                    got = disk != null && !disk.isEmpty() ? disk : have; // offline: the last good one
+                    if (got == null) got = Collections.emptyMap();
+                    now -= GLOBAL_TTL_MS - FAIL_TTL_MS; // try again in a few minutes
+                }
+                lists.put(key, got);
+                listAt.put(key, now);
+                return got;
+            });
         } catch (Exception e) {
-            got = null;
+            return Collections.emptyMap();
         }
-        if (got != null && !got.isEmpty()) {
-            if (f != null) writeList(f, got);
-        } else {
-            got = disk != null && !disk.isEmpty() ? disk : have; // offline: the last good one
-            if (got == null) got = Collections.emptyMap();
-            now -= GLOBAL_TTL_MS - FAIL_TTL_MS; // try again in a few minutes
-        }
-        lists.put(key, got);
-        listAt.put(key, now);
-        return got;
     }
 
     private static Map<String, String> readList(File f) {
         try {
-            JSONObject o = new JSONObject(new String(readFile(f), StandardCharsets.UTF_8));
+            JSONObject o = new JSONObject(new String(CacheLimit.read(f, 8 << 20), StandardCharsets.UTF_8));
             Map<String, String> out = new HashMap<>();
             for (java.util.Iterator<String> it = o.keys(); it.hasNext(); ) {
                 String k = it.next();
@@ -352,50 +561,136 @@ final class Emotes {
     // ---------------- loading every picture up front ----------------
 
     private static final Map<String, Long> preloadedAt = new ConcurrentHashMap<>();
-    private static final java.util.Set<String> fetching = ConcurrentHashMap.newKeySet();
+    /** Channels whose pictures are loading ahead now, each with what cancels it. */
+    private static final Map<String, Workers.Batch> preloading = new ConcurrentHashMap<>();
+    private static final Holders holders = new Holders();
     private static volatile boolean diskPruned;
-    private static final java.util.concurrent.ExecutorService preloadPool = java.util.concurrent.Executors.newFixedThreadPool(3, r -> {
-        Thread t = new Thread(() -> {
-            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND); // video comes first
-            r.run();
-        }, "emote-preload");
-        t.setDaemon(true);
-        return t;
-    });
+    /** Pictures loading ahead, a channel's lists, and pictures a line on screen is waiting for: each on threads of its own. */
+    private static final java.util.concurrent.ExecutorService preloadPool = background(3, "emote-preload"),
+            listPool = background(2, "emote-lists"), picturePool = background(3, "emote-pictures");
+
+    /** A few background threads that go away when idle. */
+    private static java.util.concurrent.ExecutorService background(int n, String name) {
+        java.util.concurrent.ThreadPoolExecutor p = new java.util.concurrent.ThreadPoolExecutor(n, n, 30, java.util.concurrent.TimeUnit.SECONDS,
+                new java.util.concurrent.LinkedBlockingQueue<>(), r -> {
+            Thread t = new Thread(() -> {
+                try {
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND); // video comes first
+                } catch (RuntimeException ignored) { // no Android here (a unit test)
+                }
+                r.run();
+            }, name);
+            t.setDaemon(true);
+            return t;
+        });
+        p.allowCoreThreadTimeOut(true);
+        return p;
+    }
+
+    /**
+     * Which channel's pictures each open chat uses, so loading ahead for a channel stops once no chat uses it
+     * (the stream was closed, or moved to another channel).
+     */
+    static final class Holders {
+        private final Map<Object, String> held = new java.util.IdentityHashMap<>();
+
+        /** {@code owner} uses {@code key} from now on. Returns the key it used before when nobody uses that one any more, else null. */
+        synchronized String hold(Object owner, String key) {
+            String old = held.put(owner, key);
+            return old == null || old.equals(key) || held.containsValue(old) ? null : old;
+        }
+
+        /** {@code owner} is gone. Returns its key when nobody else uses it, else null. */
+        synchronized String drop(Object owner) {
+            String old = held.remove(owner);
+            return old == null || held.containsValue(old) ? null : old;
+        }
+    }
+
+    /** A chat is closed: loading ahead for its channel stops unless another open chat uses the same one. */
+    static void release(Object owner) {
+        stopPreload(holders.drop(owner));
+    }
+
+    private static void stopPreload(String key) {
+        Workers.Batch b = key == null ? null : preloading.remove(key);
+        if (b != null) b.shutdownNow();
+    }
+
+    /** When loading ahead is due again: half an hour after it finished, a few minutes after a list didn't answer. */
+    static long preloadStamp(long now, boolean listsAnswered) {
+        return listsAnswered ? now : now - (LIST_TTL_MS - FAIL_TTL_MS);
+    }
 
     /**
      * Loads every emote picture the channel's chat can use (its own, the global ones, 7TV's), in the background,
      * so chat never waits on a picture. {@code id}: Twitch's numeric user id, Kick's channel slug, or a Rumble chat's number.
+     * {@code owner}: the chat that wants them ({@link #release} when it closes), or null.
      */
-    static void preload(Service service, String id) {
-        if (id == null || id.isEmpty() || (service != Service.TWITCH && service != Service.KICK && service != Service.RUMBLE)) return;
+    static void preload(Service service, String id, Object owner) {
+        if (!listed(service, id)) return;
         String key = service + ":" + id;
+        if (owner != null) stopPreload(holders.hold(owner, key));
+        if (!merged.containsKey(key)) warm(service, id); // the lists first, on their own threads: lines look them up
         Long at = preloadedAt.get(key);
-        long now = System.currentTimeMillis();
-        if (at != null && now - at < LIST_TTL_MS) return;
-        preloadedAt.put(key, now);
+        if (at != null && System.currentTimeMillis() - at < LIST_TTL_MS) return;
+        Workers.Batch batch = Workers.batch(preloadPool);
+        if (preloading.putIfAbsent(key, batch) != null) return; // already loading
         try {
-            preloadPool.execute(() -> {
-                if (!diskPruned) {
-                    diskPruned = true;
-                    pruneDisk();
-                }
-                java.util.LinkedHashSet<String> urls = new java.util.LinkedHashSet<>();
-                if (service == Service.RUMBLE) urls.addAll(rumbleEmotes(id).values());
-                if (service == Service.KICK) urls.addAll(cached("kicklist:" + id, () -> kickList(id)).values());
-                urls.addAll(words(service, id).values());
-                for (String u : urls) {
-                    if (pictures.get(u) != null || moving.get(u) != null || !fetching.add(u)) continue;
-                    preloadPool.execute(() -> {
-                        try {
-                            save(u);
-                        } finally {
-                            fetching.remove(u);
-                        }
-                    });
-                }
+            batch.submit(() -> {
+                loadAhead(service, id, key, batch);
+                return null;
             });
-        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            preloading.remove(key, batch);
+        }
+    }
+
+    /** One channel's pictures, a few at a time, until done or cancelled ({@link #stopPreload}); stamped only when it finished. */
+    private static void loadAhead(Service service, String id, String key, Workers.Batch batch) {
+        if (!diskPruned) {
+            diskPruned = true;
+            pruneDisk();
+        }
+        java.util.LinkedHashSet<String> urls = new java.util.LinkedHashSet<>();
+        boolean answered = true;
+        if (service == Service.RUMBLE) {
+            urls.addAll(rumbleEmotes(id, true).values());
+            answered = !failedLists.contains("rumble:" + id);
+        } else {
+            if (service == Service.KICK) {
+                urls.addAll(cached("kicklist:" + id, () -> kickList(id)).values());
+                answered = !failedLists.contains("kicklist:" + id);
+            }
+            Words w = build(service, id);
+            urls.addAll(w.map.values());
+            answered &= w.complete;
+        }
+        java.util.concurrent.ConcurrentLinkedQueue<String> todo = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        for (String u : urls) if (pictures.get(u) == null && moving.get(u) == null) todo.add(u);
+        final boolean listsAnswered = answered;
+        java.util.concurrent.atomic.AtomicInteger running = new java.util.concurrent.atomic.AtomicInteger(1); // this thread
+        java.util.concurrent.Callable<Void> puller = () -> {
+            try {
+                for (String u; preloading.get(key) == batch && !Thread.currentThread().isInterrupted() && (u = todo.poll()) != null; ) save(u);
+            } finally {
+                if (running.decrementAndGet() == 0 && preloading.remove(key, batch)) // not cancelled: done
+                    preloadedAt.put(key, preloadStamp(System.currentTimeMillis(), listsAnswered));
+            }
+            return null;
+        };
+        for (int i = 1; i < Math.min(3, todo.size()); i++) {
+            running.incrementAndGet();
+            try {
+                batch.submit(puller);
+            } catch (java.util.concurrent.RejectedExecutionException e) {
+                running.decrementAndGet();
+                break;
+            }
+        }
+        try {
+            puller.call();
+        } catch (Exception ignored) {
         }
     }
 
@@ -440,16 +735,6 @@ final class Emotes {
             return new String(hex);
         } catch (Exception e) {
             return Integer.toHexString(url.hashCode());
-        }
-    }
-
-    private static byte[] readFile(File f) throws java.io.IOException {
-        try (FileInputStream in = new FileInputStream(f)) {
-            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream((int) Math.max(256, f.length()));
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            return out.toByteArray();
         }
     }
 
@@ -512,32 +797,39 @@ final class Emotes {
      * them as plain words ("Cheer100"), without the Bits they sent.
      */
     static java.util.Set<String> cheerNames(String channelId) {
+        return cheerNames(channelId, true);
+    }
+
+    /** {@code wait} false (for a chat line): the channel's own as far as they're loaded, never waiting. */
+    static java.util.Set<String> cheerNames(String channelId, boolean wait) {
         java.util.Set<String> out = new java.util.HashSet<>(java.util.Arrays.asList(GLOBAL_CHEERS));
-        if (channelId == null || !channelId.matches("\\d+")) return out;
-        out.addAll(cheermotes(channelId).keySet());
+        if (channelId == null || !NUMBER.matcher(channelId).matches()) return out;
+        out.addAll(cheermotes(channelId, wait).keySet());
         return out;
     }
 
+    private static final Pattern NUMBER = Pattern.compile("\\d+"), CHEER_NAME = Pattern.compile("[a-z0-9]{1,40}");
+
     /** Twitch's Bits gem (the plain "Cheer" at 1 Bit) as the channel's chat shows it: its picture's address, or null. */
     static String cheerGem(String channelId) {
-        if (channelId == null || !channelId.matches("\\d+")) return null;
-        String url = cheermotes(channelId).get("cheer");
+        if (channelId == null || !NUMBER.matcher(channelId).matches()) return null;
+        String url = cheermotes(channelId, true).get("cheer");
         return url == null || url.isEmpty() ? null : url;
     }
 
     /** The channel's cheers (lower-case name → the picture of its 1-Bit tier, or empty), one call for names and pictures. */
-    private static Map<String, String> cheermotes(String channelId) {
-        return cached("cheers:" + channelId, () -> {
+    private static Map<String, String> cheermotes(String channelId, boolean wait) {
+        return list("cheers:" + channelId, () -> {
             Provider p = Provider.of(Service.TWITCH);
             Map<String, String> got = new HashMap<>();
             if (!(p instanceof TwitchProvider) || !p.ready()) return got;
             JSONArray a = ((TwitchProvider) p).api("bits/cheermotes?broadcaster_id=" + Http.enc(channelId)).optJSONArray("data");
             for (int i = 0; a != null && i < a.length(); i++) {
                 String name = J.str(a.optJSONObject(i), "prefix").toLowerCase(java.util.Locale.ROOT);
-                if (name.matches("[a-z0-9]{1,40}")) got.put(name, J.first(firstTier(a.optJSONObject(i)), ""));
+                if (CHEER_NAME.matcher(name).matches()) got.put(name, J.first(firstTier(a.optJSONObject(i)), ""));
             }
             return got;
-        });
+        }, false, wait);
     }
 
     /**
@@ -806,6 +1098,9 @@ final class Emotes {
         return ChatSource.onlyEmoji(r);
     }
 
+    /** How far a line's pictures are looked for: only those in memory, those saved on this device too, or downloaded as well (waits). */
+    enum Load {MEMORY, LOCAL, ALL}
+
     /** Loads the message's pictures (blocking). A picture that won't load shows as its name. */
     static Rendered render(List<Part> parts) {
         return render(parts, true);
@@ -817,27 +1112,51 @@ final class Emotes {
     }
 
     static Rendered render(List<Part> parts, boolean fetch, List<Part> badges) {
+        return render(parts, fetch ? Load.ALL : Load.MEMORY, badges, true);
+    }
+
+    /**
+     * {@code avatars}: whether profile pictures show. A line's pictures that aren't found this far are left for
+     * {@link #fill}, which brings them into the line once it's on screen.
+     */
+    static Rendered render(List<Part> parts, Load how, List<Part> badges, boolean avatars) {
         Map<String, Pic> got = new HashMap<>();
-        load(parts, fetch, got);
-        if (badges != null) load(badges, fetch, got);
+        load(parts, how, false, avatars, got);
+        if (badges != null) load(badges, how, true, avatars, got);
         Rendered r = new Rendered(parts, got, emoteOnly(parts));
         r.badges = badges;
         return r;
     }
 
-    private static void load(List<Part> parts, boolean fetch, Map<String, Pic> got) {
+    /**
+     * How far one picture is looked for. A profile picture is never downloaded while its line waits (there's a new
+     * one with every chatter: it comes into the line afterwards), and while they're hidden it isn't even read from disk.
+     */
+    static Load loadFor(boolean avatar, Load asked, boolean avatarsShown) {
+        if (!avatar) return asked;
+        if (!avatarsShown) return Load.MEMORY;
+        return asked == Load.MEMORY ? Load.MEMORY : Load.LOCAL;
+    }
+
+    private static void load(List<Part> parts, Load asked, boolean badges, boolean avatars, Map<String, Pic> got) {
         for (Part p : parts) {
             if (!p.emote() || got.containsKey(p.url)) continue;
-            Pic b = fetch ? picture(p.url) : inMemory(p.url);
+            Load how = loadFor(badges && Badges.AVATAR.equals(p.text), asked, avatars);
+            Pic b = how == Load.ALL ? picture(p.url) : how == Load.LOCAL ? local(p.url) : inMemory(p.url);
             if (b != null) got.put(p.url, b);
         }
     }
 
     /** Twitch's picture for a badge ("subscriber/12"): the channel's own, else Twitch's; null when there's none. */
     static String twitchBadge(String badge, String channelId) {
+        return twitchBadge(badge, channelId, true);
+    }
+
+    /** {@code wait} false (for a chat line): from the lists as far as they're loaded, never waiting. */
+    static String twitchBadge(String badge, String channelId, boolean wait) {
         String own = channelId == null || channelId.isEmpty() ? null
-                : cached("badges:twitch:" + channelId, () -> twitchBadgeList("chat/badges?broadcaster_id=" + Http.enc(channelId))).get(badge);
-        return own != null ? own : cachedDaily("badges:twitch", () -> twitchBadgeList("chat/badges/global")).get(badge);
+                : list("badges:twitch:" + channelId, () -> twitchBadgeList("chat/badges?broadcaster_id=" + Http.enc(channelId)), false, wait).get(badge);
+        return own != null ? own : list("badges:twitch", () -> twitchBadgeList("chat/badges/global"), true, wait).get(badge);
     }
 
     private static Map<String, String> twitchBadgeList(String path) throws Exception {
@@ -856,9 +1175,9 @@ final class Emotes {
     }
 
     /** A Kick channel's own subscriber badges: months → picture. */
-    static Map<String, String> kickSubBadges(String slug) {
+    static Map<String, String> kickSubBadges(String slug, boolean wait) {
         if (slug == null || slug.isEmpty()) return Collections.emptyMap();
-        return cached("kickbadges:" + slug, () -> {
+        return list("kickbadges:" + slug, () -> {
             JSONArray a = Http.getJsonObject(KickProvider.SITE + "/api/v2/channels/" + Http.enc(slug)).optJSONArray("subscriber_badges");
             Map<String, String> out = new HashMap<>();
             for (int i = 0; a != null && i < a.length(); i++) {
@@ -867,7 +1186,7 @@ final class Emotes {
                 if (src.startsWith("https://") && b.optInt("months") > 0) out.put(String.valueOf(b.optInt("months")), src);
             }
             return out;
-        });
+        }, false, wait);
     }
 
     /** An emote picture for elsewhere on screen (Chat stats): from memory, or null. */
@@ -892,8 +1211,11 @@ final class Emotes {
         return d == null ? null : new Pic(d);
     }
 
-    /** From memory, else from disk, else downloaded (shrunk to chat size and saved). */
-    private static Pic picture(String url) {
+    /** One download per picture at a time: a line's own and loading ahead share it, and the second finds the first one's file. */
+    private static final Workers.PerKey downloading = new Workers.PerKey();
+
+    /** From memory, else from this device's saved pictures; null when it's in neither (never the network). */
+    private static Pic local(String url) {
         Pic have = inMemory(url);
         if (have != null) return have;
         String name = pictureName(url);
@@ -912,8 +1234,28 @@ final class Emotes {
                 return new Pic(d);
             }
             //noinspection ResultOfMethodCallIgnored
-            anim.delete(); // not readable after all: fetched again below
+            anim.delete(); // not readable after all: fetched again
         }
+        return null;
+    }
+
+    /** From memory, else from disk, else downloaded (shrunk to chat size and saved). */
+    private static Pic picture(String url) {
+        Pic have = local(url);
+        if (have != null) return have;
+        try {
+            return downloading.run(url, () -> {
+                Pic saved = local(url); // downloaded by someone else while this waited
+                return saved != null ? saved : download(url);
+            });
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static Pic download(String url) {
+        String name = pictureName(url);
+        File still = diskFile(PICS, name + ".png"), anim = diskFile(PICS, name + ".anim");
         Long bad = badPictures.get(url);
         if (bad != null && System.currentTimeMillis() - bad < FAIL_TTL_MS) return null;
         byte[] bytes;
@@ -945,6 +1287,16 @@ final class Emotes {
 
     /** For loading ahead: makes sure the picture is on disk, without opening moving ones. */
     private static void save(String url) {
+        try {
+            downloading.run(url, () -> {
+                saveNow(url);
+                return null;
+            });
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void saveNow(String url) {
         String name = pictureName(url);
         File still = diskFile(PICS, name + ".png"), anim = diskFile(PICS, name + ".anim");
         if (still == null || still.isFile() || anim.isFile()) return;
@@ -980,8 +1332,15 @@ final class Emotes {
         }
     }
 
-    private static boolean writeFile(File f, byte[] bytes) {
-        File tmp = new File(f.getPath() + ".part");
+    private static final java.util.concurrent.atomic.AtomicLong partNumber = new java.util.concurrent.atomic.AtomicLong();
+
+    /** Where a file is written before it takes its name: one of its own for each write, so two never write the same one. */
+    static File partOf(File f) {
+        return new File(f.getPath() + "." + partNumber.incrementAndGet() + ".part");
+    }
+
+    static boolean writeFile(File f, byte[] bytes) {
+        File tmp = partOf(f);
         try (FileOutputStream out = new FileOutputStream(tmp)) {
             out.write(bytes);
         } catch (Exception e) {
@@ -989,7 +1348,11 @@ final class Emotes {
             tmp.delete();
             return false;
         }
-        if (!tmp.renameTo(f)) return false;
+        if (!tmp.renameTo(f)) {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            return false;
+        }
         saved();
         return true;
     }
@@ -1084,34 +1447,185 @@ final class Emotes {
         return r;
     }
 
-    /** The line as shown: badges (when on), the name in its colour and bold, then the message with its emote pictures. */
+    // ---------------- pictures that come after their line ----------------
+
+    /**
+     * Marks where a picture belongs in a line shown without it (it wasn't on this device yet): {@link #fill} puts it
+     * there when it has loaded. A profile picture or badge holds its place with {@code standIn} meanwhile.
+     */
+    static final class Pending {
+        static final int EMOTE = 0, BADGE = 1, AVATAR = 2, SUPPORT = 3;
+        final String url;
+        final int kind;
+        final Object standIn;
+        final java.util.function.BooleanSupplier on;
+
+        Pending(String url, int kind, Object standIn, java.util.function.BooleanSupplier on) {
+            this.url = url;
+            this.kind = kind;
+            this.standIn = standIn;
+            this.on = on;
+        }
+    }
+
+    /** Whether a missing picture is loaded for a line on screen: a profile picture only while they're shown. */
+    static boolean wanted(int kind, boolean avatarsShown) {
+        return kind != Pending.AVATAR || avatarsShown;
+    }
+
+    /**
+     * Who waits for which picture: one download however many lines show it, and no more than {@code most} pictures
+     * waited for at once (a line past that keeps its words; chat goes on). One thread's (the main thread's).
+     */
+    static final class Waiting<T> {
+        private final Map<String, List<T>> by = new HashMap<>();
+        private final int most;
+
+        Waiting(int most) {
+            this.most = most;
+        }
+
+        /** {@code who} waits for {@code url}. True when its download has to be started (the first to want it). */
+        boolean add(String url, T who) {
+            List<T> l = by.get(url);
+            if (l != null) {
+                if (!l.contains(who)) l.add(who);
+                return false;
+            }
+            if (by.size() >= most) return false;
+            l = new ArrayList<>(2);
+            l.add(who);
+            by.put(url, l);
+            return true;
+        }
+
+        /** The picture came (or won't): everyone who waited for it, in the order they asked. */
+        List<T> take(String url) {
+            List<T> l = by.remove(url);
+            return l == null ? Collections.emptyList() : l;
+        }
+    }
+
+    private static final Waiting<java.lang.ref.WeakReference<android.widget.TextView>> waiting = new Waiting<>(256);
+
+    /**
+     * A line just shown (or shown again after a setting changed) without some of its pictures: they're loaded in the
+     * background and put into the line where it is, without moving it. Main thread.
+     */
+    static void fill(android.widget.TextView line, boolean avatarsShown) {
+        CharSequence text = line.getText();
+        if (!(text instanceof Spanned)) return;
+        Pending[] all = ((Spanned) text).getSpans(0, text.length(), Pending.class);
+        if (all.length == 0) return;
+        java.lang.ref.WeakReference<android.widget.TextView> ref = null;
+        for (Pending p : all) {
+            if (!wanted(p.kind, avatarsShown)) continue;
+            if (ref == null) ref = new java.lang.ref.WeakReference<>(line);
+            if (!waiting.add(p.url, ref)) continue;
+            final String url = p.url;
+            try {
+                picturePool.execute(() -> {
+                    Pic got = fetch(url);
+                    App.MAIN.post(() -> arrived(url, got));
+                });
+            } catch (java.util.concurrent.RejectedExecutionException e) {
+                waiting.take(url);
+            }
+        }
+    }
+
+    private static void arrived(String url, Pic pic) {
+        for (java.lang.ref.WeakReference<android.widget.TextView> ref : waiting.take(url)) {
+            android.widget.TextView line = ref.get();
+            if (pic == null || line == null || line.getParent() == null) continue; // gone off the top meanwhile
+            CharSequence text = line.getText();
+            if (!(text instanceof Spanned)) continue;
+            SpannableStringBuilder b = null;
+            for (Pending p : ((Spanned) text).getSpans(0, text.length(), Pending.class)) {
+                if (!p.url.equals(url)) continue;
+                if (b == null) b = new SpannableStringBuilder(text);
+                int start = b.getSpanStart(p), end = b.getSpanEnd(p);
+                Object span = spanFor(line.getContext(), p, pic, line.getTextSize());
+                b.removeSpan(p);
+                if (span == null || start < 0) continue;
+                if (p.standIn != null) b.removeSpan(p.standIn);
+                b.setSpan(span, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            if (b != null) line.setText(b); // the same line, in its place: only its picture changes
+        }
+    }
+
+    /** The span that shows a picture where {@code p} marked its place; null when it can't be drawn that way. */
+    private static Object spanFor(Context c, Pending p, Pic pic, float textPx) {
+        if (p.kind == Pending.EMOTE) return emoteSpan(c, pic, textPx);
+        if (p.kind == Pending.SUPPORT) return badgeSpan(c, new Part("", p.url), pic, false, textPx, 0, () -> true);
+        boolean avatar = p.kind == Pending.AVATAR;
+        return badgeSpan(c, new Part("", p.url), pic, avatar, textPx, Math.round(textPx * (avatar ? 0.35f : 0.25f)), p.on);
+    }
+
+    private static ImageSpan emoteSpan(Context c, Pic pic, float textPx) {
+        int h = Math.round(textPx * 1.6f);
+        Drawable d = pic.moving != null ? pic.moving : new BitmapDrawable(c.getResources(), pic.still);
+        d.setBounds(0, 0, Math.max(1, Math.round(h * (pic.w / (float) pic.h))), h);
+        return new ImageSpan(d, ImageSpan.ALIGN_BOTTOM);
+    }
+
+    /** A badge's span (a profile picture: round, its still picture; a moving badge: a copy of its own); null when it can't be drawn. */
+    private static Badges.Span badgeSpan(Context c, Part p, Pic pic, boolean avatar, float textPx, int gap, java.util.function.BooleanSupplier on) {
+        int size = Math.round(textPx * (avatar ? 1.3f : 1.1f));
+        Drawable d;
+        if (avatar) { // a profile picture: round, its still picture
+            if (pic.still == null) return null;
+            d = round(c, pic.still, size);
+        } else { // a moving picture is shared with other lines at emote size, so a badge uses a copy of its own
+            d = pic.moving == null ? new BitmapDrawable(c.getResources(), pic.still) : ownCopy(p.url, pic);
+            if (d == null) return null;
+            d.setBounds(0, 0, Math.max(1, Math.round(size * (pic.w / (float) pic.h))), size);
+        }
+        return new Badges.Span(d, gap, on);
+    }
+
+    /** Nothing, in a badge's place until its picture comes. */
+    private static Badges.Span noBadge() {
+        Drawable none = new android.graphics.drawable.ColorDrawable(0);
+        none.setBounds(0, 0, 0, 0);
+        return new Badges.Span(none, 0, () -> false);
+    }
+
+    /**
+     * The line as shown: badges (when on), the name in its colour and bold, then the message with its emote pictures.
+     * A picture that isn't loaded leaves its place marked ({@link Pending}; {@code m.pending} says so): a profile
+     * picture shows the chatter's initial meanwhile, an emote its name.
+     */
     static SpannableStringBuilder spannable(Context c, String user, int color, Rendered m, Store store) {
         SpannableStringBuilder b = new SpannableStringBuilder();
         float textPx = store.chatSize() * c.getResources().getDisplayMetrics().scaledDensity;
         if (m.badges != null) for (Part p : m.badges) {
             Pic pic = m.pictures.get(p.url);
-            if (pic == null) continue;
             boolean avatar = Badges.AVATAR.equals(p.text);
-            int size = Math.round(textPx * (avatar ? 1.3f : 1.1f));
-            Drawable d;
-            if (avatar) { // a profile picture: round, its still picture
-                if (pic.still == null) continue;
-                d = round(c, pic.still, size);
-            } else { // a moving picture is shared with other lines at emote size, so a badge uses a copy of its own
-                d = pic.moving == null ? new BitmapDrawable(c.getResources(), pic.still) : ownCopy(p.url, pic);
-                if (d == null) continue;
-                d.setBounds(0, 0, Math.max(1, Math.round(size * (pic.w / (float) pic.h))), size);
+            java.util.function.BooleanSupplier on = avatar ? store::chatAvatars : store::chatBadges;
+            int gap = Math.round(textPx * (avatar ? 0.35f : 0.25f));
+            Badges.Span span = pic == null ? null : badgeSpan(c, p, pic, avatar, textPx, gap, on);
+            Pending wait = null;
+            if (pic == null) { // not here yet: its place is kept
+                String initial = avatar ? Badges.initial(user, color) : null;
+                Pic drawn = initial == null ? null : inMemory(initial);
+                span = drawn == null ? noBadge() : badgeSpan(c, p, drawn, true, textPx, gap, on);
+                wait = new Pending(p.url, avatar ? Pending.AVATAR : Pending.BADGE, span, on);
             }
-            b.append("\uFFFC");
-            b.setSpan(new Badges.Span(d, Math.round(textPx * (avatar ? 0.35f : 0.25f)), avatar ? store::chatAvatars : store::chatBadges),
-                    b.length() - 1, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (span == null) continue;
+            b.append("￼");
+            b.setSpan(span, b.length() - 1, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (wait != null) {
+                b.setSpan(wait, b.length() - 1, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                m.pending = true;
+            }
         }
         int name = b.length();
         b.append(user);
         b.setSpan(new ForegroundColorSpan(color), name, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         b.setSpan(new StyleSpan(Typeface.BOLD), name, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         b.append("  ");
-        int h = Math.round(textPx * 1.6f);
         int supportFrom = -1; // the support label so far: one Label over all of it, pictures included
         for (Part p : m.parts) {
             if (supportFrom >= 0 && !p.support) {
@@ -1121,23 +1635,23 @@ final class Emotes {
             if (p.support && supportFrom < 0) supportFrom = b.length();
             Pic pic = p.emote() ? m.pictures.get(p.url) : null;
             if (pic == null) {
+                int start = b.length();
                 b.append(p.text);
+                if (p.emote() && b.length() > start) { // shown as its name until the picture comes
+                    b.setSpan(new Pending(p.url, p.support ? Pending.SUPPORT : Pending.EMOTE, null, null), start, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    m.pending = true;
+                }
                 continue;
             }
             int start = b.length();
             b.append(p.text.isEmpty() ? "￼" : p.text);
             if (p.support) { // the channel's own picture for it, as big as a badge
-                Drawable d = pic.moving == null ? new BitmapDrawable(c.getResources(), pic.still) : ownCopy(p.url, pic);
+                Badges.Span d = badgeSpan(c, p, pic, false, textPx, 0, () -> true);
                 if (d == null) continue; // its emoji stays
-                int size = Math.round(textPx * 1.1f);
-                d.setBounds(0, 0, Math.max(1, Math.round(size * (pic.w / (float) pic.h))), size);
-                b.setSpan(new Badges.Span(d, 0, () -> true), start, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                b.setSpan(d, start, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 continue;
             }
-            Drawable d = pic.moving != null ? pic.moving : new BitmapDrawable(c.getResources(), pic.still);
-            int w = Math.max(1, Math.round(h * (pic.w / (float) pic.h)));
-            d.setBounds(0, 0, w, h);
-            b.setSpan(new ImageSpan(d, ImageSpan.ALIGN_BOTTOM), start, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            b.setSpan(emoteSpan(c, pic, textPx), start, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         if (supportFrom >= 0) b.setSpan(new Support.Label(), supportFrom, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         return b;

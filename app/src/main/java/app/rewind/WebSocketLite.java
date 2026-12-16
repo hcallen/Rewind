@@ -24,14 +24,119 @@ final class WebSocketLite implements AutoCloseable {
     private final OutputStream out;
     private final SecureRandom rnd = new SecureRandom();
 
-    WebSocketLite(String host, String path, int readTimeoutMs) throws IOException {
-        Socket s = SSLSocketFactory.getDefault().createSocket(host, 443);
+    /** A server that doesn't answer while connecting or greeting is given up on after this long. */
+    static final int CONNECT_MS = 10_000;
+
+    /**
+     * A TLS connection to {@code host}, its certificate checked to be the host's (a raw TLS socket doesn't check whose
+     * it got). Connecting and the TLS greeting each give up after {@link #CONNECT_MS}; reads after that wait
+     * {@code readTimeoutMs}. For every chat socket (this one's, and Twitch's IRC).
+     */
+    static Socket tls(String host, int port, int readTimeoutMs) throws IOException {
+        return tls(host, port, CONNECT_MS, readTimeoutMs);
+    }
+
+    static Socket tls(String host, int port, int connectMs, int readTimeoutMs) throws IOException {
+        Socket plain = new Socket();
         try {
-            // A raw TLS socket doesn't check whose certificate it got: make sure it's the host's.
-            if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, ((SSLSocket) s).getSession())) {
+            plain.connect(new java.net.InetSocketAddress(host, port), connectMs);
+            plain.setSoTimeout(connectMs); // the greeting can't hang either
+            SSLSocket s = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault()).createSocket(plain, host, port, true);
+            s.startHandshake();
+            if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, s.getSession())) {
                 throw new IOException("Unexpected certificate for " + host);
             }
             s.setSoTimeout(readTimeoutMs);
+            return s;
+        } catch (IOException | RuntimeException e) {
+            try {
+                plain.close();
+            } catch (IOException ignored) {
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * A connection gone quiet: the first silence asks the server whether it's still there, and only a second one in a
+     * row, with nothing heard in between, gives up on it. So a quiet chat isn't connected anew every time nobody speaks.
+     */
+    static final class Quiet {
+        private boolean asked;
+
+        /** Nothing came for the read timeout: true to ask the server (once), false when it was already asked. */
+        boolean ask() {
+            if (asked) return false;
+            asked = true;
+            return true;
+        }
+
+        /** Something came: it's there. */
+        void heard() {
+            asked = false;
+        }
+    }
+
+    private final Quiet quiet = new Quiet();
+
+    /**
+     * Lines of text off a connection with a read timeout. A timeout part-way through a line keeps what was read of
+     * it, and the next read finishes it (BufferedReader would drop that part and hand on the rest as a line of its own).
+     */
+    static final class Lines {
+        private static final int LONGEST = 1 << 20;
+        private final java.io.Reader in;
+        private final StringBuilder partial = new StringBuilder();
+        private final char[] buf = new char[8192];
+        private int pos, end;
+
+        Lines(java.io.Reader in) {
+            this.in = in;
+        }
+
+        /** The next line without its line end, or null at the end of the connection. */
+        String readLine() throws IOException {
+            while (true) {
+                while (pos < end) {
+                    char c = buf[pos++];
+                    if (c == '\n') {
+                        int n = partial.length();
+                        if (n > 0 && partial.charAt(n - 1) == '\r') partial.setLength(n - 1);
+                        String line = partial.toString();
+                        partial.setLength(0);
+                        return line;
+                    }
+                    if (partial.length() >= LONGEST) throw new IOException("Line too long");
+                    partial.append(c);
+                }
+                int n = in.read(buf, 0, buf.length); // a timeout here keeps the line so far
+                if (n < 0) {
+                    if (partial.length() == 0) return null;
+                    String line = partial.toString();
+                    partial.setLength(0);
+                    return line;
+                }
+                pos = 0;
+                end = n;
+            }
+        }
+    }
+
+    /**
+     * After {@link #receiveOrQuiet} returned null: asks the server whether it's there, with {@code text} (a chat
+     * server's own ping) or, null, a WebSocket ping. False when it was asked already and nothing has come since:
+     * time to connect anew.
+     */
+    boolean ask(String text) throws IOException {
+        if (!quiet.ask()) return false;
+        if (text == null) sendFrame(0x9, new byte[0]);
+        else send(text);
+        return true;
+    }
+
+    WebSocketLite(String host, String path, int readTimeoutMs) throws IOException {
+        Socket s = tls(host, 443, readTimeoutMs);
+        try {
             byte[] key = new byte[16];
             rnd.nextBytes(key);
             String req = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nUser-Agent: " + Http.UA
@@ -110,6 +215,7 @@ final class WebSocketLite implements AutoCloseable {
                 if (quietOk && !fragments.pending()) return null; // between messages: nothing was cut short
                 throw e;
             }
+            quiet.heard(); // anything at all, a pong too: the server is there
             int b1 = in.readUnsignedByte();
             int opcode = b0 & 0x0F;
             long len = b1 & 0x7F;

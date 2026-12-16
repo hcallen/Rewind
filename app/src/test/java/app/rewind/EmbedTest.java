@@ -13,7 +13,7 @@ import static org.junit.Assert.assertTrue;
 public class EmbedTest {
     @Test
     public void twitchSwitching() throws Exception {
-        String html = Embed.twitch("first", null, 0, false);
+        String html = Embed.twitch("first", null, 0, false, 0);
         String script = html.substring(html.indexOf("<script>") + "<script>".length(), html.lastIndexOf("</script>"));
         runScript("/twitch-switch.js", script);
     }
@@ -21,7 +21,7 @@ public class EmbedTest {
     /** A YouTube video its channel won't let play embedded is reported, so it plays on YouTube's own page. */
     @Test
     public void youtubeEmbeddingOff() throws Exception {
-        String html = Embed.youtube("abcdefghijk", 0, false, true);
+        String html = Embed.youtube("abcdefghijk", 0, false, true, 0);
         String script = html.substring(html.indexOf("<script>") + "<script>".length(), html.indexOf("</script>"));
         runScript("/youtube-noembed.js", script);
         assertEquals("https://m.youtube.com/watch?v=abcdefghijk&t=95s", WebStream.youTubePageUrl("abcdefghijk", 95_400));

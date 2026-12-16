@@ -248,9 +248,14 @@ final class YouTubeWeb {
         return "";
     }
 
+    private static final Pattern AGO = Pattern.compile("(\\d+)\\s+(second|minute|hour|day|week|month|year)");
+
+    private static final Pattern SUBSCRIBERS = Pattern.compile("\"([\\d.,]+[KMB]?) subscribers\"");
+    private static final Pattern BROWSE_ID = Pattern.compile("\"browseId\":\"(UC[\\w-]{22})\"");
+
     /** "Streamed 3 days ago" → roughly when. */
     private static long ago(String s) {
-        Matcher m = Pattern.compile("(\\d+)\\s+(second|minute|hour|day|week|month|year)").matcher(s.toLowerCase(Locale.ROOT));
+        Matcher m = AGO.matcher(s.toLowerCase(Locale.ROOT));
         if (!m.find() || m.group(1).length() > 6) return 0;
         long n = Long.parseLong(m.group(1));
         long unit;
@@ -322,11 +327,18 @@ final class YouTubeWeb {
         final List<Video> videos = new ArrayList<>();
     }
 
+    /** The two ways a page writes each <meta> tag Rewind reads (its name first, or its content first), made once. */
+    private static final Map<String, Pattern[]> META = new java.util.concurrent.ConcurrentHashMap<>();
+
     private static String meta(String html, String prop) {
-        Matcher m = Pattern.compile("<meta[^>]+(?:property|name)=[\"']" + Pattern.quote(prop) + "[\"'][^>]+content=[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE).matcher(html);
-        if (m.find()) return J.html(m.group(1)).trim();
-        m = Pattern.compile("<meta[^>]+content=[\"']([^\"']+)[\"'][^>]+(?:property|name)=[\"']" + Pattern.quote(prop) + "[\"']", Pattern.CASE_INSENSITIVE).matcher(html);
-        return m.find() ? J.html(m.group(1)).trim() : "";
+        Pattern[] ps = META.computeIfAbsent(prop, k -> new Pattern[]{
+                Pattern.compile("<meta[^>]+(?:property|name)=[\"']" + Pattern.quote(k) + "[\"'][^>]+content=[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE),
+                Pattern.compile("<meta[^>]+content=[\"']([^\"']+)[\"'][^>]+(?:property|name)=[\"']" + Pattern.quote(k) + "[\"']", Pattern.CASE_INSENSITIVE)});
+        for (Pattern p : ps) {
+            Matcher m = p.matcher(html);
+            if (m.find()) return J.html(m.group(1)).trim();
+        }
+        return "";
     }
 
     private static String pageTitle(String html, JSONObject d) {
@@ -391,7 +403,7 @@ final class YouTubeWeb {
         if (c.name.isEmpty()) c.name = pageTitle(h, d);
         if (c.avatar.isEmpty()) c.avatar = pageAvatar(h);
         Object header = d.opt("header");
-        Matcher subs = Pattern.compile("\"([\\d.,]+[KMB]?) subscribers\"").matcher(header == null ? "" : header.toString());
+        Matcher subs = SUBSCRIBERS.matcher(header == null ? "" : header.toString());
         if (subs.find()) c.followers = J.count(subs.group(1));
         for (JSONObject v : find(d, "videoWithContextRenderer", new ArrayList<>())) {
             String style = overlay(v);
@@ -418,12 +430,7 @@ final class YouTubeWeb {
             p.videos.add(x);
         }
         p.channel = c;
-        for (Video x : p.videos) {
-            x.channelId = c.id;
-            x.channelLogin = c.login;
-            x.channelName = c.name;
-            x.avatar = c.avatar;
-        }
+        for (Video x : p.videos) x.by(c);
         return p;
     }
 
@@ -553,31 +560,26 @@ final class YouTubeWeb {
         return out;
     }
 
-    /** "@handle" → channel (id, name and picture in one request). */
+    /** The channel's page ("@handle", "c/Name" or "user/Name") → channel (id, name and picture in one request). */
     static Channel resolveChannel(String handle) throws IOException {
         String h = html(handle);
         JSONObject d = data(h);
         JSONObject md = d.optJSONObject("metadata") == null ? null : d.optJSONObject("metadata").optJSONObject("channelMetadataRenderer");
         String id = md == null ? "" : J.str(md, "externalId");
         if (id.isEmpty()) {
-            Matcher m = Pattern.compile("\"browseId\":\"(UC[\\w-]{22})\"").matcher(h);
+            Matcher m = BROWSE_ID.matcher(h);
             if (m.find()) id = m.group(1);
         }
         if (id.isEmpty()) throw new IOException("No YouTube channel called " + handle);
         Channel c = new Channel();
         c.service = Service.YOUTUBE;
         c.id = id;
-        c.login = handle;
+        c.login = handle.startsWith("@") ? handle : id; // an old-style link names the page, not the channel's handle
         c.name = md == null ? "" : J.str(md, "title");
         c.avatar = md == null ? "" : lastThumb(md.optJSONObject("avatar"));
         if (c.name.isEmpty()) c.name = pageTitle(h, d);
         if (c.avatar.isEmpty()) c.avatar = pageAvatar(h);
         return c;
-    }
-
-    /** "@handle" → channel id. */
-    static String resolve(String handle) throws IOException {
-        return resolveChannel(handle).id;
     }
 
     private static final Pattern PUBLISHED = Pattern.compile("<published>([^<]+)</published>");
@@ -595,11 +597,5 @@ final class YouTubeWeb {
             if (m.find()) newest = Math.max(newest, J.utc(m.group(1)));
         }
         return newest;
-    }
-
-    static Map<String, Channel> byId(List<Channel> list) {
-        Map<String, Channel> m = new LinkedHashMap<>();
-        for (Channel c : list) m.put(c.id, c);
-        return m;
     }
 }

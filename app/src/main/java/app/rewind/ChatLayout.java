@@ -186,10 +186,6 @@ final class ChatLayout {
         return pos.equals("left") || pos.equals("right");
     }
 
-    private static boolean side(String pos) {
-        return isSide(pos);
-    }
-
     private static int width(Context c, int size) {
         return Math.round(c.getResources().getDisplayMetrics().widthPixels * WIDTH[Math.max(0, Math.min(3, size))]);
     }
@@ -231,7 +227,7 @@ final class ChatLayout {
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) chat.getLayoutParams();
         if (lp == null) lp = new FrameLayout.LayoutParams(w, ViewGroup.LayoutParams.MATCH_PARENT);
         lp.width = w;
-        if (side(pos)) {
+        if (isSide(pos)) {
             lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
             lp.gravity = (pos.equals("left") ? Gravity.START : Gravity.END) | Gravity.TOP;
             lp.setMargins(0, 0, 0, 0);
@@ -241,10 +237,10 @@ final class ChatLayout {
             lp.setMargins(m, m, m, m);
         }
         chat.setLayoutParams(lp);
-        chat.setAlpha(side(pos) || overVideo ? 1f : 0.92f);
+        chat.setAlpha(isSide(pos) || overVideo ? 1f : 0.92f);
         if (video != null) {
             ViewGroup.MarginLayoutParams v = (ViewGroup.MarginLayoutParams) video.getLayoutParams();
-            boolean push = on && !overVideo && side(pos);
+            boolean push = on && !overVideo && isSide(pos);
             v.leftMargin = push && pos.equals("left") ? w : 0;
             v.rightMargin = push && pos.equals("right") ? w : 0;
             video.setLayoutParams(v);
@@ -256,8 +252,8 @@ final class ChatLayout {
         if (!on || columnOn()) return new int[]{0, 0};
         Context c = within.getContext();
         String pos = store.chatPosition();
-        int w = widthIn(within, store) + (side(pos) ? 0 : Ui.dp(c, 18));
-        boolean bottomOrSide = side(pos) || pos.startsWith("bottom");
+        int w = widthIn(within, store) + (isSide(pos) ? 0 : Ui.dp(c, 18));
+        boolean bottomOrSide = isSide(pos) || pos.startsWith("bottom");
         if (!bottomOrSide) return new int[]{0, 0};
         return pos.endsWith("left") ? new int[]{w, 0} : new int[]{0, w};
     }

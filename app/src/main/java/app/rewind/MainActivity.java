@@ -45,8 +45,14 @@ public class MainActivity extends Activity {
         LinearLayout row;
         List<Video> videos = new ArrayList<>();
         String lastKeys = "";
-        long lastLoad;
+        /** When the row is next loaded (0: now). Five minutes after a load; a minute after one where a channel didn't answer. */
+        long nextLoad;
         int gen;
+        /** Each channel's streams as last loaded, and when it may be asked again: a channel that fails keeps its streams. */
+        final Map<String, List<Video>> byChannel = new HashMap<>();
+        final Map<String, Long> retryAt = new HashMap<>();
+        /** Where each service's channels carry on at the next load: more than a load's worth of follows take turns. */
+        final Map<Service, Integer> turn = new EnumMap<>(Service.class);
     }
     private TextView liveStatus;
     private boolean followLoading;
@@ -171,7 +177,7 @@ public class MainActivity extends Activity {
         side.item(R.drawable.ic_phone, "Phone & computer", () -> PhoneActivity.open(this));
         side.item(R.drawable.ic_settings, "Settings", () -> startActivity(new Intent(this, SettingsActivity.class)));
         side.item(R.drawable.ic_refresh, "Refresh", () -> {
-            pastAll.lastLoad = 0;
+            pastAll.nextLoad = 0;
             loadFollowing();
             manualRefresh = true; // the pill says so even with the top-right note off
             showLiveClock();
@@ -345,7 +351,7 @@ public class MainActivity extends Activity {
                         StringBuilder names = new StringBuilder();
                         for (Channel c : live) names.append(names.length() == 0 ? "" : ", ").append(c.name);
                         main.post(() -> {
-                            if (gone()) return;
+                            if (!startScreenOpens()) return;
                             Ui.notice(this, I18n.f("Back to %s", names));
                             MultiView.reopenLast(this, multi, live);
                         });
@@ -360,7 +366,7 @@ public class MainActivity extends Activity {
                         Channel c = Provider.of(r.service).channel(r.id);
                         if (c != null && c.live) {
                             main.post(() -> {
-                                if (gone()) return;
+                                if (!startScreenOpens()) return;
                                 Ui.notice(this, I18n.f("Back to %s", c.name));
                                 Ui.openLive(this, c);
                             });
@@ -371,6 +377,22 @@ public class MainActivity extends Activity {
                 }
             });
         }
+    }
+
+    /** Home has had the window's focus at some point (so losing it means another screen is in front). */
+    private boolean everFocused;
+
+    private boolean startScreenOpens() {
+        return !gone() && startScreenOpens(touched, hasWindowFocus(), everFocused);
+    }
+
+    /**
+     * The channels were checked: does "When Rewind starts" still open its stream? Not once a key was pressed on home,
+     * nor with another screen in front (a stream opened meanwhile): it would start over whatever was picked.
+     * Home not having been in front yet is fine: a quick answer can come before the first frame.
+     */
+    static boolean startScreenOpens(boolean touched, boolean focused, boolean everFocused) {
+        return !touched && (focused || !everFocused);
     }
 
     private LinearLayout section(String id) {
@@ -437,7 +459,7 @@ public class MainActivity extends Activity {
         String shown = shownServices();
         if (lastShown != null && !lastShown.equals(shown)) {
             lastShown = shown;
-            pastAll.lastLoad = 0;
+            pastAll.nextLoad = 0;
             fillContinue();
             fillWatchLater();
             fillPast();
@@ -492,15 +514,11 @@ public class MainActivity extends Activity {
         LiveState.Snapshot snap = LiveState.newerThan(seenSavedAt);
         long interval = Store.liveCheckSec() * 1000L;
         if (snap == null || snap.age() > interval - 10_000 || !followKeys().equals(lastFollowKeys)) return false;
+        java.util.Set<String> mine = new java.util.HashSet<>(); // not channels of a service that was turned off since
+        for (Store.Followed f : store.allFollowed()) if (Provider.usable(f.service)) mine.add(LiveState.key(f));
+        if (!snap.covers(mine)) return false; // a service didn't answer it, or was turned on since: home asks itself
         seenSavedAt = snap.at;
-        Map<String, Channel> m = fresh == null ? new HashMap<>() : new HashMap<>(fresh);
-        for (Store.Followed f : store.allFollowed()) {
-            String k = f.key().toLowerCase(java.util.Locale.ROOT);
-            Channel c = snap.live.get(k);
-            if (c != null) m.put(k, c);
-            else if (m.get(k) != null && m.get(k).live) m.remove(k); // live then, not now
-        }
-        fresh = m;
+        fresh = LiveState.adopt(fresh, snap.live, mine);
         lastFollowLoad = snap.at;
         liveRefreshedAt = snap.at;
         showLiveClock();
@@ -561,7 +579,7 @@ public class MainActivity extends Activity {
      */
     private void steady(Runnable fill) {
         View f = getCurrentFocus();
-        if (f == null || holdKeys || !isInside(f, col) || (side != null && side.contains(f))) {
+        if (f == null || holdKeys || !Ui.isInside(f, col) || (side != null && side.contains(f))) {
             fill.run();
             return;
         }
@@ -618,6 +636,7 @@ public class MainActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
+        if (focused) everFocused = true;
         // A launch interrupted by another screen can release the key lock before Home is visible.
         if (focused && startFocusSet && !holdKeys) startup.ready();
     }
@@ -734,7 +753,7 @@ public class MainActivity extends Activity {
         View focused = getCurrentFocus();
         Service focusedTag = null;
         boolean hadAllFocus = false;
-        if (focused != null && isInside(focused, bar)) {
+        if (focused != null && Ui.isInside(focused, bar)) {
             Object tag = focused.getTag();
             if (tag instanceof Service) focusedTag = (Service) tag;
             else hadAllFocus = true;
@@ -843,7 +862,7 @@ public class MainActivity extends Activity {
             if (ended.isEmpty() && stillLive.isEmpty()) return;
             main.post(() -> {
                 if (gone()) return;
-                for (Channel c : stillLive) store.liveProgressFor(c); // the same stream, still on: live again
+                for (Channel c : stillLive) store.markLiveAgain(c); // the same stream, still on: live again
                 for (Map.Entry<Store.Progress, Long> e : ended.entrySet()) {
                     store.markEnded(e.getKey().video, e.getValue()); // now a past stream, with its full length when that's known
                 }
@@ -924,7 +943,7 @@ public class MainActivity extends Activity {
 
     /** True when the highlight is in this row; remembers on which tile, for {@link #restoreFocus}. */
     private boolean holdFocus(View focused, ViewGroup row) {
-        if (focused == null || !isInside(focused, row)) return false;
+        if (focused == null || !Ui.isInside(focused, row)) return false;
         Spot sp = new Spot();
         for (View v = focused; v != row; v = (View) v.getParent()) {
             sp.path.add(0, ((ViewGroup) v.getParent()).indexOfChild(v));
@@ -1057,14 +1076,7 @@ public class MainActivity extends Activity {
             Map<Service, Integer> followCounts = new EnumMap<>(Service.class);
             for (Store.Followed f : list) {
                 Channel c = fresh == null ? null : fresh.get(f.key().toLowerCase(java.util.Locale.ROOT));
-                if (c == null) {
-                    c = new Channel();
-                    c.service = f.service;
-                    c.id = f.id;
-                    c.login = f.id;
-                    c.name = f.name;
-                    c.avatar = f.avatar;
-                }
+                if (c == null) c = f.channel();
                 followCounts.put(c.service, (followCounts.get(c.service) == null ? 0 : followCounts.get(c.service)) + 1);
                 if (c.live) {
                     live.add(c);
@@ -1266,14 +1278,7 @@ public class MainActivity extends Activity {
                 Store.Followed f = byKey.get(k);
                 if (f == null || !Provider.shown(f.service)) continue;
                 Channel c = fresh == null ? null : fresh.get(k);
-                if (c == null) {
-                    c = new Channel();
-                    c.service = f.service;
-                    c.id = f.id;
-                    c.login = f.id;
-                    c.name = f.name;
-                    c.avatar = f.avatar;
-                }
+                if (c == null) c = f.channel();
                 (c.live ? live : off).add(c);
             }
             if (live.isEmpty() && off.isEmpty()) continue;
@@ -1383,10 +1388,94 @@ public class MainActivity extends Activity {
     private static final Map<String, List<Video>> groupVideos = new java.util.concurrent.ConcurrentHashMap<>();
     private static final Map<String, Long> groupRetryAt = new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** How long a channel's loaded past streams are good for; one that didn't answer is asked again after a minute. */
+    private static final long PAST_EVERY_MS = 5 * 60_000, PAST_RETRY_MS = 60_000;
+
     static void cacheGroup(Map<String, List<Video>> cache, Map<String, Long> retry, String key,
                            List<Video> videos, long now) {
         if (videos != null) cache.put(key, videos);
-        retry.put(key, now + (videos == null ? 60_000 : 5 * 60_000));
+        retry.put(key, now + (videos == null ? PAST_RETRY_MS : PAST_EVERY_MS));
+    }
+
+    /**
+     * One load's answers for the channels {@code keys} (null: that channel didn't answer), put with what's kept of them:
+     * returns every channel's streams in the channels' order, a failed channel's as they were before. Channels no
+     * longer asked for (unfollowed) are forgotten.
+     */
+    static List<Video> keepLoaded(Map<String, List<Video>> cache, Map<String, Long> retry, List<String> keys,
+                                  List<List<Video>> got, long now) {
+        return keepLoaded(cache, retry, keys, keys, got, now);
+    }
+
+    /**
+     * The same where only some of the channels kept were asked this time ({@code asked}, answers in {@code got}):
+     * the others keep what they had, and channels no longer in {@code kept} are forgotten.
+     */
+    static List<Video> keepLoaded(Map<String, List<Video>> cache, Map<String, Long> retry, java.util.Collection<String> kept,
+                                  List<String> asked, List<List<Video>> got, long now) {
+        cache.keySet().retainAll(kept);
+        retry.keySet().retainAll(kept);
+        for (int i = 0; i < asked.size(); i++) cacheGroup(cache, retry, asked.get(i), got.get(i), now);
+        List<Video> all = new ArrayList<>(); // in the order of the channels kept
+        for (String k : kept) {
+            List<Video> have = cache.get(k);
+            if (have != null) all.addAll(have);
+        }
+        return all;
+    }
+
+    /** Follows grouped by service, in the services' order. */
+    static Map<Service, List<Store.Followed>> byService(List<Store.Followed> list) {
+        Map<Service, List<Store.Followed>> bySvc = new EnumMap<>(Service.class);
+        for (Store.Followed f : list) {
+            List<Store.Followed> l = bySvc.get(f.service);
+            if (l == null) bySvc.put(f.service, l = new ArrayList<>());
+            l.add(f);
+        }
+        return bySvc;
+    }
+
+    /** How many followed channels one Past streams load asks. */
+    static final int PAST_CHANNELS = 16;
+
+    /**
+     * Up to {@code max} items, one from each list in turn, each list starting at {@code start[i]} and wrapping
+     * round; {@code start} is moved on past what was taken, so the next call carries on where this one stopped.
+     * Lists shorter than their share give way to the others (a service with two channels never holds up one with forty).
+     */
+    static <T> List<T> takeTurns(List<List<T>> lists, int[] start, int max) {
+        List<T> out = new ArrayList<>();
+        int[] taken = new int[lists.size()];
+        for (boolean any = true; any && out.size() < max; ) {
+            any = false;
+            for (int i = 0; i < lists.size() && out.size() < max; i++) {
+                List<T> l = lists.get(i);
+                if (taken[i] >= l.size()) continue;
+                out.add(l.get((Math.floorMod(start[i], l.size()) + taken[i]) % l.size()));
+                taken[i]++;
+                any = true;
+            }
+        }
+        for (int i = 0; i < lists.size(); i++) if (!lists.get(i).isEmpty()) start[i] = Math.floorMod(start[i] + taken[i], lists.get(i).size());
+        return out;
+    }
+
+    /** When the first of those channels may be asked again ({@code none} when there are none). */
+    static long earliest(Map<String, Long> retry, long none) {
+        return earliest(retry, retry.keySet(), none);
+    }
+
+    /**
+     * The same over the channels just asked only. With more follows than one load asks, the others' times ran out long
+     * ago (they wait their turn), and counting them would load the row again at every live check.
+     */
+    static long earliest(Map<String, Long> retry, java.util.Collection<String> asked, long none) {
+        long at = Long.MAX_VALUE;
+        for (String k : asked) {
+            Long t = retry.get(k);
+            if (t != null) at = Math.min(at, t);
+        }
+        return at == Long.MAX_VALUE ? none : at;
     }
     private boolean groupsLoading;
 
@@ -1404,14 +1493,7 @@ public class MainActivity extends Activity {
                 Long at = groupRetryAt.get(k);
                 if (at != null && now < at) continue;
                 Channel c = fresh == null ? null : fresh.get(k);
-                if (c == null) {
-                    c = new Channel();
-                    c.service = f.service;
-                    c.id = f.id;
-                    c.login = f.id;
-                    c.name = f.name;
-                    c.avatar = f.avatar;
-                }
+                if (c == null) c = f.channel();
                 targets.add(c);
                 tkeys.add(k);
             }
@@ -1425,20 +1507,20 @@ public class MainActivity extends Activity {
             try {
                 List<Future<List<Video>>> fs = new ArrayList<>();
                 for (Channel c : targets) fs.add(pool.submit(() -> Provider.of(c.service).videos(c)));
-                for (int i = 0; i < targets.size(); i++) {
+                boolean finished = Workers.inTurn(fs, 0, (i, videos) -> {
                     String k = tkeys.get(i);
-                    List<Video> mine = new ArrayList<>();
-                    try {
-                        for (Video v : fs.get(i).get()) if (!v.live && mine.size() < 5) mine.add(v);
-                    } catch (Exception ignored) {
+                    if (videos == null) {
                         // Keep the cached row and retry after one minute.
                         cacheGroup(groupVideos, groupRetryAt, k, null, System.currentTimeMillis());
-                        continue;
+                        return;
                     }
+                    List<Video> mine = new ArrayList<>();
+                    for (Video v : videos) if (!v.live && mine.size() < 5) mine.add(v);
                     Collections.sort(mine, (x, y) -> Long.compare(y.startedAt, x.startedAt));
                     cacheGroup(groupVideos, groupRetryAt, k, mine, System.currentTimeMillis());
                     all.addAll(mine);
-                }
+                });
+                if (!finished) return; // home was closed: stop waiting for the rest
             } finally {
                 pool.shutdownNow();
             }
@@ -1568,51 +1650,27 @@ public class MainActivity extends Activity {
         followLoading = true;
         showLiveClock();
         fillFollowing();
-        Map<Service, List<Store.Followed>> byService = new EnumMap<>(Service.class);
         List<Store.Followed> all = new ArrayList<>(list);
         all.addAll(extra);
-        for (Store.Followed f : all) {
-            if (!Provider.usable(f.service)) continue;
-            List<Store.Followed> l = byService.get(f.service);
-            if (l == null) byService.put(f.service, l = new ArrayList<>());
-            l.add(f);
-        }
         io.execute(() -> {
-            Workers.Batch pool = Workers.batch();
-            Map<String, Channel> out = new HashMap<>();
-            try {
-                List<Future<List<Channel>>> fs = new ArrayList<>();
-                for (Map.Entry<Service, List<Store.Followed>> e : byService.entrySet()) {
-                    fs.add(pool.submit(() -> {
-                        long t0 = android.os.SystemClock.uptimeMillis();
-                        try {
-                            List<Channel> got = Provider.of(e.getKey()).refresh(e.getValue());
-                            Diagnostics.serviceChecked(e.getKey(), android.os.SystemClock.uptimeMillis() - t0);
-                            main.post(() -> serviceAnswered(gen, got)); // each service shows as soon as it answers
-                            return got;
-                        } catch (Exception x) {
-                            Diagnostics.serviceChecked(e.getKey(), -1);
-                            throw x;
-                        }
-                    }));
-                }
-                for (Future<List<Channel>> f : fs) {
-                    try {
-                        for (Channel c : f.get()) out.put(c.key().toLowerCase(java.util.Locale.ROOT), c);
-                    } catch (Exception ignored) {
-                    }
-                }
-            } finally {
-                pool.shutdownNow();
-            }
+            // Always a new check here (home decides for itself when a saved one will do); the others then share it.
+            LiveState.Result r = LiveState.check(all, null, 0, 0, (service, got, ms) -> {
+                Diagnostics.serviceChecked(service, ms);
+                if (got != null) main.post(() -> serviceAnswered(gen, got)); // each service shows as soon as it answers
+            });
+            if (r.interrupted) return; // home was closed: nothing to show it on
             main.post(() -> {
                 if (gen != followGen || gone()) return;
                 followLoading = false;
                 startup.checked();
-                liveRefreshedAt = System.currentTimeMillis();
+                if (r.answered) { // not when every service failed: the note keeps saying when home last really knew
+                    liveRefreshedAt = System.currentTimeMillis();
+                    if (r.at > 0) seenSavedAt = r.at;
+                }
                 showLiveClock();
-                store.refreshFollowedBatch(out);
-                seenSavedAt = LiveState.save(out);
+                store.refreshFollowedBatch(r.channels);
+                // A service that failed keeps what it showed before, instead of all its channels going offline.
+                Map<String, Channel> out = r.over(fresh);
                 fresh = out;
                 if (store.preload() && lastFollowKeys.equals(followKeys())) {
                     List<Channel> preload = new ArrayList<>();
@@ -1720,74 +1778,71 @@ public class MainActivity extends Activity {
         String keyStr = keys.toString();
         if (list.isEmpty()) {
             st.videos.clear();
+            st.byChannel.clear();
+            st.retryAt.clear();
             st.lastKeys = "";
             fillPast(st);
             return;
         }
-        if (!force && keyStr.equals(st.lastKeys) && System.currentTimeMillis() - st.lastLoad < 5 * 60_000) {
+        if (!force && keyStr.equals(st.lastKeys) && System.currentTimeMillis() < st.nextLoad) {
             fillPast(st);
             return;
         }
         st.lastKeys = keyStr;
-        st.lastLoad = System.currentTimeMillis();
+        st.nextLoad = System.currentTimeMillis() + PAST_EVERY_MS; // until the answers say otherwise
         final int gen = ++st.gen;
         final List<Channel> targets = new ArrayList<>();
+        final List<String> tkeys = new ArrayList<>();
         // Round-robin across services so followed channels on smaller-count services (e.g. Kick/YouTube) are always included.
-        Map<Service, List<Store.Followed>> bySvc = new EnumMap<>(Service.class);
-        for (Store.Followed f : list) {
-            List<Store.Followed> l = bySvc.get(f.service);
-            if (l == null) bySvc.put(f.service, l = new ArrayList<>());
-            l.add(f);
+        Map<Service, List<Store.Followed>> bySvc = byService(list);
+        List<Service> svcs = new ArrayList<>(bySvc.keySet());
+        List<List<Store.Followed>> lists = new ArrayList<>();
+        int[] start = new int[svcs.size()];
+        for (int i = 0; i < svcs.size(); i++) {
+            lists.add(bySvc.get(svcs.get(i)));
+            Integer t = st.turn.get(svcs.get(i));
+            start[i] = t == null ? 0 : t;
         }
-        for (int i = 0; targets.size() < 16; i++) {
-            boolean any = false;
-            for (List<Store.Followed> l : bySvc.values()) {
-                if (i < l.size()) {
-                    any = true;
-                    Store.Followed f = l.get(i);
-                    Channel c = fresh == null ? null : fresh.get(f.key().toLowerCase(java.util.Locale.ROOT));
-                    if (c == null) {
-                        c = new Channel();
-                        c.service = f.service;
-                        c.id = f.id;
-                        c.login = f.id;
-                        c.name = f.name;
-                        c.avatar = f.avatar;
-                    }
-                    targets.add(c);
-                    if (targets.size() >= 16) break;
-                }
-            }
-            if (!any) break;
+        for (Store.Followed f : takeTurns(lists, start, PAST_CHANNELS)) {
+            Channel c = fresh == null ? null : fresh.get(f.key().toLowerCase(java.util.Locale.ROOT));
+            if (c == null) c = f.channel();
+            targets.add(c);
+            tkeys.add(f.key().toLowerCase(java.util.Locale.ROOT));
         }
+        for (int i = 0; i < svcs.size(); i++) st.turn.put(svcs.get(i), start[i]);
+        final java.util.Set<String> followedKeys = new java.util.LinkedHashSet<>();
+        for (Store.Followed f : list) followedKeys.add(f.key().toLowerCase(java.util.Locale.ROOT));
         // Each service's channels already come back with their recent streams in one request: keep up to a row's worth.
         final int perChannel = store.pastCount();
         io.execute(() -> {
             Workers.Batch pool = Workers.batch();
-            List<Video> found = new ArrayList<>();
+            final List<List<Video>> got = new ArrayList<>(); // each channel's, null for one that didn't answer
+            for (int i = 0; i < targets.size(); i++) got.add(null);
             try {
                 List<Future<List<Video>>> fs = new ArrayList<>();
                 for (Channel c : targets) fs.add(pool.submit(() -> Provider.of(c.service).videos(c)));
-                for (Future<List<Video>> f : fs) {
-                    try {
-                        int n = 0;
-                        for (Video v : f.get()) {
-                            if (v.live) continue;
-                            found.add(v);
-                            if (++n >= perChannel) break;
-                        }
-                    } catch (Exception ignored) {
+                boolean finished = Workers.inTurn(fs, 0, (i, videos) -> {
+                    if (videos == null) return; // its streams from the last load stay in the row; asked again in a minute
+                    List<Video> mine = new ArrayList<>();
+                    for (Video v : videos) {
+                        if (v.live) continue;
+                        mine.add(v);
+                        if (mine.size() >= perChannel) break;
                     }
-                }
+                    got.set(i, mine);
+                });
+                if (!finished) return; // home was closed: stop waiting for the rest
             } finally {
                 pool.shutdownNow();
             }
-            Collections.sort(found, (a, b) -> Long.compare(b.startedAt, a.startedAt));
-            found = withinAge(found); // all of them: "All" is trimmed when shown, a service pill shows that service's own
-            
-            final List<Video> out = found;
             main.post(() -> {
                 if (gen != st.gen || gone()) return;
+                long now = System.currentTimeMillis();
+                List<Video> found = keepLoaded(st.byChannel, st.retryAt, followedKeys, tkeys, got, now);
+                st.nextLoad = earliest(st.retryAt, tkeys, now + PAST_EVERY_MS);
+                Collections.sort(found, (a, b) -> Long.compare(b.startedAt, a.startedAt));
+                // All of them: "All" is trimmed when shown, a service pill shows that service's own.
+                final List<Video> out = withinAge(found);
                 // Saved entries of streams that have ended since lose their LIVE mark (and learn their full length).
                 st.videos = out;
                 MultiView.seedPastCache(store, out);
@@ -1939,12 +1994,5 @@ public class MainActivity extends Activity {
         }
         if (inSide && k == android.view.KeyEvent.KEYCODE_DPAD_LEFT) return true;
         return false; // Back on the page leaves Rewind
-    }
-
-    private static boolean isInside(View v, View parent) {
-        for (View x = v; x != null; x = x.getParent() instanceof View ? (View) x.getParent() : null) {
-            if (x == parent) return true;
-        }
-        return false;
     }
 }

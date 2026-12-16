@@ -24,8 +24,8 @@ final class TwitchGuide {
         for (String[] s : STEPS) {
             if (b.length() > 0) b.append("\n\n");
             int at = b.length();
-            b.append(s[0]).setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), at, b.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            b.append('\n').append(s[1]);
+            b.append(I18n.t(s[0])).setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), at, b.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            b.append('\n').append(I18n.t(s[1]));
         }
         Sheet.show(a, "Set up Twitch", rows -> rows.add(new Sheet.Row("📱  Phone & computer page", "Shows the QR code and address (http://<tv-ip>:13390/rewind)",
                 () -> PhoneActivity.open(a), false))).note("Step by step", b).hint("▲ ▼  read  ·  OK  choose  ·  BACK  close");

@@ -46,9 +46,7 @@ public class LiveLoadRetryTest {
         String s = DriftTest.src("NativeStream.java");
         assertFalse("a message in English only", java.util.regex.Pattern.compile("showMessage\\(\"").matcher(s).find());
         Set<String> keys = new HashSet<>();
-        java.io.File f = new java.io.File("src/main/assets/i18n.tsv");
-        if (!f.exists()) f = new java.io.File("app/src/main/assets/i18n.tsv");
-        for (String row : new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8).split("\n"))
+        for (String row : Sources.i18n().split("\n"))
             keys.add(row.split("\t", -1)[0]);
         for (String k : new String[]{"Couldn't load the stream (%s).", "%s is offline.", "Playback stopped: %s", "Playback stopped",
                 "Press OK to try again.", "The stream has ended.", "This video can't be played.", "Couldn't load the stream."})

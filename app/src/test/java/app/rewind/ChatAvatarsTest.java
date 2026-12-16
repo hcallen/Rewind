@@ -123,7 +123,7 @@ public class ChatAvatarsTest {
         // Trimmed again while running (it used to be only once, at the first Twitch, Kick or Rumble chat)
         String em = DriftTest.src("Emotes.java");
         assertTrue(em.contains("b.compress(Bitmap.CompressFormat.PNG, 100, out);\n            saved();"));
-        assertTrue(em.contains("if (!tmp.renameTo(f)) return false;\n        saved();"));
+        assertTrue(em.contains("            tmp.delete();\n            return false;\n        }\n        saved();\n        return true;")); // after the file is in place
         assertTrue(em.contains("if (savedSincePrune.incrementAndGet() % PRUNE_EVERY != 0) return;"));
     }
 }

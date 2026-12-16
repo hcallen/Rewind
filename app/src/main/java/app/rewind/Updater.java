@@ -92,24 +92,35 @@ final class Updater {
             throw e;
         }
         prefs().edit().putLong("updateCheckedAt", System.currentTimeMillis()).apply();
-        JSONObject o = (JSONObject) raw;
+        if (!(raw instanceof JSONObject)) throw new IOException("GitHub answered with something other than a release.");
+        return releaseFrom((JSONObject) raw, BuildConfig.VERSION_NAME);
+    }
+
+    /**
+     * The release GitHub describes, or null when it isn't newer than `current`. Its APK is the one named
+     * Rewind.apk; any other .apk only when the release has no Rewind.apk.
+     */
+    static Release releaseFrom(JSONObject o, String current) throws IOException {
         String tag = J.str(o, "tag_name").replaceFirst("^[vV]", "");
-        if (tag.isEmpty() || compare(tag, BuildConfig.VERSION_NAME) <= 0) return null;
+        if (tag.isEmpty() || compare(tag, current) <= 0) return null;
         Release r = new Release();
         r.version = tag;
         r.notes = J.str(o, "body");
         JSONArray assets = o.optJSONArray("assets");
-        if (assets != null) {
-            for (int i = 0; i < assets.length(); i++) {
-                JSONObject a = assets.optJSONObject(i);
-                if (a != null && J.str(a, "name").toLowerCase(java.util.Locale.ROOT).endsWith(".apk")) {
-                    r.apkUrl = J.str(a, "browser_download_url");
-                    r.size = a.optLong("size");
-                    break;
-                }
+        JSONObject pick = null;
+        for (int i = 0; assets != null && i < assets.length(); i++) {
+            JSONObject a = assets.optJSONObject(i);
+            String name = a == null ? "" : J.str(a, "name").toLowerCase(java.util.Locale.ROOT);
+            if (J.str(a == null ? new JSONObject() : a, "browser_download_url").isEmpty()) continue;
+            if (name.equals("rewind.apk")) {
+                pick = a;
+                break;
             }
+            if (pick == null && name.endsWith(".apk")) pick = a;
         }
-        if (r.apkUrl.isEmpty()) throw new IOException("Rewind " + tag + " is out, but its release has no APK yet.");
+        if (pick == null) throw new IOException("Rewind " + tag + " is out, but its release has no APK yet.");
+        r.apkUrl = J.str(pick, "browser_download_url");
+        r.size = pick.optLong("size");
         return r;
     }
 
@@ -150,8 +161,8 @@ final class Updater {
     /** "Rewind X is available": install now or later. */
     static void offer(Activity a, Release r, java.util.concurrent.ExecutorService io) {
         CharSequence notes = readable(a, r.notes);
-        Sheet s = Sheet.show(a, "Rewind " + r.version + " is available", rows -> {
-            rows.add(new Sheet.Row("⬇  Install now", "You have " + BuildConfig.VERSION_NAME + (r.size > 0 ? " · " + (r.size / 1024) + " KB" : "") + " · your follows, settings and keys stay", () -> install(a, r, io), false));
+        Sheet s = Sheet.show(a, I18n.f("Rewind %s is available", r.version), rows -> {
+            rows.add(new Sheet.Row("⬇  Install now", I18n.f("You have %s", BuildConfig.VERSION_NAME) + (r.size > 0 ? " · " + (r.size / 1024) + " KB" : "") + " · " + I18n.t("your follows, settings and keys stay"), () -> install(a, r, io), false));
             rows.add(new Sheet.Row("✕  Not now", null, () -> {
             }, false));
         });

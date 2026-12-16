@@ -39,11 +39,25 @@ final class Workers {
         return new Batch();
     }
 
+    /** The same on threads of the caller's own (emote pictures load on theirs, not on the ones screens fetch with). */
+    static Batch batch(ExecutorService on) {
+        return new Batch(on);
+    }
+
     static final class Batch {
         private final List<Future<?>> started = new ArrayList<>();
+        private final ExecutorService on;
+
+        Batch() {
+            this(NET);
+        }
+
+        Batch(ExecutorService on) {
+            this.on = on;
+        }
 
         synchronized <T> Future<T> submit(Callable<T> task) {
-            Future<T> f = NET.submit(task);
+            Future<T> f = on.submit(task);
             started.add(f);
             return f;
         }
@@ -52,6 +66,56 @@ final class Workers {
             for (Future<?> f : started) f.cancel(true);
             started.clear();
         }
+    }
+
+    /**
+     * Runs every task, at most {@code width} at a time, and waits for them all: one request per followed channel,
+     * a few together rather than in a row. On threads of its own, because the caller is already on a shared one and
+     * waiting there for more of them could leave none free. Results in the tasks' order, null where a task failed.
+     * Interrupted (the check was cancelled): stops what's left and says so.
+     */
+    static <T> List<T> atOnce(int width, List<? extends Callable<T>> tasks) throws java.io.InterruptedIOException {
+        List<T> out = new ArrayList<>(java.util.Collections.nCopies(tasks.size(), (T) null));
+        if (tasks.isEmpty()) return out;
+        ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(Math.max(1, Math.min(width, tasks.size())), r -> {
+            Thread t = new Thread(r, "fetch-some");
+            t.setDaemon(true);
+            return t;
+        });
+        try {
+            List<Future<T>> fs = new ArrayList<>();
+            for (Callable<T> t : tasks) fs.add(pool.submit(t));
+            if (!inTurn(fs, 0, out::set)) throw new java.io.InterruptedIOException("cancelled");
+            return out;
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    /** What {@link #inTurn} hands over for each task: its place and its result, null when it failed or ran out of time. */
+    interface Got<T> {
+        void got(int index, T result);
+    }
+
+    /**
+     * Waits for each task in order and hands over its result. {@code withinMs} over 0: all of them together get that
+     * long, and what hasn't answered by then counts as failed. False when this thread was interrupted (the screen
+     * closed, a newer check started): the waiting stops there instead of going on to the next task.
+     */
+    static <T> boolean inTurn(List<Future<T>> fs, long withinMs, Got<T> each) {
+        long until = withinMs > 0 ? System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(withinMs) : 0;
+        for (int i = 0; i < fs.size(); i++) {
+            T got = null;
+            try {
+                got = withinMs > 0 ? fs.get(i).get(Math.max(0, until - System.nanoTime()), TimeUnit.NANOSECONDS) : fs.get(i).get();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            } catch (Exception failed) { // this one failed, was cancelled or is too slow: the others still count
+            }
+            each.got(i, got);
+        }
+        return true;
     }
 
     /** What {@link #asTheyFinish} hands over each time a task finishes. */
@@ -105,6 +169,66 @@ final class Workers {
             return false;
         } finally {
             pool.shutdownNow();
+        }
+    }
+
+    /**
+     * The wait before connecting again after a connection drops: longer each time it fails (doubled, up to
+     * {@code mostMs}), and back to {@code firstMs} once it has worked. One per connection loop.
+     */
+    static final class Backoff {
+        private final long firstMs, mostMs;
+        private long nextMs;
+
+        Backoff(long firstMs, long mostMs) {
+            this.firstMs = firstMs;
+            this.mostMs = mostMs;
+            nextMs = firstMs;
+        }
+
+        /** It connected: the next failure waits the short time again. */
+        void worked() {
+            nextMs = firstMs;
+        }
+
+        /** How long to wait now; the next one is twice as long, up to the cap. */
+        long next() {
+            long now = nextMs;
+            nextMs = Math.min(mostMs, nextMs * 2);
+            return now;
+        }
+
+        /** Waits {@link #next}; false when interrupted (the caller is being stopped). */
+        boolean pause() {
+            try {
+                Thread.sleep(next());
+                return true;
+            } catch (InterruptedException e) {
+                return false;
+            }
+        }
+    }
+
+    /**
+     * One piece of work per key at a time: whoever asks for the same key meanwhile waits for it to finish, then runs
+     * (and finds what the first one left: a list in memory, a file on disk) instead of doing it at the same time.
+     * Other keys aren't held up.
+     */
+    static final class PerKey {
+        private final java.util.concurrent.ConcurrentHashMap<String, Object> busy = new java.util.concurrent.ConcurrentHashMap<>();
+
+        <T> T run(String key, Callable<T> work) throws Exception {
+            while (true) {
+                Object lock = busy.computeIfAbsent(key, k -> new Object());
+                synchronized (lock) {
+                    if (busy.get(key) != lock) continue; // let go by the one before: a new turn
+                    try {
+                        return work.call();
+                    } finally {
+                        busy.remove(key, lock);
+                    }
+                }
+            }
         }
     }
 }

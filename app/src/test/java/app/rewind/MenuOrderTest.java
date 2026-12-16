@@ -45,12 +45,12 @@ public class MenuOrderTest {
                 "🎧  Audio only", "🌙  Sleep timer", "📱  Open on your phone", "📊  Stream health", "🧪  Something new"), titles(rows));
     }
 
-    /** Each of the four menus (live and past, in both players) goes through the shared order, and none adds the screen's rows itself. */
+    /** Each menu (the live one all players share, and each player's past one) goes through the shared order, and none adds the screen's rows itself. */
     @Test
     public void everyMenuUsesTheSharedOrder() throws Exception {
-        for (String player : new String[]{"NativeStream.java", "WebStream.java"}) {
+        for (String player : new String[]{"StreamView.java", "NativeStream.java", "WebStream.java"}) {
             String s = DriftTest.src(player);
-            assertEquals(player, 2, s.split("all -> menuRows\\(all, rows -> \\{", -1).length - 1);
+            assertEquals(player, 1, s.split("all -> menuRows\\(all, rows -> \\{", -1).length - 1);
             assertFalse(player, s.contains("topRows(rows)") || s.contains("bottomRows(rows)"));
         }
     }
@@ -59,9 +59,10 @@ public class MenuOrderTest {
     @Test
     public void everyRowIsInTheOrder() throws Exception {
         Pattern row = Pattern.compile("new Sheet\\.Row\\((?:[^\"]*\\? )?\"([^\"]+?)  ");
-        for (String player : new String[]{"NativeStream.java", "WebStream.java"}) {
+        int seen = 0;
+        for (String player : new String[]{"StreamView.java", "NativeStream.java", "WebStream.java"}) {
             String s = DriftTest.src(player);
-            int from = 0, seen = 0;
+            int from = 0;
             while ((from = s.indexOf("all -> menuRows(all, rows -> {", from)) >= 0) {
                 String body = s.substring(from, s.indexOf("}))", from));
                 Matcher m = row.matcher(body);
@@ -71,8 +72,8 @@ public class MenuOrderTest {
                 }
                 from += 10;
             }
-            assertTrue(player, seen >= 10);
         }
+        assertTrue("rows checked: " + seen, seen >= 15);
         for (String helper : new String[]{"🎚  Quality", "🎧  Audio only", "🔤  Closed captions", "📱  Open on your phone",
                 "📊  Stream health", "💬  Chat", "🎬  Clips", "🔥  Hype moments", "🔁  Most replayed", "☆  Follow", "★  Unfollow"})
             assertTrue(helper, StreamView.menuRank(helper) < StreamView.MENU_ORDER.length);

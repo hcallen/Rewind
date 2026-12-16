@@ -65,9 +65,7 @@ final class RumbleProvider extends Provider {
             c.liveTitle = title(b);
             c.liveThumb = thumb(b);
             c.viewers = J.count(find(VIEWERS, b));
-            boolean dup = false;
-            for (Channel x : out) if (x.id.equalsIgnoreCase(c.id)) dup = true;
-            if (!dup) out.add(c);
+            addOnce(out, c);
         }
         return out;
     }
@@ -75,7 +73,7 @@ final class RumbleProvider extends Provider {
     @Override
     List<Channel> liveInCategory(String category) throws IOException {
         if (category == null || category.trim().isEmpty()) return new ArrayList<>();
-        String slug = category.trim().toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
+        String slug = J.slug(category);
         if (slug.isEmpty()) return new ArrayList<>();
         JSONArray a;
         try {
@@ -96,19 +94,28 @@ final class RumbleProvider extends Provider {
             c.login = rel;
             c.name = J.first(J.str(by, "name"), rel.substring(rel.indexOf('/') + 1));
             c.avatar = J.str(by, "thumb");
-            c.live = true;
-            c.liveTitle = J.str(it, "title");
+            markLive(c, it);
             c.liveCategory = category;
-            c.viewers = it.optLong("watching_now");
-            c.liveThumb = J.str(it, "thumb");
-            c.liveVideoId = J.str(it, "permalink_id");
-            c.liveStartedAt = J.utc(J.first(J.str(it, "live_streamed_on"), J.str(it, "upload_date")));
-            c.playUrl = hls(it);
-            boolean dup = false;
-            for (Channel x : out) if (x.id.equalsIgnoreCase(c.id)) dup = true;
-            if (!dup) out.add(c);
+            addOnce(out, c);
         }
         return out;
+    }
+
+    /** The channel is live with this item of its page's list. */
+    private static void markLive(Channel c, JSONObject it) {
+        c.live = true;
+        c.liveTitle = J.str(it, "title");
+        c.viewers = it.optLong("watching_now");
+        c.liveThumb = J.str(it, "thumb");
+        c.liveVideoId = J.str(it, "permalink_id");
+        c.liveStartedAt = J.utc(J.first(J.str(it, "live_streamed_on"), J.str(it, "upload_date")));
+        c.playUrl = hls(it);
+    }
+
+    /** Adds the channel unless it is already in the list (a channel with two streams shows once). */
+    private static void addOnce(List<Channel> out, Channel c) {
+        for (Channel x : out) if (x.id.equalsIgnoreCase(c.id)) return;
+        out.add(c);
     }
 
     /** The JSON list a channel page carries, or an empty list. */
@@ -175,13 +182,7 @@ final class RumbleProvider extends Provider {
             if (it == null) continue;
             if (by == null) by = it.optJSONObject("by");
             if (it.optBoolean("live") && !c.live) {
-                c.live = true;
-                c.liveTitle = J.str(it, "title");
-                c.viewers = it.optLong("watching_now");
-                c.liveThumb = J.str(it, "thumb");
-                c.liveVideoId = J.str(it, "permalink_id");
-                c.liveStartedAt = J.utc(J.first(J.str(it, "live_streamed_on"), J.str(it, "upload_date")));
-                c.playUrl = hls(it);
+                markLive(c, it);
             }
         }
         if (by == null) {
@@ -235,11 +236,7 @@ final class RumbleProvider extends Provider {
         v.durationMs = v.live ? Math.max(0, System.currentTimeMillis() - v.startedAt) : it.optLong("duration") * 1000;
         v.thumb = J.str(it, "thumb");
         v.playUrl = hls(it);
-        v.channelId = ch.id;
-        v.channelLogin = ch.login;
-        v.channelName = ch.name;
-        v.avatar = ch.avatar;
-        return v;
+        return v.by(ch);
     }
 
     /** A Rumble link is to what the channel is streaming now. */
@@ -280,11 +277,7 @@ final class RumbleProvider extends Provider {
         v.durationMs = v.startedAt > 0 ? System.currentTimeMillis() - v.startedAt : 0;
         v.thumb = fresh.liveThumb;
         v.playUrl = fresh.playUrl;
-        v.channelId = fresh.id;
-        v.channelLogin = fresh.login;
-        v.channelName = fresh.name;
-        v.avatar = fresh.avatar;
-        return v;
+        return v.by(fresh);
     }
 
     @Override

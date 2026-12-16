@@ -133,6 +133,19 @@ public class RegressionTest {
         good.durMs = 600000;
         good.samples = 30;
         assertEquals(30, ChatStats.Whole.cached(good.json().toString().getBytes(StandardCharsets.UTF_8)).samples);
+        // a file an earlier build wrote, by hand: renaming a key in both directions would make every cached file a miss
+        ChatStats.Whole old = ChatStats.Whole.cached(("{\"dur\":600000,\"total\":1200,\"busiestAt\":120000,\"samples\":30,\"avg\":2,"
+                + "\"busiest\":9,\"chatters\":45,\"top\":[\"MoonLofi 12\"],\"emotes\":[\"Kappa 4\"],\"roles\":[],\"emoteUrl\":\"https://example.com/e.png\"}")
+                .getBytes(StandardCharsets.UTF_8));
+        assertEquals(600000, old.durMs);
+        assertEquals(1200, old.total);
+        assertEquals(120000, old.busiestAt);
+        assertEquals(2, old.avg);
+        assertEquals(9, old.busiest);
+        assertEquals(45, old.chatters);
+        assertEquals("[MoonLofi 12]", old.top.toString());
+        assertEquals("[Kappa 4]", old.emotes.toString());
+        assertEquals("https://example.com/e.png", old.emoteUrl);
     }
 
     @Test public void historyExportKeepsSeparateBroadcasts() throws Exception {
@@ -160,8 +173,8 @@ public class RegressionTest {
     @Test public void keyboardIsAskedForExplicitly() throws Exception {
         String search = DriftTest.src("SearchActivity.java");
         assertTrue(search.contains("imm.showSoftInput(field, 0)"));
-        for (File f : new File(new File("src/main/java/app/rewind").isDirectory() ? "src/main/java/app/rewind" : "app/src/main/java/app/rewind").listFiles()) {
-            String code = new String(java.nio.file.Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+        for (File f : Sources.mainFiles()) {
+            String code = Sources.text(f);
             assertFalse(f.getName(), code.contains("SHOW_IMPLICIT"));
         }
     }

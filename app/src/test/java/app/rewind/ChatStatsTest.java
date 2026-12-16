@@ -66,7 +66,7 @@ public class ChatStatsTest {
     public void serviceCapabilitiesMatchChatReaders() {
         for (ChatMetric metric : ChatMetric.values()) assertFalse(metric.supported(Service.BITCHUTE));
         for (Service s : Service.values()) {
-            assertEquals(s.liveChat(), ChatMetric.TOP_CHATTER.supported(s));
+            assertEquals(s != Service.BITCHUTE, ChatMetric.TOP_CHATTER.supported(s)); // every service with a chat: all but BitChute
             assertEquals(s == Service.KICK, ChatMetric.BUSIEST.supported(s));
             assertEquals(s == Service.TWITCH, ChatMetric.TIMEOUTS.supported(s));
             assertEquals(s == Service.YOUTUBE, ChatMetric.SUPER_CHATS.supported(s));
@@ -77,6 +77,17 @@ public class ChatStatsTest {
         assertFalse(ChatMetric.ROLES.supported(Service.VAUGHN));
         assertTrue(ChatMetric.ROLES.supported(Service.RUMBLE));
         assertNotEquals(ChatMetric.TOP_CHATTER.key(Service.KICK), ChatMetric.TOP_CHATTER.key(Service.TWITCH));
+    }
+
+    /** Totals saved by an earlier build, written out by hand: amounts kept as text add up exactly, per currency. */
+    @Test
+    public void paidChatReadsTotalsAsSaved() throws Exception {
+        PaidChat paid = new PaidChat();
+        paid.merge(new org.json.JSONObject("{\"USD\":\"10.10\",\"EUR\":2.5,\"bad\":\"x\"}"));
+        paid.merge(new org.json.JSONObject("{\"USD\":\"0.20\"}"));
+        assertEquals("10.30", paid.json().get("USD").toString());
+        assertEquals("2.5", paid.json().get("EUR").toString());
+        assertFalse(paid.json().has("bad"));
     }
 
     @Test
@@ -165,7 +176,7 @@ public class ChatStatsTest {
                 "ChatStats cs = statsFor(first);\n                    double tip", // Odysee's tips
                 "myGen, due, null, counted(first, kind[0] == SUPPORT_ONLY", // Odysee's messages
                 "ChatStats cs = statsFor(first);\n                    if (cs != null && myGen == gen) cs.youTube(m);", // YouTube
-                "joining = init && rumbleSeen.isEmpty();", "ChatStats cs = statsFor(joining);", "int roles = counted(joining,", // Rumble
+                "joining = init && seen.isEmpty();", "ChatStats cs = statsFor(joining);", "int roles = counted(joining,", // Rumble
                 "vaughnPost(history.get(i), c0, myGen, true);", "vaughnPost(m, c0, myGen, false);", "counted(saidBefore, 0));"}) // Vaughn
             assertTrue(use, s.contains(use));
     }
@@ -384,9 +395,8 @@ public class ChatStatsTest {
      */
     @Test
     public void movingPicturesCopiedOneWay() throws Exception {
-        java.io.File dir = new java.io.File("src/main/java/app/rewind");
-        for (java.io.File f : dir.listFiles()) {
-            String src = new String(java.nio.file.Files.readAllBytes(f.toPath()));
+        for (java.io.File f : Sources.mainFiles()) {
+            String src = Sources.text(f);
             int n = src.split("getConstantState\\(", -1).length - 1;
             assertEquals(f.getName(), f.getName().equals("Emotes.java") ? 1 : 0, n);
         }

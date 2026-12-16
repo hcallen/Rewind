@@ -147,6 +147,23 @@ class ChatLines extends LinearLayout {
         if (v != null) addView(v);
     }
 
+    /** A chat line's view, the same for live chat and replays: its text, size and spacing, and a shadow over video. */
+    static android.widget.TextView line(Context c, CharSequence text, int sizeSp, boolean overVideo) {
+        android.widget.TextView t = new android.widget.TextView(c);
+        t.setText(text);
+        t.setTextColor(Ui.TEXT);
+        t.setTextSize(sizeSp);
+        t.setPadding(0, Ui.dp(c, 3), 0, Ui.dp(c, 3));
+        shadow(t, overVideo);
+        return t;
+    }
+
+    /** Over the video (a clear background) text gets a shadow to stay readable; on the solid panel, none. */
+    static void shadow(android.widget.TextView t, boolean overVideo) {
+        if (overVideo) t.setShadowLayer(Ui.dp(t.getContext(), 3), 0, Ui.dp(t.getContext(), 1), 0xFF000000);
+        else t.setShadowLayer(0, 0, 0, 0);
+    }
+
     /** Lines kept on show, live and in replays alike. */
     static final int MAX_LINES = 45;
 
@@ -199,7 +216,6 @@ class ChatLines extends LinearLayout {
     protected void onMeasure(int widthSpec, int heightSpec) {
         int w = MeasureSpec.getSize(widthSpec);
         int inner = Math.max(0, w - getPaddingLeft() - getPaddingRight());
-        int lineW = MeasureSpec.makeMeasureSpec(inner, MeasureSpec.EXACTLY);
         int lineH = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
         int total = getPaddingTop() + getPaddingBottom();
         for (int i = 0; i < getChildCount(); i++) {

@@ -47,7 +47,7 @@ final class Links {
             try {
                 resolveAndOpen(u);
             } catch (Exception e) {
-                PhoneLink.toast("Couldn't open that link (" + e.getMessage() + ")");
+                PhoneLink.toast(I18n.f("Couldn't open that link (%s)", e.getMessage()));
             } finally {
                 main.post(() -> {
                     if (pill[0] != null) pill[0].end(key);

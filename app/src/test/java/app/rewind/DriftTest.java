@@ -6,9 +6,6 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import java.io.File;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.json.JSONObject;
@@ -21,23 +18,15 @@ import org.junit.Test;
 public class DriftTest {
     /** An app source file (e.g. "Ui.java"), from the module or the project folder: shared by the tests that read the code. */
     static String src(String name) throws Exception {
-        File f = new File("src/main/java/app/rewind/" + name);
-        if (!f.exists()) f = new File("app/src/main/java/app/rewind/" + name);
-        return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+        return Sources.main(name);
     }
 
     private static int count(String s, String what) {
-        int n = 0;
-        for (int i = s.indexOf(what); i >= 0; i = s.indexOf(what, i + 1)) n++;
-        return n;
+        return Sources.count(s, what);
     }
 
     private static String allMain() throws Exception {
-        StringBuilder b = new StringBuilder();
-        File dir = new File("src/main/java/app/rewind");
-        if (!dir.isDirectory()) dir = new File("app/src/main/java/app/rewind");
-        for (File f : dir.listFiles()) if (f.getName().endsWith(".java")) b.append(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
-        return b.toString();
+        return Sources.allMain();
     }
 
     // ---- Kick chat: one reader for live and replay
@@ -62,8 +51,7 @@ public class DriftTest {
         assertNotNull("no type said: a chat line", noType);
         assertTrue(noType.emoteOnly);
         assertFalse(m.emoteOnly);
-        assertEquals(J.utc("2027-01-15T08:00:00Z"), m.at);
-        assertTrue(m.at > 0);
+        assertEquals(1_800_000_000_000L, m.at); // 2027-01-15 08:00:00 UTC, worked out by hand
         String live = src("LiveChat.java");
         assertTrue(live.contains("KickProvider.chatLine(m)"));
         assertFalse("live chat reads Kick lines itself again", live.contains("J.str(s, \"username\")"));
@@ -95,8 +83,10 @@ public class DriftTest {
         assertTrue(start.find());
         assertTrue(start.group(1).contains("play();"));
         // Back hides the live bar first in both, live or not.
-        assertTrue(nat.contains("if (k == KeyEvent.KEYCODE_BACK && visible) {"));
-        assertTrue(web.contains("if (k == KeyEvent.KEYCODE_BACK && visible) {"));
+        // (one copy, in the live keys both players share)
+        assertTrue(src("StreamView.java").contains("if (k == KeyEvent.KEYCODE_BACK && visible) {"));
+        assertFalse(nat.contains("KEYCODE_BACK && visible"));
+        assertFalse(web.contains("KEYCODE_BACK && visible"));
         // A past stream's own chat replay is set up once, and seek maps get its source in both.
         for (String s : new String[]{nat, web}) {
             assertTrue(s.contains("replayChat(video, p -> {"));

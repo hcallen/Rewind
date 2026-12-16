@@ -67,6 +67,12 @@ final class WebSettings {
             return choice(id, label, note, o, () -> String.valueOf(get.get()), v -> set.accept(Integer.parseInt(v)));
         }
 
+        /** Keeps the setting just added only when it's offered (see {@link SettingGates}). */
+        Group only(boolean offered) {
+            if (!offered) items.remove(items.size() - 1);
+            return this;
+        }
+
         /** A sub-heading inside the section, like the TV's (e.g. "Position & size"). */
         Group heading(String title) {
             items.add(new Item("h_" + items.size(), title, null, "heading", () -> "", null, null));
@@ -87,10 +93,7 @@ final class WebSettings {
             }, key -> {
                 for (Store.Followed f : s.hiddenChannels()) {
                     if (!f.key().equalsIgnoreCase(key)) continue;
-                    Channel c = new Channel();
-                    c.service = f.service;
-                    c.id = f.id;
-                    s.setHidden(c, false);
+                    s.setHidden(f.channel(), false);
                 }
             }, null));
             return this;
@@ -117,13 +120,16 @@ final class WebSettings {
         String[][] streamLangs = new String[Provider.LANGUAGES.length + 1][];
         streamLangs[0] = new String[]{"", "Any language"};
         for (int i = 0; i < Provider.LANGUAGES.length; i++) streamLangs[i + 1] = new String[]{Provider.LANGUAGES[i], Provider.languageName(Provider.LANGUAGES[i])};
-        out.add(new Group("language", "Language", "The language of Rewind's menus, and of the live streams in your lists.")
+        // Like the TV: the stream language only while a service that says its streams' language is shown.
+        boolean streamLang = SettingGates.offered("streamLang");
+        Group language = new Group("language", "Language", streamLang ? "The language of Rewind's menus, and of the live streams in your lists." : "The language of Rewind's menus")
                 .choice("lang", "Menu language", "The language of Rewind's menus on the TV", menuLangs, s::language, v -> {
                     s.setLanguage(v);
                     I18n.set(Provider.app, v);
-                })
-                .choice("streamLang", SettingsActivity.label("streamLang"), SettingsActivity.note("streamLang"),
-                        streamLangs, Provider::language, Provider::setLanguage));
+                });
+        if (streamLang) language.choice("streamLang", SettingsActivity.label("streamLang"), SettingsActivity.note("streamLang"),
+                streamLangs, Provider::language, Provider::setLanguage);
+        out.add(language);
 
         Group services = new Group("services", "Services", "Choose whose streams appear in Continue watching, Following, Live now, Search and multi-view.");
         for (Service x : Service.values()) {
@@ -173,6 +179,7 @@ final class WebSettings {
                 .bool("autoRecover", SettingsActivity.label("autoRecover"), SettingsActivity.note("autoRecover"), s::autoRecover, s::setAutoRecover)
                 .bool("autoNext", SettingsActivity.label("autoNext"), SettingsActivity.note("autoNext"), s::autoNext, s::setAutoNext)
                 .bool("captions", SettingsActivity.label("captions"), SettingsActivity.note("captions"), s::captions, s::setCaptions)
+                .only(SettingGates.offered("captions"))
                 .bool("evenVolume", SettingsActivity.label("evenVolume"), SettingsActivity.note("evenVolume"), s::evenVolume, s::setEvenVolume)
                 .ints("seekStep", SettingsActivity.label("seekStep"), SettingsActivity.note("seekStep"), Options.SEEK_STEPS, Options::seekName, s::seekStepSec, s::setSeekStepSec)
                 .ints("maxQuality", SettingsActivity.label("maxQuality"), SettingsActivity.note("maxQuality"), Options.QUALITIES,
@@ -182,11 +189,10 @@ final class WebSettings {
                 .hidden(s));
         Group watching = out.get(out.size() - 1);
         // Like the TV: the seek bar's pictures for the services shown.
-        boolean kick = Provider.shown(Service.KICK), twitch = Provider.shown(Service.TWITCH), yt = Provider.shown(Service.YOUTUBE);
-        if (kick || twitch || yt) watching.heading("Seek bar");
-        if (kick || yt) watching.bool("hypeMap", SettingsActivity.label("hypeMap"), SettingsActivity.note("hypeMap"), s::hypeMap, s::setHypeMap);
-        if (kick || twitch) watching.bool("clipsShown", SettingsActivity.label("clipsShown"), SettingsActivity.note("clipsShown"), s::clipsShown, s::setClipsShown);
-        if (yt) watching.bool("replaysShown", SettingsActivity.label("replaysShown"), SettingsActivity.note("replaysShown"), s::replaysShown, s::setReplaysShown);
+        if (SettingGates.offered("seekBar")) watching.heading("Seek bar");
+        if (SettingGates.offered("hypeMap")) watching.bool("hypeMap", SettingsActivity.label("hypeMap"), SettingsActivity.note("hypeMap"), s::hypeMap, s::setHypeMap);
+        if (SettingGates.offered("clipsShown")) watching.bool("clipsShown", SettingsActivity.label("clipsShown"), SettingsActivity.note("clipsShown"), s::clipsShown, s::setClipsShown);
+        if (SettingGates.offered("replaysShown")) watching.bool("replaysShown", SettingsActivity.label("replaysShown"), SettingsActivity.note("replaysShown"), s::replaysShown, s::setReplaysShown);
         watching.heading("Stream health")
                 .bool("healthShown", SettingsActivity.label("healthShown"), SettingsActivity.note("healthShown"), s::healthShown, s::setHealthShown);
         // Like the TV: where it sits only while it's shown.
@@ -220,7 +226,8 @@ final class WebSettings {
         Group chat = new Group("chat", "Chat", "Configure live chat and past-stream chat replay. Hold OK while watching to change these for the stream you're on.")
                 .heading("When to show")
                 .bool("liveChat", SettingsActivity.label("liveChat"), SettingsActivity.note("liveChat"), s::liveChat, s::setLiveChat)
-                .bool("chatReplay", SettingsActivity.label("chatReplay"), SettingsActivity.note("chatReplay"), s::chatVisible, s::setChatVisible);
+                .bool("chatReplay", SettingsActivity.label("chatReplay"), SettingsActivity.note("chatReplay"), s::chatVisible, s::setChatVisible)
+                .only(SettingGates.offered("chatReplay"));
         chat.heading("Position & size")
                 .choice("chatPosition", SettingsActivity.label("chatPosition"), SettingsActivity.note("chatPosition"), posOpts, () -> ChatLayout.place(s), v -> ChatLayout.setPlace(s, v))
                 .choice("chatWidth", SettingsActivity.label("chatWidth"), SettingsActivity.note("chatWidth"), sizeOpts, () -> String.valueOf(s.chatArea()), v -> s.setChatArea(Integer.parseInt(v)))
@@ -235,7 +242,7 @@ final class WebSettings {
         // Like the TV: only when a service that's shown can put support in its chat.
         if (Support.anyShown()) chat.bool("showSupport", SettingsActivity.label("showSupport"), SettingsActivity.note("showSupport"), s::showSupport, s::setShowSupport);
         // Only Twitch says when a moderator removes a message.
-        if (Provider.shown(Service.TWITCH)) chat.bool("showRemoved", SettingsActivity.label("showRemoved"), SettingsActivity.note("showRemoved"), s::showRemoved, s::setShowRemoved);
+        if (SettingGates.offered("showRemoved")) chat.bool("showRemoved", SettingsActivity.label("showRemoved"), SettingsActivity.note("showRemoved"), s::showRemoved, s::setShowRemoved);
         chat.heading("Chat stats")
                 .bool("chatStats", SettingsActivity.label("chatStats"), SettingsActivity.note("chatStats"), s::chatStats, s::setChatStats);
         // Like the TV: its other option only while collecting is on.
@@ -299,7 +306,7 @@ final class WebSettings {
     static String apply(String body) {
         JSONObject in;
         try {
-            in = new JSONObject(body);
+            in = PhoneGuard.json(body);
         } catch (JSONException e) {
             return "Bad request";
         }

@@ -28,7 +28,6 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -455,7 +454,7 @@ public class SearchActivity extends Activity {
             chip.setOnClickListener(v -> runTerm(term));
             chip.setOnLongClickListener(v -> {
                 Sheet.show(this, term, rows -> {
-                    rows.add(new Sheet.Row("🔎  Search \"" + term + "\"", null, () -> runTerm(term), false));
+                    rows.add(new Sheet.Row(I18n.f("🔎  Search \"%s\"", term), null, () -> runTerm(term), false));
                     rows.add(new Sheet.Row("✕  Remove from recent searches", null, () -> {
                         store.removeSearch(term);
                         fillRecent();
@@ -599,16 +598,10 @@ public class SearchActivity extends Activity {
                 if (!Provider.shown(f.service)) continue;
                 if (only != null && f.service != only) continue;
                 if (f.name.toLowerCase(Locale.ROOT).contains(ql) || f.id.toLowerCase(Locale.ROOT).contains(ql)) {
-                    Channel c = new Channel();
-                    c.service = f.service;
-                    c.id = f.id;
-                    c.login = f.id;
-                    c.name = f.name;
-                    c.avatar = f.avatar;
-                    res.add(c);
+                    res.add(f.channel());
                 }
             }
-            showChannels(q, res, res.isEmpty() ? "None of the channels you follow match \"" + q + "\"." : "Channels you follow");
+            showChannels(q, res, res.isEmpty() ? I18n.f("None of the channels you follow match \"%s\".", q) : I18n.t("Channels you follow"));
             return;
         }
         channelTitle.setVisibility(View.GONE); // until there's something to head
@@ -626,9 +619,9 @@ public class SearchActivity extends Activity {
                 if (last) for (int i = 0; i < sofar.size(); i++) if (sofar.get(i) == null) errors.add(providers.get(i).service().label);
                 main.post(() -> {
                     if (gen != searchGen || isFinishing()) return;
-                    String err = errors.isEmpty() ? "" : " · couldn't search " + Ui.join(errors.toArray(new String[0]));
-                    String title = res.isEmpty() ? (only == null ? "No channels found." : "No " + only.label + " channels found.")
-                            : (only == null ? "Channels" : I18n.f("%s channels", only.label));
+                    String err = errors.isEmpty() ? "" : " · " + I18n.f("couldn't search %s", Ui.join(errors.toArray(new String[0])));
+                    String title = res.isEmpty() ? (only == null ? I18n.t("No channels found.") : I18n.f("No %s channels found.", only.label))
+                            : (only == null ? I18n.t("Channels") : I18n.f("%s channels", only.label));
                     if (last) ProgressPill.of(this).end("channels");
                     if (last || !res.isEmpty()) {
                         channelTitle.setVisibility(View.VISIBLE);
@@ -642,37 +635,45 @@ public class SearchActivity extends Activity {
 
     /** Hold OK on a tile: watch, open the channel, or hide it (the tile goes). */
     private void tileOptions(Channel c, Runnable gone) {
-        Ui.channelSheet(this, store, c, () -> {
-            if (store.isHidden(c)) gone.run();
-        });
+        Ui.channelSheet(this, store, c, Ui.whenHidden(store, c, gone));
     }
 
     private void showChannels(String q, List<Channel> res, String title) {
         channelTitle.setText(title);
         channelGrid.removeAllViews();
-        float density = getResources().getDisplayMetrics().density;
-        int availDp = Math.round(getResources().getDisplayMetrics().widthPixels / density) - 96;
-        int w = Math.min(Ui.CHANNEL_W + 20, availDp / CHANNEL_COLUMNS - 16);
+        int w = Math.min(Ui.CHANNEL_W + 20, tileWidthDp(CHANNEL_COLUMNS));
         for (Channel c : res) {
             String st = c.live ? "LIVE" : (c.followers > 0 ? I18n.f("%s followers", Ui.count(c.followers)) : "");
             LinearLayout card = Ui.channelCard(this, images, c.service, c.name, c.avatar, c.live, st);
-            card.setTag(c.key()); // focus stays on it while more results arrive
             card.setOnClickListener(v -> {
                 store.addSearch(q);
                 ChannelActivity.open(this, c);
             });
-            card.setOnLongClickListener(v -> {
-                tileOptions(c, () -> {
-                    channelGrid.removeView(card);
-                    if (channelGrid.getChildCount() > 0) channelGrid.getChildAt(0).requestFocus();
-                });
-                return true;
-            });
-            GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
-            lp.width = Ui.dp(this, w);
-            lp.setMargins(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
-            channelGrid.addView(card, lp);
+            addTile(channelGrid, card, c, w);
         }
+    }
+
+    /** How wide a tile is in a grid of results with this many columns, in dp. */
+    private int tileWidthDp(int columns) {
+        float density = getResources().getDisplayMetrics().density;
+        int availDp = Math.round(getResources().getDisplayMetrics().widthPixels / density) - 96;
+        return availDp / columns - 16;
+    }
+
+    /** A channel's tile into a grid of results: found again by its channel, with the hold-OK menu (hidden: the tile goes). */
+    private void addTile(GridLayout grid, LinearLayout card, Channel c, int widthDp) {
+        card.setTag(c.key()); // focus stays on it while more results arrive
+        card.setOnLongClickListener(v -> {
+            tileOptions(c, () -> {
+                grid.removeView(card);
+                if (grid.getChildCount() > 0) grid.getChildAt(0).requestFocus();
+            });
+            return true;
+        });
+        GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
+        lp.width = Ui.dp(this, widthDp);
+        lp.setMargins(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
+        grid.addView(card, lp);
     }
 
     /** A live list as it was shown, with the categories followed channels were in (Following only). */
@@ -699,8 +700,8 @@ public class SearchActivity extends Activity {
         liveLoading(false); // an earlier list's
         final Service only = filter;
         liveGrid.removeAllViews();
-        String where = only == null ? "" : " on " + only.label;
-        liveTitle.setText((topic == null ? I18n.t("Popular live now") : q.isEmpty() ? I18n.t(topic) : "Live now: \"" + topic + "\"") + where + (mine ? " · channels you follow" : ""));
+        String head = topic == null ? I18n.t("Popular live now") : q.isEmpty() ? I18n.t(topic) : I18n.f("Live now: \"%s\"", topic);
+        liveTitle.setText((only == null ? head : I18n.f("%s on %s", head, only.label)) + (mine ? " · " + I18n.t("channels you follow") : ""));
         final String seenKey = (topic == null ? "" : topic.toLowerCase(Locale.ROOT)) + "|" + mine + "|" + only + "|" + Provider.language();
         LiveList seen = liveSeen.get(seenKey, System.currentTimeMillis());
         if (seen != null) {
@@ -811,35 +812,22 @@ public class SearchActivity extends Activity {
     private void fillLive(String topic, List<Channel> list, boolean mine, boolean couldntLoad) {
         liveGrid.removeAllViews();
         if (list.isEmpty()) {
-            String where = filter == null ? "" : " on " + filter.label;
             if (couldntLoad) { // not "nothing is live": the service didn't answer
                 liveTitle.setText(I18n.f("Couldn't reach %s. Choose Refresh to try again.", filter == null ? I18n.t("the services") : filter.label));
                 return;
             }
-            liveTitle.setText(topic == null ? (mine ? "None of the channels you follow are live" + where + " right now."
-                    : "No live streams" + where + " right now.")
-                    : mine ? "None of the channels you follow are live in " + topic + where + " right now."
-                    : "No live streams in " + topic + where + " right now.");
+            String on = filter == null ? null : filter.label, in = I18n.t(topic);
+            liveTitle.setText(topic == null ? (mine ? (on == null ? I18n.t("None of the channels you follow are live right now.") : I18n.f("None of the channels you follow are live on %s right now.", on))
+                    : on == null ? I18n.t("No live streams right now.") : I18n.f("No live streams on %s right now.", on))
+                    : mine ? (on == null ? I18n.f("None of the channels you follow are live in %s right now.", in) : I18n.f("None of the channels you follow are live in %s on %s right now.", in, on))
+                    : on == null ? I18n.f("No live streams in %s right now.", in) : I18n.f("No live streams in %s on %s right now.", in, on));
             return;
         }
-        float density = getResources().getDisplayMetrics().density;
-        int availDp = Math.round(getResources().getDisplayMetrics().widthPixels / density) - 96;
-        int cardWdp = availDp / LIVE_COLUMNS - 16;
+        int cardWdp = tileWidthDp(LIVE_COLUMNS);
         for (Channel c : list) {
             LinearLayout card = Ui.liveCard(this, cardWdp, images, c, store);
-            card.setTag(c.key()); // focus stays on it while more streams arrive
             card.setOnClickListener(v -> Ui.openLive(this, c, store));
-            card.setOnLongClickListener(v -> {
-                tileOptions(c, () -> {
-                    liveGrid.removeView(card);
-                    if (liveGrid.getChildCount() > 0) liveGrid.getChildAt(0).requestFocus();
-                });
-                return true;
-            });
-            GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
-            lp.width = Ui.dp(this, cardWdp);
-            lp.setMargins(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
-            liveGrid.addView(card, lp);
+            addTile(liveGrid, card, c, cardWdp);
         }
     }
 
@@ -880,30 +868,9 @@ public class SearchActivity extends Activity {
         synchronized (this) {
             if (followedLive != null && key.equals(followedFor) && System.currentTimeMillis() - followedAt < 60_000) return followedLive;
         }
-        Map<Service, List<Store.Followed>> byService = new EnumMap<>(Service.class);
-        for (Store.Followed f : all) {
-            if (!Provider.usable(f.service) || (only != null && f.service != only)) continue;
-            List<Store.Followed> l = byService.get(f.service);
-            if (l == null) byService.put(f.service, l = new ArrayList<>());
-            l.add(f);
-        }
-        List<Channel> out = new ArrayList<>();
-        Workers.Batch pool = Workers.batch();
-        try {
-            List<Future<List<Channel>>> fs = new ArrayList<>();
-            for (Map.Entry<Service, List<Store.Followed>> e : byService.entrySet()) fs.add(pool.submit(() -> Provider.of(e.getKey()).refresh(e.getValue())));
-            for (Future<List<Channel>> f : fs) {
-                try {
-                    for (Channel c : f.get()) if (c.live) out.add(c);
-                } catch (InterruptedException cancelled) {
-                    Thread.currentThread().interrupt();
-                    return out;
-                } catch (Exception ignored) {
-                }
-            }
-        } finally {
-            pool.shutdownNow();
-        }
+        LiveState.Result r = LiveState.check(all, only, LiveState.freshMs(), 0, null);
+        List<Channel> out = r.live();
+        if (r.interrupted) return out; // a newer search started: not kept
         synchronized (this) {
             followedLive = out;
             followedAt = System.currentTimeMillis();

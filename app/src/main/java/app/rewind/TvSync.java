@@ -35,7 +35,7 @@ import java.util.concurrent.TimeUnit;
 final class TvSync {
     static final int CONFIRM_SECONDS = 45, RESTORE_SECONDS = 15;
     static final int OFFER_TIMEOUT_MS = (CONFIRM_SECONDS + RESTORE_SECONDS + 10) * 1000;
-    private static final int DEFAULT_PORT = 13390;
+    private static final int DEFAULT_PORT = PhoneLink.FIRST_PORT;
 
     static final class Peer {
         String device = "", model = "", ip = "", version = "";
@@ -181,31 +181,12 @@ final class TvSync {
     }
 
     static boolean isLocalLanIp(String ip) {
-        if (ip == null || !ip.matches("\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}")) return false;
-        String[] parts = ip.split("\\.");
-        if (parts.length != 4) return false;
-        int[] oct = new int[4];
-        for (int i = 0; i < 4; i++) {
-            int v = Integer.parseInt(parts[i]);
-            if (v < 0 || v > 255) return false;
-            oct[i] = v;
-        }
-        // RFC1918 private LAN ranges, RFC6598 CGNAT/mesh (100.64.0.0/10), or same /24 as this TV (no DNS lookup).
-        if (oct[0] == 10
-                || (oct[0] == 172 && oct[1] >= 16 && oct[1] <= 31)
-                || (oct[0] == 192 && oct[1] == 168)
-                || (oct[0] == 100 && oct[1] >= 64 && oct[1] <= 127)) return true;
-        String self = PhoneLink.localIp();
-        if (self != null && self.matches("\\d+\\.\\d+\\.\\d+\\.\\d+")) {
-            String prefix = self.substring(0, self.lastIndexOf('.') + 1);
-            if (ip.startsWith(prefix)) return true;
-        }
-        return false;
+        return PhoneGuard.lanIp(ip, PhoneLink.localIp());
     }
 
     /** Copies everything from another Rewind TV on the home network onto this TV (after local confirmation). */
-    static String pullFrom(String ip, int port, boolean withKeys) {
-        if (!isLocalLanIp(ip) || port < 1024 || port > 65535) return "Invalid local TV address.";
+    static Outcome pullFrom(String ip, int port, boolean withKeys) {
+        if (!isLocalLanIp(ip) || port < 1024 || port > 65535) return Outcome.failed(I18n.t("Invalid local TV address."));
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL("http://" + ip + ":" + port + "/rewind/backup" + (withKeys ? "?keys=1" : "")).openConnection();
@@ -213,12 +194,12 @@ final class TvSync {
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(4000);
             c.setReadTimeout(10000);
-            if (c.getResponseCode() != 200) return "Couldn't reach the other TV (HTTP " + c.getResponseCode() + ").";
-            JSONObject data = new JSONObject(readUtf8(c.getInputStream(), PhoneLink.MAX_BODY_BYTES));
+            if (c.getResponseCode() != 200) return Outcome.failed(I18n.f("Couldn't reach the other TV (HTTP %d).", c.getResponseCode()));
+            JSONObject data = PhoneGuard.json(readUtf8(c.getInputStream(), PhoneLink.MAX_BODY_BYTES));
             int n = Backup.restore(data);
-            return "Copied " + n + " items from " + ip + (withKeys ? " (including API keys)" : "") + ". Rewind will reload.";
+            return Outcome.done(I18n.f(withKeys ? "Copied %d items from %s (including API keys). Rewind will reload." : "Copied %d items from %s. Rewind will reload.", n, ip));
         } catch (Exception e) {
-            return "Couldn't copy from " + ip + ": " + e.getMessage();
+            return Outcome.failed(I18n.f("Couldn't copy from %s: %s", ip, e.getMessage()));
         } finally {
             if (c != null) c.disconnect();
         }
@@ -229,7 +210,7 @@ final class TvSync {
      * The receiving TV displays an on-screen confirmation sheet and waits up to 45 s for Accept or Decline.
      */
     static String pushTo(String ip, int port, boolean withKeys) {
-        if (!isLocalLanIp(ip) || port < 1024 || port > 65535) return "Invalid local TV address.";
+        if (!isLocalLanIp(ip) || port < 1024 || port > 65535) return I18n.t("Invalid local TV address.");
         HttpURLConnection c = null;
         try {
             Store s = new Store(Provider.app);
@@ -254,10 +235,10 @@ final class TvSync {
             try (OutputStream out = c.getOutputStream()) {
                 out.write(payload);
             }
-            if (c.getResponseCode() != 200) return "The other TV couldn't accept the transfer (HTTP " + c.getResponseCode() + ").";
+            if (c.getResponseCode() != 200) return I18n.f("The other TV couldn't accept the transfer (HTTP %d).", c.getResponseCode());
             return readUtf8(c.getInputStream(), 64 * 1024);
         } catch (Exception e) {
-            return "Couldn't send to " + ip + ": " + e.getMessage();
+            return I18n.f("Couldn't send to %s: %s", ip, e.getMessage());
         } finally {
             if (c != null) c.disconnect();
         }
@@ -271,13 +252,31 @@ final class TvSync {
         JSONObject offer;
         JSONObject data;
         try {
-            offer = new JSONObject(body);
+            offer = PhoneGuard.json(body);
             data = offer.getJSONObject("data");
-            if (!"Rewind".equals(data.optString("app"))) return "That isn't a valid Rewind backup.";
+            if (!"Rewind".equals(data.optString("app"))) return I18n.t("That isn't a valid Rewind backup.");
         } catch (Exception e) {
-            return "Invalid sync request.";
+            return I18n.t("Invalid sync request.");
         }
-        String from = J.first(offer.optString("from"), offer.optString("ip"), "another TV");
+        if (!OFFERING.compareAndSet(false, true)) return I18n.f("Another transfer is waiting for an answer on %s.", PhoneLink.deviceName());
+        try {
+            return ask(offer, data);
+        } finally {
+            OFFERING.set(false);
+        }
+    }
+
+    /** One transfer question on the screen at a time: each holds its whole setup in memory while it waits. */
+    private static final java.util.concurrent.atomic.AtomicBoolean OFFERING = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** The sender's name for the question on the TV: one short line, whatever was sent. */
+    static String senderName(String from, String ip) {
+        String name = J.first(from, ip, I18n.t("another TV")).replaceAll("\\s+", " ").trim();
+        return name.length() <= 40 ? name : name.substring(0, 40) + "…";
+    }
+
+    private static String ask(JSONObject offer, JSONObject data) {
+        String from = senderName(offer.optString("from"), offer.optString("ip"));
         int follows = offer.optInt("follows", 0);
         int groups = offer.optInt("groups", 0);
         boolean withKeys = offer.optBoolean("withKeys", false);
@@ -288,37 +287,37 @@ final class TvSync {
         final java.util.concurrent.atomic.AtomicBoolean decided = new java.util.concurrent.atomic.AtomicBoolean(false);
         final java.util.concurrent.atomic.AtomicBoolean restoring = new java.util.concurrent.atomic.AtomicBoolean(false);
         final java.util.concurrent.atomic.AtomicReference<String> result = new java.util.concurrent.atomic.AtomicReference<>(
-                "No response on " + PhoneLink.deviceName() + " (timed out).");
+                I18n.f("No response on %s (timed out).", PhoneLink.deviceName()));
         final Sheet[] offerSheet = {null};
 
         main.post(() -> {
             Activity a = App.current();
             if (a == null || a.isFinishing()) {
                 if (decided.compareAndSet(false, true)) {
-                    result.set("Open Rewind on " + PhoneLink.deviceName() + " to confirm the transfer.");
+                    result.set(I18n.f("Open Rewind on %s to confirm the transfer.", PhoneLink.deviceName()));
                     latch.countDown();
                 }
                 return;
             }
             String summary = I18n.channels(follows)
-                    + (groups > 0 ? " · " + groups + (groups == 1 ? " group" : " groups") : "")
-                    + " · settings & stats"
-                    + (withKeys ? " · includes API keys" : "")
-                    + " (sign-ins like Twitch stay per-TV)";
-            offerSheet[0] = Sheet.show(a, "Transfer from " + from + "?", rows -> {
+                    + (groups > 0 ? " · " + I18n.groups(groups) : "")
+                    + " · " + I18n.t("settings & stats")
+                    + (withKeys ? " · " + I18n.t("includes API keys") : "")
+                    + " " + I18n.t("(sign-ins like Twitch stay per-TV)");
+            offerSheet[0] = Sheet.show(a, I18n.f("Transfer from %s?", from), rows -> {
                 rows.add(new Sheet.Row("✓  Accept and replace this TV's setup", summary, () -> {
                     if (!decided.compareAndSet(false, true)) return;
                     restoring.set(true);
                     new Thread(() -> {
                         try {
                             int n = Backup.restore(data);
-                            result.set("Accepted on " + PhoneLink.deviceName() + " (" + n + " items synced).");
+                            result.set(I18n.f("Accepted on %s (%d items synced).", PhoneLink.deviceName(), n));
                             main.post(() -> {
                                 Ui.notice(Provider.app, I18n.f("Synced from %s", from));
                                 if (!a.isFinishing() && !a.isDestroyed()) a.recreate();
                             });
                         } catch (Exception e) {
-                            result.set("Transfer failed: " + e.getMessage());
+                            result.set(I18n.f("Transfer failed: %s", e.getMessage()));
                         }
                         restoreLatch.countDown();
                         latch.countDown();
@@ -326,14 +325,14 @@ final class TvSync {
                 }, false));
                 rows.add(new Sheet.Row("✕  Decline", "Keep this TV's current setup", () -> {
                     if (!decided.compareAndSet(false, true)) return;
-                    result.set("Transfer declined on " + PhoneLink.deviceName() + ".");
+                    result.set(I18n.f("Transfer declined on %s.", PhoneLink.deviceName()));
                     latch.countDown();
                 }, false));
             }).onClose(() -> main.post(() -> {
                 // Sheet calls dismiss() (and onClose) synchronously BEFORE the clicked row's action runs.
                 // Posting defers the decline fallback until after Accept/Decline has run on this frame.
                 if (decided.compareAndSet(false, true)) {
-                    result.set("Transfer declined on " + PhoneLink.deviceName() + ".");
+                    result.set(I18n.f("Transfer declined on %s.", PhoneLink.deviceName()));
                     latch.countDown();
                 }
             }));
@@ -403,7 +402,7 @@ final class TvSync {
             } else {
                 for (Peer p : found[0]) {
                     String sub = Ui.join(p.model, p.ip, I18n.channels(p.follows),
-                            p.groups > 0 ? p.groups + (p.groups == 1 ? " group" : " groups") : null);
+                            p.groups > 0 ? I18n.groups(p.groups) : null);
                     rows.add(new Sheet.Row("📺  " + p.device, sub, () -> peerActions(a, p, io, main), false));
                 }
             }
@@ -414,24 +413,24 @@ final class TvSync {
 
     private static void peerActions(Activity a, Peer p, ExecutorService io, Handler main) {
         Sheet.show(a, p.device + " (" + p.ip + ")", rows -> {
-            rows.add(new Sheet.Row("📥  Copy from " + p.device, "Replaces this TV's follows, groups, settings, line-ups and stats",
+            rows.add(new Sheet.Row(I18n.f("📥  Copy from %s", p.device), "Replaces this TV's follows, groups, settings, line-ups and stats",
                     () -> confirmTransfer(a, io, main, false, p, false), false));
-            rows.add(new Sheet.Row("📥  Copy from " + p.device + " (with API keys)", "Also copies your Twitch client ID from that TV",
+            rows.add(new Sheet.Row(I18n.f("📥  Copy from %s (with API keys)", p.device), "Also copies your Twitch client ID from that TV",
                     () -> confirmTransfer(a, io, main, false, p, true), false));
-            rows.add(new Sheet.Row("📤  Send to " + p.device, "Asks " + p.device + " to confirm before replacing its setup",
+            rows.add(new Sheet.Row(I18n.f("📤  Send to %s", p.device), I18n.f("Asks %s to confirm before replacing its setup", p.device),
                     () -> confirmTransfer(a, io, main, true, p, false), false));
-            rows.add(new Sheet.Row("📤  Send to " + p.device + " (with API keys)", "Asks " + p.device + " to confirm (includes API keys)",
+            rows.add(new Sheet.Row(I18n.f("📤  Send to %s (with API keys)", p.device), I18n.f("Asks %s to confirm (includes API keys)", p.device),
                     () -> confirmTransfer(a, io, main, true, p, true), false));
         });
     }
 
     private static void confirmTransfer(Activity a, ExecutorService io, Handler main, boolean push, Peer p, boolean withKeys) {
-        String title = push ? "Send setup to " + p.device + "?" : "Replace this TV's setup?";
+        String title = push ? I18n.f("Send setup to %s?", p.device) : "Replace this TV's setup?";
         String detail = push
-                ? p.device + " will ask to confirm on screen" + (withKeys ? " (includes API keys)" : "") + " · sign-ins like Twitch must be done separately on each TV"
-                : "Copies " + p.follows + " channels, groups, settings & stats from " + p.device + (withKeys ? " (includes API keys)" : "") + " · sign-ins like Twitch must be done separately on each TV";
+                ? I18n.f(withKeys ? "%s will ask to confirm on screen (includes API keys)" : "%s will ask to confirm on screen", p.device) + " · " + I18n.t("sign-ins like Twitch must be done separately on each TV")
+                : I18n.f(withKeys ? "Copies %d channels, groups, settings & stats from %s (includes API keys)" : "Copies %d channels, groups, settings & stats from %s", p.follows, p.device) + " · " + I18n.t("sign-ins like Twitch must be done separately on each TV");
         Sheet.show(a, title, rows -> {
-            rows.add(new Sheet.Row(push ? "✓  Yes, send to " + p.device : "✓  Yes, copy to this TV", detail,
+            rows.add(new Sheet.Row(push ? I18n.f("✓  Yes, send to %s", p.device) : "✓  Yes, copy to this TV", detail,
                     () -> runTransfer(a, io, main, push, p, withKeys), false));
             rows.add(new Sheet.Row("✕  Cancel", null, () -> {}, false));
         });
@@ -439,13 +438,13 @@ final class TvSync {
 
     private static void runTransfer(Activity a, ExecutorService io, Handler main, boolean push, Peer p, boolean withKeys) {
         ProgressPill pill = ProgressPill.of(a);
-        pill.begin("transfer", I18n.t(push ? "Waiting for confirmation on " + p.device + "…" : "Copying from " + p.device + "…"));
+        pill.begin("transfer", I18n.f(push ? "Waiting for confirmation on %s…" : "Copying from %s…", p.device));
         io.execute(() -> {
-            String msg = push ? pushTo(p.ip, p.port, withKeys) : pullFrom(p.ip, p.port, withKeys);
+            Outcome done = push ? Outcome.failed(pushTo(p.ip, p.port, withKeys)) : pullFrom(p.ip, p.port, withKeys);
             main.post(() -> {
                 pill.end("transfer");
-                Ui.notice(Provider.app, J.brief(I18n.t(msg)));
-                if (!push && !a.isFinishing() && msg.startsWith("Copied")) a.recreate();
+                Ui.notice(Provider.app, J.brief(done.text));
+                if (done.ok && !a.isFinishing()) a.recreate();
             });
         });
     }

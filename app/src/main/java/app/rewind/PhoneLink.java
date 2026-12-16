@@ -35,9 +35,10 @@ import java.util.concurrent.Executors;
 final class PhoneLink {
     private static final Handler main = App.MAIN;
     private static final String KEY = "rewind";
+    /** The page takes the first free port of these ten. */
+    static final int FIRST_PORT = 13390, LAST_PORT = 13399;
     private static ServerSocket server;
     private static volatile boolean running;
-    private static volatile String status = "";
     private static String url;
     private PhoneLink() {
     }
@@ -58,7 +59,7 @@ final class PhoneLink {
         stopGlobal(); // stopped by itself (e.g. the Wi-Fi dropped): start again
         if (ip == null) return;
         try {
-            for (int p = 13390; p < 13400 && server == null; p++) {
+            for (int p = FIRST_PORT; p <= LAST_PORT && server == null; p++) {
                 try {
                     ServerSocket ss = new ServerSocket();
                     ss.setReuseAddress(true);
@@ -91,22 +92,27 @@ final class PhoneLink {
         server = null;
     }
 
-    static void setStatus(String s) {
-        status = s == null ? "" : s;
-    }
-
     private static void serve() {
         ServerSocket s = server;
         while (running && s != null && !s.isClosed()) {
             try {
                 Socket c = s.accept();
-                POOL.execute(() -> {
-                    try (Socket cc = c) {
-                        cc.setSoTimeout(60_000);
-                        handle(cc);
-                    } catch (Exception ignored) {
-                    }
-                });
+                if (!PhoneGuard.fromHome(c.getInetAddress(), localIp())) { // the page is for the home network only
+                    c.close();
+                    continue;
+                }
+                try {
+                    POOL.execute(() -> {
+                        // Throwable: a request must never close Rewind (a stack overflow or a body too big for memory included).
+                        try (Socket cc = c) {
+                            cc.setSoTimeout(READ_TIMEOUT_MS);
+                            handle(cc);
+                        } catch (Throwable ignored) {
+                        }
+                    });
+                } catch (java.util.concurrent.RejectedExecutionException busy) {
+                    c.close(); // every worker taken and the queue full
+                }
             } catch (Exception e) {
                 if (s.isClosed()) break;
             }
@@ -126,53 +132,17 @@ final class PhoneLink {
     private static final int MAX_HEADERS = 64;
     static final int MAX_BODY_BYTES = 8 << 20;
     private static final int MAX_SMALL_BODY = 256 << 10;
-
-    private static String readLine(InputStream in) throws Exception {
-        ByteArrayOutputStream b = new ByteArrayOutputStream();
-        int ch;
-        while ((ch = in.read()) >= 0 && ch != '\n') {
-            if (ch != '\r') {
-                if (b.size() >= MAX_LINE_BYTES) throw new java.io.IOException("Header line too long");
-                b.write(ch);
-            }
-        }
-        return ch < 0 && b.size() == 0 ? null : b.toString("UTF-8");
-    }
-
-    /** Validates that a Host header or Origin host refers to this LAN/localhost (blocks DNS rebinding & cross-site CSRF). */
-    private static boolean isAllowedHost(String hostPort) {
-        if (hostPort == null || hostPort.isEmpty()) return false;
-        String host = hostPort.trim().toLowerCase(java.util.Locale.ROOT);
-        int colon = host.lastIndexOf(':');
-        if (colon > 0 && !host.endsWith("]")) host = host.substring(0, colon);
-        if (host.equals("localhost") || host.equals("127.0.0.1")) return true;
-        if (TvSync.isLocalLanIp(host)) return true;
-        String self = localIp(); // e.g. a 100.64.x.x address from a mesh router: the address on the TV's QR code
-        return self != null && self.equalsIgnoreCase(host);
-    }
-
-    private static boolean isSameOrigin(String origin, String hostHeader) {
-        if (origin == null || origin.isEmpty()) return true; // non-browser LAN tools (curl, TvSync)
-        if ("null".equalsIgnoreCase(origin.trim())) return false;
-        try {
-            java.net.URI u = new java.net.URI(origin.trim());
-            String oh = u.getHost();
-            if (oh == null || !isAllowedHost(oh)) return false;
-            if (hostHeader != null && !hostHeader.isEmpty()) {
-                // Scheme, host and port must all match: another server on the TV's address (a different port) is another site.
-                String o = origin.trim().replaceFirst("/+$", "");
-                if (!o.equalsIgnoreCase("http://" + hostHeader.trim())) return false;
-            }
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
-    }
+    /** No single read waits longer than this, and a whole request gets HEAD_MS for its headers plus BODY_MS for its body. */
+    private static final int READ_TIMEOUT_MS = 15_000, HEAD_MS = 20_000, BODY_MS = 120_000;
+    /** One big body (a restore, an import, a transfer) at a time: each is held in memory several times over while read. */
+    private static final java.util.concurrent.Semaphore BIG = new java.util.concurrent.Semaphore(1);
 
     private static void handle(Socket c) throws Exception {
         InputStream in = c.getInputStream();
         OutputStream out = c.getOutputStream();
-        String line = readLine(in);
+        java.util.function.LongSupplier clock = android.os.SystemClock::elapsedRealtime;
+        long headBy = clock.getAsLong() + HEAD_MS;
+        String line = PhoneGuard.readLine(in, MAX_LINE_BYTES, headBy, clock);
         if (line == null) return;
         String[] req = line.split(" ");
         String method = req[0], full = req.length > 1 ? req[1] : "/";
@@ -181,7 +151,7 @@ final class PhoneLink {
         String hostHeader = null, originHeader = null;
         String h;
         int hCount = 0;
-        while ((h = readLine(in)) != null && !h.isEmpty()) {
+        while ((h = PhoneGuard.readLine(in, MAX_LINE_BYTES, headBy, clock)) != null && !h.isEmpty()) {
             if (++hCount > MAX_HEADERS) {
                 send(out, "431 Request Header Fields Too Large", "text/plain", "Too many headers");
                 return;
@@ -205,7 +175,7 @@ final class PhoneLink {
                 originHeader = h.substring(7).trim();
             }
         }
-        if ((hostHeader != null && !isAllowedHost(hostHeader)) || !isSameOrigin(originHeader, hostHeader)) {
+        if (!PhoneGuard.allowed(hostHeader, originHeader, localIp())) {
             send(out, "403 Forbidden", "text/plain", "Forbidden");
             return;
         }
@@ -215,16 +185,24 @@ final class PhoneLink {
             send(out, "413 Payload Too Large", "text/plain", "Too large");
             return;
         }
-        java.io.ByteArrayOutputStream bodyOut = new java.io.ByteArrayOutputStream(Math.min(len, 16384));
-        byte[] chunk = new byte[16384];
-        int rem = len;
-        while (rem > 0) {
-            int n = in.read(chunk, 0, Math.min(chunk.length, rem));
-            if (n < 0) break;
-            bodyOut.write(chunk, 0, n);
-            rem -= n;
+        boolean held = len > MAX_SMALL_BODY;
+        if (held && !BIG.tryAcquire()) {
+            send(out, "503 Service Unavailable", "text/plain", "Busy with another file. Try again in a moment.");
+            return;
         }
-        String text = new String(bodyOut.toByteArray(), StandardCharsets.UTF_8);
+        try {
+            byte[] body = PhoneGuard.readBody(in, len, clock.getAsLong() + BODY_MS, clock);
+            if (body == null) { // the connection dropped part-way: never act on half a list or half a backup
+                send(out, "400 Bad Request", "text/plain", "Incomplete request");
+                return;
+            }
+            answer(method, path, query, new String(body, StandardCharsets.UTF_8), out);
+        } finally {
+            if (held) BIG.release();
+        }
+    }
+
+    private static void answer(String method, String path, String query, String text, OutputStream out) throws Exception {
         boolean serializeEdit = method.equals("POST")
                 && (path.endsWith("/follows/edit") || path.endsWith("/keys") || path.endsWith("/restore") || path.endsWith("/settings")
                 || path.endsWith("/twitch/signout") || path.endsWith("/twitch/player-signout"));
@@ -244,7 +222,9 @@ final class PhoneLink {
     static void onMain(Runnable r) {
         main.post(r);
     }
-    private static final ExecutorService POOL = Executors.newFixedThreadPool(12);
+    /** Twelve requests at once and a short queue; more than that are turned away rather than piling up. */
+    private static final ExecutorService POOL = new java.util.concurrent.ThreadPoolExecutor(12, 12, 30, java.util.concurrent.TimeUnit.SECONDS,
+            new java.util.concurrent.ArrayBlockingQueue<>(24));
 
     private static void respond(String method, String path, String query, String text, OutputStream out) throws Exception {
         String base = "/" + KEY;
@@ -265,13 +245,13 @@ final class PhoneLink {
                 send(out, "200 OK", "text/html; charset=utf-8", WebPage.html(KEY));
                 return;
             case "/status":
-                send(out, "200 OK", "text/plain; charset=utf-8", status);
+                send(out, "200 OK", "text/plain; charset=utf-8", ""); // the page asks only whether the TV still answers
                 return;
             case "/hello":
                 send(out, "200 OK", "application/json; charset=utf-8", TvSync.hello().toString());
                 return;
             case "/peers":
-                send(out, "200 OK", "application/json; charset=utf-8", TvSync.discoverJson(query.contains("force=1")).toString());
+                send(out, "200 OK", "application/json; charset=utf-8", TvSync.discoverJson(post && query.contains("force=1")).toString());
                 return;
             case "/now": {
                 JSONObject o = NowOnTv.json();
@@ -312,7 +292,7 @@ final class PhoneLink {
             case "/chatstats.json": { // every saved stream's chat stats, as a file to keep or analyse
                 java.io.Writer writer = new java.io.BufferedWriter(new java.io.OutputStreamWriter(out, StandardCharsets.UTF_8));
                 out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Disposition: attachment; filename=\"rewind-chat-stats.json\""
-                        + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                        + "\r\nCache-Control: no-store\r\n" + PhoneGuard.HEADERS + "Connection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
                 ChatStatsHistory.export(writer);
                 writer.flush();
                 return;
@@ -345,7 +325,7 @@ final class PhoneLink {
             case "/icon.png": {
                 byte[] png = WebPage.icon();
                 out.write(("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: " + png.length
-                        + "\r\nCache-Control: max-age=86400\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                        + "\r\nCache-Control: max-age=86400\r\n" + PhoneGuard.HEADERS + "Connection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
                 out.write(png);
                 out.flush();
                 return;
@@ -372,7 +352,7 @@ final class PhoneLink {
                     return;
                 }
                 out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Disposition: attachment; filename=\"rewind-backup.json\"\r\n"
-                        + "Content-Length: " + b.length + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                        + "Content-Length: " + b.length + "\r\nCache-Control: no-store\r\n" + PhoneGuard.HEADERS + "Connection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
                 out.write(b);
                 out.flush();
                 return;
@@ -384,6 +364,7 @@ final class PhoneLink {
             return;
         }
         String reply = "ok";
+        String status = "200 OK"; // the page goes by it, not by the words (they're in the TV's language)
         switch (route) {
             case "/type":
                 main.post(() -> type("text", text));
@@ -409,7 +390,7 @@ final class PhoneLink {
                 main.post(() -> {
                     SleepTimer.next();
                     lbl[0] = SleepTimer.label();
-                    toast("Sleep timer: " + lbl[0]);
+                    toast(I18n.f("Sleep timer: %s", I18n.t(lbl[0])));
                     latch.countDown();
                 });
                 latch.await(2, java.util.concurrent.TimeUnit.SECONDS);
@@ -424,7 +405,7 @@ final class PhoneLink {
                 for (String part : query.split("&")) {
                     if (part.startsWith("service=")) svc = URLDecoder.decode(part.substring(8), "UTF-8");
                 }
-                reply = Importer.run(text, svc);
+                reply = Importer.run(text, svc).text;
                 final String toastMsg = reply;
                 main.post(() -> {
                     toast(toastMsg);
@@ -465,7 +446,7 @@ final class PhoneLink {
                 break;
             case "/restore":
                 try {
-                    int n = Backup.restore(new JSONObject(text));
+                    int n = Backup.restore(PhoneGuard.json(text));
                     reply = "Restored " + n + " items. Rewind will reload.";
                     main.post(() -> {
                         toast("Restored from a backup");
@@ -481,18 +462,20 @@ final class PhoneLink {
                 break;
             case "/sync":
                 try {
-                    JSONObject o = new JSONObject(text);
+                    JSONObject o = PhoneGuard.json(text);
                     String dir = o.optString("dir");
                     String ip = o.optString("ip");
-                    int port = o.optInt("port", 13390);
+                    int port = o.optInt("port", FIRST_PORT);
                     boolean withKeys = o.optBoolean("keys", false);
                     if ("push".equals(dir)) {
                         reply = TvSync.pushTo(ip, port, withKeys);
                     } else if ("pull".equals(dir)) {
-                        reply = TvSync.pullFrom(ip, port, withKeys);
-                        if (reply.startsWith("Copied")) {
+                        Outcome copied = TvSync.pullFrom(ip, port, withKeys);
+                        reply = copied.text;
+                        if (!copied.ok) status = "502 Bad Gateway"; // the other TV couldn't be copied
+                        else {
                             main.post(() -> {
-                                toast("Synced from " + ip);
+                                toast(I18n.f("Synced from %s", ip));
                                 Activity a = App.current();
                                 if (a != null) a.recreate();
                             });
@@ -502,12 +485,13 @@ final class PhoneLink {
                     }
                 } catch (Exception e) {
                     reply = "Sync failed: " + e.getMessage();
+                    status = "500 Internal Server Error";
                 }
                 break;
             default:
                 reply = "Not found";
         }
-        send(out, "200 OK", "text/plain; charset=utf-8", reply);
+        send(out, status, "text/plain; charset=utf-8", reply);
     }
 
     /** A remote button from the page, pressed in the Rewind screen that's showing. */
@@ -571,7 +555,7 @@ final class PhoneLink {
     private static void send(OutputStream out, String code, String type, String body) throws Exception {
         byte[] b = body.getBytes(StandardCharsets.UTF_8);
         out.write(("HTTP/1.1 " + code + "\r\nContent-Type: " + type + "\r\nContent-Length: " + b.length
-                + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                + "\r\nCache-Control: no-store\r\n" + PhoneGuard.HEADERS + "Connection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
         out.write(b);
         out.flush();
     }
@@ -602,7 +586,7 @@ final class PhoneLink {
     /** The TV's address on the home network (Wi-Fi or Ethernet). */
     /** This page's port, e.g. 13390. */
     static synchronized int port() {
-        return server != null && !server.isClosed() ? server.getLocalPort() : 13390;
+        return server != null && !server.isClosed() ? server.getLocalPort() : FIRST_PORT;
     }
 
     /** The page's path name (/rewind). */

@@ -1,0 +1,372 @@
+package app.rewind;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.Before;
+import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+
+/** The Store itself, over saved files kept in memory ({@link FakePrefs}). */
+public class StoreTest {
+    private FakePrefs.App app;
+    private Store store;
+
+    private final android.content.Context appBefore = Provider.app;
+
+    /** The classes run after this one get the app they had back. */
+    @org.junit.After
+    public void putBackTheApp() {
+        Provider.app = appBefore;
+    }
+
+    @Before
+    public void firstRun() {
+        app = new FakePrefs.App();
+        Provider.app = app;
+        store = FakePrefs.store(app);
+    }
+
+    private static Video video(String id, boolean live) {
+        Video v = new Video();
+        v.service = Service.TWITCH;
+        v.id = id;
+        v.title = "Stream " + id;
+        v.channelId = "chan" + id;
+        v.channelLogin = "chan" + id;
+        v.channelName = "Chan " + id;
+        v.startedAt = 1_800_000_000_000L;
+        v.live = live;
+        return v;
+    }
+
+    private static Channel liveChannel(String id, long startedAt) {
+        Channel c = new Channel();
+        c.service = Service.TWITCH;
+        c.id = "chan" + id;
+        c.login = "chan" + id;
+        c.name = "Chan " + id;
+        c.live = true;
+        c.liveStartedAt = startedAt;
+        return c;
+    }
+
+    // ---- a playing stream's position: saved every 15 s without rewriting every saved position
+
+    @Test
+    public void playingPositionGoesToItsOwnSmallFile() throws Exception {
+        FakePrefs big = app.file("progress"), small = app.file("playing");
+        Video v = video("1", false);
+        int before = big.writes;
+        for (int i = 1; i <= 10; i++) store.save(v, i * 15_000L, 3_600_000L); // two and a half minutes of playing
+        assertEquals("the file with every position was rewritten while playing", before, big.writes);
+        assertEquals(10, small.writes);
+        assertFalse(big.contains(v.key()));
+        // Whoever asks next gets the latest position, and it's in the big file from then on.
+        assertEquals(150_000L, store.get(v).positionMs);
+        assertEquals(before + 1, big.writes);
+        assertEquals(150_000L, new JSONObject(big.getString(v.key(), "")).getLong("pos"));
+        assertTrue(small.getAll().isEmpty());
+    }
+
+    /** Twenty saves (five minutes of one stream) and it's moved over without anyone asking: a backup is never far behind. */
+    @Test
+    public void movedIntoTheBigFileEveryTwentySaves() throws Exception {
+        FakePrefs big = app.file("progress");
+        Video v = video("1", false);
+        int before = big.writes;
+        for (int i = 1; i <= 19; i++) store.save(v, i * 15_000L, 3_600_000L);
+        assertFalse(big.contains(v.key()));
+        store.save(v, 20 * 15_000L, 3_600_000L);
+        assertEquals(300_000L, new JSONObject(big.getString(v.key(), "")).getLong("pos"));
+        for (int i = 21; i <= 40; i++) store.save(v, i * 15_000L, 3_600_000L);
+        assertEquals("ten minutes of playing: the big file written twice, not forty times", before + 2, big.writes);
+        assertEquals(600_000L, new JSONObject(big.getString(v.key(), "")).getLong("pos"));
+    }
+
+    /** Rewind closed (or was killed) in the player: the position is there the next time, in every list. */
+    @Test
+    public void positionKeptWhenRewindClosesWhilePlaying() {
+        Video v = video("1", false);
+        store.save(v, 45_000L, 3_600_000L);
+        Store next = FakePrefs.store(app); // the next run
+        List<Store.Progress> list = next.continueWatching();
+        assertEquals(1, list.size());
+        assertEquals(45_000L, list.get(0).positionMs);
+        assertEquals("TWITCH:1", list.get(0).video.key());
+    }
+
+    /** A backup reads the saved files as they are: flushPositions() puts the playing stream's place in them first. */
+    @Test
+    public void flushPutsThePlayingPositionInTheSavedFile() throws Exception {
+        Video v = video("1", false);
+        store.save(v, 45_000L, 3_600_000L);
+        assertFalse(app.file("progress").contains(v.key()));
+        Store.flushPositions();
+        assertEquals(45_000L, new JSONObject(app.file("progress").getString(v.key(), "")).getLong("pos"));
+    }
+
+    /** Forgetting a position, or clearing them all, also drops what the playing stream last saved. */
+    @Test
+    public void clearingAlsoClearsTheUnmovedPosition() {
+        Video a = video("1", false), b = video("2", false);
+        store.save(a, 45_000L, 3_600_000L);
+        store.clear(a);
+        assertNull(store.get(a));
+        assertNull(FakePrefs.store(app).get(a)); // and it doesn't come back on the next run
+        store.save(b, 45_000L, 3_600_000L);
+        store.clearWatchHistory();
+        assertTrue(FakePrefs.store(app).continueWatching().isEmpty());
+    }
+
+    /** A restore replaces every saved position: one saved before it but not moved in yet doesn't come back on top. */
+    @Test
+    public void aRestoreIsNotOverwrittenByAnEarlierPlayingPosition() throws Exception {
+        Video v = video("1", false);
+        store.save(v, 10_000L, 3_600_000L);
+        Store.flushPositions();
+        String inBackup = app.file("progress").getString(v.key(), ""); // the backup has it at 10 s
+        store.save(v, 45_000L, 3_600_000L); // then it plays on, in the small file only
+        // What Backup.restore does with the files:
+        Store.dropUnsavedPositions();
+        app.file("progress").edit().clear().putString(v.key(), inBackup).commit();
+        Store.invalidateCaches();
+        assertEquals(10_000L, FakePrefs.store(app).get(v).positionMs);
+        assertTrue(Sources.method(Sources.main("Backup"), "    static int restore(JSONObject o)").contains("Store.dropUnsavedPositions();"));
+    }
+
+    // ---- "have I started this live stream?" for every live tile
+
+    @Test
+    public void liveTilesReadTheSavedPositionsOnce() {
+        for (int i = 0; i < 30; i++) store.save(video("past" + i, false), 60_000L, 3_600_000L);
+        store.save(video("7", true), 600_000L, 3_600_000L);
+        store.save(video("8", true), 10_000L, 3_600_000L); // too short to count as started
+        FakePrefs big = app.file("progress");
+        store.get(video("7", true)); // moved into the big file
+        int reads = big.reads, writes = big.writes;
+        Store.Progress p = null;
+        for (int tile = 0; tile < 12; tile++) p = store.liveProgressFor(liveChannel("7", 1_800_000_000_000L));
+        assertEquals("every tile read every saved position again", reads + 1, big.reads);
+        assertEquals(writes, big.writes);
+        assertNotNull(p);
+        assertEquals(600_000L, p.positionMs);
+        assertEquals("TWITCH:7", p.video.key());
+        assertNull(store.liveProgressFor(liveChannel("8", 1_800_000_000_000L)));
+        assertNull(store.liveProgressFor(liveChannel("9", 1_800_000_000_000L)));
+        // An earlier stream of the same channel isn't the one on now (started a day later).
+        assertNull(store.liveProgressFor(liveChannel("7", 1_800_000_000_000L + 86_400_000L)));
+        assertEquals(reads + 1, big.reads);
+    }
+
+    @Test
+    public void liveTilesSeeAStreamStartedSince() {
+        Channel c = liveChannel("7", 1_800_000_000_000L);
+        assertNull(store.liveProgressFor(c));
+        store.save(video("7", true), 600_000L, 3_600_000L); // started watching it
+        assertEquals(600_000L, store.liveProgressFor(c).positionMs);
+        store.clear(video("7", true));
+        assertNull(store.liveProgressFor(c));
+    }
+
+    /** Asking doesn't save anything, even for a stream marked ended too early; markLiveAgain() is what does. */
+    @Test
+    public void askingAboutALiveStreamSavesNothing() {
+        Video v = video("7", true);
+        store.save(v, 600_000L, 3_600_000L);
+        store.markEnded(v, 3_600_000L);
+        assertTrue(store.get(v).endedLive);
+        FakePrefs big = app.file("progress");
+        int writes = big.writes;
+        Channel c = liveChannel("7", 1_800_000_000_000L + 60_000L); // the same stream (starts within minutes of each other)
+        Store.Progress p = store.liveProgressFor(c);
+        assertTrue("it's the stream that is on now", p.live && p.video.live && !p.endedLive);
+        assertEquals(writes, big.writes);
+        assertFalse(store.get(v).live);
+        store.markLiveAgain(c);
+        assertEquals(writes + 1, big.writes);
+        assertTrue(store.get(v).live);
+        assertFalse(store.get(v).endedLive);
+        store.markLiveAgain(c); // nothing left to change
+        assertEquals(writes + 1, big.writes);
+    }
+
+    // ---- read, change, save: one at a time (the phone page and the TV change the same things)
+
+    @Test
+    public void homeRowsHiddenFromTwoPlacesAtOnceBothStay() throws Exception {
+        app.file("settings").inBetween("homeHidden", () -> store.setHomeRowShown("past", false),
+                () -> new Store(app).setHomeRowShown("live", false));
+        assertFalse(store.homeRowShown("past"));
+        assertFalse("the other change was lost", store.homeRowShown("live"));
+    }
+
+    private static Store.Lineup lineup(String name) {
+        Store.Lineup l = new Store.Lineup();
+        l.name = name;
+        l.channels.add(liveChannel("1", 0));
+        l.channels.add(liveChannel("2", 0));
+        return l;
+    }
+
+    @Test
+    public void lineupsSavedAtOnceBothStay() throws Exception {
+        app.file("settings").inBetween("lineups", () -> store.saveLineup(lineup("Morning")), () -> new Store(app).saveLineup(lineup("Evening")));
+        List<String> names = new ArrayList<>();
+        for (Store.Lineup l : store.lineups()) names.add(l.name);
+        assertEquals(new HashSet<>(Arrays.asList("Morning", "Evening")), new HashSet<>(names));
+        app.file("settings").inBetween("lineups", () -> store.deleteLineup("Morning"), () -> new Store(app).saveLineup(lineup("Night")));
+        names.clear();
+        for (Store.Lineup l : store.lineups()) names.add(l.name);
+        assertEquals(new HashSet<>(Arrays.asList("Night", "Evening")), new HashSet<>(names));
+    }
+
+    @Test
+    public void bookmarksAddedAtOnceBothStay() throws Exception {
+        Video v = video("1", false);
+        app.file("settings").inBetween("bookmarks", () -> store.addBookmark(v, 60_000L), () -> new Store(app).addBookmark(v, 90_000L));
+        assertEquals("a bookmark added from elsewhere at that moment was lost", Arrays.asList(60_000L, 90_000L), store.bookmarks(v));
+        app.file("settings").inBetween("bookmarks", () -> store.removeBookmark(v, 60_000L), () -> new Store(app).addBookmark(v, 120_000L));
+        assertEquals(Arrays.asList(90_000L, 120_000L), store.bookmarks(v));
+    }
+
+    /** A stream marked ended while its position is being saved: the newer position isn't put back to the older one. */
+    @Test
+    public void endingAStreamDoesNotUndoAPositionSavedMeanwhile() throws Exception {
+        Video v = video("7", true);
+        store.save(v, 600_000L, 3_600_000L);
+        store.get(v);
+        app.file("progress").inBetween(v.key(), () -> store.markEnded(v, 4_000_000L), () -> {
+            Store other = new Store(app);
+            other.save(v, 900_000L, 3_600_000L);
+            other.get(v);
+        });
+        assertEquals(900_000L, store.get(v).positionMs);
+    }
+
+    // ---- the once-per-run moves of old data
+
+    private static HashSet<String> names(JSONObject o) {
+        HashSet<String> out = new HashSet<>();
+        for (java.util.Iterator<String> it = o.keys(); it.hasNext(); ) out.add(it.next());
+        return out;
+    }
+
+    private static String followsJson(String id) throws Exception {
+        return new JSONArray().put(new JSONObject().put("service", "TWITCH").put("id", id).put("name", id).put("avatar", "")).toString();
+    }
+
+    @Test
+    public void oldAccountFollowsAreKeptAndTwitchStaysSignedIn() throws Exception {
+        app.file("follows").edit().putString("local", followsJson("mine")).putString("acct_TWITCH", followsJson("fromaccount"))
+                .putString("imp_KICK", followsJson("imported")).apply();
+        app.file("auth_twitch").edit().putString("refresh", "sign-in").apply();
+        Store s = FakePrefs.store(app);
+        List<String> ids = new ArrayList<>();
+        for (Store.Followed f : s.followed()) ids.add(f.id);
+        assertEquals(Arrays.asList("mine", "imported", "fromaccount"), ids); // services in their usual order: Kick before Twitch
+        assertFalse(app.file("follows").contains("acct_TWITCH"));
+        assertFalse(app.file("follows").contains("imp_KICK"));
+        assertEquals("restoring an old backup signed Twitch out", "sign-in", app.file("auth_twitch").getString("refresh", ""));
+    }
+
+    /** A Store made on another thread while the old data is still being moved waits for it: it never reads half of it. */
+    @Test
+    public void aStoreMadeDuringTheMoveWaitsForIt() throws Exception {
+        app.file("follows").edit().putString("local", followsJson("mine")).putString("acct_TWITCH", followsJson("fromaccount")).apply();
+        List<String> seen = new ArrayList<>();
+        Store.invalidateCaches();
+        app.file("follows").inBetween("local", () -> new Store(app), () -> {
+            for (Store.Followed f : new Store(app).followed()) seen.add(f.id);
+        });
+        assertEquals(Arrays.asList("mine", "fromaccount"), seen);
+    }
+
+    // ---- saved numbers from older versions, and how things are saved (the same text as before)
+
+    @Test
+    public void olderRowSizesBecomeTheNearestChoice() {
+        assertEquals(15, Store.nearest(Store.ROW_COUNTS, 16));
+        assertEquals(25, Store.nearest(Store.ROW_COUNTS, 24));
+        assertEquals(30, Store.nearest(Store.ROW_COUNTS, 40)); // as near to 50: the smaller
+        assertEquals(50, Store.nearest(Store.ROW_COUNTS, 500));
+        assertEquals(5, Store.nearest(Store.ROW_COUNTS, 1));
+        FakePrefs settings = app.file("settings");
+        settings.edit().putInt("groupPerStreamer", 3).putInt("pastPerService", 12).putInt("continueLimit", 16).putInt("pastCount", 0).apply();
+        assertEquals(1, store.groupPerStreamer()); // 3: as near to 1 as to 5
+        assertEquals(10, store.pastPerService());
+        assertEquals(15, store.continueLimit());
+        assertEquals(50, store.pastCount()); // "no limit" then: the most there is now
+        settings.edit().putInt("groupPerStreamer", 4).putInt("pastPerService", 3).apply();
+        assertEquals(5, store.groupPerStreamer());
+        assertEquals(5, store.pastPerService());
+        settings.edit().putInt("groupPerStreamer", 0).putInt("pastPerService", -1).apply();
+        assertEquals(0, store.groupPerStreamer()); // no limit stays no limit
+        assertEquals(0, store.pastPerService());
+    }
+
+    @Test
+    public void channelsAndStreamsAreSavedAsBefore() throws Exception {
+        FakePrefs settings = app.file("settings");
+        // As versions before wrote them.
+        settings.edit().putString("recentChannels", "[{\"service\":\"YOUTUBE\",\"id\":\"UC1\",\"login\":\"@one\",\"name\":\"One\",\"avatar\":\"a.png\"},"
+                + "{\"service\":\"KICK\",\"id\":\"two\"},{\"service\":\"KICK\",\"id\":\"\"}]")
+                .putString("watchLater", "[{\"service\":\"TWITCH\",\"id\":\"99\",\"title\":\"T\",\"cid\":\"c9\",\"name\":\"Nine\",\"avatar\":\"n.png\","
+                        + "\"thumb\":\"https://x/t-%320x%180.jpg\",\"started\":1234,\"dur\":5678,\"category\":\"Chess\",\"play\":\"https://x/p\"}]").apply();
+        List<Channel> recent = store.recentChannels();
+        assertEquals(2, recent.size());
+        assertEquals("YOUTUBE:UC1", recent.get(0).key());
+        assertEquals("@one", recent.get(0).login);
+        assertEquals("One", recent.get(0).name);
+        assertEquals("a.png", recent.get(0).avatar);
+        assertEquals("two", recent.get(1).login); // not saved: the id
+        assertEquals("two", recent.get(1).name);
+        Video w = store.watchLater().get(0);
+        assertEquals("TWITCH:99", w.key());
+        assertEquals("T", w.title);
+        assertEquals("c9", w.channelId);
+        assertEquals("c9", w.channelLogin); // not saved: the id
+        assertEquals("Nine", w.channelName);
+        assertEquals("n.png", w.avatar);
+        assertEquals("https://x/t-320x180.jpg", w.thumb);
+        assertEquals(1234L, w.startedAt);
+        assertEquals(5678L, w.durationMs);
+        assertEquals("Chess", w.category);
+        assertEquals("https://x/p", w.playUrl);
+        // And written with the same names.
+        store.recordWatched(recent.get(0));
+        JSONObject c = new JSONArray(settings.getString("recentChannels", "")).getJSONObject(0);
+        assertEquals(new HashSet<>(Arrays.asList("service", "id", "login", "name", "avatar")), names(c));
+        assertEquals("@one", c.getString("login"));
+        store.addWatchLater(w);
+        JSONObject v = new JSONArray(settings.getString("watchLater", "")).getJSONObject(0);
+        assertEquals(new HashSet<>(Arrays.asList("service", "id", "title", "cid", "clogin", "name", "avatar", "thumb", "started", "dur", "category", "play")), names(v));
+        assertEquals(5678L, v.getLong("dur"));
+        store.saveLineup(lineup("Morning"));
+        JSONObject l = new JSONArray(settings.getString("lineups", "")).getJSONObject(0);
+        assertEquals(new HashSet<>(Arrays.asList("service", "id", "login", "name", "avatar")), names(l.getJSONArray("channels").getJSONObject(1)));
+        assertEquals("chan2", store.lineups().get(0).channels.get(1).id);
+        // A saved position: its own fields and the stream's.
+        Video p = video("5", true);
+        p.thumb = "https://x/_404/t.jpg";
+        p.avatar = "p.png";
+        store.save(p, 40_000L, 100_000L);
+        Store.Progress got = store.get(p);
+        JSONObject saved = new JSONObject(app.file("progress").getString("TWITCH:5", ""));
+        assertEquals(new HashSet<>(Arrays.asList("live", "pos", "dur", "at", "title", "cid", "clogin", "name", "avatar", "thumb", "started", "category", "play")), names(saved));
+        assertEquals(40_000L, got.positionMs);
+        assertEquals(100_000L, got.video.durationMs);
+        assertTrue(got.video.live);
+        assertEquals("no picture yet: the channel's", "p.png", got.video.thumb);
+        assertEquals("Chan 5", got.video.channelName);
+    }
+}

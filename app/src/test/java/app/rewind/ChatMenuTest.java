@@ -13,10 +13,15 @@ import org.junit.Test;
 public class ChatMenuTest {
     @Test
     public void everyPlayerUsesTheSharedMenu() throws Exception {
-        for (String player : new String[]{"NativeStream.java", "WebStream.java"}) {
-            String s = DriftTest.src(player);
-            assertTrue(player, s.contains("chatMenu.row(true)"));
-            assertTrue(player, s.contains("chatMenu.row(false)"));
+        // Live chat's row is in the live menu both players share; each past-stream menu adds the replay's.
+        assertTrue(DriftTest.src("StreamView.java").contains("chatMenu.row(true)"));
+        for (String file : new String[]{"NativeStream.java", "WebStream.java", "StreamView.java"}) {
+            String s = DriftTest.src(file);
+            if (!file.equals("StreamView.java")) {
+                assertFalse(file + " has a live menu of its own", s.contains("chatMenu.row(true)"));
+                assertTrue(file, s.contains("chatMenu.row(false)"));
+            }
+            String player = file;
             // No chat rows of its own: they would drift apart from the shared menu.
             for (String row : new String[]{"Chat position", "Chat width", "Chat text size", "Emote-only messages",
                     "Bots & !commands", "Chat badges", "Chat on your phone", "Manage chat settings"})

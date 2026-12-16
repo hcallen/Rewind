@@ -16,27 +16,49 @@ import androidx.webkit.WebViewFeature;
  * held at the right moment, behind the paused picture. One at a time; main thread only.
  */
 final class TwitchReady {
-    private static final long HOLD_MS = 400, TAKE_WITHIN_MS = 10_000;
-    /** Holds the video once it plays. */
-    private static final String HOLD_JS = "(function(){var vs=document.getElementsByTagName('video');"
-            + "for(var i=0;i<vs.length;i++){var v=vs[i];if(!v.paused&&v.readyState>2){window.__rwHeld=v;" + WebStream.TWITCH_PLAY_JS + "(v,false);}}})()";
+    private static final long TAKE_WITHIN_MS = 10_000;
+
+    /** Holding the page's video at the paused moment: how, how often it's looked at, and for how long at most. */
+    static final class Hold {
+        /** How often the page is looked at until its video is held, then while it stays held (it can start playing again by itself). */
+        static final long UNHELD_MS = 400, HELD_MS = 3000;
+        /** A pause longer than this lets the page go (it holds a whole Twitch page in memory); playing again then loads the recording as usual. */
+        static final long SPARE_MS = 10 * 60_000L;
+        /** Holds the video once it plays; answers whether it is held now. */
+        static final String JS = "(function(){var vs=document.getElementsByTagName('video');"
+                + "for(var i=0;i<vs.length;i++){var v=vs[i];if(!v.paused&&v.readyState>2){window.__rwHeld=v;" + WebStream.TWITCH_PLAY_JS + "(v,false);}}"
+                + "var h=window.__rwHeld;return !!(h&&h.isConnected&&h.paused);})()";
+
+        private Hold() {
+        }
+
+        /** When to look at the page again: quickly until its video is held, every few seconds after. */
+        static long againIn(boolean held) {
+            return held ? HELD_MS : UNHELD_MS;
+        }
+    }
     private static final String GO_JS = "(function(m){var v=window.__rwHeld;window.__rwPress=0;if(v&&v.isConnected){v.muted=m;" + WebStream.TWITCH_PLAY_JS + "(v,true);}})(%b)";
 
     private static final Handler main = App.MAIN;
     private static WebView web;
     private static Object owner;
     private static String id = "";
-    /** Run on the page as it loads: trims it to the video. */
+    /** What the page's trimming function ({@link WebStream#TWITCH_VOD_POLL_JS}) is called with as it loads: leaves only its video. */
     private static String look = "";
     private static boolean handingOver;
     private static final Runnable hold = new Runnable() {
         @Override
         public void run() {
-            if (web == null) return;
-            web.evaluateJavascript(HOLD_JS, null);
-            web.evaluateJavascript(look, null);
-            web.evaluateJavascript(WebStream.GATE_JS, null);
-            main.postDelayed(this, HOLD_MS);
+            final WebView w = web;
+            if (w == null) return;
+            main.postDelayed(this, Hold.againIn(false));
+            w.evaluateJavascript(Hold.JS, r -> {
+                if (web != w || !"true".equals(r)) return;
+                main.removeCallbacks(this); // held: no need to keep asking several times a second
+                main.postDelayed(this, Hold.againIn(true));
+            });
+            Embed.call(w, "", WebStream.VOD_FN, WebStream.TWITCH_VOD_POLL_JS, look, null);
+            w.evaluateJavascript(WebStream.GATE_JS, null);
         }
     };
     private static final Runnable expire = TwitchReady::drop;
@@ -58,7 +80,8 @@ final class TwitchReady {
         look = trim;
         // On screen but covered: a page that isn't shown doesn't start its video.
         ((FrameLayout) front.getParent()).addView(web, 0, new FrameLayout.LayoutParams((FrameLayout.LayoutParams) front.getLayoutParams()));
-        main.postDelayed(hold, HOLD_MS);
+        main.postDelayed(hold, Hold.againIn(false));
+        main.postDelayed(expire, Hold.SPARE_MS);
         web.loadUrl(WebStream.vodUrl(v, ms));
     }
 
@@ -109,10 +132,7 @@ final class TwitchReady {
         WebView w = web;
         web = null;
         forget();
-        if (w == null) return;
-        if (w.getParent() instanceof ViewGroup) ((ViewGroup) w.getParent()).removeView(w);
-        w.loadUrl("about:blank");
-        w.destroy();
+        WebContext.destroy(w);
     }
 
     private static void forget() {

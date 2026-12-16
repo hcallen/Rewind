@@ -22,15 +22,12 @@ final class TwitchWarm {
     }
 
     /** A new player's WebView, made so it can later be moved to another screen. */
-    @android.annotation.SuppressLint("SetJavaScriptEnabled")
     static WebView make(Activity a) {
-        WebView w = new WebView(new WebContext(a));
+        WebView w = WebContext.page(new WebView(new WebContext(a)));
         EvenVolume.add(w); // in every frame of every page it loads
         Embed.everyFrame(w, Embed.TWITCH_AD_OVERLAY);
         Embed.everyFrame(w, Embed.YOUTUBE_FRAME); // YouTube's 720p60 and 1080p60 on the Fire TV, and its Stream health
         android.webkit.WebSettings s = w.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
@@ -46,7 +43,7 @@ final class TwitchWarm {
         kept = null;
         main.removeCallbacks(expire);
         if (!(w.getContext() instanceof MutableContextWrapper)) {
-            w.destroy();
+            WebContext.destroy(w);
             return null;
         }
         ((MutableContextWrapper) w.getContext()).setBaseContext(a);
@@ -74,8 +71,6 @@ final class TwitchWarm {
         main.removeCallbacks(expire);
         WebView w = kept;
         kept = null;
-        if (w == null) return;
-        w.loadUrl("about:blank");
-        w.destroy();
+        WebContext.destroy(w);
     }
 }

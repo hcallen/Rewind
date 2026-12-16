@@ -23,13 +23,6 @@ final class WebPage {
         return b.append("</details>").toString();
     }
 
-    /** Text for inside a JavaScript string in single quotes. */
-    private static String js(String t) {
-        if (t == null) return "";
-        return t.replace("\\", "\\\\").replace("'", "\\'").replace("<", "\\x3c").replace("\"", "\\x22")
-                .replace("\r", "\\r").replace("\n", "\\n").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
-    }
-
     /** Escapes JSON text safely for embedding directly inside a <script> block. */
     private static String scriptJson(String json) {
         if (json == null || json.isEmpty()) return "{}";
@@ -76,7 +69,7 @@ final class WebPage {
         java.util.Map<String, String> vars = new java.util.HashMap<>();
         vars.put("K", k);
         vars.put("DEVICE", J.escHtml(device));
-        vars.put("DEVICE_JS", js(device));
+        vars.put("DEVICE_JS", J.escJs(device));
         vars.put("MODEL", J.escHtml(model));
         vars.put("IP", J.escHtml(PhoneLink.localIp()));
         vars.put("ADDR", J.escHtml(PhoneLink.address()));
@@ -125,6 +118,7 @@ final class WebPage {
         String[][] all = {{"bitchute", "BitChute", "ChannelName, AnotherChannel"}, {"kick", "Kick", "channelname, anotherchannel"}, {"odysee", "Odysee", "@ChannelName, @AnotherChannel"}, {"rumble", "Rumble", "ChannelName, AnotherChannel"}, {"twitch", "Twitch", "channelname, anotherchannel"}, {"vaughn", "Vaughn", "channelname, anotherchannel"}, {"youtube", "YouTube", "@channelhandle, @anotherhandle"}};
         String setup = Importer.twitchSetupNeeded();
         for (String[] n : all) {
+            if (!SettingGates.offered("add:" + n[0].toUpperCase(java.util.Locale.ROOT))) continue; // as on the TV: only services shown
             boolean off = n[0].equals("twitch") && setup != null;
             b.append("<label class=lbl for=n_").append(n[0]).append(">").append(n[1]).append("</label><div class=row>")
                     .append("<input type=text id=n_").append(n[0]).append(off ? " disabled placeholder='Set up Twitch first'" : " placeholder='" + n[2] + "'")
@@ -583,7 +577,7 @@ function saveId(){var v=$('twid').value.trim();if(!v){say('Paste your client ID 
  fetch(K+'/keys',{method:'POST',body:'TWITCH_CLIENT_ID='+encodeURIComponent(v)}).then(function(){say('Client ID saved. Next: sign in.');setTimeout(function(){location.reload()},900)}).catch(lost)}
 function restore(){var file=$('f').files[0];if(!file){say('Choose a backup file first');return}var r=new FileReader();r.onload=function(){go('restore',r.result,'Restored')};r.readAsText(file)}
 function findPeers(force){var el=$('peerList');if(!el)return;el.innerHTML="<p class=muted>Scanning your home network…</p>";
- fetch(K+'/peers'+(force?'?force=1':''),{cache:'no-store'}).then(function(r){return r.json()}).then(function(list){
+ fetch(K+'/peers'+(force?'?force=1':''),{method:force?'POST':'GET',cache:'no-store'}).then(function(r){return r.json()}).then(function(list){
   if(!list.length){el.innerHTML="<p class=muted>No other TVs running Rewind found. Make sure the other TV is awake (not on its screensaver) with Rewind open on screen, then try again.</p>";return}
   el.innerHTML=list.map(function(p){return "<div class=gl><span><b>📺 "+esc(p.device)+"</b><br><small>"+esc(p.model)+" · "+esc(p.ip)+" · "+p.follows+(p.follows==1?" channel":" channels")+(p.groups?" · "+p.groups+(p.groups==1?" group":" groups"):"")+"</small></span>"
    +"<div class=fa><button class=go data-ip=\\""+esc(p.ip)+"\\" data-p=\\""+p.port+"\\" data-n=\\""+esc(p.device)+"\\" onclick='syncTv(this,true)'>Send →</button>"
@@ -595,8 +589,8 @@ function syncTv(btn,push){var ip=btn.dataset.ip,port=+btn.dataset.p||13390,name=
   :'Replace this TV\\'s follows, groups, settings and stats with '+name+'\\'s?'+(keys?' (including API keys)':'')+'\\n\\nNote: sign-ins (like Twitch) stay per-TV and will need to be signed in on this TV.';
  if(!confirm(msg))return;
  say(push?'Sent to '+name+' — confirm on that TV screen…':'Copying from '+name+'…');
- fetch(K+'/sync',{method:'POST',body:JSON.stringify({dir:push?'push':'pull',ip:ip,port:port,keys:keys})}).then(function(r){return r.text()}).then(function(t){
-  say(t);if(!push&&t.indexOf('Copied')==0)setTimeout(function(){location.reload()},1200)}).catch(lost)}
+ fetch(K+'/sync',{method:'POST',body:JSON.stringify({dir:push?'push':'pull',ip:ip,port:port,keys:keys})}).then(function(r){return r.text().then(function(t){
+  say(t);if(!push&&r.ok)setTimeout(function(){location.reload()},1200)})}).catch(lost)}
 function addNames(svc){var e=$('n_'+svc),t=e.value.trim();if(!t){say('Type some names first');return}say('Adding…');go('import?service='+svc,t,'Added').then(function(){e.value=''})}
 function runImport(){var svc=$('impSvc').value,txt=$('imp').value.trim(),file=$('impFile').files[0];
  function send(d){say('Importing…');go('import?service='+encodeURIComponent(svc),d,'Imported').then(function(){$('imp').value='';$('impFile').value=''})}

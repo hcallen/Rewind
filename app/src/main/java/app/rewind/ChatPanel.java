@@ -33,9 +33,22 @@ final class ChatPanel extends ChatLines {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ArrayDeque<ChatSource.Message> pending = new ArrayDeque<>();
-    private final java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
-    private static final int MAX_SEEN = 5000;
+    private final Seen seen = new Seen(5000);
     private long fetchedUntil = -1;
+    /** A request that failed is made again (its lines aren't stepped over): after a wait that grows, counted here. */
+    private final Workers.Backoff retry = new Workers.Backoff(1000, 15_000);
+    private int failures;
+    private long retryAt;
+    /** The same moment failing this many times in a row is given up on, so chat goes on after it. */
+    static final int GIVE_UP = 5;
+
+    /**
+     * Where reading goes on after a request for {@code from} failed for the {@code failures}-th time in a row: the
+     * same moment again, so no line is lost to a network blip; only after {@link #GIVE_UP} tries past what one answer covers.
+     */
+    static long afterFailure(long from, int failures) {
+        return failures < GIVE_UP ? from : from + ChatSource.WINDOW_MS;
+    }
     private long lastNow = -1;
     private volatile int generation;
     private boolean fetching;
@@ -43,7 +56,6 @@ final class ChatPanel extends ChatLines {
     /** The channel's emote words (Twitch / 7TV), loaded with the first batch. */
     private Service emoteService;
     private String emoteChannel = "";
-    private volatile java.util.Map<String, String> emoteWords;
 
     /** Where its messages come from (null for a feed a page fills). */
     ChatSource source() {
@@ -66,9 +78,7 @@ final class ChatPanel extends ChatLines {
     void emotesFor(Service service, String channel) {
         emoteService = service;
         emoteChannel = channel == null ? "" : channel;
-        emoteWords = null;
-        cheers = null;
-        Emotes.preload(service, emoteChannel);
+        Emotes.preload(service, emoteChannel, this);
     }
 
     private boolean available;
@@ -117,12 +127,15 @@ final class ChatPanel extends ChatLines {
         lastNow = nowMs;
         if (filters() != shownFilters) applyEmoteOnly();
         while (!pending.isEmpty() && pending.peekFirst().at <= nowMs) show(pending.pollFirst());
-        if (!fetching && pending.size() < 40 && fetchedUntil < nowMs + AHEAD_MS) fetch();
+        if (!fetching && pending.size() < 40 && fetchedUntil < nowMs + AHEAD_MS && android.os.SystemClock.uptimeMillis() >= retryAt) fetch();
     }
 
     private void reset(long from) {
         generation++;
         fetching = false;
+        failures = 0;
+        retryAt = 0;
+        retry.worked();
         pending.clear();
         seen.clear();
         startOver(empty);
@@ -141,12 +154,13 @@ final class ChatPanel extends ChatLines {
             } catch (Exception ignored) {
             }
             if (got != null) {
-                java.util.Map<String, String> words = emoteWords;
-                if (words == null && emoteService != null) emoteWords = words = Emotes.words(emoteService, emoteChannel);
+                // Read ahead of the video, so there's time: the channel's lists are waited for, and pictures downloaded.
+                if (emoteService != null) Emotes.awaitLists(emoteService, emoteChannel, 10_000);
+                java.util.Map<String, String> words = emoteService == null ? null : Emotes.wordsNow(emoteService, emoteChannel);
                 for (ChatSource.Message m : got) {
                     if (Thread.currentThread().isInterrupted()) break;
                     List<Emotes.Part> parts = m.parts != null ? m.parts : java.util.Collections.singletonList(new Emotes.Part(m.text, null));
-                    m.rendered = rendered(Emotes.withWords(parts, words), m);
+                    m.rendered = rendered(Emotes.withWords(parts, words), m, Emotes.Load.ALL);
                     m.emoteOnly = m.rendered.emoteOnly;
                 }
             }
@@ -154,26 +168,21 @@ final class ChatPanel extends ChatLines {
             main.post(() -> {
                 if (gen != generation) return;
                 fetching = false;
-                if (list == null) {
-                    fetchedUntil = from + 5000; // skip ahead a little after an error
+                if (list == null) { // asked again in a moment: skipping ahead would lose the lines said there
+                    fetchedUntil = afterFailure(from, ++failures);
+                    if (fetchedUntil != from) failures = 0;
+                    retryAt = android.os.SystemClock.uptimeMillis() + retry.next();
                     return;
                 }
+                failures = 0;
+                retryAt = 0;
+                retry.worked();
                 long last = from;
                 for (ChatSource.Message m : list) {
                     if (m.at > last) last = m.at;
-                    if (m.id.isEmpty() || seen.add(m.id)) {
-                        pending.addLast(m);
-                        if (seen.size() > MAX_SEEN) {
-                            java.util.Iterator<String> it = seen.iterator();
-                            if (it.hasNext()) {
-                                it.next();
-                                it.remove();
-                            }
-                        }
-                    }
+                    if (seen.first(m.id)) pending.addLast(m);
                 }
-                // An empty answer means a quiet stretch; a batch stuck on one second moves on by a second.
-                fetchedUntil = list.isEmpty() ? from + 15_000 : (last <= from ? from + 1000 : last);
+                fetchedUntil = ChatSource.next(from, list.isEmpty(), last);
             });
         });
     }
@@ -199,15 +208,11 @@ final class ChatPanel extends ChatLines {
             b.setSpan(new StyleSpan(Typeface.BOLD), 0, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             b.append("  ").append(m.text);
         }
-        TextView t = new TextView(getContext());
-        t.setText(b);
-        t.setTextColor(Ui.TEXT);
-        t.setTextSize(store.chatSize());
-        t.setPadding(0, Ui.dp(getContext(), 3), 0, Ui.dp(getContext(), 3));
-        shadow(t);
+        TextView t = line(getContext(), b, store.chatSize(), clear);
         // Filtered lines stay in the list, hidden, so switching a setting applies at once both ways.
         LiveChat.tag(t, m.user, m.emoteOnly, LiveChat.isBot(m.user, m.text), m.support, store, emoteService);
         addLine(t);
+        if (m.rendered != null && m.rendered.pending) Emotes.fill(t, store.chatAvatars()); // pictures it was shown without
     }
 
     /**
@@ -219,33 +224,21 @@ final class ChatPanel extends ChatLines {
         final int gen = generation;
         try {
             io.execute(() -> {
-                java.util.Map<String, String> words = emoteWords;
-                if (words == null && emoteService != null) emoteWords = words = Emotes.words(emoteService, emoteChannel);
-                java.util.Set<String> cheers = this.cheers;
-                if (cheers == null && emoteService == Service.TWITCH) this.cheers = cheers = Emotes.cheerNames(emoteChannel);
+                // These lines show as they come: nothing here asks the network. Only the first ones wait, a moment
+                // at most, for the channel's lists that are already loading.
+                if (emoteService != null && !listsAwaited) {
+                    listsAwaited = true;
+                    Emotes.awaitLists(emoteService, emoteChannel, 1500);
+                }
+                java.util.Map<String, String> words = emoteService == null ? null : Emotes.wordsNow(emoteService, emoteChannel);
+                java.util.Set<String> cheers = emoteService == Service.TWITCH ? Emotes.cheerNames(emoteChannel, false) : null;
                 for (ChatSource.Message m : list) {
                     if (Thread.currentThread().isInterrupted()) return;
-                    List<Emotes.Part> parts = m.parts != null ? m.parts : java.util.Collections.singletonList(new Emotes.Part(m.text, null));
-                    Support.countPage(stats, m.user, m.text, parts, cheers);
-                    // A sub, resub or gift: Twitch's page writes it as a line from the person, starting with their own name.
-                    // It says it as live chat does ("⭐ Resubscribed · 39 months · Tier 1"), the name only once.
-                    if (cheers != null && Support.pageNotice(m.user, m.text)) {
-                        int[] kind = new int[1];
-                        m.text = Support.pageSub(m.user, m.text);
-                        parts = Support.line(m.text, null, kind);
-                        m.support = kind[0];
-                    } else if (cheers != null) { // Twitch's page writes a cheer as words: shown as support, like live chat
-                        List<List<Emotes.Part>> said = new java.util.ArrayList<>();
-                        long bits = Support.pageCheers(parts, cheers, said);
-                        if (bits > 0) {
-                            int[] kind = new int[1];
-                            m.text = LiveChat.textOf(said.get(0)).trim();
-                            parts = Support.line(Support.bits(bits), said.get(0).isEmpty() ? null : said.get(0), kind);
-                            m.support = kind[0];
-                        }
+                    try {
+                        prepare(m, words, cheers);
+                    } catch (RuntimeException odd) { // one line that can't be read never takes the others with it
+                        m.rendered = null;
                     }
-                    m.rendered = rendered(Emotes.withWords(parts, words), m);
-                    m.emoteOnly = m.rendered.emoteOnly;
                 }
                 main.post(() -> {
                     if (gen != generation) return;
@@ -257,8 +250,32 @@ final class ChatPanel extends ChatLines {
         }
     }
 
-    /** The channel's cheer names (Twitch only), loaded with its emotes. */
-    private volatile java.util.Set<String> cheers;
+    private volatile boolean listsAwaited;
+
+    /** One line read off a page, made ready to show: its support counted and said as live chat says it, its pictures looked up. */
+    private void prepare(ChatSource.Message m, java.util.Map<String, String> words, java.util.Set<String> cheers) {
+        List<Emotes.Part> parts = m.parts != null ? m.parts : java.util.Collections.singletonList(new Emotes.Part(m.text, null));
+        Support.countPage(stats, m.user, m.text, parts, cheers);
+        // A sub, resub or gift: Twitch's page writes it as a line from the person, starting with their own name.
+        // It says it as live chat does ("⭐ Resubscribed · 39 months · Tier 1"), the name only once.
+        if (cheers != null && Support.pageNotice(m.user, m.text)) {
+            int[] kind = new int[1];
+            m.text = Support.pageSub(m.user, m.text);
+            parts = Support.line(m.text, null, kind);
+            m.support = kind[0];
+        } else if (cheers != null) { // Twitch's page writes a cheer as words: shown as support, like live chat
+            List<List<Emotes.Part>> said = new java.util.ArrayList<>();
+            long bits = Support.pageCheers(parts, cheers, said);
+            if (bits > 0) {
+                int[] kind = new int[1];
+                m.text = LiveChat.textOf(said.get(0)).trim();
+                parts = Support.line(Support.bits(bits), said.get(0).isEmpty() ? null : said.get(0), kind);
+                m.support = kind[0];
+            }
+        }
+        m.rendered = rendered(Emotes.withWords(parts, words), m, Emotes.Load.LOCAL);
+        m.emoteOnly = m.rendered.emoteOnly;
+    }
 
     /** After a seek: the page starts its chat over, so this does too. */
     void clearLines() {
@@ -266,8 +283,9 @@ final class ChatPanel extends ChatLines {
     }
 
     /** A line's pictures loaded (off the main thread): its emotes, badges, and the channel's own pictures in its support. */
-    private Emotes.Rendered rendered(List<Emotes.Part> parts, ChatSource.Message m) {
-        return Emotes.render(Support.pictured(parts, emoteService, emoteChannel), true, Badges.resolve(m.badges, emoteChannel));
+    private Emotes.Rendered rendered(List<Emotes.Part> parts, ChatSource.Message m, Emotes.Load how) {
+        return Emotes.render(Support.pictured(parts, emoteService, emoteChannel), how,
+                Badges.resolve(m.badges, emoteChannel, how == Emotes.Load.ALL), store.chatAvatars());
     }
 
     private int shownFilters;
@@ -299,18 +317,14 @@ final class ChatPanel extends ChatLines {
         clear = on;
         ChatLayout.background(this, on);
         ChatLines at = lines();
-        for (int i = 0; i < at.getChildCount(); i++) if (at.getChildAt(i) instanceof TextView) shadow((TextView) at.getChildAt(i));
-    }
-
-    private void shadow(TextView t) {
-        if (clear) t.setShadowLayer(Ui.dp(getContext(), 3), 0, Ui.dp(getContext(), 1), 0xFF000000);
-        else t.setShadowLayer(0, 0, 0, 0);
+        for (int i = 0; i < at.getChildCount(); i++) if (at.getChildAt(i) instanceof TextView) shadow((TextView) at.getChildAt(i), on);
     }
 
     /** Very dark name colours are hard to read on the dark panel. */
     void release() {
         generation++;
         io.shutdownNow();
+        Emotes.release(this);
         main.removeCallbacksAndMessages(null);
     }
 }

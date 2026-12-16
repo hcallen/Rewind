@@ -122,7 +122,7 @@ final class WebHistory {
     }
 
     private static String jsq(String s) {
-        return J.escHtml(s).replace("\\", "\\\\").replace("&#39;", "\\&#39;");
+        return J.escHtml(J.escJs(s)); // a JavaScript string inside an HTML attribute: escaped for the script first, then for the page
     }
 
 }

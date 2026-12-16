@@ -19,19 +19,27 @@ final class Store {
     /** Positions under this aren't worth resuming. */
     static final long MIN_RESUME_MS = 30 * 1000;
 
-    private final SharedPreferences progress;
+    /** Every saved position: read through {@link #progress()}, which first brings in what {@link #playing} holds. */
+    private final SharedPreferences saved;
+    /** The latest position of each stream playing now: a small file, so saving it every few seconds is cheap. */
+    private final SharedPreferences playing;
     private final SharedPreferences follows;
     private final SharedPreferences settings;
 
     Store(Context c) {
-        progress = c.getSharedPreferences("progress", Context.MODE_PRIVATE);
+        saved = c.getSharedPreferences("progress", Context.MODE_PRIVATE);
+        playing = c.getSharedPreferences("playing", Context.MODE_PRIVATE);
         follows = c.getSharedPreferences("follows", Context.MODE_PRIVATE);
         settings = c.getSharedPreferences("settings", Context.MODE_PRIVATE);
         if (!migrated) { // one-off moves of old data: looked at once per run, not every time a Store is made
-            migrated = true;
-            keepAccountFollows(c);
-            keepEndedLive();
-            trimRecent(); // lists from before they were kept to their row's size
+            synchronized (WRITE_LOCK) {
+                if (!migrated) {
+                    keepAccountFollows();
+                    keepEndedLive();
+                    trimRecent(); // lists from before they were kept to their row's size
+                    migrated = true; // only now: a Store made meanwhile on another thread waits for the moves to finish
+                }
+            }
         }
     }
 
@@ -44,8 +52,8 @@ final class Store {
     private void keepEndedLive() {
         if (settings.getBoolean("keptEndedLive", false)) return;
         synchronized (WRITE_LOCK) {
-            SharedPreferences.Editor e = progress.edit();
-            for (Map.Entry<String, ?> en : progress.getAll().entrySet()) {
+            SharedPreferences.Editor e = progress().edit();
+            for (Map.Entry<String, ?> en : progress().getAll().entrySet()) {
                 try {
                     JSONObject o = new JSONObject(String.valueOf(en.getValue()));
                     if (o.optBoolean("live") || o.optBoolean("ended") || o.optLong("dur") - o.optLong("pos") != 15_000L) continue;
@@ -55,15 +63,16 @@ final class Store {
                 }
             }
             e.apply();
+            progressChanged();
             settings.edit().putBoolean("keptEndedLive", true).apply();
         }
     }
 
     /**
-     * Rewind no longer signs in to accounts: channels that came from a signed-in account or a
-     * username import become ordinary follows (once), and old sign-in tokens are deleted.
+     * Channels that came from a signed-in account or a username import (before 0.5) become ordinary follows, once.
+     * Sign-ins are left alone: an old backup brings these lists back, and restoring one must not sign Twitch out.
      */
-    private void keepAccountFollows(Context c) {
+    private void keepAccountFollows() {
         boolean old = false;
         for (String k : follows.getAll().keySet()) if (k.startsWith("acct_") || k.startsWith("imp_")) old = true;
         if (!old) return;
@@ -71,7 +80,6 @@ final class Store {
         SharedPreferences.Editor e = follows.edit().putString("local", toJson(all));
         for (String k : follows.getAll().keySet()) if (k.startsWith("acct") || k.startsWith("imp")) e.remove(k);
         e.apply();
-        for (String s : new String[]{"twitch", "youtube"}) c.getSharedPreferences("auth_" + s, 0).edit().clear().apply();
     }
 
     // ---------------- settings ----------------
@@ -162,6 +170,8 @@ final class Store {
         migrated = false; // an old backup may bring old-style data back
         hiddenGen.incrementAndGet();
         hiddenCache = null;
+        unfolded = true;
+        progressChanged();
     }
 
     List<Followed> hiddenChannels() {
@@ -176,7 +186,7 @@ final class Store {
     void setHidden(Channel c, boolean hide) {
         synchronized (WRITE_LOCK) {
             List<Followed> list = hiddenChannels();
-            for (int i = list.size() - 1; i >= 0; i--) if (list.get(i).key().equalsIgnoreCase(c.key())) list.remove(i);
+            list.removeIf(f -> f.key().equalsIgnoreCase(c.key()));
             if (hide) list.add(Followed.of(c));
             settings.edit().putString("hidden", toJson(list)).apply();
             hiddenGen.incrementAndGet();
@@ -231,7 +241,6 @@ final class Store {
         settings.edit().putInt("maxQuality", h).apply();
     }
 
-    /** Live now order: "viewers", "newest" or "name". */
     /** Categories screen: one service only (null = all), and followed channels only. */
     Service categoryService() {
         String raw = settings.getString("catService", "");
@@ -252,6 +261,7 @@ final class Store {
         settings.edit().putBoolean("catFollowing", on).apply();
     }
 
+    /** Live now order: "viewers", "newest" or "name". */
     String liveSort() {
         return settings.getString("liveSort", "viewers");
     }
@@ -269,7 +279,6 @@ final class Store {
         settings.edit().putInt("chatSize", sp).apply();
     }
 
-    /** How fast "Catch up to live" plays (1.25× to 2×). */
     /** How often to check who's live (home Live now and live pop-ups). */
     static final int[] LIVE_CHECK_SECS = {30, 60, 120, 300, 600};
 
@@ -295,6 +304,7 @@ final class Store {
         return sec < 60 ? I18n.f("Every %d s", sec) : sec == 60 ? I18n.t("Every minute") : I18n.f("Every %d min", sec / 60);
     }
 
+    /** How fast "Catch up to live" plays (1.25× to 2×). */
     float catchUpSpeed() {
         return settings.getFloat("catchUpSpeed", 1.5f);
     }
@@ -689,8 +699,71 @@ final class Store {
         }
     }
 
+    // Where they're kept. A playing stream saves its position every few seconds, and saving to a file rewrites all of
+    // it: so those go to a small file of their own, and into the big one (hundreds of streams, with titles and
+    // pictures) every so often and before anything reads or changes it.
+
+    /** How many position saves go by before they're moved into the big file (20 × 15 s: five minutes of one stream). */
+    static final int FOLD_EVERY_SAVES = 20;
+    /** The small file may hold positions the big one doesn't have yet (not known until looked at, once per run). */
+    private static volatile boolean unfolded = true;
+    private static int savesSinceFold;
+
+    /** Every saved position, the playing streams' latest ones included. */
+    private SharedPreferences progress() {
+        if (unfolded) fold();
+        return saved;
+    }
+
+    private void fold() {
+        synchronized (WRITE_LOCK) {
+            Map<String, ?> latest = playing.getAll();
+            if (!latest.isEmpty()) {
+                SharedPreferences.Editor e = saved.edit();
+                for (Map.Entry<String, ?> en : latest.entrySet()) {
+                    if (en.getValue() instanceof String) e.putString(en.getKey(), (String) en.getValue());
+                }
+                e.apply();
+                playing.edit().clear().apply();
+                progressChanged();
+            }
+            unfolded = false;
+            savesSinceFold = 0;
+        }
+    }
+
+    /**
+     * Forgets the positions not yet moved into the saved ones: a restore replaces the saved positions, and these,
+     * from before it, would otherwise be moved in on top of what was restored. Called holding {@link #WRITE_LOCK}.
+     */
+    static void dropUnsavedPositions() {
+        synchronized (WRITE_LOCK) {
+            Provider.app.getSharedPreferences("playing", Context.MODE_PRIVATE).edit().clear().commit();
+            savesSinceFold = 0;
+        }
+    }
+
+    /** Moves the playing streams' latest positions into the saved ones now, for whatever reads that file as it is (a backup). */
+    static void flushPositions() {
+        new Store(Provider.app).fold();
+    }
+
+    /** Goes up with every change to a saved position, so what was worked out from them meanwhile isn't kept. */
+    private static final java.util.concurrent.atomic.AtomicInteger progressGen = new java.util.concurrent.atomic.AtomicInteger();
+
+    private static void progressChanged() {
+        progressGen.incrementAndGet();
+        startedLive = null;
+    }
+
+    /** One saved entry rewritten (by a caller holding WRITE_LOCK). */
+    private void putProgress(String key, JSONObject o) {
+        progress().edit().putString(key, o.toString()).apply();
+        progressChanged();
+    }
+
     Progress get(Video v) {
-        String s = progress.getString(v.key(), null);
+        String s = progress().getString(v.key(), null);
         if (s == null) return null;
         try {
             Progress p = parse(new JSONObject(s));
@@ -702,46 +775,99 @@ final class Store {
         }
     }
 
-    /** The channel list knows more than a saved entry: the stream may have ended or grown since. */
-    /**
-     * Your place in a channel's stream that is live now, if you've started watching it (saved while live,
-     * not finished); null if none. The newest when there are several.
-     */
-    Progress liveProgressFor(Channel c) {
-        if (c == null || !c.live) return null;
-        Progress best = null;
-        String prefix = c.service.name() + ":";
-        for (Map.Entry<String, ?> e : progress.getAll().entrySet()) {
-            if (!(e.getValue() instanceof String) || !e.getKey().startsWith(prefix)) continue;
+    /** A saved stream that was watched while live, as read from its entry. */
+    private static final class Started {
+        final String key;
+        final JSONObject o;
+
+        Started(String key, JSONObject o) {
+            this.key = key;
+            this.o = o;
+        }
+    }
+
+    /** Those streams, read once and kept until a saved position changes: every live tile asks about its channel. */
+    private static volatile List<Started> startedLive;
+
+    private List<Started> startedLive() {
+        SharedPreferences all = progress(); // first: it may bring newer positions in
+        List<Started> list = startedLive;
+        if (list != null) return list;
+        int gen = progressGen.get();
+        list = new ArrayList<>();
+        for (Map.Entry<String, ?> e : all.getAll().entrySet()) {
+            if (!(e.getValue() instanceof String)) continue;
             String s = (String) e.getValue();
             if (!s.contains("\"live\":true") && !s.contains("\"ended\":true")) continue; // never watched live
             try {
-                JSONObject o = new JSONObject(s);
-                String cid = o.optString("cid", ""), login = o.optString("clogin", "");
-                boolean same = (!cid.isEmpty() && cid.equalsIgnoreCase(c.id)) || (!login.isEmpty() && login.equalsIgnoreCase(J.first(c.login, c.id)));
-                if (!same) continue;
-                long started = o.optLong("started");
-                boolean sameStream = started > 0 && c.liveStartedAt > 0 && Math.abs(started - c.liveStartedAt) <= 15 * 60_000L;
-                // Another, earlier stream of this channel isn't the one on now.
-                if (started > 0 && c.liveStartedAt > 0 && !sameStream) continue;
-                if (!o.optBoolean("live")) {
-                    if (!sameStream) continue;
-                    // Marked ended, but it's the stream that is on now: live again.
-                    o.put("live", true);
-                    o.remove("ended");
-                    progress.edit().putString(e.getKey(), o.toString()).apply();
-                }
-                Progress p = parse(o);
-                if (p.positionMs < MIN_RESUME_MS) continue;
-                p.video.service = c.service;
-                p.video.id = e.getKey().substring(prefix.length());
-                if (best == null || p.updatedAt > best.updatedAt) best = p;
+                list.add(new Started(e.getKey(), new JSONObject(s)));
             } catch (JSONException ignored) {
             }
+        }
+        if (gen == progressGen.get()) startedLive = list;
+        return list;
+    }
+
+    /**
+     * Your place in a channel's stream that is live now, if you've started watching it (saved while live,
+     * not finished); null if none. The newest when there are several. Only looks: nothing is saved from here.
+     */
+    Progress liveProgressFor(Channel c) {
+        return liveProgress(c, null);
+    }
+
+    /** The stream a saved entry calls ended is the one on now (it was marked too early): the entry is live again. */
+    void markLiveAgain(Channel c) {
+        List<String> ended = new ArrayList<>();
+        liveProgress(c, ended);
+        if (ended.isEmpty()) return;
+        synchronized (WRITE_LOCK) {
+            for (String key : ended) {
+                try {
+                    JSONObject o = new JSONObject(progress().getString(key, ""));
+                    if (o.optBoolean("live")) continue;
+                    o.put("live", true);
+                    o.remove("ended");
+                    putProgress(key, o);
+                } catch (JSONException ignored) { // gone meanwhile
+                }
+            }
+        }
+    }
+
+    /** {@code ended}: gets the keys of this stream's entries that are marked ended (null: not wanted). */
+    private Progress liveProgress(Channel c, List<String> ended) {
+        if (c == null || !c.live) return null;
+        Progress best = null;
+        String prefix = c.service.name() + ":";
+        for (Started e : startedLive()) {
+            if (!e.key.startsWith(prefix)) continue;
+            JSONObject o = e.o;
+            String cid = o.optString("cid", ""), login = o.optString("clogin", "");
+            boolean same = (!cid.isEmpty() && cid.equalsIgnoreCase(c.id)) || (!login.isEmpty() && login.equalsIgnoreCase(J.first(c.login, c.id)));
+            if (!same) continue;
+            long started = o.optLong("started");
+            boolean sameStream = started > 0 && c.liveStartedAt > 0 && Math.abs(started - c.liveStartedAt) <= 15 * 60_000L;
+            // Another, earlier stream of this channel isn't the one on now.
+            if (started > 0 && c.liveStartedAt > 0 && !sameStream) continue;
+            Progress p = parse(o);
+            if (!p.live) {
+                if (!sameStream) continue;
+                // Marked ended, but it's the stream that is on now: live again.
+                if (ended != null) ended.add(e.key);
+                p.live = true;
+                p.video.live = true;
+                p.endedLive = false;
+            }
+            if (p.positionMs < MIN_RESUME_MS) continue;
+            p.video.service = c.service;
+            p.video.id = e.key.substring(prefix.length());
+            if (best == null || p.updatedAt > best.updatedAt) best = p;
         }
         return best;
     }
 
+    /** The channel list knows more than a saved entry: the stream may have ended or grown since. */
     Progress getFor(Video v) {
         Progress p = get(v);
         if (p == null) return null;
@@ -758,20 +884,14 @@ final class Store {
             o.put("pos", Math.max(0, Math.min(positionMs, durationMs)));
             o.put("dur", durationMs);
             o.put("at", System.currentTimeMillis());
-            o.put("title", v.title);
-            o.put("cid", v.channelId);
-            o.put("clogin", v.channelLogin);
-            o.put("name", v.channelName);
-            o.put("avatar", v.avatar);
-            o.put("thumb", v.thumb);
-            o.put("started", v.startedAt);
-            o.put("category", v.category);
-            o.put("play", v.playUrl);
+            putVideo(o, v);
             synchronized (WRITE_LOCK) {
-                progress.edit().putString(v.key(), o.toString()).apply();
+                // Into the small file only: whoever reads the positions next brings it in first.
+                playing.edit().putString(v.key(), o.toString()).apply();
+                unfolded = true;
                 if (!v.live && durationMs - positionMs < FINISHED_REMAINING_MS) removeWatchLater(v);
-                if (++savesSincePrune >= 50) {
-                    savesSincePrune = 0;
+                if (++savesSinceFold >= FOLD_EVERY_SAVES) {
+                    fold();
                     pruneProgress();
                 }
             }
@@ -779,11 +899,9 @@ final class Store {
         }
     }
 
-    private static int savesSincePrune;
-
     /** Keeps watch positions from growing forever: past 400, only the 300 most recently watched stay. */
     private void pruneProgress() {
-        Map<String, ?> all = progress.getAll();
+        Map<String, ?> all = progress().getAll();
         if (all.size() <= 400) return;
         List<Map.Entry<String, Long>> at = new ArrayList<>();
         for (Map.Entry<String, ?> e : all.entrySet()) {
@@ -795,28 +913,30 @@ final class Store {
             at.add(new java.util.AbstractMap.SimpleEntry<>(e.getKey(), t));
         }
         Collections.sort(at, (x, y) -> Long.compare(y.getValue(), x.getValue()));
-        SharedPreferences.Editor ed = progress.edit();
+        SharedPreferences.Editor ed = progress().edit();
         for (int i = 300; i < at.size(); i++) ed.remove(at.get(i).getKey());
         ed.apply();
+        progressChanged();
     }
 
     /** A saved stream turned out to have ended: it isn't live any more (and may be longer). */
     void markEnded(Video v, long durationMs) {
-        String s = progress.getString(v.key(), null);
-        if (s == null) return;
-        try {
-            JSONObject o = new JSONObject(s);
-            if (!o.optBoolean("live") && durationMs <= o.optLong("dur")) return;
-            // Watched while live: it stays in Continue watching after the stream ends, even if you'd caught up.
-            if (o.optBoolean("live")) o.put("ended", true);
-            o.put("live", false);
-            if (durationMs > o.optLong("dur")) o.put("dur", durationMs);
-            progress.edit().putString(v.key(), o.toString()).apply();
-        } catch (JSONException ignored) {
+        synchronized (WRITE_LOCK) { // read, change, save: nothing else may save this entry in between
+            String s = progress().getString(v.key(), null);
+            if (s == null) return;
+            try {
+                JSONObject o = new JSONObject(s);
+                if (!o.optBoolean("live") && durationMs <= o.optLong("dur")) return;
+                // Watched while live: it stays in Continue watching after the stream ends, even if you'd caught up.
+                if (o.optBoolean("live")) o.put("ended", true);
+                o.put("live", false);
+                if (durationMs > o.optLong("dur")) o.put("dur", durationMs);
+                putProgress(v.key(), o);
+            } catch (JSONException ignored) {
+            }
         }
     }
 
-    /** A channel's past streams, freshly loaded: saved entries of them learn they've ended, or their full length. */
     /** Saved pictures from before: Twitch's size placeholders were left half filled in ("-%480x%270"). */
     static String fixThumb(String t) {
         return t.indexOf('%') < 0 ? t : t.replaceAll("-%(\\d+)x%(\\d+)", "-$1x$2");
@@ -825,37 +945,42 @@ final class Store {
     /** A saved stream whose picture was missing or still being processed gets the one it has now. */
     private boolean refreshThumb(Video v) {
         if (v.thumb.isEmpty() || v.thumb.contains("/_404/")) return false;
-        String s = progress.getString(v.key(), null);
-        if (s == null) return false;
-        try {
-            JSONObject o = new JSONObject(s);
-            String old = o.optString("thumb", "");
-            if (!old.isEmpty() && !old.contains("/_404/") && !old.contains("%")) return false;
-            o.put("thumb", v.thumb);
-            progress.edit().putString(v.key(), o.toString()).apply();
-            return true;
-        } catch (JSONException e) {
-            return false;
+        synchronized (WRITE_LOCK) {
+            String s = progress().getString(v.key(), null);
+            if (s == null) return false;
+            try {
+                JSONObject o = new JSONObject(s);
+                String old = o.optString("thumb", "");
+                if (!old.isEmpty() && !old.contains("/_404/") && !old.contains("%")) return false;
+                o.put("thumb", v.thumb);
+                putProgress(v.key(), o);
+                return true;
+            } catch (JSONException e) {
+                return false;
+            }
         }
     }
 
     /** A saved stream marked ended that is in fact still live: live again (so Watch live is offered). */
     private boolean reviveLive(Video v) {
-        String s = progress.getString(v.key(), null);
-        if (s == null) return false;
-        try {
-            JSONObject o = new JSONObject(s);
-            if (o.optBoolean("live") || !o.optBoolean("ended")) return false;
-            o.put("live", true);
-            o.remove("ended");
-            if (v.durationMs > o.optLong("dur")) o.put("dur", v.durationMs);
-            progress.edit().putString(v.key(), o.toString()).apply();
-            return true;
-        } catch (JSONException e) {
-            return false;
+        synchronized (WRITE_LOCK) {
+            String s = progress().getString(v.key(), null);
+            if (s == null) return false;
+            try {
+                JSONObject o = new JSONObject(s);
+                if (o.optBoolean("live") || !o.optBoolean("ended")) return false;
+                o.put("live", true);
+                o.remove("ended");
+                if (v.durationMs > o.optLong("dur")) o.put("dur", v.durationMs);
+                putProgress(v.key(), o);
+                return true;
+            } catch (JSONException e) {
+                return false;
+            }
         }
     }
 
+    /** A channel's past streams, freshly loaded: saved entries of them learn they've ended, or their full length. */
     boolean updateFrom(List<Video> videos) {
         boolean changed = false;
         if (videos == null) return false;
@@ -889,7 +1014,10 @@ final class Store {
     }
 
     void clear(Video v) {
-        progress.edit().remove(v.key()).apply();
+        synchronized (WRITE_LOCK) {
+            progress().edit().remove(v.key()).apply();
+            progressChanged();
+        }
     }
 
     /** Videos started but not finished, most recently watched first, capped to {@link #continueLimit()}. */
@@ -905,7 +1033,7 @@ final class Store {
     private static List<Progress> readAs = Collections.emptyList();
 
     private List<Progress> allContinueWatching() {
-        return resumable(progress.getAll());
+        return resumable(progress().getAll());
     }
 
     /** Started and not finished, newest first. The caller's to change: they're copies. */
@@ -946,21 +1074,40 @@ final class Store {
         p.updatedAt = o.optLong("at");
         p.live = o.optBoolean("live");
         p.endedLive = o.optBoolean("ended");
-        Video v = new Video();
+        Video v = videoOf(o);
         v.live = p.live;
+        if (v.thumb.contains("/_404/")) v.thumb = v.avatar; // Twitch hadn't made a picture yet
+        p.video = v;
+        return p;
+    }
+
+    /** What a saved stream is kept as, wherever it's kept (a position, Watch later): everything but which stream it is. */
+    private static void putVideo(JSONObject o, Video v) throws JSONException {
+        o.put("title", v.title);
+        o.put("cid", v.channelId);
+        o.put("clogin", v.channelLogin);
+        o.put("name", v.channelName);
+        o.put("avatar", v.avatar);
+        o.put("thumb", v.thumb);
+        o.put("started", v.startedAt);
+        o.put("category", v.category);
+        o.put("play", v.playUrl);
+    }
+
+    /** And read back, with its length ("dur"). */
+    private static Video videoOf(JSONObject o) {
+        Video v = new Video();
         v.title = o.optString("title", "");
         v.channelId = o.optString("cid", "");
         v.channelLogin = o.optString("clogin", v.channelId);
         v.channelName = o.optString("name", "");
         v.avatar = o.optString("avatar", "");
         v.thumb = fixThumb(o.optString("thumb", ""));
-        if (v.thumb.contains("/_404/")) v.thumb = v.avatar; // Twitch hadn't made a picture yet
         v.startedAt = o.optLong("started");
+        v.durationMs = o.optLong("dur");
         v.category = o.optString("category", "");
         v.playUrl = o.optString("play", "");
-        v.durationMs = p.durationMs;
-        p.video = v;
-        return p;
+        return v;
     }
 
     // ---------------- follows ----------------
@@ -973,6 +1120,17 @@ final class Store {
 
         String key() {
             return service.name() + ":" + id;
+        }
+
+        /** The channel as far as a follow knows it (name and picture), for when no check has said more yet. */
+        Channel channel() {
+            Channel c = new Channel();
+            c.service = service;
+            c.id = id;
+            c.login = id;
+            c.name = name;
+            c.avatar = avatar;
+            return c;
         }
 
         static Followed of(Channel c) {
@@ -1014,7 +1172,7 @@ final class Store {
     void unfollow(Channel c) {
         synchronized (WRITE_LOCK) {
             List<Followed> list = followed();
-            for (int i = list.size() - 1; i >= 0; i--) if (list.get(i).key().equalsIgnoreCase(c.key())) list.remove(i);
+            list.removeIf(f -> f.key().equalsIgnoreCase(c.key()));
             follows.edit().putString("local", toJson(list)).apply();
         }
     }
@@ -1153,20 +1311,20 @@ final class Store {
 
     void saveLineup(Lineup l) {
         if (l == null || l.name.isEmpty() || l.channels.isEmpty()) return;
-        List<Lineup> all = lineups();
-        for (int i = all.size() - 1; i >= 0; i--) {
-            if (all.get(i).name.equalsIgnoreCase(l.name)) all.remove(i);
+        synchronized (WRITE_LOCK) {
+            List<Lineup> all = lineups();
+            all.removeIf(x -> x.name.equalsIgnoreCase(l.name));
+            all.add(0, l);
+            writeLineups(all);
         }
-        all.add(0, l);
-        writeLineups(all);
     }
 
     void deleteLineup(String name) {
-        List<Lineup> all = lineups();
-        for (int i = all.size() - 1; i >= 0; i--) {
-            if (all.get(i).name.equalsIgnoreCase(name)) all.remove(i);
+        synchronized (WRITE_LOCK) {
+            List<Lineup> all = lineups();
+            all.removeIf(x -> x.name.equalsIgnoreCase(name));
+            writeLineups(all);
         }
-        writeLineups(all);
     }
 
     private void writeLineups(List<Lineup> list) {
@@ -1185,18 +1343,44 @@ final class Store {
         o.put("focus", l.focus);
         if (l.chatSide != null) o.put("chatSide", l.chatSide);
         if (l.sideBySide != null) o.put("sideBySide", l.sideBySide.booleanValue());
-        JSONArray cs = new JSONArray();
-        for (Channel c : l.channels) {
-            JSONObject co = new JSONObject();
-            co.put("service", c.service.name());
-            co.put("id", c.id);
-            co.put("login", c.login);
-            co.put("name", c.name);
-            co.put("avatar", c.avatar);
-            cs.put(co);
-        }
-        o.put("channels", cs);
+        o.put("channels", channelsJson(l.channels));
         return o;
+    }
+
+    /** A channel as saved wherever one is (Recently watched, a line-up): which it is, its name and picture. */
+    static JSONObject channelJson(Channel c) throws JSONException {
+        JSONObject o = new JSONObject();
+        o.put("service", c.service.name());
+        o.put("id", c.id);
+        o.put("login", c.login);
+        o.put("name", c.name);
+        o.put("avatar", c.avatar);
+        return o;
+    }
+
+    /** And read back; null when it doesn't say which channel. */
+    static Channel channelOf(JSONObject o) {
+        Channel c = new Channel();
+        c.service = Service.of(o.optString("service", "KICK"));
+        c.id = o.optString("id", "");
+        c.login = o.optString("login", c.id);
+        c.name = o.optString("name", c.id);
+        c.avatar = o.optString("avatar", "");
+        return c.id.isEmpty() ? null : c;
+    }
+
+    private static JSONArray channelsJson(List<Channel> list) throws JSONException {
+        JSONArray a = new JSONArray();
+        for (Channel c : list) a.put(channelJson(c));
+        return a;
+    }
+
+    /** A saved list of channels, added to {@code out} one by one (so those before a bad entry are there when it throws). */
+    private static void channelsOf(JSONArray a, List<Channel> out) throws JSONException {
+        for (int i = 0; a != null && i < a.length(); i++) {
+            Channel c = channelOf(a.getJSONObject(i));
+            if (c != null) out.add(c);
+        }
     }
 
     static Lineup lineupOf(JSONObject o) throws JSONException {
@@ -1205,19 +1389,7 @@ final class Store {
         l.focus = o.optBoolean("focus", false);
         if (o.has("chatSide")) l.chatSide = "left".equals(o.optString("chatSide")) ? "left" : "right";
         if (o.has("sideBySide")) l.sideBySide = o.optBoolean("sideBySide");
-        JSONArray cs = o.optJSONArray("channels");
-        if (cs != null) {
-            for (int j = 0; j < cs.length(); j++) {
-                JSONObject co = cs.getJSONObject(j);
-                Channel c = new Channel();
-                c.service = Service.of(co.optString("service", "KICK"));
-                c.id = co.optString("id", "");
-                c.login = co.optString("login", c.id);
-                c.name = co.optString("name", c.id);
-                c.avatar = co.optString("avatar", "");
-                if (!c.id.isEmpty()) l.channels.add(c);
-            }
-        }
+        channelsOf(o.optJSONArray("channels"), l.channels);
         return l;
     }
 
@@ -1295,9 +1467,7 @@ final class Store {
     void deleteGroup(String name) {
         synchronized (WRITE_LOCK) {
             List<Group> all = groups();
-            for (int i = all.size() - 1; i >= 0; i--) {
-                if (all.get(i).name.equalsIgnoreCase(name)) all.remove(i);
-            }
+            all.removeIf(g -> g.name.equalsIgnoreCase(name));
             writeGroups(all);
         }
     }
@@ -1419,9 +1589,13 @@ final class Store {
 
     /** A saved row size from an older version (16, 24, "no limit"…) as the nearest choice there is now. */
     private static int rowCount(int v) {
-        if (v <= 0) return ROW_COUNTS[ROW_COUNTS.length - 1];
-        int best = ROW_COUNTS[0];
-        for (int c : ROW_COUNTS) if (Math.abs(c - v) < Math.abs(best - v)) best = c;
+        return v <= 0 ? ROW_COUNTS[ROW_COUNTS.length - 1] : nearest(ROW_COUNTS, v);
+    }
+
+    /** The choice nearest to a saved number (the smaller of two equally near); a 0 among them means "no limit" and is never it. */
+    static int nearest(int[] choices, int v) {
+        int best = 0;
+        for (int c : choices) if (c > 0 && (best == 0 || Math.abs(c - v) < Math.abs(best - v))) best = c;
         return best;
     }
 
@@ -1435,10 +1609,7 @@ final class Store {
 
     int groupPerStreamer() {
         int v = settings.getInt("groupPerStreamer", 1);
-        if (v <= 0) return 0;
-        int best = 1; // an older version's 2 or 3: the nearest step
-        for (int c : GROUP_PER_STREAMER) if (c > 0 && Math.abs(c - v) < Math.abs(best - v)) best = c;
-        return best;
+        return v <= 0 ? 0 : nearest(GROUP_PER_STREAMER, v); // an older version's 2 or 3: the nearest step
     }
 
     void setGroupPerStreamer(int n) {
@@ -1502,10 +1673,7 @@ final class Store {
     /** At most N from each service, so one doesn't crowd out the rest; 0 = no limit. */
     int pastPerService() {
         int v = settings.getInt("pastPerService", 0);
-        if (v <= 0) return 0;
-        int best = PAST_PER_SERVICE[1]; // an older version's 3, 6 or 12: the nearest step
-        for (int c : PAST_PER_SERVICE) if (c > 0 && Math.abs(c - v) < Math.abs(best - v)) best = c;
-        return best;
+        return v <= 0 ? 0 : nearest(PAST_PER_SERVICE, v); // an older version's 3, 6 or 12: the nearest step
     }
 
     void setPastPerService(int n) {
@@ -1527,10 +1695,12 @@ final class Store {
     }
 
     void setHomeRowShown(String id, boolean shown) {
-        java.util.Set<String> h = new java.util.HashSet<>(settings.getStringSet("homeHidden", java.util.Collections.emptySet()));
-        if (shown) h.remove(id);
-        else h.add(id);
-        settings.edit().putStringSet("homeHidden", h).apply();
+        synchronized (WRITE_LOCK) { // the TV's settings and the phone page both change this
+            java.util.Set<String> h = new java.util.HashSet<>(settings.getStringSet("homeHidden", java.util.Collections.emptySet()));
+            if (shown) h.remove(id);
+            else h.add(id);
+            settings.edit().putStringSet("homeHidden", h).apply();
+        }
     }
 
     /** Changes whenever the order or a shown/hidden choice changes. */
@@ -1551,13 +1721,13 @@ final class Store {
 
     long continueBytes() {
         long n = 0;
-        for (Progress p : continueWatching()) n += textBytes(p.video.key()) + textBytes(progress.getString(p.video.key(), ""));
+        for (Progress p : continueWatching()) n += textBytes(p.video.key()) + textBytes(progress().getString(p.video.key(), ""));
         return n;
     }
 
     long historyBytes() {
         long n = 0;
-        for (Map.Entry<String, ?> e : progress.getAll().entrySet()) n += textBytes(e.getKey()) + textBytes(String.valueOf(e.getValue()));
+        for (Map.Entry<String, ?> e : progress().getAll().entrySet()) n += textBytes(e.getKey()) + textBytes(String.valueOf(e.getValue()));
         return n + recentBytes();
     }
 
@@ -1576,18 +1746,24 @@ final class Store {
     /** Empties Continue watching: unfinished past streams and live streams you left. "Watched" marks stay. */
     int clearContinueWatching() {
         int n = 0;
-        SharedPreferences.Editor ed = progress.edit();
-        for (Progress p : continueWatching()) {
-            ed.remove(p.video.key());
-            n++;
+        synchronized (WRITE_LOCK) {
+            SharedPreferences.Editor ed = progress().edit();
+            for (Progress p : continueWatching()) {
+                ed.remove(p.video.key());
+                n++;
+            }
+            ed.apply();
+            progressChanged();
         }
-        ed.apply();
         return n;
     }
 
     /** Every resume point and "watched" mark. */
     void clearWatchHistory() {
-        progress.edit().clear().apply();
+        synchronized (WRITE_LOCK) {
+            progress().edit().clear().apply();
+            progressChanged();
+        }
     }
 
     void clearWatchLater() {
@@ -1614,7 +1790,7 @@ final class Store {
         if (q.length() < 2) return;
         synchronized (WRITE_LOCK) {
             List<String> all = recentSearches();
-            for (int i = all.size() - 1; i >= 0; i--) if (all.get(i).equalsIgnoreCase(q)) all.remove(i);
+            all.removeIf(x -> x.equalsIgnoreCase(q));
             all.add(0, q);
             while (all.size() > 12) all.remove(all.size() - 1);
             writeSearches(all);
@@ -1624,7 +1800,7 @@ final class Store {
     void removeSearch(String query) {
         synchronized (WRITE_LOCK) {
             List<String> all = recentSearches();
-            for (int i = all.size() - 1; i >= 0; i--) if (all.get(i).equalsIgnoreCase(query)) all.remove(i);
+            all.removeIf(x -> x.equalsIgnoreCase(query));
             writeSearches(all);
         }
     }
@@ -1646,17 +1822,7 @@ final class Store {
     List<Channel> recentChannels() {
         List<Channel> out = new ArrayList<>();
         try {
-            JSONArray a = new JSONArray(settings.getString("recentChannels", "[]"));
-            for (int i = 0; i < a.length(); i++) {
-                JSONObject o = a.getJSONObject(i);
-                Channel c = new Channel();
-                c.service = Service.of(o.optString("service", "KICK"));
-                c.id = o.optString("id", "");
-                c.login = o.optString("login", c.id);
-                c.name = o.optString("name", c.id);
-                c.avatar = o.optString("avatar", "");
-                if (!c.id.isEmpty()) out.add(c);
-            }
+            channelsOf(new JSONArray(settings.getString("recentChannels", "[]")), out);
         } catch (JSONException ignored) {
         }
         return out;
@@ -1692,9 +1858,7 @@ final class Store {
         if (c == null) return;
         synchronized (WRITE_LOCK) {
             List<Channel> all = recentChannels();
-            for (int i = all.size() - 1; i >= 0; i--) {
-                if (all.get(i).key().equalsIgnoreCase(c.key())) all.remove(i);
-            }
+            all.removeIf(x -> x.key().equalsIgnoreCase(c.key()));
             writeRecentChannels(all);
         }
     }
@@ -1708,15 +1872,7 @@ final class Store {
     private void writeRecentChannels(List<Channel> list) {
         JSONArray a = new JSONArray();
         try {
-            for (Channel c : list) {
-                JSONObject o = new JSONObject();
-                o.put("service", c.service.name());
-                o.put("id", c.id);
-                o.put("login", c.login);
-                o.put("name", c.name);
-                o.put("avatar", c.avatar);
-                a.put(o);
-            }
+            a = channelsJson(list);
         } catch (JSONException ignored) {
         }
         settings.edit().putString("recentChannels", a.toString()).apply();
@@ -1730,19 +1886,9 @@ final class Store {
             JSONArray a = new JSONArray(settings.getString("watchLater", "[]"));
             for (int i = 0; i < a.length(); i++) {
                 JSONObject o = a.getJSONObject(i);
-                Video v = new Video();
+                Video v = videoOf(o);
                 v.service = Service.of(o.optString("service", "KICK"));
                 v.id = o.optString("id", "");
-                v.title = o.optString("title", "");
-                v.channelId = o.optString("cid", "");
-                v.channelLogin = o.optString("clogin", v.channelId);
-                v.channelName = o.optString("name", "");
-                v.avatar = o.optString("avatar", "");
-                v.thumb = fixThumb(o.optString("thumb", ""));
-                v.startedAt = o.optLong("started");
-                v.durationMs = o.optLong("dur");
-                v.category = o.optString("category", "");
-                v.playUrl = o.optString("play", "");
                 if (!v.id.isEmpty()) out.add(v);
             }
         } catch (JSONException ignored) {
@@ -1760,7 +1906,7 @@ final class Store {
         if (v == null || v.id.isEmpty()) return;
         synchronized (WRITE_LOCK) {
             List<Video> all = watchLater();
-            for (int i = all.size() - 1; i >= 0; i--) if (all.get(i).key().equalsIgnoreCase(v.key())) all.remove(i);
+            all.removeIf(x -> x.key().equalsIgnoreCase(v.key()));
             all.add(0, v);
             while (all.size() > 40) all.remove(all.size() - 1);
             writeWatchLater(all);
@@ -1771,14 +1917,7 @@ final class Store {
         if (v == null || v.id.isEmpty()) return;
         synchronized (WRITE_LOCK) {
             List<Video> all = watchLater();
-            boolean changed = false;
-            for (int i = all.size() - 1; i >= 0; i--) {
-                if (all.get(i).key().equalsIgnoreCase(v.key())) {
-                    all.remove(i);
-                    changed = true;
-                }
-            }
-            if (changed) writeWatchLater(all);
+            if (all.removeIf(x -> x.key().equalsIgnoreCase(v.key()))) writeWatchLater(all);
         }
     }
 
@@ -1789,16 +1928,8 @@ final class Store {
                 JSONObject o = new JSONObject();
                 o.put("service", v.service.name());
                 o.put("id", v.id);
-                o.put("title", v.title);
-                o.put("cid", v.channelId);
-                o.put("clogin", v.channelLogin);
-                o.put("name", v.channelName);
-                o.put("avatar", v.avatar);
-                o.put("thumb", v.thumb);
-                o.put("started", v.startedAt);
                 o.put("dur", v.durationMs);
-                o.put("category", v.category);
-                o.put("play", v.playUrl);
+                putVideo(o, v);
                 a.put(o);
             }
         } catch (JSONException ignored) {
@@ -1823,25 +1954,32 @@ final class Store {
 
     void addBookmark(Video v, long posMs) {
         if (v == null || v.id.isEmpty() || posMs < 0) return;
-        List<Long> list = bookmarks(v);
-        for (Long x : list) if (Math.abs(x - posMs) < 5000) return; // avoid near-duplicates
-        list.add(posMs);
-        Collections.sort(list);
-        writeBookmarks(v, list);
+        synchronized (WRITE_LOCK) {
+            List<Long> list = bookmarks(v);
+            for (Long x : list) if (Math.abs(x - posMs) < 5000) return; // avoid near-duplicates
+            list.add(posMs);
+            Collections.sort(list);
+            writeBookmarks(v, list);
+        }
     }
 
     void removeBookmark(Video v, long posMs) {
         if (v == null || v.id.isEmpty()) return;
-        List<Long> list = bookmarks(v);
-        list.remove(posMs);
-        writeBookmarks(v, list);
+        synchronized (WRITE_LOCK) {
+            List<Long> list = bookmarks(v);
+            list.remove(posMs);
+            writeBookmarks(v, list);
+        }
     }
 
     void clearBookmarks(Video v) {
         if (v == null || v.id.isEmpty()) return;
-        writeBookmarks(v, new ArrayList<>());
+        synchronized (WRITE_LOCK) {
+            writeBookmarks(v, new ArrayList<>());
+        }
     }
 
+    /** Every stream's bookmarks are one saved text: read, changed and saved under WRITE_LOCK by the callers. */
     private void writeBookmarks(Video v, List<Long> list) {
         try {
             JSONObject all = new JSONObject(settings.getString("bookmarks", "{}"));

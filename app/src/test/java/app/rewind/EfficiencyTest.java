@@ -4,8 +4,6 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 import java.io.File;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -32,12 +30,10 @@ public class EfficiencyTest {
 
     /** A page made straight on a screen keeps that screen in memory for good on Android 14. */
     @Test public void noWebPageIsMadeStraightOnAScreen() throws Exception {
-        File dir = new File("src/main/java/app/rewind");
-        if (!dir.isDirectory()) dir = new File("app/src/main/java/app/rewind");
         Pattern made = Pattern.compile("new (?:android\\.webkit\\.)?WebView\\(([^;]*);");
         int found = 0;
-        for (File f : dir.listFiles((d, n) -> n.endsWith(".java"))) {
-            Matcher m = made.matcher(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8));
+        for (File f : Sources.mainFiles()) {
+            Matcher m = made.matcher(Sources.text(f));
             while (m.find()) {
                 found++;
                 assertTrue(f.getName() + ": " + m.group(), m.group(1).startsWith("new WebContext(") || m.group(1).startsWith("Provider.app)"));
@@ -75,10 +71,8 @@ public class EfficiencyTest {
 
     @Test public void longTitlesScrollToTheEndButNotForGood() throws Exception {
         assertTrue(Ui.SCROLL_TIMES >= 2 && Ui.SCROLL_TIMES <= 5);
-        File f = new File("src/main/java/app/rewind/Ui.java");
-        if (!f.isFile()) f = new File("app/src/main/java/app/rewind/Ui.java");
         // The marquee stops after that many runs (a TextView needs a device: its use is checked in the source).
-        assertTrue(new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).contains("setMarqueeRepeatLimit(SCROLL_TIMES)"));
+        assertTrue(Sources.main("Ui").contains("setMarqueeRepeatLimit(SCROLL_TIMES)"));
     }
 
     private static Channel channel(String id) {
@@ -252,13 +246,18 @@ public class EfficiencyTest {
         androidx.media3.common.Format p480 = new androidx.media3.common.Format.Builder().setWidth(854).setHeight(480).setAverageBitrate(1_500_000).build();
         androidx.media3.common.Format rateOnly = new androidx.media3.common.Format.Builder().setAverageBitrate(3_000_000).build();
         androidx.media3.common.Format unknown = new androidx.media3.common.Format.Builder().build();
+        // Each pane height's rate cap, written out: 720p 4.5 Mb/s, 480p 2 Mb/s, 360p 1.2 Mb/s, 1080p 8 Mb/s.
+        assertEquals(8_000_000, MultiView.bitrateFor(1080));
+        assertEquals(4_500_000, MultiView.bitrateFor(720));
+        assertEquals(2_000_000, MultiView.bitrateFor(480));
+        assertEquals(1_200_000, MultiView.bitrateFor(360));
         assertTrue(PaneSelection.fits(p1080, 0, Integer.MAX_VALUE)); // no limit
-        assertFalse(PaneSelection.fits(p1080, 720, MultiView.bitrateFor(720)));
-        assertTrue(PaneSelection.fits(p480, 720, MultiView.bitrateFor(720)));
-        assertFalse(PaneSelection.fits(p480, 360, MultiView.bitrateFor(360))); // too tall
-        assertFalse(PaneSelection.fits(rateOnly, 480, MultiView.bitrateFor(480))); // listed without a size: its rate counts
-        assertTrue(PaneSelection.fits(rateOnly, 720, MultiView.bitrateFor(720)));
-        assertTrue(PaneSelection.fits(unknown, 360, MultiView.bitrateFor(360)));
+        assertFalse(PaneSelection.fits(p1080, 720, 4_500_000));
+        assertTrue(PaneSelection.fits(p480, 720, 4_500_000));
+        assertFalse(PaneSelection.fits(p480, 360, 1_200_000)); // too tall
+        assertFalse(PaneSelection.fits(rateOnly, 480, 2_000_000)); // listed without a size: its rate counts
+        assertTrue(PaneSelection.fits(rateOnly, 720, 4_500_000));
+        assertTrue(PaneSelection.fits(unknown, 360, 1_200_000));
 
         PaneSelection.Limit l = new PaneSelection.Limit();
         assertEquals(0, l.height);
@@ -270,9 +269,7 @@ public class EfficiencyTest {
 
     /** Native players take the pane's limit in the quality choice, never in their track settings. */
     @Test public void paneQualityNeverResetsTheBuffer() throws Exception {
-        File f = new File("src/main/java/app/rewind/NativeStream.java");
-        if (!f.isFile()) f = new File("app/src/main/java/app/rewind/NativeStream.java");
-        String src = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+        String src = Sources.main("NativeStream");
         assertTrue(src.contains("new PaneSelection(limit)"));
         assertFalse(src.contains("setMaxVideoSize("));
         assertFalse(src.contains("setMaxVideoBitrate(MultiView"));

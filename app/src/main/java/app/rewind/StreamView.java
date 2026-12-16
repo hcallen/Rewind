@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.KeyEvent;
+import android.view.View;
 import android.widget.FrameLayout;
 
 import java.util.List;
@@ -57,6 +58,9 @@ abstract class StreamView {
 
         /** Plays this live channel in this stream's place (its stream ended). */
         void switchTo(StreamView s, Channel c);
+
+        /** Plays this past stream (or recording) in this stream's place, wherever the highlight is. */
+        void replaceWith(StreamView s, Video v, long startMs);
 
         /** Tells the phone page what's on: every stream, the highlighted one marked. */
         void reportNow();
@@ -323,8 +327,256 @@ abstract class StreamView {
     void chatTextSizeChanged() {
     }
 
+    // ---------------- its options menus ----------------
+
+    /** Hold OK is down and has opened the options: its release does nothing more. */
+    boolean centerLongPressed;
+
+    /** A live stream's options (Menu or hold OK), the same in every player. */
+    final void liveOptions() {
+        menuLive = true;
+        if (released || channel() == null) return;
+        centerLongPressed = false;
+        main.removeCallbacks(hideOverlay);
+        Sheet.show(a, channel().name, all -> menuRows(all, rows -> {
+            Channel channel = channel(); // as it is now: it's filled in after the stream opens
+            if (qualityAdjustable()) rows.add(qualityRow());
+            moreLiveRows(rows);
+            rows.add(audioOnlyRow(this::audioOnlyOn));
+            if (!several() && channel.live && behindFromPause() > 8000) rows.add(new Sheet.Row("🔴  Jump to live", "The stream is still live: go to where it is now", this::playAtLive, false));
+            if (channel.live && channel.service.liveRecordings()) rows.add(new Sheet.Row("⏮  Watch from the start", "The stream so far, saved as you go", this::watchFromStart, false));
+            if (channel.live && channel.service.liveChat()) rows.add(chatMenu.row(true));
+            boolean fol = store.isFollowed(channel);
+            rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
+                Channel c = channel();
+                if (store.isFollowed(c)) store.unfollow(c);
+                else store.follow(c);
+                liveBar.show(c);
+            }, true));
+            if (channel.service.pastStreams()) rows.add(new Sheet.Row("🎞  Past streams", null, () -> ChannelActivity.open(a, channel()), false));
+            rows.add(phoneRow(null));
+            rows.add(health().row(a, backTo(true, "📊")));
+            if (!several()) rows.add(sleepRow(a, backTo(true, "🌙")));
+        }));
+    }
+
+    /** Rows only this player's live streams have (YouTube's closed captions). */
+    void moreLiveRows(List<Sheet.Row> rows) {
+    }
+
+    /** A past stream's options. */
+    abstract void showOptions();
+
+    /** The options menu last opened was the live one. */
+    boolean menuLive;
+
     /** Opens this stream's options menu again (the one last shown: live or past), focused on a row. */
-    abstract void reopenMenu(String rowStart);
+    final void reopenMenu(String rowStart) {
+        backTo(menuLive, rowStart).run();
+    }
+
+    /** From a sub-menu: the live or past options menu again, on the row it came from. */
+    final Runnable backTo(boolean live, String rowStart) {
+        return () -> {
+            if (released) return; // closed while the sub-menu was up: there's no menu to go back to
+            if (live) liveOptions();
+            else showOptions();
+            Sheet s = Sheet.current(a);
+            if (s != null) s.focusRow(rowStart);
+        };
+    }
+
+    /** From a sub-menu: the options menu again, on the Bookmarks row. */
+    final void backToOptions() {
+        backTo(false, "📑").run();
+    }
+
+    /** The Sleep timer row, the same in every menu; Back from its choices goes to {@code back}. */
+    static Sheet.Row sleepRow(Activity a, Runnable back) {
+        return new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, back), false);
+    }
+
+    // ---------------- audio only ----------------
+
+    /** The black screen Audio only shows (each player puts it over its picture). */
+    FrameLayout dimOverlay;
+    private boolean eatDimUp;
+
+    final void audioOnlyOn() {
+        dimOverlay.setVisibility(View.VISIBLE);
+        setAudioOnly(true);
+    }
+
+    /** While Audio only is on, any key turns it off and does nothing else (its release too); true when the key was taken. */
+    final boolean dimKey(KeyEvent e) {
+        if (dimOverlay != null && dimOverlay.getVisibility() == View.VISIBLE) {
+            if (e.getAction() == KeyEvent.ACTION_DOWN) {
+                dimOverlay.setVisibility(View.GONE);
+                setAudioOnly(false);
+                eatDimUp = true;
+            }
+            return true;
+        }
+        if (eatDimUp) {
+            if (e.getAction() == KeyEvent.ACTION_UP) eatDimUp = false;
+            return true;
+        }
+        return false;
+    }
+
+    // ---------------- a live stream's bar, keys and saved spot ----------------
+
+    /** A live stream's channel bar (null for a past stream). */
+    LiveBar liveBar;
+    /** The live stream's recording, once found: quitting saves your spot in it to Continue watching. */
+    Video liveRec;
+    /** When the live stream first played (uptime ms; 0: not yet), and when its spot was last saved. */
+    long livePlayStartMs, lastSave;
+
+    /** The bar's time is up: hides what should hide now (a paused stream keeps its bar). */
+    abstract void overlayTimedOut();
+
+    final Runnable hideOverlay = this::overlayTimedOut;
+
+    final void scheduleHide() {
+        main.removeCallbacks(hideOverlay);
+        main.postDelayed(hideOverlay, OVERLAY_MS);
+    }
+
+    /** Pauses the live stream, or plays on from the pause. */
+    abstract void toggleLive();
+
+    /** OK on a live stream that says it couldn't load tries again (true: it did). */
+    boolean retryOnOk() {
+        return false;
+    }
+
+    /**
+     * Where the live stream is as its own player tells it ({position, length} ms), or null to go by when the stream
+     * started ({@code startKnown}: the recording says when that was).
+     */
+    abstract long[] playerLiveSpot(boolean startKnown);
+
+    /** Saves where you left off in a live stream so Continue watching resumes from that spot. */
+    final void saveLive() {
+        if (handedOff || !leads()) return;
+        if (video() != null || liveRec == null || livePlayStartMs == 0) return;
+        if (android.os.SystemClock.uptimeMillis() - livePlayStartMs < 5_000) return;
+        long dur, pos;
+        long[] own = playerLiveSpot(liveRec.startedAt > 0);
+        if (own != null) {
+            pos = own[0];
+            dur = own[1];
+        } else if (liveRec.startedAt > 0) {
+            dur = Math.max(0, System.currentTimeMillis() - liveRec.startedAt);
+            pos = livePaused && livePausedAt >= 0 ? livePausedAt : Math.max(0, dur - 15_000L - liveLagMs);
+        } else {
+            return;
+        }
+        if (dur <= 0 || pos < Store.MIN_RESUME_MS) return;
+        lastSave = android.os.SystemClock.uptimeMillis();
+        liveRec.durationMs = dur;
+        Channel channel = channel();
+        if (channel != null) {
+            if (!channel.liveTitle.isEmpty()) liveRec.title = channel.liveTitle;
+            if (!channel.liveThumb.isEmpty() && liveRec.thumb.isEmpty()) liveRec.thumb = channel.liveThumb;
+        }
+        store.save(liveRec, pos, dur);
+    }
+
+    /** A live stream's keys: any key shows the channel bar; hold OK or Menu opens the options; Back hides the bar, then leaves. */
+    final boolean liveKey(KeyEvent e) {
+        int k = e.getKeyCode();
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        boolean visible = liveBar.getVisibility() == View.VISIBLE;
+        Channel channel = channel();
+        if (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) {
+            if (down) {
+                if (e.getRepeatCount() > 0 && !centerLongPressed) {
+                    centerLongPressed = true;
+                    liveOptions();
+                    return true;
+                }
+                if (!visible || !liveBar.hasButtons()) return true;
+            } else {
+                if (centerLongPressed) {
+                    centerLongPressed = false;
+                    return true;
+                }
+                if (retryOnOk()) return true;
+                if (channel != null && channel.live) {
+                    toggleLive();
+                    return true;
+                }
+                if (!visible) {
+                    showOverlay();
+                    return true;
+                }
+            }
+            if (visible) showOverlay();
+            return false;
+        }
+        if (!down) return false;
+        if (k == KeyEvent.KEYCODE_BACK && visible) { // Back hides the bar first, as on every player
+            main.removeCallbacks(hideOverlay);
+            liveBar.setVisibility(View.GONE);
+            return true;
+        }
+        if (k == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || k == KeyEvent.KEYCODE_MEDIA_PLAY || k == KeyEvent.KEYCODE_MEDIA_PAUSE) {
+            if (e.getRepeatCount() == 0) {
+                if (k == KeyEvent.KEYCODE_MEDIA_PLAY && !livePaused) return true;
+                if (k == KeyEvent.KEYCODE_MEDIA_PAUSE && livePaused) return true;
+                toggleLive();
+            }
+            return true;
+        }
+        if (k == KeyEvent.KEYCODE_MENU) {
+            if (e.getRepeatCount() == 0) liveOptions();
+            return true;
+        }
+        if (k == KeyEvent.KEYCODE_CHANNEL_UP || k == KeyEvent.KEYCODE_CHANNEL_DOWN) {
+            if (e.getRepeatCount() == 0) MultiView.zap(a, channel, k == KeyEvent.KEYCODE_CHANNEL_UP ? 1 : -1, store);
+            return true;
+        }
+        if (!visible && (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN
+                || k == KeyEvent.KEYCODE_DPAD_LEFT || k == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+            showOverlay();
+            return true;
+        }
+        if (visible) showOverlay(); // keep it up while moving between buttons
+        return false;
+    }
+
+    // ---------------- moving through a stream ----------------
+
+    /** How long a past stream's bar stays up after a key. */
+    static final long OVERLAY_MS = 4000;
+    /** A spot chosen with ◀ ▶ is gone to once no key has followed for this long. */
+    static final long SEEK_APPLY_MS = 700;
+    /** While playing (pausing, seeking and leaving save at once): each save rewrites the positions file. */
+    static final long SAVE_EVERY_MS = 15_000;
+
+    /**
+     * How far one ◀ or ▶ moves ({@code repeat}: how long the key has been held, in repeats): the chosen step, then
+     * at least 30 s, then two minutes.
+     */
+    static long seekStep(int repeat, long baseMs) {
+        return repeat < 6 ? baseMs : repeat < 20 ? Math.max(30_000, baseMs * 2) : 120_000;
+    }
+
+    /** A past stream that was playing when the screen went away (a QR code, the phone page) carries on when it's back… */
+    boolean playOnResume;
+    long pausedAt;
+    /** …if that's within this long. */
+    static final long RESUME_WITHIN_MS = 30 * 60_000L;
+
+    final boolean resumesPlaying() {
+        return resumeDue(playOnResume, android.os.SystemClock.uptimeMillis(), pausedAt);
+    }
+
+    static boolean resumeDue(boolean wasPlaying, long now, long pausedAt) {
+        return wasPlaying && now - pausedAt < RESUME_WITHIN_MS;
+    }
 
     /** Shows its bar (title, position) for a moment. */
     abstract void showOverlay();
@@ -346,14 +598,24 @@ abstract class StreamView {
     abstract StreamHealth health();
 
     /** It has a timeline to move through: a past stream, a recording, or a live stream that can be rewound. */
-    boolean canSeek() {
-        return video() != null;
+    final boolean canSeek() {
+        Channel c = channel();
+        return video() != null || (c != null && c.live && c.service.liveRecordings() && c.liveStartedAt > 0);
     }
 
     /** Goes to where the stream is now, for a live stream that's behind; null when it's at live or not live. */
-    Runnable liveJump() {
-        return null;
+    final Runnable liveJump() {
+        Video v = video();
+        if (v != null) return v.live ? this::jumpToLive : null;
+        Channel c = channel();
+        return c != null && c.live && behindFromPause() > 8000 ? this::playAtLive : null;
     }
+
+    /** A recording of a stream that's still live: its live stream takes over. */
+    abstract void jumpToLive();
+
+    /** A live stream that's behind (it was paused) goes to where the stream is now. */
+    abstract void playAtLive();
 
     /** Chat that is part of the stream's own page (Twitch past streams), so it can't sit in multi-view's chat column. */
     boolean chatInPage() {
@@ -378,6 +640,18 @@ abstract class StreamView {
 
     /** True when it should be playing right now (not paused by you, not ended, not waiting on you). */
     abstract boolean expectPlaying();
+
+    /**
+     * Whether a stream that isn't moving has stalled, in every player: only one that has played before (a first load
+     * is still loading, however slow: reloading it would only throw that load away), is meant to be playing, hasn't
+     * ended, and isn't showing a message that it can't play (that one waits for OK, not for another try).
+     */
+    static boolean stallCounts(boolean everPlayed, boolean wantsToPlay, boolean ended, boolean saysItCantPlay) {
+        return everPlayed && wantsToPlay && !ended && !saysItCantPlay;
+    }
+
+    /** Its picture or sound is playing right now (an ad too): what keeps the TV from going to sleep. */
+    abstract boolean playingNow();
 
     /** Reloads it where it was (it stopped moving). */
     abstract void recover();
@@ -428,10 +702,36 @@ abstract class StreamView {
                     none.run();
                     return;
                 }
-                handedOff = true;
-                Ui.startVideo(a, v, at);
+                playInPlace(v, at);
             });
         });
+    }
+
+    /**
+     * This stream's own recording takes its place (Watch from the start, going back through a live stream, carrying on
+     * after a pause). The answer comes later: by then the highlight may be on another stream, which stays as it is,
+     * and a stream that has closed meanwhile opens nothing.
+     */
+    final void playInPlace(Video v, long startMs) {
+        if (released) return;
+        handedOff = true; // its live spot isn't saved over where you are in the recording
+        host.replaceWith(this, v, startMs);
+    }
+
+    /** Watch from the start: the live stream's recording, from its start or where you left off, takes its place. */
+    final void watchFromStart() {
+        if (released) return;
+        Ui.watchFromStart(a, channel(), store, io, main, this::playInPlace);
+    }
+
+    /**
+     * Which pane a stream's own recording goes in: the one the stream is in now ({@code panes}: each pane's stream),
+     * never the highlighted one for being highlighted; -1 when the stream has closed or been replaced meanwhile.
+     */
+    static int ownPane(List<?> panes, Object stream, boolean released) {
+        if (released || stream == null) return -1;
+        for (int i = 0; i < panes.size(); i++) if (panes.get(i) == stream) return i;
+        return -1;
     }
 
     // ---------------- stall watchdog ----------------
@@ -694,11 +994,9 @@ abstract class StreamView {
 
     /** The next quality down from {@code height} (0 or less: from the best); 0 when there's none lower. */
     static int lower(int height) {
-        for (int q : DROP_STEPS) if (height <= 0 || q < height) return q;
+        for (int q : Options.QUALITIES) if (q > 0 && (height <= 0 || q < height)) return q; // highest first
         return 0;
     }
-
-    private static final int[] DROP_STEPS = {1080, 720, 480, 360};
 
     /** Quality is left to Rewind here (Auto, or Best available on its own): only then does it go down by itself. */
     private boolean autoQualityHere() {
@@ -738,8 +1036,6 @@ abstract class StreamView {
         Ui.notice(a, I18n.f("%s was dropping frames: lowered to %s", name(), Options.qualityName(next)));
     }
 
-    private static final int[] QUALITIES = {-1, 0, 1080, 720, 480, 360};
-
     /** Audio only: a black screen, and the picture at its lowest so little data is used. */
     static final int AUDIO_ONLY_HEIGHT = 160;
     boolean audioOnly;
@@ -763,15 +1059,13 @@ abstract class StreamView {
     Sheet.Row qualityRow() {
         String value = qualityOverride < 0 ? I18n.t("Auto") + " · " + Options.qualityName(quality()) : Options.qualityName(qualityOverride);
         return new Sheet.Row("🎚  Quality", value, () -> {
-            int now = 0;
-            for (int k = 0; k < QUALITIES.length; k++) if (QUALITIES[k] == qualityOverride) now = k;
-            String[] names = new String[QUALITIES.length];
+            String[] names = new String[Options.QUALITIES.length + 1]; // Auto first
             for (int k = 0; k < names.length; k++) {
-                int q = QUALITIES[k];
+                int q = Options.withAuto(k);
                 names[k] = q < 0 ? I18n.t("Auto") + " · " + Options.qualityName(autoQuality()) : Options.qualityName(q);
             }
-            Ui.choiceSheet(a, "Quality", names, now, i -> {
-                qualityOverride = QUALITIES[i];
+            Ui.choiceSheet(a, "Quality", names, Options.autoIndex(qualityOverride), i -> {
+                qualityOverride = Options.withAuto(i);
                 if (qualityOverride < 0) clearDropCap();
                 applyQuality();
                 host.changed(this);
@@ -827,6 +1121,25 @@ abstract class StreamView {
         mostUsedFirst(mine);
         rows.addAll(mine);
         host.bottomRows(this, rows);
+        for (int i = 0; i < rows.size(); i++) rows.set(i, whileOpen(rows.get(i), () -> released));
+    }
+
+    /**
+     * The same row, doing nothing once its stream has closed: a menu can outlive the stream it was opened for (the
+     * stream's recording or its live stream takes its place while the menu is up), and its rows would then act on a
+     * player that is gone.
+     */
+    static Sheet.Row whileOpen(Sheet.Row r, java.util.function.BooleanSupplier closed) {
+        if (r.heading) return r;
+        Sheet.Row g = new Sheet.Row(r.title, r.value, () -> {
+            if (!closed.getAsBoolean() && r.action != null) r.action.run();
+        }, r.keepOpen);
+        final Runnable hold = r.hold;
+        if (hold != null) g.hold = () -> {
+            if (!closed.getAsBoolean()) hold.run();
+        };
+        g.off = r.off;
+        return g;
     }
 
     /** A stream's own rows in {@link #MENU_ORDER}; the sort is stable, so rows of one kind keep their order. */
@@ -858,11 +1171,6 @@ abstract class StreamView {
     static int speedIndex(float s) {
         for (int i = 0; i < SPEEDS.length; i++) if (Math.abs(SPEEDS[i] - s) < 0.01f) return i;
         return 0;
-    }
-
-    static float nextSpeed(float s) {
-        for (int i = 0; i < SPEEDS.length; i++) if (Math.abs(SPEEDS[i] - s) < 0.01f) return SPEEDS[(i + 1) % SPEEDS.length];
-        return 1f;
     }
 
     static String speedLabel(float s) {

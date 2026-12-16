@@ -171,7 +171,48 @@ final class Stats {
     }
 
     static String day(long t) {
-        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(t);
+        return Days.key(t, java.util.TimeZone.getDefault());
+    }
+
+    /** Calendar days counted back from now. A day isn't always 24 hours: one is 23 or 25 long when the clocks change. */
+    static final class Days {
+        private Days() {
+        }
+
+        /** "2026-03-08": the name a day's totals are kept under. */
+        static String key(long t, java.util.TimeZone tz) {
+            SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+            f.setTimeZone(tz);
+            return f.format(t);
+        }
+
+        /** A moment in each of the last {@code n} days, oldest first and {@code now} last: no day left out or twice. */
+        static long[] last(int n, long now, java.util.TimeZone tz) {
+            long[] out = new long[n];
+            for (int i = 0; i < n; i++) {
+                Calendar cal = Calendar.getInstance(tz);
+                cal.setTimeInMillis(now);
+                cal.add(Calendar.DAY_OF_MONTH, -i); // by the calendar, not 24 hours
+                out[n - 1 - i] = cal.getTimeInMillis();
+            }
+            return out;
+        }
+
+        static long[] last(int n) {
+            return last(n, System.currentTimeMillis(), java.util.TimeZone.getDefault());
+        }
+    }
+
+    /** The two-week charts' columns: {each day's name in the totals, what is written under it}. */
+    static String[][] twoWeeks() {
+        long[] days = Days.last(14);
+        String[] dates = new String[days.length], labels = new String[days.length];
+        SimpleDateFormat dow = new SimpleDateFormat("EEE", I18n.locale());
+        for (int i = 0; i < days.length; i++) {
+            dates[i] = day(days[i]);
+            labels[i] = i == days.length - 1 ? "Today" : dow.format(days[i]);
+        }
+        return new String[][]{dates, labels};
     }
 
     /** Week id: year and week of the year (weeks start on Monday). */
@@ -255,12 +296,13 @@ final class Stats {
     }
 
     static long lastDays(int n) {
+        return sumDays("day:", n);
+    }
+
+    /** The last {@code n} days' totals (today included) added up. */
+    private static long sumDays(String prefix, int n) {
         long sum = 0;
-        java.util.Calendar cal = java.util.Calendar.getInstance();
-        for (int i = 0; i < n; i++) {
-            sum += get("day:" + day(cal.getTimeInMillis()));
-            cal.add(java.util.Calendar.DAY_OF_MONTH, -1);
-        }
+        for (long t : Days.last(n)) sum += get(prefix + day(t));
         return sum;
     }
 
@@ -275,10 +317,9 @@ final class Stats {
         int days = (int) Math.min(800, (System.currentTimeMillis() - since) / 86_400_000L + 2);
         int current = 0, longest = 0, run = 0;
         boolean counting = true;
-        java.util.Calendar cal = java.util.Calendar.getInstance();
-        for (int i = 0; i < days; i++) {
-            boolean watched = get("day:" + day(cal.getTimeInMillis())) >= 60_000;
-            cal.add(java.util.Calendar.DAY_OF_MONTH, -1);
+        long[] back = Days.last(days);
+        for (int i = 0; i < days; i++) { // today first
+            boolean watched = get("day:" + day(back[days - 1 - i])) >= 60_000;
             if (watched) {
                 run++;
                 if (counting) current++;
@@ -332,35 +373,75 @@ final class Stats {
      * Only does anything while such old entries are left (a restored backup may bring some back).
      */
     private static synchronized void sortOldCategories() {
+        if (OldCategories.done || Provider.app == null) return;
         SharedPreferences p = prefs();
-        boolean old = false;
-        for (String k : p.getAll().keySet()) old |= k.startsWith("cat:");
-        if (!old || Provider.app == null) return;
-        Map<String, java.util.Set<Service>> seen = new java.util.HashMap<>();
-        for (Map.Entry<String, ?> e : Provider.app.getSharedPreferences("progress", android.content.Context.MODE_PRIVATE).getAll().entrySet()) {
-            int colon = e.getKey().indexOf(':');
-            Service s = colon > 0 ? Service.tryOf(e.getKey().substring(0, colon)) : null;
-            if (s == null || !(e.getValue() instanceof String)) continue;
-            try {
-                String cat = new org.json.JSONObject((String) e.getValue()).optString("category", "");
-                if (!cat.isEmpty()) {
-                    java.util.Set<Service> set = seen.get(cat);
-                    if (set == null) seen.put(cat, set = java.util.EnumSet.noneOf(Service.class));
-                    set.add(s);
-                }
-            } catch (org.json.JSONException ignored) {
-            }
-        }
+        Map<String, ?> all = p.getAll();
+        Map<String, String> moves = OldCategories.moves(all.keySet(), Stats::positions);
+        if (moves.isEmpty()) return;
         SharedPreferences.Editor ed = p.edit();
-        for (Map.Entry<String, ?> e : p.getAll().entrySet()) {
-            if (!e.getKey().startsWith("cat:") || !(e.getValue() instanceof Long)) continue;
-            String cat = e.getKey().substring(4);
-            java.util.Set<Service> on = seen.get(cat);
-            if (on == null || on.size() != 1) continue;
-            String to = "cats:" + on.iterator().next().name() + "|" + cat;
-            ed.putLong(to, p.getLong(to, 0) + (Long) e.getValue()).remove(e.getKey());
+        for (Map.Entry<String, String> e : moves.entrySet()) {
+            if (!(all.get(e.getKey()) instanceof Long)) continue;
+            ed.putLong(e.getValue(), p.getLong(e.getValue(), 0) + (Long) all.get(e.getKey())).remove(e.getKey());
         }
         ed.apply();
+    }
+
+    /**
+     * Every saved position as stored, the playing streams' latest ones (not yet moved into the big file) included.
+     * Read without Store's lock: this runs holding Stats', and a restore takes Store's first.
+     */
+    static Map<String, ?> positions() {
+        Map<String, Object> all = new java.util.HashMap<>(
+                Provider.app.getSharedPreferences("progress", android.content.Context.MODE_PRIVATE).getAll());
+        all.putAll(Provider.app.getSharedPreferences("playing", android.content.Context.MODE_PRIVATE).getAll());
+        return all;
+    }
+
+    /**
+     * Which old "cat:Name" totals can move to a service ("cats:KICK|Name"). Worked out once per run: names seen on
+     * several services stay as they are for good, and reading every saved position again for them on each visit to
+     * Stats is wasted work. A restored backup may bring old entries back, so that asks again ({@link #reset}).
+     */
+    static final class OldCategories {
+        static volatile boolean done;
+
+        private OldCategories() {
+        }
+
+        static void reset() {
+            done = false;
+        }
+
+        /** Old key → new key. {@code progress} (the saved positions) is only read when there are old keys. */
+        static synchronized Map<String, String> moves(java.util.Collection<String> statKeys, java.util.function.Supplier<Map<String, ?>> progress) {
+            Map<String, String> out = new HashMap<>();
+            if (done) return out;
+            done = true;
+            List<String> old = new ArrayList<>();
+            for (String k : statKeys) if (k.startsWith("cat:")) old.add(k);
+            if (old.isEmpty()) return out;
+            Map<String, java.util.Set<Service>> seen = new HashMap<>();
+            for (Map.Entry<String, ?> e : progress.get().entrySet()) {
+                int colon = e.getKey().indexOf(':');
+                Service s = colon > 0 ? Service.tryOf(e.getKey().substring(0, colon)) : null;
+                if (s == null || !(e.getValue() instanceof String)) continue;
+                try {
+                    String cat = new org.json.JSONObject((String) e.getValue()).optString("category", "");
+                    if (!cat.isEmpty()) {
+                        java.util.Set<Service> set = seen.get(cat);
+                        if (set == null) seen.put(cat, set = java.util.EnumSet.noneOf(Service.class));
+                        set.add(s);
+                    }
+                } catch (org.json.JSONException ignored) {
+                }
+            }
+            for (String k : old) {
+                String cat = k.substring(4);
+                java.util.Set<Service> on = seen.get(cat);
+                if (on != null && on.size() == 1) out.put(k, "cats:" + on.iterator().next().name() + "|" + cat);
+            }
+            return out;
+        }
     }
 
     /** The most-watched categories, each on its own service, largest first. */
@@ -391,6 +472,7 @@ final class Stats {
 
     /** Discards unflushed in-memory counters (called when restoring a backup). */
     static synchronized void clearPending() {
+        OldCategories.reset(); // the backup may hold old-style category totals
         pending.clear();
         names.clear();
         pendingSessions = 0;
@@ -426,19 +508,18 @@ final class Stats {
     private static final Map<Source, Object[]> watchedAt = new java.util.IdentityHashMap<>();
     /** Bytes the players counted themselves (already on their services), still to come out of the next sample. */
     private static long exactPending;
-    private static final Handler dataMain = App.MAIN;
     private static final Runnable dataTick = new Runnable() {
         @Override
         public void run() {
             sampleData();
-            if (App.visible()) dataMain.postDelayed(this, DATA_EVERY_MS);
+            if (App.visible()) App.MAIN.postDelayed(this, DATA_EVERY_MS);
         }
     };
 
     /** A Rewind screen came on: sampling runs (again) until none shows. */
     static void startDataSampling() {
-        dataMain.removeCallbacks(dataTick);
-        dataMain.postDelayed(dataTick, DATA_EVERY_MS);
+        App.MAIN.removeCallbacks(dataTick);
+        App.MAIN.postDelayed(dataTick, DATA_EVERY_MS);
     }
 
     private static synchronized void watching(Source src, Service s, long weight) {
@@ -587,13 +668,7 @@ final class Stats {
     }
 
     static long dataLastDays(int n) {
-        long sum = 0;
-        Calendar cal = Calendar.getInstance();
-        for (int i = 0; i < n; i++) {
-            sum += get("net:day:" + day(cal.getTimeInMillis()));
-            cal.add(Calendar.DAY_OF_MONTH, -1);
-        }
-        return sum;
+        return sumDays("net:day:", n);
     }
 
     /** " · 52%" of the total; " · <1%" for a sliver; nothing without a total. */
@@ -666,108 +741,145 @@ final class Stats {
         final String top = topKey;
         final long topTime = topMs;
         Sheet.show(a, "Your week on Rewind", rows -> {
-            rows.add(new Sheet.Row("⏱  " + time(total) + " watched", before > 0 ? (total >= before ? "Up " : "Down ") + time(Math.abs(total - before)) + " on the week before" : null, () -> {
+            rows.add(new Sheet.Row("⏱  " + I18n.f("%s watched", time(total)), before > 0 ? I18n.f(total >= before ? "Up %s on the week before" : "Down %s on the week before", time(Math.abs(total - before))) : null, () -> {
             }, true));
-            if (!top.isEmpty()) rows.add(new Sheet.Row("🏆  Most watched: " + channelName(top), time(topTime), () -> {
+            if (!top.isEmpty()) rows.add(new Sheet.Row(I18n.f("🏆  Most watched: %s", channelName(top)), time(topTime), () -> {
             }, true));
             rows.add(new Sheet.Row("📊  See all your stats", null, () -> a.startActivity(new android.content.Intent(a, StatsActivity.class)), false));
         });
     }
 
-    /** A few lines for the phone & computer page. */
-    /** The Stats tab of the phone & computer page: the same sections as the Stats screen on the TV. */
-    static String pageHtml() {
+    /**
+     * One piece of the stats (a heading, a row of tiles, a chart, a bar, a line of text). The Stats screen on the TV
+     * and the Stats tab of the phone & computer page draw the same list, so they always show the same things.
+     */
+    static final class Block {
+        static final int HEADING = 0, TILES = 1, COLUMNS = 2, BAR = 3, NOTE = 4;
+        final int kind;
+        /** A heading, a note or a bar's name, in English: translated where it's drawn. */
+        final String text;
+        /** Tiles: {label, value, second line or null}. */
+        final List<String[]> tiles = new ArrayList<>();
+        /** Columns: their parts, what's under each, whether they count data (else time) and hours (else days). */
+        Stacks stacks;
+        String[] labels;
+        boolean data, hours;
+        /** A bar: how long it is out of {@code max}, its colour and the figures after it. */
+        long value, max;
+        int color;
+        String shown = "";
+        /** A note that is all its section has to show. */
+        boolean alone;
+
+        Block(int kind, String text) {
+            this.kind = kind;
+            this.text = text;
+        }
+
+        Block tile(String label, String value, String sub) {
+            tiles.add(new String[]{label, value, sub});
+            return this;
+        }
+
+        static Block bar(String label, long value, long max, int color, String shown) {
+            Block k = new Block(BAR, label);
+            k.value = value;
+            k.max = max;
+            k.color = color;
+            k.shown = shown;
+            return k;
+        }
+
+        static Block columns(Stacks st, String[] labels, boolean data, boolean hours) {
+            Block k = new Block(COLUMNS, "");
+            k.stacks = st;
+            k.labels = labels;
+            k.data = data;
+            k.hours = hours;
+            return k;
+        }
+    }
+
+    /**
+     * A bar per service from totals kept under the services' names, in the order given. A name that isn't a
+     * service (one Rewind no longer has) gets no bar, rather than being shown as another service.
+     */
+    static List<Block> serviceBars(List<Map.Entry<String, Long>> totals, long max, long of, boolean data) {
+        List<Block> out = new ArrayList<>();
+        for (Map.Entry<String, Long> e : totals) {
+            Service s = Service.tryOf(e.getKey());
+            if (s == null) continue;
+            out.add(Block.bar(s.label, e.getValue(), max, s.color, (data ? bytes(e.getValue()) : time(e.getValue())) + pct(e.getValue(), of)));
+        }
+        return out;
+    }
+
+    /** Everything the stats show after their title, in order. */
+    static List<Block> blocks() {
         flush();
         sampleData();
-        StringBuilder b = new StringBuilder();
-        b.append("<div class=grp>Watch time</div><div class=card><div class=st-tiles>");
-        int[] st = streaks();
-        tileHtml(b, "Today", time(today()));
-        tileHtml(b, "Last 7 days", time(lastDays(7)));
-        tileHtml(b, "Last 30 days", time(lastDays(30)));
-        tileHtml(b, "All time", time(get("total")));
+        List<Block> out = new ArrayList<>();
+        long total = get("total");
+        Block watch = new Block(Block.TILES, "").tile("Today", time(today()), null).tile("Last 7 days", time(lastDays(7)), null)
+                .tile("Last 30 days", time(lastDays(30)), null).tile("All time", time(total), null);
         int sessions = prefs().getInt("sessions", 0);
-        if (sessions > 0) {
-            b.append("<div><small>Sessions</small><b>").append(sessions).append("</b><small>")
-                    .append(J.escHtml(time(get("total") / sessions))).append(" on average</small></div>");
-        }
-        b.append("</div><div class=st-tiles style='margin-top:10px'>");
-        tileHtml(b, "Streak", I18n.days(st[0]));
-        tileHtml(b, "Best streak", I18n.days(st[1]));
-        b.append("</div></div>");
+        if (sessions > 0) watch.tile("Sessions", String.valueOf(sessions), time(total / sessions) + " " + I18n.t("on average"));
+        out.add(watch);
+        int[] st = streaks();
+        out.add(new Block(Block.TILES, "").tile("Streak", I18n.days(st[0]), null).tile("Best streak", I18n.days(st[1]), null));
 
-        long now = System.currentTimeMillis();
-        String[] dates = new String[14], labels = new String[14];
-        SimpleDateFormat dow = new SimpleDateFormat("EEE", I18n.locale());
-        for (int i = 0; i < 14; i++) {
-            long t = now - (13 - i) * 86_400_000L;
-            dates[i] = day(t);
-            labels[i] = i == 13 ? "Today" : dow.format(t);
-        }
-        b.append("<div class=grp>The last two weeks</div><div class=card>");
-        columnsHtml(b, stacks("day:", "dsvc:", dates), labels, false, "st-days");
-        b.append("</div>");
+        String[][] days = twoWeeks();
+        out.add(new Block(Block.HEADING, "The last two weeks"));
+        out.add(Block.columns(stacks("day:", "dsvc:", days[0]), days[1], false, false));
 
-        b.append("<div class=grp>Data used</div><div class=card><div class=st-tiles>");
-        tileHtml(b, "Today", bytes(dataToday()));
-        tileHtml(b, "Last 7 days", bytes(dataLastDays(7)));
-        tileHtml(b, "Last 30 days", bytes(dataLastDays(30)));
-        tileHtml(b, "All time", bytes(get("net:total")));
-        b.append("</div>");
-        columnsHtml(b, stacks("net:day:", "net:dsvc:", dates), labels, true, "st-days");
-        List<Map.Entry<String, Long>> svcNet = top("net:svc:", 8);
-        long browse = get("net:browse");
-        long netMax = Math.max(browse, svcNet.isEmpty() ? 0 : svcNet.get(0).getValue());
-        for (Map.Entry<String, Long> e : svcNet) {
-            Service sv = Service.tryOf(e.getKey());
-            if (sv != null) barHtml(b, sv.label, e.getValue(), netMax, sv.color, bytes(e.getValue()) + pct(e.getValue(), get("net:total")));
-        }
-        long chatNet = get("net:chat");
-        if (chatNet > 0) barHtml(b, "Chat", chatNet, Math.max(netMax, chatNet), CHAT_COLOR, bytes(chatNet) + pct(chatNet, get("net:total")));
-        if (browse > 0) barHtml(b, "Browsing", browse, Math.max(netMax, chatNet), 0xFF8B949E, bytes(browse) + pct(browse, get("net:total")));
-        if (get("net:total") == 0) b.append("<p class=muted>Counted from now on, while Rewind is open.</p>");
-        b.append("</div>");
+        long netTotal = get("net:total");
+        out.add(new Block(Block.HEADING, "Data used"));
+        out.add(new Block(Block.TILES, "").tile("Today", bytes(dataToday()), null).tile("Last 7 days", bytes(dataLastDays(7)), null)
+                .tile("Last 30 days", bytes(dataLastDays(30)), null).tile("All time", bytes(netTotal), null));
+        out.add(Block.columns(stacks("net:day:", "net:dsvc:", days[0]), days[1], true, false));
+        List<Map.Entry<String, Long>> net = top("net:svc:", 8);
+        long browse = get("net:browse"), chatNet = get("net:chat");
+        long netMax = Math.max(browse, net.isEmpty() ? 0 : net.get(0).getValue());
+        out.addAll(serviceBars(net, netMax, netTotal, true));
+        if (chatNet > 0) out.add(Block.bar("Chat", chatNet, Math.max(netMax, chatNet), CHAT_COLOR, bytes(chatNet) + pct(chatNet, netTotal)));
+        if (browse > 0) out.add(Block.bar("Browsing", browse, Math.max(netMax, chatNet), 0xFF8B949E, bytes(browse) + pct(browse, netTotal)));
+        if (netTotal == 0) out.add(new Block(Block.NOTE, "Counted from now on, while Rewind is open."));
 
-        b.append("<div class=grp>").append(J.escHtml(I18n.t("Watch duration by service"))).append("</div><div class=card>");
+        out.add(new Block(Block.HEADING, "Watch duration by service"));
         List<Map.Entry<String, Long>> svc = top("svc:", 8);
-        if (svc.isEmpty()) b.append("<p class=muted style='margin:0'>Watch something and it shows up here.</p>");
-        long svcMax = svc.isEmpty() ? 1 : svc.get(0).getValue();
-        for (Map.Entry<String, Long> e : svc) {
-            Service sv = Service.tryOf(e.getKey());
-            if (sv != null) barHtml(b, sv.label, e.getValue(), svcMax, sv.color, time(e.getValue()) + pct(e.getValue(), get("total")));
+        if (svc.isEmpty()) {
+            Block none = new Block(Block.NOTE, "Watch something and it shows up here.");
+            none.alone = true;
+            out.add(none);
         }
-        b.append("</div>");
+        out.addAll(serviceBars(svc, svc.isEmpty() ? 1 : svc.get(0).getValue(), total, false));
 
-        long live = get("kind:live"), past = get("kind:past"), multi = get("kind:multi");
-        if (live + past + multi > 0) {
+        long live = get("kind:live"), past = get("kind:past"), multi = get("kind:multi"), all = live + past + multi;
+        if (all > 0) {
             long max = Math.max(live, Math.max(past, multi));
-            b.append("<div class=grp>How you watch</div><div class=card>");
-            long all = live + past + multi;
-            barHtml(b, "Live", live, max, 0xFFE5484D, time(live) + pct(live, all));
-            barHtml(b, "Past streams", past, max, 0xFF5EA8E3, time(past) + pct(past, all));
-            barHtml(b, "Multi-view", multi, max, 0xFFB57EDC, time(multi) + pct(multi, all));
-            b.append("</div>");
+            out.add(new Block(Block.HEADING, "How you watch"));
+            out.add(Block.bar("Live", live, max, 0xFFE5484D, time(live) + pct(live, all)));
+            out.add(Block.bar("Past streams", past, max, 0xFF5EA8E3, time(past) + pct(past, all)));
+            out.add(Block.bar("Multi-view", multi, max, 0xFFB57EDC, time(multi) + pct(multi, all)));
         }
 
         List<Map.Entry<String, Long>> ch = top("ch:", 10);
         if (!ch.isEmpty()) {
-            b.append("<div class=grp>Most watched channels</div><div class=card>");
+            out.add(new Block(Block.HEADING, "Most watched channels"));
             long max = ch.get(0).getValue();
             for (Map.Entry<String, Long> e : ch) {
                 int colon = e.getKey().indexOf(':');
                 if (colon < 0) continue;
-                Service sv = Service.tryOf(e.getKey().substring(0, colon));
-                barHtml(b, channelLabel(e.getKey()), e.getValue(), max, sv == null ? 0xFF5EE37A : sv.color, time(e.getValue()) + pct(e.getValue(), get("total")));
+                Service s = Service.tryOf(e.getKey().substring(0, colon));
+                out.add(Block.bar(channelLabel(e.getKey()), e.getValue(), max, s == null ? Ui.ACCENT : s.color, time(e.getValue()) + pct(e.getValue(), total)));
             }
-            b.append("</div>");
         }
 
         List<Category> cats = topCategories(8);
         if (!cats.isEmpty()) {
-            b.append("<div class=grp>Top categories</div><div class=card>");
+            out.add(new Block(Block.HEADING, "Top categories"));
             long max = cats.get(0).ms;
-            for (Category c : cats) barHtml(b, c.label(), c.ms, max, c.color(), time(c.ms) + pct(c.ms, get("total")));
-            b.append("</div>");
+            for (Category c : cats) out.add(Block.bar(c.label(), c.ms, max, c.color(), time(c.ms) + pct(c.ms, total)));
         }
 
         String[] hk = new String[24], hl = new String[24];
@@ -778,15 +890,44 @@ final class Stats {
             any += get("hour:" + h);
         }
         if (any > 0) {
-            b.append("<div class=grp>When you watch (hour of the day)</div><div class=card>");
-            columnsHtml(b, stacks("hour:", "hsvc:", hk), hl, false, "");
-            b.append("</div>");
+            out.add(new Block(Block.HEADING, "When you watch (hour of the day)"));
+            out.add(Block.columns(stacks("hour:", "hsvc:", hk), hl, false, true));
         }
-        return b.toString();
+        return out;
     }
 
-    private static void tileHtml(StringBuilder b, String label, String value) {
-        b.append("<div><small>").append(J.escHtml(label)).append("</small><b>").append(J.escHtml(value)).append("</b><small>&nbsp;</small></div>");
+    /** The Stats tab of the phone & computer page: the same sections as the Stats screen on the TV ({@link #blocks}). */
+    static String pageHtml() {
+        StringBuilder b = new StringBuilder();
+        b.append("<div class=grp>").append(J.escHtml(I18n.t("Watch time"))).append("</div><div class=card>");
+        int before = -1;
+        for (Block k : blocks()) {
+            switch (k.kind) {
+                case Block.HEADING:
+                    b.append("</div><div class=grp>").append(J.escHtml(I18n.t(k.text))).append("</div><div class=card>");
+                    break;
+                case Block.TILES:
+                    b.append(before == Block.TILES ? "<div class=st-tiles style='margin-top:10px'>" : "<div class=st-tiles>");
+                    for (String[] t : k.tiles) tileHtml(b, I18n.t(t[0]), t[1], t[2]);
+                    b.append("</div>");
+                    break;
+                case Block.COLUMNS:
+                    columnsHtml(b, k.stacks, k.labels, k.data, k.hours ? "" : "st-days");
+                    break;
+                case Block.BAR:
+                    barHtml(b, I18n.t(k.text), k.value, k.max, k.color, k.shown);
+                    break;
+                default:
+                    b.append(k.alone ? "<p class=muted style='margin:0'>" : "<p class=muted>").append(J.escHtml(I18n.t(k.text))).append("</p>");
+            }
+            before = k.kind;
+        }
+        return b.append("</div>").toString();
+    }
+
+    private static void tileHtml(StringBuilder b, String label, String value, String sub) {
+        b.append("<div><small>").append(J.escHtml(label)).append("</small><b>").append(J.escHtml(value)).append("</b><small>")
+                .append(sub == null ? "&nbsp;" : J.escHtml(sub)).append("</small></div>");
     }
 
     private static void barHtml(StringBuilder b, String label, long value, long max, int color, String shown) {
@@ -802,20 +943,20 @@ final class Stats {
         for (int c = 0; c < st.parts.length; c++) {
             long sum = 0;
             for (long v : st.parts[c]) sum += v;
-            b.append("<div title='").append(J.escHtml((cls.isEmpty() ? c + ":00" : labels[c]) + " · " + (data ? bytes(sum) : time(sum))))
+            b.append("<div title='").append(J.escHtml((cls.isEmpty() ? c + ":00" : I18n.t(labels[c])) + " · " + (data ? bytes(sum) : time(sum))))
                     .append("'><b style='height:").append(String.format(Locale.ROOT, "%.1f", 100.0 * sum / st.max)).append("%'>");
             for (int k = 0; k < st.keys.size(); k++) {
                 long v = st.parts[c][k];
                 if (v <= 0) continue;
-                b.append("<i title='").append(J.escHtml(st.names.get(k) + " · " + (data ? bytes(v) : time(v)))).append("' style='flex:")
+                b.append("<i title='").append(J.escHtml(I18n.t(st.names.get(k)) + " · " + (data ? bytes(v) : time(v)))).append("' style='flex:")
                         .append(v).append(";background:#").append(String.format("%06x", st.colors.get(k) & 0xFFFFFF)).append("'></i>");
             }
-            b.append("</b><small>").append(J.escHtml(labels[c])).append("</small></div>");
+            b.append("</b><small>").append(J.escHtml(I18n.t(labels[c]))).append("</small></div>");
         }
         b.append("</div><div class=st-legend>");
         for (int k = 0; k < st.keys.size(); k++) {
             b.append("<span><i style='background:#").append(String.format("%06x", st.colors.get(k) & 0xFFFFFF)).append("'></i>")
-                    .append(J.escHtml(st.names.get(k))).append("</span>");
+                    .append(J.escHtml(I18n.t(st.names.get(k)))).append("</span>");
         }
         b.append("</div>");
     }

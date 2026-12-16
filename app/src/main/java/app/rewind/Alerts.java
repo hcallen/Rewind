@@ -7,9 +7,6 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.util.ArrayList;
-import java.util.EnumMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -59,50 +56,13 @@ final class Alerts {
 
     private static void check() {
         if (!enabled()) return;
-        Store store = new Store(Provider.app);
-        Map<Service, List<Store.Followed>> by = new EnumMap<>(Service.class);
-        for (Store.Followed f : store.allFollowed()) {
-            if (!Provider.usable(f.service)) continue;
-            List<Store.Followed> l = by.get(f.service);
-            if (l == null) by.put(f.service, l = new ArrayList<>());
-            l.add(f);
-        }
         Set<String> before = wasLive;
-        Set<String> live = new HashSet<>();
-        List<Channel> fresh = new ArrayList<>();
-        LiveState.Snapshot snap = LiveState.read();
-        if (snap != null && snap.age() >= 0 && snap.age() < Store.liveCheckSec() * 1000L - 10_000) {
-            // The home screen (or this) checked a moment ago: use that rather than asking every service again.
-            Set<String> mine = new HashSet<>();
-            for (List<Store.Followed> l : by.values()) for (Store.Followed f : l) mine.add(f.key().toLowerCase(java.util.Locale.ROOT));
-            for (Map.Entry<String, Channel> e : snap.live.entrySet()) {
-                if (mine.contains(e.getKey())) {
-                    live.add(e.getKey());
-                    fresh.add(e.getValue());
-                }
-            }
-            by.clear();
-        }
-        Map<String, Channel> checked = new java.util.HashMap<>();
-        for (Map.Entry<Service, List<Store.Followed>> e : by.entrySet()) {
-            try {
-                for (Channel c : Provider.of(e.getKey()).refresh(e.getValue())) {
-                    checked.put(c.key().toLowerCase(java.util.Locale.ROOT), c);
-                    if (c.live) {
-                        live.add(c.key().toLowerCase(java.util.Locale.ROOT));
-                        fresh.add(c);
-                    }
-                }
-            } catch (Exception ignored) {
-                // Keep previously known live keys for this service so a transient error doesn't cause false pop-ups later.
-                if (before != null) {
-                    String pfx = (e.getKey().name() + ":").toLowerCase(java.util.Locale.ROOT);
-                    for (String k : before) if (k.startsWith(pfx)) live.add(k);
-                }
-            }
-        }
-        if (!checked.isEmpty()) LiveState.save(checked); // for the home screen
-        wasLive = live;
+        // The home screen (or this) checked a moment ago: that is used rather than asking every service again.
+        LiveState.Result r = LiveState.check(new Store(Provider.app).allFollowed(), null, LiveState.freshMs(), 0, null);
+        if (r.interrupted) return; // the pop-ups were turned off or restarted meanwhile
+        List<Channel> fresh = r.live();
+        // A channel nothing is known of this time (a failed request) stays as it was: no false pop-up later.
+        wasLive = r.liveKeys(before);
         if (before == null) return;
         long now = System.currentTimeMillis();
         for (Channel c : fresh) {

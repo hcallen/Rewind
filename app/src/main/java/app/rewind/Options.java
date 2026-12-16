@@ -24,6 +24,16 @@ final class Options {
         return -1;
     }
 
+    /** The player's quality menus offer Auto first, then {@link #QUALITIES}: where a choice ({@code -1}: Auto) is in that list. */
+    static int autoIndex(int quality) {
+        return quality < 0 ? 0 : qualityIndex(quality) + 1;
+    }
+
+    /** …and the choice at a place in it (-1: Auto). */
+    static int withAuto(int index) {
+        return index <= 0 ? -1 : QUALITIES[index - 1];
+    }
+
     static String qualityName(int height) {
         return height <= 0 ? "Best available" : height + "p";
     }
@@ -32,7 +42,7 @@ final class Options {
     static final int[] REMINDER_HOURS = {0, 1, 2, 3, 4};
 
     static String reminderName(int h) {
-        return h == 0 ? "Off" : "After " + h + (h == 1 ? " hour" : " hours");
+        return h == 0 ? "Off" : h == 1 ? I18n.t("After 1 hour") : I18n.f("After %d hours", h);
     }
 
     /** Chat text sizes, sp. */

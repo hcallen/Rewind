@@ -23,4 +23,28 @@ final class WebContext extends MutableContextWrapper {
     static boolean asApp(String service) {
         return Context.UI_MODE_SERVICE.equals(service);
     }
+
+    /**
+     * What every page Rewind opens is set up with, in one place: the site's scripts and its own storage on, and no
+     * reading the device's files or other apps' content (no page needs them: the players' own pages come from
+     * https://localhost/). Each page adds what only it needs.
+     */
+    @android.annotation.SuppressLint("SetJavaScriptEnabled")
+    static android.webkit.WebView page(android.webkit.WebView w) {
+        android.webkit.WebSettings s = w.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        return w;
+    }
+
+    /** Lets a page go for good: off the screen, stopped, emptied and freed. */
+    static void destroy(android.webkit.WebView w) {
+        if (w == null) return;
+        if (w.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) w.getParent()).removeView(w);
+        w.stopLoading();
+        w.loadUrl("about:blank");
+        w.destroy();
+    }
 }

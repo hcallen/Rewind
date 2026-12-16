@@ -3,20 +3,17 @@ package app.rewind;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.Callable;
+import java.util.regex.Pattern;
 
 /**
  * YouTube: reads public mobile pages and channel feeds ({@link YouTubeWeb}), so it works with no
  * setup or API key. Channel id = "UC…" id; video id = YouTube video id.
  */
 final class YouTubeProvider extends Provider {
-    private List<Channel> liveCache;
-    private long liveCachedAt;
+    private final Cached<List<Channel>> liveList = new Cached<>(20 * 60_000);
 
     @Override
     Service service() {
@@ -33,16 +30,37 @@ final class YouTubeProvider extends Provider {
     private final Map<String, YouTubeWeb.Page> pageCache = new HashMap<>();
     private final Map<String, Long> pageCachedAt = new HashMap<>();
 
+    /** Where a channel's feed and pages come from: YouTube, unless a test stands in for it. */
+    interface Web {
+        /** When the newest thing in the channel's feed was published. */
+        long newestInFeed(String channelId) throws IOException;
+
+        /** The channel's "streams" or "videos" page. */
+        YouTubeWeb.Page channel(String channelId, String tab) throws IOException;
+    }
+
+    Web web = new Web() {
+        @Override
+        public long newestInFeed(String channelId) throws IOException {
+            return YouTubeProvider.newestInFeed(channelId);
+        }
+
+        @Override
+        public YouTubeWeb.Page channel(String channelId, String tab) throws IOException {
+            return YouTubeWeb.channel(channelId, tab);
+        }
+    };
+
     private YouTubeWeb.Page page(String id) throws IOException {
         synchronized (pageCache) {
             Long at = pageCachedAt.get(id);
             if (at != null && System.currentTimeMillis() - at < 60_000) return pageCache.get(id);
         }
-        YouTubeWeb.Page p = YouTubeWeb.channel(id, "streams");
+        YouTubeWeb.Page p = web.channel(id, "streams");
         if (p.videos.isEmpty() && !p.channel.live) {
             // A channel that hasn't streamed: its uploads instead.
             try {
-                YouTubeWeb.Page v = YouTubeWeb.channel(id, "videos");
+                YouTubeWeb.Page v = web.channel(id, "videos");
                 p.videos.addAll(v.videos);
                 if (p.channel.name.isEmpty()) p.channel = v.channel;
             } catch (IOException ignored) {
@@ -70,11 +88,8 @@ final class YouTubeProvider extends Provider {
     }
 
     @Override
-    synchronized List<Channel> liveNow() throws IOException {
-        if (liveCache != null && System.currentTimeMillis() - liveCachedAt < 20 * 60_000) return new ArrayList<>(liveCache);
-        liveCache = YouTubeWeb.liveNow();
-        liveCachedAt = System.currentTimeMillis();
-        return new ArrayList<>(liveCache);
+    List<Channel> liveNow() throws IOException {
+        return new ArrayList<>(liveList.get(YouTubeWeb::liveNow));
     }
 
     @Override
@@ -99,11 +114,7 @@ final class YouTubeProvider extends Provider {
         v.startedAt = fresh.liveStartedAt > 0 ? fresh.liveStartedAt : YouTubeWeb.liveStartedAt(fresh.liveVideoId);
         v.durationMs = v.startedAt > 0 ? System.currentTimeMillis() - v.startedAt : 0;
         v.thumb = fresh.liveThumb;
-        v.channelId = fresh.id;
-        v.channelLogin = fresh.login;
-        v.channelName = fresh.name;
-        v.avatar = fresh.avatar;
-        return v;
+        return v.by(fresh);
     }
 
     @Override
@@ -111,61 +122,103 @@ final class YouTubeProvider extends Provider {
         return YouTubeWeb.search(q);
     }
 
-    /**
-     * Checks each channel's small public feed first; only channels with something new in
-     * the last three days (or live last time) get their page read to see whether they are live.
-     */
-    @Override
-    List<Channel> refresh(List<Store.Followed> list) {
-        ExecutorService pool = Executors.newFixedThreadPool(4);
-        try {
-            long recent = System.currentTimeMillis() - 3 * 86_400_000L;
-            Map<String, Future<Long>> feeds = new LinkedHashMap<>();
-            for (Store.Followed f : list) if (!seenLive.contains(f.id)) feeds.put(f.id, pool.submit(() -> newestInFeed(f.id)));
-            List<String> check = new ArrayList<>();
-            for (Store.Followed f : list) {
-                if (seenLive.contains(f.id)) {
-                    check.add(f.id);
-                    continue;
-                }
-                try {
-                    if (feeds.get(f.id).get() > recent) check.add(f.id);
-                } catch (Exception ignored) {
-                }
-            }
-            if (check.size() > 15) check = check.subList(0, 15);
-            Map<String, Future<YouTubeWeb.Page>> pages = new HashMap<>();
-            for (String id : check) pages.put(id, pool.submit(() -> page(id)));
-            List<Channel> out = new ArrayList<>();
-            for (Store.Followed f : list) {
-                Channel c = null;
-                Future<YouTubeWeb.Page> fu = pages.get(f.id);
-                if (fu != null) {
-                    try {
-                        c = fu.get().channel.copy();
-                    } catch (Exception ignored) {
-                    }
-                }
-                if (c == null || !c.live) {
-                    c = new Channel();
-                    c.service = Service.YOUTUBE;
-                    c.id = f.id;
-                    c.login = f.id;
-                }
-                String resolvedName = c.name;
-                String resolvedAvatar = c.avatar;
-                c.name = isChannelId(f.name) && !isChannelId(resolvedName) ? resolvedName : J.first(f.name, resolvedName);
-                c.avatar = J.first(f.avatar, resolvedAvatar);
-                if ((isChannelId(f.name) && !isChannelId(c.name)) || (f.avatar.isEmpty() && !c.avatar.isEmpty())) {
-                    Channel fixed = c;
-                    new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> new Store(Provider.app).refreshFollowed(fixed));
-                }
-                out.add(c);
+    /** How many channel pages one check reads: they are large, and a TV has many other things to load. */
+    static final int PAGES = 15;
+    /** Where the last check's turn stopped, among the channels live last time and among the others. */
+    private final Turn liveTurn = new Turn(), restTurn = new Turn();
+
+    /** Whose turn it is: goes round a list a few at a time, carrying on after the last one taken even as the list changes. */
+    private static final class Turn {
+        private String last;
+        private int lastAt;
+
+        /** The next {@code n} of the ids; all of them when there are no more than that. */
+        List<String> next(List<String> ids, int n) {
+            if (ids.size() <= n) return new ArrayList<>(ids);
+            int at = ids.indexOf(last); // gone from the list (unfollowed, or went live): from about where it was
+            int from = at >= 0 ? at + 1 : Math.min(lastAt, ids.size());
+            List<String> out = new ArrayList<>(n);
+            for (int i = 0; i < n; i++) out.add(ids.get((from + i) % ids.size()));
+            if (n > 0) {
+                last = out.get(n - 1);
+                lastAt = (from + n - 1) % ids.size();
             }
             return out;
-        } finally {
-            pool.shutdownNow();
         }
+    }
+
+    /**
+     * Checks each channel's small public feed first; only channels with something new in the last three days (or
+     * live last time) get their page read to see whether they are live, {@link #PAGES} a check: with more than
+     * that they take turns ({@link #pick}). Channels it couldn't check this time (a request failed, or it wasn't
+     * their turn) are left out, so they keep what the last check said.
+     */
+    @Override
+    List<Channel> refresh(List<Store.Followed> list) throws IOException {
+        long recent = System.currentTimeMillis() - 3 * 86_400_000L;
+        java.util.Set<String> wasLive;
+        synchronized (seenLive) {
+            wasLive = new java.util.HashSet<>(seenLive);
+        }
+        List<Store.Followed> quiet = new ArrayList<>();
+        List<Callable<Long>> feedAsks = new ArrayList<>();
+        for (Store.Followed f : list) {
+            if (wasLive.contains(f.id)) continue;
+            quiet.add(f);
+            feedAsks.add(() -> web.newestInFeed(f.id));
+        }
+        List<Long> newest = Workers.atOnce(AT_ONCE, feedAsks);
+        java.util.Set<String> unknown = new java.util.HashSet<>();
+        List<String> live = new ArrayList<>(), rest = new ArrayList<>();
+        for (Store.Followed f : list) if (wasLive.contains(f.id)) live.add(f.id);
+        for (int i = 0; i < quiet.size(); i++) {
+            if (newest.get(i) == null) unknown.add(quiet.get(i).id);
+            else if (newest.get(i) > recent) rest.add(quiet.get(i).id);
+        }
+        List<String> check = pick(live, rest);
+        unknown.addAll(live);
+        unknown.addAll(rest);
+        unknown.removeAll(check); // not their turn this time
+        List<Callable<YouTubeWeb.Page>> pageAsks = new ArrayList<>();
+        for (String id : check) pageAsks.add(() -> page(id));
+        List<YouTubeWeb.Page> got = Workers.atOnce(AT_ONCE, pageAsks);
+        Map<String, YouTubeWeb.Page> read = new HashMap<>();
+        for (int i = 0; i < check.size(); i++) {
+            if (got.get(i) == null) unknown.add(check.get(i));
+            else read.put(check.get(i), got.get(i));
+        }
+        List<Channel> out = new ArrayList<>();
+        for (Store.Followed f : list) {
+            if (unknown.contains(f.id)) continue;
+            YouTubeWeb.Page p = read.get(f.id);
+            Channel c = p == null ? null : p.channel.copy();
+            if (c == null || !c.live) {
+                c = new Channel();
+                c.service = Service.YOUTUBE;
+                c.id = f.id;
+                c.login = f.id;
+            }
+            String resolvedName = c.name;
+            String resolvedAvatar = c.avatar;
+            c.name = isChannelId(f.name) && !isChannelId(resolvedName) ? resolvedName : J.first(f.name, resolvedName);
+            c.avatar = J.first(f.avatar, resolvedAvatar);
+            if ((isChannelId(f.name) && !isChannelId(c.name)) || (f.avatar.isEmpty() && !c.avatar.isEmpty())) {
+                Channel fixed = c;
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> new Store(Provider.app).refreshFollowed(fixed));
+            }
+            out.add(c);
+        }
+        return out;
+    }
+
+    /**
+     * The channels whose pages this check reads: those live last time first, then the others. When there are more
+     * than a check reads, each group takes turns from where the last check stopped, so every channel comes up.
+     */
+    synchronized List<String> pick(List<String> live, List<String> rest) {
+        List<String> out = liveTurn.next(live, PAGES);
+        out.addAll(restTurn.next(rest, PAGES - out.size()));
+        return out;
     }
 
     /** Feed checks, reused for 10 minutes: home, alerts, search and multi-view all ask every few minutes. */
@@ -184,18 +237,29 @@ final class YouTubeProvider extends Provider {
         return newest;
     }
 
+    private static final Pattern CHANNEL_ID = Pattern.compile("UC[\\w-]{22}");
+    private static final Pattern SITE_LINK = Pattern.compile("^(?:https?://)?(?:www\\.|m\\.)?youtube\\.com/", Pattern.CASE_INSENSITIVE);
+
     private static boolean isChannelId(String s) {
-        return s == null || s.isEmpty() || s.matches("UC[\\w-]{22}");
+        return s == null || s.isEmpty() || CHANNEL_ID.matcher(s).matches();
+    }
+
+    /**
+     * What names a channel in "@handle", a channel link (with or without https://) or a UC… id: the id, or the
+     * channel's page on YouTube ("@handle", "c/Name", "user/Name").
+     */
+    static String channelPath(String input) {
+        String s = J.linkName(input, SITE_LINK, "");
+        if (s.startsWith("channel/")) s = s.substring(8);
+        String kind = s.startsWith("c/") ? "c/" : s.startsWith("user/") ? "user/" : "";
+        s = kind + J.before(s.substring(kind.length()), "/?#");
+        return kind.isEmpty() && !CHANNEL_ID.matcher(s).matches() && !s.startsWith("@") ? "@" + s : s;
     }
 
     /** Resolves "@handle", a channel link or a UC… id to a channel with its real name and picture. */
     Channel resolveChannel(String input) throws IOException {
-        String s = input.trim().replaceFirst("^https?://(www\\.|m\\.)?youtube\\.com/", "");
-        if (s.startsWith("channel/")) s = s.substring(8);
-        s = J.before(s, "/?");
-        if (s.matches("UC[\\w-]{22}")) return channel(s);
-        if (!s.startsWith("@")) s = "@" + s;
-        return YouTubeWeb.resolveChannel(s);
+        String s = channelPath(input);
+        return CHANNEL_ID.matcher(s).matches() ? channel(s) : YouTubeWeb.resolveChannel(s);
     }
 
     /** Resolves "@handle", a channel link or a UC… id to a channel id. */

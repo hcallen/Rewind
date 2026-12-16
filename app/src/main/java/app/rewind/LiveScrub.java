@@ -23,7 +23,8 @@ final class LiveScrub {
     private final Store store;
     private final ExecutorService io;
     private final Handler main;
-    private final Runnable onCommit;
+    /** Plays the recording from the chosen point, in the live stream's place. */
+    private final java.util.function.ObjLongConsumer<Video> play;
     private final Runnable commit = this::commit;
     private Channel channel;
     private SeekBar bar;
@@ -36,13 +37,13 @@ final class LiveScrub {
     /** "Going back to …" while the recording is found and opened. */
     private ProgressPill pill;
 
-    LiveScrub(Activity a, FrameLayout root, Store store, ExecutorService io, Handler main, Runnable onCommit) {
+    LiveScrub(Activity a, FrameLayout root, Store store, ExecutorService io, Handler main, java.util.function.ObjLongConsumer<Video> play) {
         this.a = a;
         this.root = root;
         this.store = store;
         this.io = io;
         this.main = main;
-        this.onCommit = onCommit;
+        this.play = play;
     }
 
     boolean active() {
@@ -81,12 +82,9 @@ final class LiveScrub {
         return k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN;
     }
 
-    /** YouTube keeps only about the last 12 hours of a live stream to go back through. */
-    private static final long YOUTUBE_DVR_MS = 12 * 3600_000L;
-
     /** The furthest back the stream's recording reaches. */
     private long earliest() {
-        return channel.service == Service.YOUTUBE ? Math.max(0, liveEdge() - YOUTUBE_DVR_MS + 60_000) : 0;
+        return channel.service == Service.YOUTUBE ? Math.max(0, liveEdge() - Replays.YOUTUBE_WINDOW_MS + 60_000) : 0;
     }
 
     private long liveEdge() {
@@ -114,7 +112,7 @@ final class LiveScrub {
     }
 
     private void step(int dir, int repeat) {
-        long step = repeat < 6 ? 10_000 : repeat < 20 ? 30_000 : 120_000;
+        long step = StreamView.seekStep(repeat, 10_000);
         long edge = liveEdge();
         pending = Math.max(earliest(), Math.min(edge - MIN_BEHIND_MS + 1, pending + dir * step));
         if (dir > 0 && pending > edge - MIN_BEHIND_MS) {
@@ -148,10 +146,7 @@ final class LiveScrub {
                 pill.end("scrub");
                 if (a.isFinishing()) return;
                 if (v == null) Ui.notice(a, I18n.t(Replays.NOT_AVAILABLE));
-                else {
-                    Ui.startVideo(a, v, at);
-                    if (onCommit != null) onCommit.run();
-                }
+                else play.accept(v, at); // in the place of the stream that went back, wherever the highlight is now
             });
         });
     }

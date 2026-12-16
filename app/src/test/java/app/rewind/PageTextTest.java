@@ -79,7 +79,7 @@ public class PageTextTest {
         assertEquals("Demo", YouTubeWeb.withoutSite(" Demo - YouTube "));
         assertEquals("Demo YouTube", YouTubeWeb.withoutSite("Demo YouTube"));
         assertEquals("", YouTubeWeb.withoutSite(" - YouTube"));
-        assertEquals(J.utc("2026-02-03T04:05:06+00:00"), YouTubeWeb.newestEntry("<feed><published>2026-09-09T00:00:00+00:00</published>"
+        assertEquals(1_770_091_506_000L /* 2026-02-03 04:05:06 UTC */, YouTubeWeb.newestEntry("<feed><published>2026-09-09T00:00:00+00:00</published>"
                 + "<entry><published>2026-01-01T00:00:00+00:00</published></entry>"
                 + "<entry><published>2026-02-03T04:05:06+00:00</published></entry></feed>"));
         assertEquals(0, YouTubeWeb.newestEntry("<feed><published>2026-09-09T00:00:00+00:00</published></feed>"));

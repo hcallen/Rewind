@@ -53,9 +53,9 @@ final class Importer {
     }
 
     /** Parses text/JSON/HTML and follows every valid channel found. Returns a human summary. */
-    static String run(String raw, String defaultService) {
+    static Outcome run(String raw, String defaultService) {
         if ("twitch-account".equalsIgnoreCase(defaultService)) return importTwitchAccount();
-        if (raw == null || raw.trim().isEmpty()) return "Nothing to import — paste links, usernames, JSON or HTML first.";
+        if (raw == null || raw.trim().isEmpty()) return Outcome.failed(I18n.t("Nothing to import — paste links, usernames, JSON or HTML first."));
         String text = raw.trim();
         Store store = new Store(Provider.app);
         Map<String, Channel> found = new LinkedHashMap<>();
@@ -66,7 +66,7 @@ final class Importer {
         }
 
         if (text.startsWith("{") && text.contains("Unauthenticated")) {
-            return "Kick only shows that list on its own site. Save your Following page instead: the steps are under Kick.";
+            return Outcome.failed(I18n.t("Kick only shows that list on its own site. Save your Following page instead: the steps are under Kick."));
         }
 
         // 1. Saved Kick "Following" page (kick.com/following, Channels)
@@ -81,7 +81,7 @@ final class Importer {
         }
         if (!found.isEmpty()) return saveAll(store, found, found.size() <= 20);
         if (text.contains("<") && text.contains("kick.com") && text.contains("main-container")) {
-            return "No followed channels in that Kick page. Sign in to Kick, open Following ▶ Channels, scroll to the bottom, then save the page again.";
+            return Outcome.failed(I18n.t("No followed channels in that Kick page. Sign in to Kick, open Following ▶ Channels, scroll to the bottom, then save the page again."));
         }
 
         // 2. YouTube subscriptions: Google Takeout's subscriptions.csv, or a NewPipe / LibreTube /
@@ -112,7 +112,7 @@ final class Importer {
             if ("youtube".equalsIgnoreCase(defaultService)) {
                 // @handles or UC… ids, one per line: resolve id, real name and picture together.
                 YouTubeProvider yt = (YouTubeProvider) Provider.of(Service.YOUTUBE);
-                for (String token : text.split("[\\r\\n,;]+")) {
+                for (String token : names(text)) {
                     String h = token.trim();
                     if (h.length() < 2 || h.contains(" ")) continue;
                     try {
@@ -130,14 +130,14 @@ final class Importer {
                     } catch (Exception ignored) {
                     }
                 }
-                if (found.isEmpty()) return "Couldn't find those YouTube channels.";
+                if (found.isEmpty()) return Outcome.failed(I18n.t("Couldn't find those YouTube channels."));
                 return saveAll(store, found, false);
             }
             if ("odysee".equalsIgnoreCase(defaultService) || "vaughn".equalsIgnoreCase(defaultService) || "bitchute".equalsIgnoreCase(defaultService)) {
                 // Looked up one by one: Odysee by @name, Vaughn by its exact channel name, BitChute by its short name.
                 Service s = "odysee".equalsIgnoreCase(defaultService) ? Service.ODYSEE : "bitchute".equalsIgnoreCase(defaultService) ? Service.BITCHUTE : Service.VAUGHN;
                 List<String> missing = new ArrayList<>();
-                for (String token : text.split("[\\r\\n,;]+")) {
+                for (String token : names(text)) {
                     String n = token.trim();
                     if (n.length() < 2 || n.contains(" ")) continue;
                     try {
@@ -147,15 +147,14 @@ final class Importer {
                         missing.add(n);
                     }
                 }
-                String notFound = missing.isEmpty() ? "" : " Not found on " + s.label + ": " + android.text.TextUtils.join(", ", missing) + ".";
-                if (found.isEmpty()) return "Couldn't find " + (missing.size() == 1 ? "that " + s.label + " channel" : "those " + s.label + " channels") + "." + notFound;
-                return saveAll(store, found, false) + notFound;
+                if (found.isEmpty()) return Outcome.failed(notFound(s, missing, true));
+                return saveAll(store, found, false).plus(notFound(s, missing, false));
             }
             if (svc == null) {
-                if (TWITCH_URL.matcher(text).find() && twitchSetupNeeded() != null) return twitchSetupNeeded();
-                return "Couldn't tell which service those names are from. Pick BitChute, Kick, Odysee, Rumble, Twitch, Vaughn or YouTube in the list, or paste full links or an export file.";
+                if (TWITCH_URL.matcher(text).find() && twitchSetupNeeded() != null) return Outcome.failed(twitchSetupNeeded());
+                return Outcome.failed(I18n.t("Couldn't tell which service those names are from. Pick BitChute, Kick, Odysee, Rumble, Twitch, Vaughn or YouTube in the list, or paste full links or an export file."));
             }
-            for (String token : text.split("[\\r\\n,;]+")) {
+            for (String token : names(text)) {
                 String name = token.trim().replaceFirst("^@", "");
                 if (name.length() < 2 || name.contains(" ")) continue;
                 Channel c = new Channel();
@@ -174,12 +173,22 @@ final class Importer {
             }
         }
 
-        if (found.isEmpty()) return "No channels found in what you pasted.";
+        if (found.isEmpty()) return Outcome.failed(I18n.t("No channels found in what you pasted."));
         return saveAll(store, found, found.size() <= 20);
+    }
+
+    /** The most names looked up from one pasted list: each costs a request to its service. */
+    static final int MAX_NAMES = 500;
+
+    /** A pasted list split at line ends, commas and semicolons, no longer than {@link #MAX_NAMES}. */
+    static String[] names(String text) {
+        String[] all = text.split("[\\r\\n,;]+", MAX_NAMES + 1);
+        return all.length > MAX_NAMES ? java.util.Arrays.copyOf(all, MAX_NAMES) : all;
     }
 
     private static boolean parseKickJson(String text, Map<String, Channel> out) {
         try {
+            if (PhoneGuard.tooDeep(text)) return false;
             Object r = new JSONTokener(text).nextValue();
             JSONArray items = null;
             if (r instanceof JSONArray) items = (JSONArray) r;
@@ -397,12 +406,7 @@ final class Importer {
         List<Channel> list = new ArrayList<>();
         for (Store.Followed f : store.allFollowed()) {
             if (!f.avatar.isEmpty() || !Provider.of(f.service).ready()) continue;
-            Channel c = new Channel();
-            c.service = f.service;
-            c.id = f.id;
-            c.login = f.id;
-            c.name = f.name;
-            list.add(c);
+            list.add(f.channel());
         }
         enrichLater(store, list);
     }
@@ -541,17 +545,17 @@ final class Importer {
     }
 
     /** Follows every channel the signed-in Twitch account follows. */
-    static String importTwitchAccount() {
+    static Outcome importTwitchAccount() {
         TwitchProvider t = (TwitchProvider) Provider.of(Service.TWITCH);
-        if (Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty()) return "Add your Twitch client ID first (Settings ▶ Twitch), then sign in.";
-        if (!t.signedIn()) return "Sign in to Twitch first (Settings ▶ Twitch), then import the channels you follow.";
+        if (Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty()) return Outcome.failed(I18n.t("Add your Twitch client ID first (Settings ▶ Twitch), then sign in."));
+        if (!t.signedIn()) return Outcome.failed(I18n.t("Sign in to Twitch first (Settings ▶ Twitch), then import the channels you follow."));
         List<Channel> got;
         try {
             got = t.myFollows();
         } catch (Exception e) {
-            return "Couldn't get your Twitch follows: " + e.getMessage();
+            return Outcome.failed(I18n.f("Couldn't get your Twitch follows: %s", e.getMessage()));
         }
-        if (got.isEmpty()) return "Your Twitch account doesn't follow any channels yet.";
+        if (got.isEmpty()) return Outcome.failed(I18n.t("Your Twitch account doesn't follow any channels yet."));
         Map<String, Channel> found = new LinkedHashMap<>();
         for (Channel c : got) found.putIfAbsent(c.key().toLowerCase(Locale.ROOT), c);
         return saveAll(new Store(Provider.app), found, false);
@@ -561,20 +565,20 @@ final class Importer {
     static String twitchSetupNeeded() {
         if (Provider.of(Service.TWITCH).ready()) return null;
         return Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty()
-                ? "Add your Twitch client ID first (Settings ▶ Twitch), then sign in. After that you can add Twitch channels."
-                : "Sign in to Twitch first (Settings ▶ Twitch). After that you can add Twitch channels.";
+                ? I18n.t("Add your Twitch client ID first (Settings ▶ Twitch), then sign in. After that you can add Twitch channels.")
+                : I18n.t("Sign in to Twitch first (Settings ▶ Twitch). After that you can add Twitch channels.");
     }
 
     /** Follows Twitch channels by their exact login names. Twitch needs to be set up first. */
-    private static String twitchNames(Store store, List<String> logins) {
+    private static Outcome twitchNames(Store store, List<String> logins) {
         String setup = twitchSetupNeeded();
-        if (setup != null) return setup;
-        if (logins.isEmpty()) return "Type some Twitch usernames first.";
+        if (setup != null) return Outcome.failed(setup);
+        if (logins.isEmpty()) return Outcome.failed(I18n.t("Type some Twitch usernames first."));
         List<Channel> got;
         try {
             got = ((TwitchProvider) Provider.of(Service.TWITCH)).byLogins(logins);
         } catch (Exception e) {
-            return "Couldn't reach Twitch: " + e.getMessage();
+            return Outcome.failed(I18n.f("Couldn't reach Twitch: %s", e.getMessage()));
         }
         Map<String, Channel> found = new LinkedHashMap<>();
         List<String> missing = new ArrayList<>(logins);
@@ -582,12 +586,21 @@ final class Importer {
             found.putIfAbsent(c.key().toLowerCase(Locale.ROOT), c);
             missing.remove(c.login.toLowerCase(Locale.ROOT));
         }
-        String notFound = missing.isEmpty() ? "" : " Not found on Twitch: " + android.text.TextUtils.join(", ", missing) + ".";
-        if (found.isEmpty()) return "Couldn't find " + (missing.size() == 1 ? "that Twitch channel" : "those Twitch channels") + "." + notFound;
-        return saveAll(store, found, false) + notFound;
+        if (found.isEmpty()) return Outcome.failed(notFound(Service.TWITCH, missing, true));
+        return saveAll(store, found, false).plus(notFound(Service.TWITCH, missing, false));
     }
 
-    private static String saveAll(Store store, Map<String, Channel> found, boolean enrich) {
+    /** "Couldn't find that Rumble channel." when nothing was found; else "Not found on Rumble: a, b." after what was added. */
+    static String notFound(Service s, List<String> missing, boolean nothingFound) {
+        String names = String.join(", ", missing);
+        if (nothingFound) {
+            String none = I18n.f(missing.size() == 1 ? "Couldn't find that %s channel." : "Couldn't find those %s channels.", s.label);
+            return missing.isEmpty() ? none : none + " " + I18n.f("Not found on %s: %s.", s.label, names);
+        }
+        return missing.isEmpty() ? "" : I18n.f("Not found on %s: %s.", s.label, names);
+    }
+
+    private static Outcome saveAll(Store store, Map<String, Channel> found, boolean enrich) {
         int added = 0, existing = 0;
         List<Channel> list = new ArrayList<>(found.values());
         List<Channel> pictures = new ArrayList<>();
@@ -618,8 +631,7 @@ final class Importer {
             added++;
         }
         enrichLater(store, pictures);
-        if (added == 0) return existing == 1 ? "That channel was already followed." : "All " + existing + " channels were already followed.";
-        return "Imported " + added + " channel" + (added == 1 ? "" : "s")
-                + (existing > 0 ? " (" + existing + " already followed)" : "") + ".";
+        if (added == 0) return Outcome.done(existing == 1 ? I18n.t("That channel was already followed.") : I18n.f("All %d channels were already followed.", existing));
+        return Outcome.done(existing > 0 ? I18n.f("Imported %s (%d already followed).", I18n.channels(added), existing) : I18n.f("Imported %s.", I18n.channels(added)));
     }
 }

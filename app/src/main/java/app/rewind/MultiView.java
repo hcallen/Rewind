@@ -20,7 +20,6 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -131,6 +130,49 @@ public class MultiView extends Activity implements StreamView.Host {
         return b.toString();
     }
 
+    /** What's typed in the picker's search ({@code q}, lower case; empty: everything) is in one of these names or titles. */
+    static boolean pickerMatch(String q, String... texts) {
+        if (q.isEmpty()) return true;
+        for (String t : texts) if (t != null && t.toLowerCase(java.util.Locale.ROOT).contains(q)) return true;
+        return false;
+    }
+
+    /**
+     * The picker's rows for who you follow, the same with and without a search: live channels first, then their
+     * recent past streams ({@code past} null: none are offered). Answers how many rows it added.
+     */
+    private static int followedRows(Activity a, List<Sheet.Row> rows, Store store, String q, Service f, Set<String> added, Set<String> excludeKeys,
+            List<Channel> followed, List<Video> past, java.util.function.Consumer<Channel> onPickLive, java.util.function.Consumer<Video> onPickVideo) {
+        int shown = 0;
+        for (Channel c : followed) {
+            if (f != null && c.service != f) continue;
+            if (!pickerMatch(q, c.name, c.login)) continue;
+            if (!added.add(c.key().toLowerCase(java.util.Locale.ROOT))) continue;
+            shown++;
+            String rowTitle = "★  " + c.name + "  ·  " + c.service.label;
+            String value = c.live ? Ui.join(c.viewers > 0 ? I18n.f("%s watching", Ui.count(c.viewers)) : "Live", c.liveTitle) : "Following";
+            rows.add(new Sheet.Row(rowTitle, value, () -> onPickLive.accept(c), false));
+        }
+        if (past == null) return shown;
+        Set<String> addedVid = new HashSet<>(excludeKeys);
+        for (Video v : past) {
+            if (v.live || !Provider.shown(v.service)) continue;
+            if (f != null && v.service != f) continue;
+            if (!pickerMatch(q, v.channelName, v.channelLogin, v.title)) continue;
+            if (!addedVid.add(v.key().toLowerCase(java.util.Locale.ROOT))) continue;
+            shown++;
+            String rowTitle = "🎞  " + J.first(v.channelName, v.channelLogin) + "  ·  " + v.service.label;
+            String when = v.durationMs > 0 ? Ui.clock(v.durationMs) : null;
+            if (q.isEmpty()) { // the whole list also says how much is left, or when it was
+                Store.Progress pr = store.getFor(v);
+                when = pr != null && pr.resumable() ? I18n.f("%s left", Ui.clock(pr.durationMs - pr.positionMs))
+                        : Ui.join(v.durationMs > 0 ? Ui.clock(v.durationMs) : null, Ui.when(a, v.startedAt));
+            }
+            rows.add(new Sheet.Row(rowTitle, Ui.join("Past", when, v.title), () -> onPickVideo.accept(v), false));
+        }
+        return shown;
+    }
+
     /** The stream picker's wait on the screen's pill: this text, or none (null). */
     private static void pickerWait(Activity a, String text) {
         ProgressPill pill = ProgressPill.of(a);
@@ -231,68 +273,16 @@ public class MultiView extends Activity implements StreamView.Host {
             pickerWait(a, searching[0] ? (f == null ? I18n.t("Searching channels…") : I18n.f("Searching %s…", f.label))
                     : q.isEmpty() && loading[0] ? I18n.t("Checking who you follow is live…")
                     : q.isEmpty() && loadingPast[0] && onPickVideo != null ? I18n.t("Loading followed past streams…") : null);
+            Set<String> added = new HashSet<>(excludeKeys);
+            int shown = followedRows(a, rows, store, q, f, added, excludeKeys, followedRef[0], onPickVideo == null ? null : pastRef[0], onPickLive, onPickVideo);
             if (q.isEmpty()) {
-                Set<String> added = new HashSet<>(excludeKeys);
-                int shown = 0;
-                // 1. Live followed channels FIRST
-                for (Channel c : followedRef[0]) {
-                    if (f != null && c.service != f) continue;
-                    if (!added.add(c.key().toLowerCase(java.util.Locale.ROOT))) continue;
-                    shown++;
-                    String rowTitle = "★  " + c.name + "  ·  " + c.service.label;
-                    String value = c.live ? Ui.join(c.viewers > 0 ? I18n.f("%s watching", Ui.count(c.viewers)) : "Live", c.liveTitle) : "Following";
-                    rows.add(new Sheet.Row(rowTitle, value, () -> onPickLive.accept(c), false));
-                }
-                // 2. Recent past streams from followed channels NEXT
-                if (onPickVideo != null) {
-                    Set<String> addedVid = new HashSet<>(excludeKeys);
-                    for (Video v : pastRef[0]) {
-                        if (v.live || !Provider.shown(v.service)) continue;
-                        if (f != null && v.service != f) continue;
-                        if (!addedVid.add(v.key().toLowerCase(java.util.Locale.ROOT))) continue;
-                        shown++;
-                        Store.Progress pr = store.getFor(v);
-                        String rowTitle = "🎞  " + J.first(v.channelName, v.channelLogin) + "  ·  " + v.service.label;
-                        String when = pr != null && pr.resumable() ? I18n.f("%s left", Ui.clock(pr.durationMs - pr.positionMs))
-                                : Ui.join(v.durationMs > 0 ? Ui.clock(v.durationMs) : null, Ui.when(a, v.startedAt));
-                        String value = Ui.join("Past", when, v.title);
-                        rows.add(new Sheet.Row(rowTitle, value, () -> onPickVideo.accept(v), false));
-                    }
-                }
                 if (!loading[0] && !loadingPast[0] && shown == 0) {
-                    String msg = f == null ? "No followed streams available" : "No followed " + f.label + " streams available";
+                    String msg = f == null ? "No followed streams available" : I18n.f("No followed %s streams available", f.label);
                     rows.add(new Sheet.Row(msg, "Press OK or ▲ to search any streamer", () -> {
                         if (sheetRef[0] != null) sheetRef[0].focusSearch();
                     }, true));
                 }
                 return;
-            }
-            Set<String> added = new HashSet<>(excludeKeys);
-            int shown = 0;
-            // 1. Matching followed live channels first
-            for (Channel c : followedRef[0]) {
-                if (f != null && c.service != f) continue;
-                if (!c.name.toLowerCase(java.util.Locale.ROOT).contains(q) && !c.login.toLowerCase(java.util.Locale.ROOT).contains(q)) continue;
-                if (!added.add(c.key().toLowerCase(java.util.Locale.ROOT))) continue;
-                shown++;
-                String rowTitle = "★  " + c.name + "  ·  " + c.service.label;
-                String value = c.live ? Ui.join(c.viewers > 0 ? I18n.f("%s watching", Ui.count(c.viewers)) : "Live", c.liveTitle) : "Following";
-                rows.add(new Sheet.Row(rowTitle, value, () -> onPickLive.accept(c), false));
-            }
-            // 2. Matching followed past streams next
-            if (onPickVideo != null) {
-                Set<String> addedVid = new HashSet<>(excludeKeys);
-                for (Video v : pastRef[0]) {
-                    if (v.live || !Provider.shown(v.service)) continue;
-                    if (f != null && v.service != f) continue;
-                    if (!v.channelName.toLowerCase(java.util.Locale.ROOT).contains(q) && !v.channelLogin.toLowerCase(java.util.Locale.ROOT).contains(q)
-                            && !v.title.toLowerCase(java.util.Locale.ROOT).contains(q)) continue;
-                    if (!addedVid.add(v.key().toLowerCase(java.util.Locale.ROOT))) continue;
-                    shown++;
-                    String rowTitle = "🎞  " + J.first(v.channelName, v.channelLogin) + "  ·  " + v.service.label;
-                    String value = Ui.join("Past", v.durationMs > 0 ? Ui.clock(v.durationMs) : null, v.title);
-                    rows.add(new Sheet.Row(rowTitle, value, () -> onPickVideo.accept(v), false));
-                }
             }
             // 3. Search results from any streamer (including unfollowed)
             for (Channel c : foundRef[0]) {
@@ -377,31 +367,9 @@ public class MultiView extends Activity implements StreamView.Host {
     static List<Video> loadFollowedPast(Store store) {
         List<Store.Followed> all = store.allFollowed();
         all.removeIf(f -> !Provider.usable(f.service));
-        Map<Service, List<Store.Followed>> bySvc = new LinkedHashMap<>();
-        for (Store.Followed f : all) {
-            List<Store.Followed> l = bySvc.get(f.service);
-            if (l == null) bySvc.put(f.service, l = new ArrayList<>());
-            l.add(f);
-        }
+        List<List<Store.Followed>> lists = new ArrayList<>(MainActivity.byService(all).values());
         List<Channel> targets = new ArrayList<>();
-        for (int i = 0; targets.size() < 16; i++) {
-            boolean any = false;
-            for (List<Store.Followed> l : bySvc.values()) {
-                if (i < l.size()) {
-                    any = true;
-                    Store.Followed f = l.get(i);
-                    Channel c = new Channel();
-                    c.service = f.service;
-                    c.id = f.id;
-                    c.login = f.id;
-                    c.name = f.name;
-                    c.avatar = f.avatar;
-                    targets.add(c);
-                    if (targets.size() >= 16) break;
-                }
-            }
-            if (!any) break;
-        }
+        for (Store.Followed f : MainActivity.takeTurns(lists, new int[lists.size()], MainActivity.PAST_CHANNELS)) targets.add(f.channel());
         if (targets.isEmpty()) return new ArrayList<>();
         int perChannel = targets.size() <= 4 ? 6 : 3;
         Workers.Batch pool = Workers.batch();
@@ -429,29 +397,8 @@ public class MultiView extends Activity implements StreamView.Host {
 
     /** Followed channels that are currently live, sorted by viewers across all usable services. */
     static List<Channel> loadFollowedLive(Store store) {
-        Workers.Batch pool = Workers.batch();
-        Map<Service, List<Store.Followed>> byService = new LinkedHashMap<>();
-        for (Store.Followed f : store.allFollowed()) {
-            if (!Provider.usable(f.service)) continue;
-            List<Store.Followed> l = byService.get(f.service);
-            if (l == null) byService.put(f.service, l = new ArrayList<>());
-            l.add(f);
-        }
-        List<Future<List<Channel>>> followed = new ArrayList<>();
-        for (Map.Entry<Service, List<Store.Followed>> e : byService.entrySet()) {
-            followed.add(pool.submit(() -> Provider.of(e.getKey()).refresh(e.getValue())));
-        }
-        List<Channel> fl = new ArrayList<>();
-        for (Future<List<Channel>> f : followed) {
-            try {
-                for (Channel c : f.get(6, java.util.concurrent.TimeUnit.SECONDS)) if (c.live) fl.add(c);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            } catch (Exception ignored) {
-            }
-        }
-        pool.shutdownNow();
+        // The check home and the pop-ups share: a recent one as it is, else every service gets 6 seconds to answer.
+        List<Channel> fl = LiveState.check(store.allFollowed(), null, LiveState.freshMs(), 6000, null).live();
         Collections.sort(fl, (a, b) -> Long.compare(b.viewers, a.viewers));
         fl = Store.dropHidden(fl);
         List<Channel> out = new ArrayList<>();
@@ -497,7 +444,7 @@ public class MultiView extends Activity implements StreamView.Host {
     }
 
     /** Zaps the highlighted stream to the next (+1) or previous (-1) followed live channel (or opens the picker). */
-    static void zap(Activity a, Channel current, int dir, Store store, Handler main) {
+    static void zap(Activity a, Channel current, int dir, Store store) {
         if (current == null) return;
         List<Channel> live = new ArrayList<>();
         if (followedLiveCache != null && followedCacheKey(store).equals(followedLiveKey)
@@ -530,6 +477,7 @@ public class MultiView extends Activity implements StreamView.Host {
             if (!started) return;
             boolean recover = store.autoRecover();
             long now = android.os.SystemClock.uptimeMillis();
+            stayAwake(now);
             for (Pane p : new ArrayList<>(panes)) {
                 StreamView s = p.s;
                 if (s.released) continue;
@@ -548,6 +496,33 @@ public class MultiView extends Activity implements StreamView.Host {
             }
         }
     };
+
+    // ---------------- keeping the TV awake ----------------
+
+    /** With nothing playing (paused, ended, failed) the TV is kept awake this long, then it may sleep as it usually does. */
+    static final long AWAKE_IDLE_MS = 5 * 60_000L;
+    /** When a stream was last playing (uptime ms), and whether the screen is being kept on. */
+    private long lastPlayedAt = android.os.SystemClock.uptimeMillis();
+    private boolean awake = true;
+
+    /**
+     * Whether the screen is kept on: while any stream plays (Audio only too: its sound stops when the TV sleeps), and
+     * for a while after the last one stopped.
+     */
+    static boolean keepAwake(boolean playing, long now, long lastPlayedAt) {
+        return playing || now - lastPlayedAt < AWAKE_IDLE_MS;
+    }
+
+    private void stayAwake(long now) {
+        boolean playing = false;
+        for (Pane p : panes) if (p.s != null && !p.s.released && p.s.playingNow()) playing = true;
+        if (playing) lastPlayedAt = now;
+        boolean keep = keepAwake(playing, now, lastPlayedAt);
+        if (keep == awake) return;
+        awake = keep;
+        if (keep) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
 
     private final Runnable hideHud = () -> {
         hint.setVisibility(View.GONE);
@@ -843,6 +818,7 @@ public class MultiView extends Activity implements StreamView.Host {
 
     /** Opens a line-up (replacing what's on); web players start one after another. */
     private void openAll(List<Channel> channels) {
+        leaving(null);
         for (Pane p : panes) {
             p.s.release();
             p.detach();
@@ -888,6 +864,7 @@ public class MultiView extends Activity implements StreamView.Host {
         // The live stream's own recording takes over: its live spot isn't saved over where you are in it.
         if (oc != null && v != null && v.service == oc.service
                 && (v.channelId.equalsIgnoreCase(oc.id) || v.channelLogin.equalsIgnoreCase(oc.login))) old.handedOff = true;
+        leaving(p);
         old.release();
         p.s = StreamView.create(this, this, p.box, store, c, v, startMs, atLive);
         settle();
@@ -911,6 +888,7 @@ public class MultiView extends Activity implements StreamView.Host {
     private void keepOnly(Pane keep) {
         openedTogether = false;
         hint.setText(KeyHints.of(HINT_KEEP));
+        leaving(null);
         for (Pane p : new ArrayList<>(panes)) {
             if (p == keep) continue;
             p.s.release();
@@ -951,6 +929,7 @@ public class MultiView extends Activity implements StreamView.Host {
             return;
         }
         int i = panes.indexOf(p);
+        leaving(p);
         p.s.release();
         p.detach();
         panes.remove(i);
@@ -1002,6 +981,21 @@ public class MultiView extends Activity implements StreamView.Host {
     /** OK ends seeking when it's let go, but only an OK pressed while seeking (not the one that chose it). */
     private boolean seekOkDown;
     private final Runnable endSeek = this::endSeek;
+
+    /**
+     * A stream is about to leave its pane ({@code p}; null: any of them may): what was up for it goes first. An open
+     * options menu would act on a player that's gone, and the Rewind & fast-forward banner would move through
+     * whatever comes in its place.
+     */
+    private void leaving(Pane p) {
+        if (seekEndsWith(seekPane != null, p == null || p == seekPane)) endSeek();
+        Sheet.close(this);
+    }
+
+    /** Rewind & fast-forward ends when the stream it moves through leaves (or any stream may be leaving). */
+    static boolean seekEndsWith(boolean seeking, boolean itsStreamLeaves) {
+        return seeking && itsStreamLeaves;
+    }
 
     private void startSeek(Pane p) {
         if (!panes.contains(p)) return;
@@ -1103,8 +1097,8 @@ public class MultiView extends Activity implements StreamView.Host {
                 String[] names = new String[Options.QUALITIES.length + 1];
                 names[0] = "Auto";
                 for (int k = 0; k < Options.QUALITIES.length; k++) names[k + 1] = Options.qualityName(Options.QUALITIES[k]);
-                Ui.choiceSheet(this, "Quality, all streams", names, chosen < 0 ? 0 : Options.qualityIndex(chosen) + 1, i -> {
-                    store.setMultiQuality(i == 0 ? -1 : Options.QUALITIES[i - 1]);
+                Ui.choiceSheet(this, "Quality, all streams", names, Options.autoIndex(chosen), i -> {
+                    store.setMultiQuality(Options.withAuto(i));
                     for (Pane p : panes) {
                         if (i == 0) p.s.clearDropCap();
                         p.s.applyQuality();
@@ -1117,8 +1111,7 @@ public class MultiView extends Activity implements StreamView.Host {
                 applySound();
                 showHud();
             }, true));
-            rows.add(new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(this, "Sleep timer", SleepTimer.choices(),
-                    SleepTimer.choiceIndex(), SleepTimer::set, () -> s.reopenMenu("🌙")), false));
+            rows.add(StreamView.sleepRow(this, () -> s.reopenMenu("🌙")));
             rows.add(new Sheet.Row("💾  Save this line-up", "Reopen these streams together", this::saveLineupSheet, false));
         }
         List<Store.Lineup> saved = store.lineups();
@@ -1255,6 +1248,15 @@ public class MultiView extends Activity implements StreamView.Host {
         }
     }
 
+    @Override
+    public void replaceWith(StreamView s, Video v, long startMs) {
+        if (isFinishing() || isDestroyed() || v == null) return;
+        List<StreamView> on = new ArrayList<>();
+        for (Pane p : panes) on.add(p.s);
+        int i = StreamView.ownPane(on, s, s.released);
+        if (i >= 0) replace(panes.get(i), null, v, startMs, false);
+    }
+
     // ---------------- layout, sound, badges ----------------
 
     private void applySound() {
@@ -1307,6 +1309,14 @@ public class MultiView extends Activity implements StreamView.Host {
         return r;
     }
 
+    /** What the chat column says while the highlighted stream has no chat to show in it. */
+    private void noteColumn() {
+        Pane on = activePane();
+        columnNote.setText(on != null && on.s.service() != null && !on.s.service().liveChat() && on.s.video() == null
+                ? I18n.f("%s streams have no chat", on.s.service().label)
+                : I18n.t(on != null && on.s.chatInPage() ? COLUMN_NOTE_IN_PAGE : COLUMN_NOTE));
+    }
+
     private void layout() {
         int n = panes.size();
         int[][] r = rects();
@@ -1320,10 +1330,7 @@ public class MultiView extends Activity implements StreamView.Host {
         if (n != laidCount) resizeCorners(); // a stream added or removed: each corner sizes itself afresh
         laidCount = n;
         ChatLayout.setColumn(n > 1 ? chatColumn : null); // several streams: chat only ever beside them
-        Pane on = activePane();
-        columnNote.setText(on != null && on.s.service() != null && !on.s.service().liveChat() && on.s.video() == null
-                ? I18n.f("%s streams have no chat", on.s.service().label)
-                : I18n.t(on != null && on.s.chatInPage() ? COLUMN_NOTE_IN_PAGE : COLUMN_NOTE));
+        noteColumn();
         for (int i = 0; i < n; i++) {
             Pane p = panes.get(i);
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) p.box.getLayoutParams();
@@ -1418,9 +1425,37 @@ public class MultiView extends Activity implements StreamView.Host {
     private void setActive(int i) {
         Pane old = activePane();
         if (old != null) old.s.hideOverlays();
+        int was = active;
         active = i;
-        settle();
+        highlightMoved(was);
         flashOutline();
+    }
+
+    /**
+     * The highlight moved: only what follows it changes (the sound, the name tags, whose chat and corner panels show,
+     * the column's note, what the phone page marks). The panes keep their places and sizes (in Focus too: the large one
+     * is chosen in the menu, not by the highlight) and quality goes by pane, so nothing is laid out again and only the
+     * two streams the highlight left and reached place their chat. (All of settle() on each arrow press ran a dozen
+     * page scripts with four web players.)
+     */
+    private void highlightMoved(int was) {
+        applySound();
+        noteColumn();
+        for (int i : followHighlight(was, active, panes.size())) {
+            StreamView s = panes.get(i).s;
+            if (!s.released) s.relayout();
+        }
+        placePanels(rects());
+        Pane a = activePane();
+        if (a != null && started) a.s.reportNow();
+        showHud();
+    }
+
+    /** The streams (of {@code n}) whose chat and panels change when the highlight goes from {@code was} to {@code now}: those two, each once. */
+    static int[] followHighlight(int was, int now, int n) {
+        boolean wasThere = was >= 0 && was < n && was != now, nowThere = now >= 0 && now < n;
+        if (wasThere && nowThere) return new int[]{was, now};
+        return wasThere ? new int[]{was} : nowThere ? new int[]{now} : new int[0];
     }
 
     /** Moves to the nearest stream in a direction. dir: 0 up, 1 right, 2 down, 3 left. */
@@ -1488,7 +1523,7 @@ public class MultiView extends Activity implements StreamView.Host {
             String name = saveName.isEmpty() ? def : saveName;
             rows.add(new Sheet.Row("💾  " + I18n.f("Save as \"%s\"", name), I18n.t(focusLayout ? "Focus" : "Grid") + " · " + I18n.streams(panes.size()), () -> {
                 store.saveLineup(lineupNow(name));
-                Ui.notice(this, I18n.t("Saved line-up \"" + name + "\""));
+                Ui.notice(this, I18n.f("Saved line-up \"%s\"", name));
             }, false));
         }).search("Name (optional — or type from phone)", text -> {
             saveName = text;
@@ -1513,7 +1548,7 @@ public class MultiView extends Activity implements StreamView.Host {
             for (Store.Lineup l : store.lineups()) {
                 rows.add(new Sheet.Row("🗑  " + l.name, I18n.streams(l.channels.size()), () -> {
                     store.deleteLineup(l.name);
-                    Ui.notice(this, I18n.t("Deleted \"" + l.name + "\""));
+                    Ui.notice(this, I18n.f("Deleted \"%s\"", l.name));
                 }, true));
             }
         });
@@ -1694,6 +1729,7 @@ public class MultiView extends Activity implements StreamView.Host {
     protected void onStart() {
         super.onStart();
         started = true;
+        lastPlayedAt = android.os.SystemClock.uptimeMillis(); // back on screen: awake again, for a while at least
         layout(); // the chat column again, if it's on
         device.started(true);
         for (Pane p : panes) {

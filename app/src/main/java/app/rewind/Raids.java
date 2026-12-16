@@ -68,7 +68,7 @@ final class Raids {
     }
 
     private static void runTwitch() {
-        int backoffMs = 5000;
+        Workers.Backoff backoff = new Workers.Backoff(5000, 60_000);
         while (true) {
             if (wantedTwitch() == null) return;
             java.util.Set<String> subscribed = new java.util.HashSet<>();
@@ -93,7 +93,7 @@ final class Raids {
                     String type = meta == null ? "" : J.str(meta, "message_type");
                     if ("session_welcome".equals(type) && pay != null && pay.optJSONObject("session") != null) {
                         session = J.str(pay.optJSONObject("session"), "id");
-                        backoffMs = 5000;
+                        backoff.worked();
                     } else if ("notification".equals(type) && pay != null && pay.optJSONObject("event") != null) {
                         org.json.JSONObject ev = pay.optJSONObject("event");
                         note(Service.TWITCH, J.str(ev, "to_broadcaster_user_id"), // Twitch looks channels up by id
@@ -105,15 +105,12 @@ final class Raids {
             } catch (Exception ignored) {
                 // dropped: try again in a moment
             }
-            try {
-                Thread.sleep(backoffMs);
-            } catch (InterruptedException e) {
+            if (!backoff.pause()) {
                 synchronized (Raids.class) {
                     twitchThread = null;
                 }
                 return;
             }
-            backoffMs = Math.min(60_000, backoffMs * 2);
         }
     }
 

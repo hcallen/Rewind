@@ -95,7 +95,7 @@ public class ChannelActivity extends Activity {
         if (videos == null) return;
         fillGrid(); // positions may have changed while watching
         View f = getCurrentFocus();
-        boolean inHeader = isInside(f, header);
+        boolean inHeader = Ui.isInside(f, header);
         fillHeader();
         if (inHeader) header.findViewWithTag("primary").requestFocus();
     }
@@ -139,7 +139,7 @@ public class ChannelActivity extends Activity {
                     say(I18n.f("Couldn't load this channel (%s).", msg));
                     return;
                 }
-                boolean headerFocused = getCurrentFocus() == null || isInside(getCurrentFocus(), header);
+                boolean headerFocused = getCurrentFocus() == null || Ui.isInside(getCurrentFocus(), header);
                 channel = ch;
                 store.refreshFollowed(ch);
                 store.updateFrom(vs);
@@ -163,7 +163,7 @@ public class ChannelActivity extends Activity {
 
     private void fillHeader() {
         View curFocus = getCurrentFocus();
-        Object restoreTag = curFocus != null && isInside(curFocus, header) ? curFocus.getTag() : null;
+        Object restoreTag = curFocus != null && Ui.isInside(curFocus, header) ? curFocus.getTag() : null;
         header.removeAllViews();
         Channel c = channel;
         header.addView(Ui.avatarView(this, images, c.name, c.avatar, 96, c.live));
@@ -183,7 +183,7 @@ public class ChannelActivity extends Activity {
                 : Ui.join(c.followers > 0 ? I18n.f("%s followers", Ui.count(c.followers)) : null, videos != null ? "Offline" : null);
         info.addView(Ui.text(this, line, 15, c.live ? Ui.LIVE : Ui.MUTED, c.live));
         long watched = Stats.channel(c);
-        if (watched >= 60_000) info.addView(Ui.text(this, "📊 You've watched " + Stats.time(watched), 14, Ui.MUTED, false));
+        if (watched >= 60_000) info.addView(Ui.text(this, I18n.f("📊 You've watched %s", Stats.time(watched)), 14, Ui.MUTED, false));
         String desc = c.live ? c.liveTitle : c.bio;
         if (!desc.isEmpty()) {
             TextView d = Ui.text(this, desc, 14, Ui.MUTED, false);
@@ -206,7 +206,7 @@ public class ChannelActivity extends Activity {
             Video rec = liveVideo();
             if (rec != null) {
                 Store.Progress p = store.get(rec);
-                TextView start = Ui.button(this, p != null && p.resumable() ? "Resume at " + Ui.clock(p.positionMs) : "From the start");
+                TextView start = Ui.button(this, p != null && p.resumable() ? I18n.f("Resume at %s", Ui.clock(p.positionMs)) : "From the start");
                 start.setOnClickListener(v -> Ui.openFromStart(this, rec, store));
                 actions.addView(start, Ui.gap(this));
             }
@@ -224,7 +224,7 @@ public class ChannelActivity extends Activity {
         hide.setTag("hide");
         hide.setOnClickListener(v -> {
             store.setHidden(c, !store.isHidden(c));
-            Ui.notice(this, I18n.t(store.isHidden(c) ? c.name + " won't be suggested in Categories, live lists or zapping" : c.name + " is shown again"));
+            Ui.notice(this, I18n.f(store.isHidden(c) ? "%s won't be suggested in Categories, live lists or zapping" : "%s is shown again", c.name));
             fillHeader();
         });
         actions.addView(hide, Ui.gap(this));
@@ -243,19 +243,12 @@ public class ChannelActivity extends Activity {
         // Down from the buttons at the top always goes to the first past stream.
         if (e.getAction() == android.view.KeyEvent.ACTION_DOWN && e.getKeyCode() == android.view.KeyEvent.KEYCODE_DPAD_DOWN) {
             View f = getCurrentFocus();
-            if (isInside(f, header) && grid.getChildCount() > 0) {
+            if (Ui.isInside(f, header) && grid.getChildCount() > 0) {
                 grid.getChildAt(0).requestFocus();
                 return true;
             }
         }
         return super.dispatchKeyEvent(e);
-    }
-
-    private static boolean isInside(View v, View parent) {
-        for (View x = v; x != null; x = x.getParent() instanceof View ? (View) x.getParent() : null) {
-            if (x == parent) return true;
-        }
-        return false;
     }
 
     private Video liveVideo() {
@@ -271,7 +264,7 @@ public class ChannelActivity extends Activity {
         grid.removeAllViews();
         if (videos.isEmpty()) {
             status.setVisibility(channel.service.pastStreams() ? View.VISIBLE : View.GONE);
-            status.setText(channel.hasPastStreams ? "No past streams yet." : "This channel doesn't keep past streams.");
+            status.setText(I18n.t(channel.hasPastStreams ? "No past streams yet." : "This channel doesn't keep past streams."));
             return;
         }
         status.setVisibility(View.GONE);

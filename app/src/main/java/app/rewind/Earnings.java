@@ -42,10 +42,14 @@ final class Earnings {
      *  $2.25; the others between the standard 50% and Partner Plus's 70%, depending on the streamer's deal. */
     static final BigDecimal[] TWITCH_PRICE = {d("2.25"), d("5.99"), d("9.99"), d("24.99")};
     static final BigDecimal TWITCH_SHARE_LOW = d("0.50"), TWITCH_SHARE_HIGH = d("0.70");
-    /** Twitch Bits: viewers pay about $1.40 for 100, the streamer gets a cent each. */
-    static final BigDecimal BITS_PRICE = d("0.014"), BITS_PAYOUT = d("0.01");
-    /** Kick subs ($5, gifted alike) with a 95% share; KICKs are worth about a cent each to the streamer. */
-    static final BigDecimal KICK_SUB_PRICE = d("5.00"), KICK_SUB_PAYOUT = d("4.75"), KICKS_PRICE = d("0.01"), KICKS_PAYOUT = d("0.01");
+    /**
+     * What one of a service's own support units is worth, all of it the streamer's: a Twitch Bit, a cent; a KICK, about
+     * a cent. Viewers buy them in packs for a little more (Twitch's 100 Bits are $1.40), but that is the service's
+     * price for the units, not a cut of what was given: a cheer is counted at what the streamer gets for it.
+     */
+    static final BigDecimal BIT_WORTH = d("0.01"), KICK_WORTH = d("0.01");
+    /** Kick subs ($5, gifted alike) with a 95% share. */
+    static final BigDecimal KICK_SUB_PRICE = d("5.00"), KICK_SUB_PAYOUT = d("4.75");
     /** The streamer's share of paid messages: YouTube's Super Chats and Stickers, Rumble's rants, Odysee's tips. */
     static final BigDecimal YOUTUBE_SHARE = d("0.70"), RUMBLE_SHARE = d("0.80"), ODYSEE_SHARE = d("1");
 
@@ -58,6 +62,11 @@ final class Earnings {
         if (n <= 0) return null;
         BigDecimal k = BigDecimal.valueOf(n);
         return new Item(label, USD, price.multiply(k), payout.multiply(k));
+    }
+
+    /** {@code n} support units (Bits, KICKs) each {@code worth} to the streamer, who gets all of it; null for none. */
+    static Item units(String label, long n, BigDecimal worth) {
+        return count(label, n, worth, worth);
     }
 
     /** Twitch subs counted by tier (Prime, Tier 1, 2, 3); null for none. */
@@ -89,16 +98,10 @@ final class Earnings {
     }
 
     /**
-     * "Subs $11.98 → ~$5.99–$8.39  ·  Bits $1.40 → ~$1.00  ·  Total $13.38 → ~$6.99–$9.39": each kind with what was
-     * paid and about what the streamer gets, then the total where it's all one currency and more than one kind; a dash
-     * for none.
+     * "Subs $11.98 → ~$5.99–$8.39  ·  Bits $1.00  ·  Total $12.98 → ~$6.99–$9.39": each kind with what was
+     * paid and about what the streamer gets, then the total where it's all one currency and more than one kind. Its
+     * parts, each starting with its kind's name (for its icon); empty for none.
      */
-    static String line(List<Item> items, boolean compact) {
-        List<String> parts = parts(items, compact);
-        return parts.isEmpty() ? "—" : String.join("  ·  ", parts);
-    }
-
-    /** {@link #line}'s parts, each starting with its kind's name (for its icon); empty for none. */
     static List<String> parts(List<Item> items, boolean compact) {
         List<String> parts = new ArrayList<>();
         BigDecimal gross = BigDecimal.ZERO, net = BigDecimal.ZERO, high = BigDecimal.ZERO;
@@ -119,10 +122,14 @@ final class Earnings {
         return parts;
     }
 
-    /** "$5.99 → ~$3.00", or a range where the cut depends on the streamer: "$5.99 → ~$3.00–$4.19". */
+    /**
+     * "$5.99 → ~$3.00", or a range where the cut depends on the streamer: "$5.99 → ~$3.00–$4.19". Just "$5.00" when
+     * the streamer gets all of it (Bits, KICKs, Odysee tips).
+     */
     private static String pair(String currency, BigDecimal gross, BigDecimal low, BigDecimal high) {
-        String lo = money(currency, low), hi = money(currency, high);
-        return money(currency, gross) + " → ~" + (lo.equals(hi) ? lo : lo + "–" + hi);
+        String lo = money(currency, low), hi = money(currency, high), paid = money(currency, gross);
+        if (lo.equals(hi) && lo.equals(paid)) return paid;
+        return paid + " → ~" + (lo.equals(hi) ? lo : lo + "–" + hi);
     }
 
     /** $12.50 for US dollars (and an unqualified $), else the currency's code: EUR 12.50. */

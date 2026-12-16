@@ -207,6 +207,14 @@ final class Ui {
         return items;
     }
 
+    /** Is {@code v} this view or somewhere inside it? */
+    static boolean isInside(View v, View parent) {
+        for (View x = v; x != null; x = x.getParent() instanceof View ? (View) x.getParent() : null) {
+            if (x == parent) return true;
+        }
+        return false;
+    }
+
     static void setRowVisible(LinearLayout items, boolean visible) {
         int vis = visible ? View.VISIBLE : View.GONE;
         ((View) items.getParent()).setVisibility(vis);
@@ -315,7 +323,6 @@ final class Ui {
         return card;
     }
 
-    /** Round avatar (or initial) with a name and a status line. */
     /** Round channel card with the service's badge under the picture. */
     static LinearLayout channelCard(Context c, ImageLoader images, Service s, String name, String avatar, boolean live, String status) {
         LinearLayout card = channelCard(c, images, name, avatar, live, status);
@@ -325,6 +332,7 @@ final class Ui {
         return card;
     }
 
+    /** Round avatar (or initial) with a name and a status line. */
     static LinearLayout channelCard(Context c, ImageLoader images, String name, String avatar, boolean live, String status) {
         LinearLayout card = new LinearLayout(c);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -483,11 +491,17 @@ final class Ui {
         return new GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP, BOTTOM_SHADE);
     }
 
+    /** What each screen (a tile's stream) or playing stream (its recording) is checking before it opens it. */
+    static final Pending CHECKING = new Pending();
+
     /** Opens a video; if there is a saved position, asks whether to resume. */
     static void openVideo(Activity a, Video v, Store store) {
         Store.Progress p = store.get(v);
         if (v.live && v.startedAt > 0 && !v.liveChecked) {
-            // Saved as live: check it still is (it may have ended since), then open it.
+            // Saved as live: check it still is (it may have ended since), then open it. One check at a time:
+            // OK pressed again while it runs starts no second one, which would open the stream twice.
+            Object mine = CHECKING.ask(a, v.key());
+            if (mine == null) return;
             ProgressPill pill = ProgressPill.of(a);
             String key = ProgressPill.key("open", v); // this video's own check
             pill.begin(key, I18n.t("Checking the stream…"));
@@ -514,7 +528,8 @@ final class Ui {
                 final long d = dur;
                 a.runOnUiThread(() -> {
                     pill.end(key);
-                    if (a.isFinishing()) return;
+                    // Another stream was picked (or opened) meanwhile: this one stays closed.
+                    if (!CHECKING.answered(a, mine) || a.isFinishing()) return;
                     if (!stillLive) {
                         store.markEnded(v, d);
                         v.live = false;
@@ -541,17 +556,21 @@ final class Ui {
         openFromStart(a, v, store, null);
     }
 
-    static void openFromStart(Activity a, Video v, Store store, Runnable opened) {
+    /** {@code start}: where it opens, for a stream whose own recording this is (null: as usual, see {@link #startVideo}). */
+    static void openFromStart(Activity a, Video v, Store store, java.util.function.ObjLongConsumer<Video> start) {
         Store.Progress p = store.get(v);
         if (p != null && p.resumable()) {
             Sheet.show(a, v.title.isEmpty() ? "Video" : v.title, rows -> {
-                rows.add(resumeRow(a, v, p, opened));
-                rows.add(startOverRow(a, v, opened));
+                rows.add(resumeRow(a, v, p, start));
+                rows.add(startOverRow(a, v, start));
             });
-        } else {
-            startVideo(a, v, 0);
-            if (opened != null) opened.run();
-        }
+        } else startVideo(a, v, 0, start);
+    }
+
+    /** Opens it with {@code start} when there is one (a stream putting its own recording in its place), else as usual. */
+    private static void startVideo(Activity a, Video v, long startMs, java.util.function.ObjLongConsumer<Video> start) {
+        if (start != null) start.accept(v, startMs);
+        else startVideo(a, v, startMs);
     }
 
     /** A stream that's still live, from its newest point (the player's options can go back to the start). */
@@ -572,7 +591,6 @@ final class Ui {
         play(a, null, v, startMs, false);
     }
 
-    /** A live stream. */
     /** "Live for 2 h 13 min", or null when the start isn't known. */
     static String liveFor(Channel c) {
         if (c == null || !c.live || c.liveStartedAt <= 0) return null;
@@ -582,6 +600,7 @@ final class Ui {
         return I18n.f("Live for %s", d);
     }
 
+    /** A live stream. */
     static void openLive(Activity a, Channel c) {
         play(a, c, null, 0, false);
     }
@@ -599,19 +618,13 @@ final class Ui {
     }
 
     /** Resume where you left off: the same row everywhere a video can be opened. */
-    static Sheet.Row resumeRow(Activity a, Video v, Store.Progress p, Runnable opened) {
-        return new Sheet.Row("▶  Resume", I18n.f("From %s", clock(p.positionMs)), () -> {
-            startVideo(a, v, p.positionMs);
-            if (opened != null) opened.run();
-        }, false);
+    static Sheet.Row resumeRow(Activity a, Video v, Store.Progress p, java.util.function.ObjLongConsumer<Video> start) {
+        return new Sheet.Row("▶  Resume", I18n.f("From %s", clock(p.positionMs)), () -> startVideo(a, v, p.positionMs, start), false);
     }
 
     /** From the very start: "Watch from the start" for a stream still live, "Start from the beginning" for a past one. */
-    static Sheet.Row startOverRow(Activity a, Video v, Runnable opened) {
-        return new Sheet.Row(v.live ? "⏮  Watch from the start" : "⏮  Start from the beginning", null, () -> {
-            startVideo(a, v, 0);
-            if (opened != null) opened.run();
-        }, false);
+    static Sheet.Row startOverRow(Activity a, Video v, java.util.function.ObjLongConsumer<Video> start) {
+        return new Sheet.Row(v.live ? "⏮  Watch from the start" : "⏮  Start from the beginning", null, () -> startVideo(a, v, 0, start), false);
     }
 
     /** Watch live, Resume where you left off, or Watch from the start, for a live stream you've started. */
@@ -677,6 +690,7 @@ final class Ui {
 
     /** From inside the player, the highlighted stream changes in place; elsewhere the player opens. */
     private static void play(Activity a, Channel c, Video v, long startMs, boolean atLive) {
+        CHECKING.forget(a); // a stream still being checked for this screen isn't opened over this one
         if (a instanceof MultiView && !a.isFinishing()) ((MultiView) a).playHere(c, v, startMs, atLive);
         else MultiView.play(a, c, v, startMs, atLive);
     }
@@ -686,14 +700,15 @@ final class Ui {
         return ProgressPill.key("fromStart", io);
     }
 
-    /** Fetches the recording of a live stream and opens it from the start (or where you left off). */
-    static void watchFromStart(Activity a, Channel c, Store store, java.util.concurrent.ExecutorService io, android.os.Handler main) {
-        watchFromStart(a, c, store, io, main, null);
-    }
-
-    /** {@code opened} runs once the recording's player has been started (a live player closes itself then). */
+    /**
+     * Fetches the recording of a live stream and opens it from the start (or where you left off). {@code start} puts it
+     * in the place of the stream that asked ({@link StreamView#playInPlace}), which may no longer be the highlighted one
+     * when the answer comes.
+     */
     static void watchFromStart(Activity a, Channel c, Store store, java.util.concurrent.ExecutorService io, android.os.Handler main,
-                               Runnable opened) {
+                               java.util.function.ObjLongConsumer<Video> start) {
+        Object mine = CHECKING.ask(io, c.key()); // this stream's own: chosen again while it looks, it looks once
+        if (mine == null) return;
         ProgressPill pill = ProgressPill.of(a);
         String wait = fromStartWait(io);
         pill.begin(wait, I18n.t("Checking the stream…"));
@@ -701,12 +716,12 @@ final class Ui {
             final Video v = Replays.recording(c, 0);
             main.post(() -> {
                 pill.end(wait);
-                if (a.isFinishing()) return;
+                if (!CHECKING.answered(io, mine) || a.isFinishing()) return;
                 if (v == null) {
                     notice(a, I18n.t(Replays.NOT_AVAILABLE));
                     return;
                 }
-                openFromStart(a, v, store, opened);
+                openFromStart(a, v, store, start);
             });
         });
     }
@@ -751,7 +766,6 @@ final class Ui {
         if (v.live && v.startedAt > 0) checkReplay(s, v, saved, off);
     }
 
-    /** "Hide channel" for a tile's hold-OK menu: it's no longer suggested or shown in live lists and past streams. */
     /**
      * Hold OK on a channel, wherever it shows (Home's rows, recently watched, search): the same rows everywhere, then
      * the place's own ones ({@code extra}). {@code changed} runs after following, groups or hiding change.
@@ -777,12 +791,33 @@ final class Ui {
         });
     }
 
+    /**
+     * "Hide channel" for a hold-OK menu: it's no longer suggested or shown in live lists and past streams. For a channel
+     * that is hidden already, the way back: "Show again".
+     */
     static Sheet.Row hideRow(Activity a, Store store, Channel c, Runnable changed) {
-        return new Sheet.Row("🚫  " + I18n.t("Hide channel"), I18n.t("Not shown in live lists, past streams or zapping · Settings ▶ Watching to show again"), () -> {
-            store.setHidden(c, true);
-            notice(a, I18n.f("%s is hidden", c.name == null || c.name.isEmpty() ? c.id : c.name));
+        boolean hidden = store.isHidden(c);
+        String title = hidden ? "👁  " + I18n.t("Show again") : "🚫  " + I18n.t("Hide channel");
+        String note = I18n.t(hidden ? "Hidden" : "Not shown in live lists, past streams or zapping · Settings ▶ Watching to show again");
+        return new Sheet.Row(title, note, () -> {
+            store.setHidden(c, !hidden);
+            notice(a, I18n.f(hidden ? "%s is shown again" : "%s is hidden", c.name == null || c.name.isEmpty() ? c.id : c.name));
             if (changed != null) changed.run();
         }, false);
+    }
+
+    /**
+     * For a list that drops a tile when its channel is hidden: what to run after each change made from the tile's menu.
+     * {@code gone} runs when the channel has just been hidden, not for other changes to one that was hidden already
+     * (following it, its groups).
+     */
+    static Runnable whenHidden(Store store, Channel c, Runnable gone) {
+        boolean[] was = {store.isHidden(c)};
+        return () -> {
+            boolean now = store.isHidden(c);
+            if (now && !was[0]) gone.run();
+            was[0] = now;
+        };
     }
 
     /** Pure-black OLED-friendly dim screen overlay for audio-only listening; any key wakes it. */
@@ -815,7 +850,7 @@ final class Ui {
         Runnable reopen = () -> bookmarksSheet(a, v, store, now, onJump, onChanged, back);
         Sheet.show(a, "Bookmarks", rows -> {
             long at = now.getAsLong();
-            rows.add(new Sheet.Row("🔖  Bookmark this spot", "Save " + clock(at), () -> {
+            rows.add(new Sheet.Row("🔖  Bookmark this spot", I18n.f("Save %s", clock(at)), () -> {
                 store.addBookmark(v, at);
                 if (onChanged != null) onChanged.run();
                 notice(a, I18n.f("Bookmarked at %s", clock(at)));
@@ -882,14 +917,14 @@ final class Ui {
     static void groupSheet(Activity a, Store store, Channel c, Runnable onChange) {
         final String[] typed = {""};
         final Sheet[] ref = {null};
-        ref[0] = Sheet.show(a, "Groups · " + c.name, rows -> {
+        ref[0] = Sheet.show(a, I18n.f("Groups · %s", c.name), rows -> {
             String q = typed[0].trim();
             java.util.List<Store.Group> all = store.groups();
             java.util.List<Store.Followed> followed = store.allFollowed();
             boolean exists = false;
             for (Store.Group g : all) if (g.name.equalsIgnoreCase(q)) exists = true;
             if (!q.isEmpty() && !exists) {
-                rows.add(new Sheet.Row("➕  Create \"" + q + "\"", "Adds " + c.name + " to a new home row", () -> {
+                rows.add(new Sheet.Row(I18n.f("➕  Create \"%s\"", q), I18n.f("Adds %s to a new home row", c.name), () -> {
                     store.addGroup(q);
                     store.toggleGroup(q, c);
                     typed[0] = "";

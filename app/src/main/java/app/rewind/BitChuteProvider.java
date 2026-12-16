@@ -6,7 +6,6 @@ import org.json.JSONObject;
 
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -25,6 +24,7 @@ final class BitChuteProvider extends Provider {
     private static final String LIVE = "https://api.bitchute.com/api/beta9/cache/livestreams";
     private static final Pattern EMBED_HLS = Pattern.compile("media_url\\s*=\\s*'(https://[^'\\s]+)'");
     private static final Pattern ID = Pattern.compile("[\\w-]{1,64}");
+    private static final Pattern SITE_LINK = Pattern.compile("(?i)^(https?://)?([a-z]+\\.)?bitchute\\.com/channel/");
 
     @Override
     Service service() {
@@ -37,25 +37,44 @@ final class BitChuteProvider extends Provider {
 
     // ---------------- live ----------------
 
-    private static List<Channel> liveCache;
-    private static long liveAt;
-    /** One fetch at a time: the home screen and Search asking together share one list and one round of checks. */
-    private static final Object FETCH = new Object();
+    /** How many streams the live rows and Search get: each is checked to be sending video, a request apiece. */
+    static final int SHOWN = 40;
+    /** The list, kept for a minute. One fetch at a time: the home screen and Search asking together share it. */
+    private static final Cached<Live> LIVE_NOW = new Cached<>(60_000);
+
+    /** BitChute's streams on now. */
+    static final class Live {
+        /** The most watched ones that are sending video, most watched first. */
+        final List<Channel> shown;
+        /**
+         * Whether a channel is live, by channel id: the shown ones and every stream past them. Those past them
+         * haven't been checked to be sending video yet (no playUrl): {@link #sendingNow} does that when asked.
+         */
+        final Map<String, Channel> byChannel = new java.util.concurrent.ConcurrentHashMap<>();
+
+        Live(List<Channel> listed, List<Channel> shown) {
+            this.shown = shown;
+            for (Channel c : shown) byChannel.putIfAbsent(c.id, c);
+            for (int i = Math.min(SHOWN, listed.size()); i < listed.size(); i++) byChannel.putIfAbsent(listed.get(i).id, listed.get(i));
+        }
+    }
 
     /** Everything live on BitChute now (one request, kept for a minute); the most watched first. */
     @Override
     List<Channel> liveNow() throws IOException {
-        synchronized (FETCH) {
-            synchronized (BitChuteProvider.class) {
-                if (liveCache != null && System.currentTimeMillis() - liveAt < 60_000) return new ArrayList<>(liveCache);
-            }
-            return fetchLive();
-        }
+        return new ArrayList<>(live().shown);
     }
 
-    private static List<Channel> fetchLive() throws IOException {
+    private static Live live() throws IOException {
+        return LIVE_NOW.get(() -> {
+            List<Channel> listed = listed(Http.postJson(LIVE, new JSONObject()).optJSONArray("videos"));
+            return new Live(listed, sending(new ArrayList<>(listed.subList(0, Math.min(SHOWN, listed.size())))));
+        });
+    }
+
+    /** Every stream in BitChute's list that is for everyone, the most watched first. */
+    static List<Channel> listed(JSONArray vs) {
         List<Channel> out = new ArrayList<>();
-        JSONArray vs = Http.postJson(LIVE, new JSONObject()).optJSONArray("videos");
         for (int i = 0; vs != null && i < vs.length(); i++) {
             JSONObject v = vs.optJSONObject(i);
             if (v == null || !forEveryone(v)) continue;
@@ -69,15 +88,9 @@ final class BitChuteProvider extends Provider {
             c.avatar = J.str(ch, "thumbnail_url");
             markLive(c, v);
             out.add(c);
-            if (out.size() >= 40) break;
         }
-        out = sending(out);
         java.util.Collections.sort(out, (x, y) -> Long.compare(y.viewers, x.viewers));
-        synchronized (BitChuteProvider.class) {
-            liveCache = out;
-            liveAt = System.currentTimeMillis();
-        }
-        return new ArrayList<>(out);
+        return out;
     }
 
     /**
@@ -119,13 +132,58 @@ final class BitChuteProvider extends Provider {
         c.viewers = J.parseLong(v.opt("view_count"));
     }
 
-    /** The channel's stream on now, from the live list; null when it's offline. */
-    private Channel liveOf(String channelId) {
+    /** The channel's stream on now, from the list (its playlist address not looked up); null when it isn't in it. */
+    private static Channel liveOf(String channelId) {
         try {
-            for (Channel c : liveNow()) if (c.id.equals(channelId)) return c;
+            return live().byChannel.get(channelId);
         } catch (IOException ignored) { // no list: shown as offline
+            return null;
         }
-        return null;
+    }
+
+    /**
+     * The channel's stream on now, with its playlist address; null when it's offline, or listed as live but
+     * sending nothing (which is then dropped from the list, so it isn't asked about again this minute).
+     */
+    private static Channel sendingNow(Live live, String channelId) {
+        Channel l = live.byChannel.get(channelId);
+        if (l == null || !l.playUrl.isEmpty()) return l;
+        try {
+            return sends(live, l) ? l : null;
+        } catch (IOException couldNotTell) { // a slow or failed answer: not live as far as is known, still listed
+            return null;
+        }
+    }
+
+    /**
+     * Whether a listed stream sends video, its playlist address kept when it does. One that doesn't is dropped from
+     * the list for the minute; a failed or slow answer throws, as it says nothing about the stream.
+     */
+    private static boolean sends(Live live, Channel l) throws IOException {
+        try {
+            String u = liveUrl(l.liveVideoId);
+            l.playUrl = u;
+            return true;
+        } catch (NotSending none) {
+            live.byChannel.remove(l.id, l);
+            return false;
+        }
+    }
+
+    /** A stream BitChute lists as live has no playlist (or none it serves): it isn't sending video. */
+    static final class NotSending extends IOException {
+        NotSending(String why) {
+            super(why);
+        }
+    }
+
+    /** What's on, copied from the list's entry to a channel. */
+    private static void copyLive(Channel c, Channel l) {
+        c.live = true;
+        c.liveTitle = l.liveTitle;
+        c.liveVideoId = l.liveVideoId;
+        c.liveThumb = l.liveThumb;
+        c.viewers = l.viewers;
     }
 
     /** Live streams whose title or channel name mentions what was typed. */
@@ -144,10 +202,15 @@ final class BitChuteProvider extends Provider {
     static String liveUrl(String videoId) throws IOException {
         if (!ID.matcher(videoId).matches()) throw new IOException("Not a BitChute video");
         String hls = playlist(Http.getString(SITE + "/embed/" + videoId + "/", null));
-        if (hls.isEmpty()) throw new IOException("BitChute didn't give the stream's address");
+        if (hls.isEmpty()) throw new NotSending("BitChute didn't give the stream's address");
         String u = hls.replaceFirst("^(https://[^/]+)/+", "$1/"); // some pages write "…com//id/…"
         // A stream listed as live but sending nothing has no playlist yet: treated as offline, not as an error.
-        Http.getSmall(u, 64 * 1024, 8000);
+        try {
+            Http.getSmall(u, 64 * 1024, 8000);
+        } catch (Http.HttpError e) {
+            if (e.code >= 400 && e.code < 500) throw new NotSending("No playlist (HTTP " + e.code + ")");
+            throw e;
+        }
         return u;
     }
 
@@ -162,8 +225,8 @@ final class BitChuteProvider extends Provider {
 
     /** "omegon", a channel id, or a bitchute.com/channel/… link. */
     static String clean(String s) {
-        return s == null ? "" : J.before(s.trim().replaceFirst("(?i)^(https?://)?([a-z]+\\.)?bitchute\\.com/channel/", ""), "/?#")
-                .replaceFirst("^@", "");
+        String n = J.linkName(s, SITE_LINK, "/?#");
+        return n.startsWith("@") ? n.substring(1) : n;
     }
 
     @Override
@@ -187,11 +250,7 @@ final class BitChuteProvider extends Provider {
         c.followers = J.parseLong(o.opt("subscriber_count"));
         Channel l = liveOf(c.id);
         if (l != null) {
-            c.live = true;
-            c.liveTitle = l.liveTitle;
-            c.liveVideoId = l.liveVideoId;
-            c.liveThumb = l.liveThumb;
-            c.viewers = l.viewers;
+            copyLive(c, l);
             try {
                 c.playUrl = liveUrl(c.liveVideoId);
             } catch (IOException ignored) { // listed as live but not sending video: shown as offline
@@ -201,14 +260,37 @@ final class BitChuteProvider extends Provider {
         return c;
     }
 
-    /** Live status for followed channels from the one live list: no request per channel. */
+    /**
+     * Live status for followed channels from the one live list. A followed stream past the checked most-watched ones
+     * is looked at too (side by side); one whose answer fails or is slow is left out, so it stays as it was.
+     */
     @Override
     List<Channel> refresh(List<Store.Followed> list) throws IOException {
-        Map<String, Channel> live = new HashMap<>();
-        for (Channel c : liveNow()) live.put(c.id, c);
+        Live live = live();
+        return followed(live, list, l -> sends(live, l));
+    }
+
+    /** Looks at whether a listed stream sends video: true or false, or throws when it can't tell. */
+    interface Look {
+        boolean sends(Channel listed) throws IOException;
+    }
+
+    /** {@link #refresh}'s answer from a live list, each unchecked followed stream looked at with {@code look}. */
+    static List<Channel> followed(Live live, List<Store.Followed> list, Look look) throws IOException {
+        List<Channel> unchecked = new ArrayList<>();
+        for (Store.Followed f : list) {
+            Channel l = live.byChannel.get(f.id);
+            if (l != null && l.playUrl.isEmpty() && !unchecked.contains(l)) unchecked.add(l);
+        }
+        List<java.util.concurrent.Callable<Boolean>> looks = new ArrayList<>();
+        for (Channel l : unchecked) looks.add(() -> look.sends(l));
+        List<Boolean> sent = Workers.atOnce(6, looks);
+        java.util.Set<String> unknown = new java.util.HashSet<>();
+        for (int i = 0; i < unchecked.size(); i++) if (sent.get(i) == null) unknown.add(unchecked.get(i).id);
         List<Channel> out = new ArrayList<>(); // offline ones too, so their names and pictures stay current
         for (Store.Followed f : list) {
-            Channel l = live.get(f.id);
+            if (unknown.contains(f.id)) continue;
+            Channel l = live.byChannel.get(f.id);
             Channel c = new Channel();
             c.service = Service.BITCHUTE;
             c.id = f.id;
@@ -216,11 +298,7 @@ final class BitChuteProvider extends Provider {
             c.name = l != null ? l.name : J.first(f.name, f.id);
             c.avatar = l != null && !l.avatar.isEmpty() ? l.avatar : f.avatar;
             if (l != null) {
-                c.live = true;
-                c.liveTitle = l.liveTitle;
-                c.liveVideoId = l.liveVideoId;
-                c.liveThumb = l.liveThumb;
-                c.viewers = l.viewers;
+                copyLive(c, l);
                 c.playUrl = l.playUrl;
             }
             out.add(c);
@@ -240,9 +318,9 @@ final class BitChuteProvider extends Provider {
         } catch (JSONException e) {
             throw new IOException(e);
         }
-        Map<String, Channel> live = new HashMap<>();
+        Live live = null;
         try {
-            for (Channel c : liveNow()) live.put(c.id, c);
+            live = live();
         } catch (IOException ignored) {
         }
         for (int i = 0; chs != null && i < chs.length(); i++) {
@@ -256,14 +334,8 @@ final class BitChuteProvider extends Provider {
             c.avatar = J.str(o, "thumbnail_url");
             c.bio = J.html(J.str(o, "description")).replaceAll("\\s+", " ").trim();
             c.followers = J.parseLong(o.opt("subscriber_count"));
-            Channel l = live.get(c.id);
-            if (l != null) {
-                c.live = true;
-                c.liveTitle = l.liveTitle;
-                c.liveVideoId = l.liveVideoId;
-                c.liveThumb = l.liveThumb;
-                c.viewers = l.viewers;
-            }
+            Channel l = live == null ? null : sendingNow(live, c.id);
+            if (l != null) copyLive(c, l);
             out.add(c);
         }
         return out;
@@ -293,10 +365,7 @@ final class BitChuteProvider extends Provider {
             v.startedAt = J.utc(J.str(o, "date_published"));
             v.durationMs = J.clock(J.str(o, "duration"));
             v.thumb = J.str(o, "thumbnail_url");
-            v.channelId = ch.id;
-            v.channelLogin = J.first(ch.login, ch.id);
-            v.channelName = ch.name;
-            v.avatar = ch.avatar;
+            v.by(ch).channelLogin = J.first(ch.login, ch.id);
             out.add(v);
         }
         return out;

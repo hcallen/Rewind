@@ -136,7 +136,7 @@ public class SupportTest {
         assertTrue(LiveChat.hidden(LiveChat.flags(true, false, LiveChat.NO_SUPPORT, false), true, false, true, false));
     }
 
-    /** On Twitch's past-stream page a cheer (a cheermote picture) isn't taken for an emote-only message. */
+    /** Twitch's sub notices read as one short line; a gift that's part of a mass gift says nothing (its mass gift's line does). */
     @Test
     public void twitchNotices() {
         assertEquals("⭐ Subscribed", Support.twitch("sub", 1, "", 0, 0, false, ""));
@@ -224,7 +224,6 @@ public class SupportTest {
         assertEquals("🚀 Hosted with 42 viewers", Support.kick(e));
     }
 
-    /** What was said: the line without its support. */
     /** Every kind of Twitch sub notice, the anonymous ones and the edge cases too. */
     @Test
     public void twitchSubEdgeCases() {
@@ -358,10 +357,12 @@ public class SupportTest {
     public void picturesSharedAndHiddenWithTheLabel() throws Exception {
         assertTrue(DriftTest.src("ChatStats.java").contains("Map<String, String> ready = Support.sitePictures(svc, id);"));
         assertTrue(DriftTest.src("LiveChat.java").contains("Support.pictured(Emotes.withWords(parts, w), service, channelId)"));
-        assertTrue(DriftTest.src("ChatPanel.java").contains("Emotes.render(Support.pictured(parts, emoteService, emoteChannel), true,"));
+        assertTrue(DriftTest.src("ChatPanel.java").contains("Emotes.render(Support.pictured(parts, emoteService, emoteChannel), how,"));
         String em = DriftTest.src("Emotes.java");
         assertTrue(em.contains("if (supportFrom >= 0 && !p.support) {"));
-        assertTrue(em.contains("b.setSpan(new Badges.Span(d, 0, () -> true), start, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);"));
+        // …drawn as a badge is (badgeSpan: not a profile picture, no gap, always shown: the label hides it), over the picture's place
+        assertTrue(em.contains("Badges.Span d = badgeSpan(c, p, pic, false, textPx, 0, () -> true);"));
+        assertTrue(em.contains("b.setSpan(d, start, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);"));
         assertTrue(DriftTest.src("Support.java").contains("l.text = b.subSequence(l.at, end); // pictures and all"));
     }
 

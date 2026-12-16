@@ -133,7 +133,7 @@ final class KickProvider extends Provider {
             return live(20, "&subcategory=" + Http.enc(slug));
         }
         // Custom topic: try subcategory slug, but verify results match so Kick's fallback doesn't dump unrelated streams.
-        String guess = key.replaceAll("[^a-z0-9]+", "-").replaceAll("^-|-$", "");
+        String guess = J.slug(key);
         if (guess.isEmpty()) return new ArrayList<>();
         List<Channel> raw = live(20, "&subcategory=" + Http.enc(guess));
         List<Channel> filtered = new ArrayList<>();
@@ -200,11 +200,7 @@ final class KickProvider extends Provider {
     }
 
     private static void fill(Video x, Channel ch, long numeric) {
-        x.channelId = ch.id;
-        x.channelLogin = ch.login;
-        x.channelName = ch.name;
-        x.avatar = ch.avatar;
-        x.playUrl = String.valueOf(numeric); // Kick: numeric channel id, used for chat replay
+        x.by(ch).playUrl = String.valueOf(numeric); // Kick: numeric channel id, used for chat replay
     }
 
     @Override
@@ -314,7 +310,7 @@ final class KickProvider extends Provider {
         String raw = J.str(m, "content");
         x.parts = Emotes.kickParts(raw);
         x.emoteOnly = Emotes.emoteOnly(x.parts);
-        x.text = raw.replaceAll("\\[emote:\\d+:([^\\]]+)\\]", "$1");
+        x.text = Emotes.kickText(raw);
         x.user = user;
         JSONObject id = s.optJSONObject("identity");
         x.color = LiveChat.nameColor(id == null ? "" : J.str(id, "color"), user);

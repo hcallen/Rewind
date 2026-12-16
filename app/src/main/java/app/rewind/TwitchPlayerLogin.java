@@ -135,10 +135,8 @@ public class TwitchPlayerLogin extends Activity {
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
 
-        web = new WebView(new WebContext(this));
+        web = WebContext.page(new WebView(new WebContext(this)));
         WebSettings s = web.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         cm.setAcceptThirdPartyCookies(web, true);
@@ -162,7 +160,7 @@ public class TwitchPlayerLogin extends Activity {
         String addr = PhoneLink.address().replaceFirst("^http://", "");
         String tip = addr.isEmpty()
                 ? "Sign in for Twitch Turbo / ad-free  ·  ▲ ▼  move  ·  OK  choose  ·  BACK  close"
-                : "Sign in for Twitch Turbo · Type from " + addr + " (Home & remote tab)  ·  ▲ ▼  move  ·  OK  choose  ·  BACK  close";
+                : I18n.f("Sign in for Twitch Turbo · Type from %s (Home & remote tab)  ·  ▲ ▼  move  ·  OK  choose  ·  BACK  close", addr);
         TextView hint = Ui.keys(this, tip, 14, 0xFFFFFFFF, false);
         hint.setBackgroundColor(0xDD11161D);
         hint.setPadding(Ui.dp(this, 16), Ui.dp(this, 10), Ui.dp(this, 16), Ui.dp(this, 10));
@@ -223,12 +221,8 @@ public class TwitchPlayerLogin extends Activity {
     @Override
     protected void onDestroy() {
         main.removeCallbacksAndMessages(null);
-        if (web != null) {
-            if (web.getParent() instanceof ViewGroup) ((ViewGroup) web.getParent()).removeView(web);
-            web.loadUrl("about:blank");
-            web.destroy();
-            web = null;
-        }
+        WebContext.destroy(web);
+        web = null;
         super.onDestroy();
     }
 }

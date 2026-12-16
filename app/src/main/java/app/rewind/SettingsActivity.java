@@ -56,6 +56,7 @@ public class SettingsActivity extends Activity {
     }
 
     private final Handler main = new Handler(Looper.getMainLooper());
+    /** Short reads of what's on the TV (saved stats, cache size) and TV sync; anything that waits on a service goes to {@link Workers}. */
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private Store store;
     private LinearLayout nav, pane;
@@ -127,7 +128,7 @@ public class SettingsActivity extends Activity {
         super.onResume();
         View f = getCurrentFocus();
         if (f != null && f.getTag() instanceof Integer) focusAfter = (Integer) f.getTag();
-        boolean inPane = started && f != null && isIn(f, pane);
+        boolean inPane = started && f != null && Ui.isInside(f, pane);
         build();
         if (!started && languageJustChanged) {
             // Reopened in the new language: stay on the Language row (the first row of Language).
@@ -218,9 +219,58 @@ public class SettingsActivity extends Activity {
         styleNav();
     }
 
-    private static boolean isIn(View v, View parent) {
-        for (View p = v; p != null; p = p.getParent() instanceof View ? (View) p.getParent() : null) if (p == parent) return true;
-        return false;
+    /**
+     * What's typed in the settings' text boxes and not saved yet. The settings are drawn again after every change
+     * (a switch flipped, a choice made), with new boxes: each shows what was typed, not what was last saved.
+     */
+    static final class Drafts {
+        private final java.util.Map<String, String> saved = new java.util.HashMap<>(), typed = new java.util.HashMap<>();
+
+        /** What a box shows when it's made: the text typed in it before, else what is saved. */
+        String show(String key, String savedNow) {
+            saved.put(key, savedNow);
+            String t = typed.get(key);
+            return t == null ? savedNow : t;
+        }
+
+        /** Before the boxes are thrown away: what this one holds, kept when it isn't just what was saved. */
+        void keep(String key, String text) {
+            if (text.equals(saved.get(key))) typed.remove(key);
+            else typed.put(key, text);
+        }
+
+        /** Saved or sent: nothing typed is left over. */
+        void done(String key) {
+            typed.remove(key);
+        }
+    }
+
+    private final Drafts drafts = new Drafts();
+    /** The text boxes on screen now, by what they're for. */
+    private final java.util.Map<String, EditText> boxes = new java.util.HashMap<>();
+
+    /** A text box, looking the same wherever Settings has one; what's typed in it outlives a rebuild ({@link Drafts}). */
+    private EditText textBox(String key, String hint, String saved) {
+        EditText field = new EditText(this);
+        field.setText(drafts.show(key, saved));
+        field.setHint(I18n.t(hint));
+        field.setHintTextColor(Ui.MUTED);
+        field.setTextColor(Ui.TEXT);
+        field.setSingleLine(true);
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        field.setBackground(Ui.fieldBg(this, Ui.CARD, 2));
+        field.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
+        boxes.put(key, field);
+        return field;
+    }
+
+    /** Asks before something is removed or cleared: {@code yes} does it, Keep it (or Back) leaves it. */
+    private void confirm(String question, String yes, Runnable run) {
+        Sheet.show(this, question, rows -> {
+            rows.add(new Sheet.Row(yes, null, run, false));
+            rows.add(new Sheet.Row("✕  Keep it", null, () -> {
+            }, false));
+        });
     }
 
     /** Rebuilds the right side for the chosen section. */
@@ -229,10 +279,12 @@ public class SettingsActivity extends Activity {
     }
 
     private void build(boolean resetScroll) {
-        boolean refocus = getCurrentFocus() != null && isIn(getCurrentFocus(), pane);
+        boolean refocus = getCurrentFocus() != null && Ui.isInside(getCurrentFocus(), pane);
         int keep = focusAfter;
         building = true;
         try {
+            for (java.util.Map.Entry<String, EditText> e : boxes.entrySet()) drafts.keep(e.getKey(), e.getValue().getText().toString());
+            boxes.clear();
             pane.removeAllViews();
             idx = 0;
             switch (section) {
@@ -284,7 +336,7 @@ public class SettingsActivity extends Activity {
     }
 
     private void group(String t) {
-        TextView g = Ui.text(this, I18n.t(t).toUpperCase(I18n.locale()), 13, Ui.MUTED, true);
+        TextView g = Ui.rawText(this, I18n.upper(t), 13, Ui.MUTED, true);
         g.setLetterSpacing(0.1f);
         g.setPadding(Ui.dp(this, 4), Ui.dp(this, 18), 0, Ui.dp(this, 6));
         pane.addView(g);
@@ -373,9 +425,9 @@ public class SettingsActivity extends Activity {
                 {"chatSize", "Chat text size", chatAll},
                 {"chatBadges", "Show chat badges", "Moderator, VIP, subscriber and other badges before names · Kick, Twitch and Rumble chat, and YouTube chat replay"},
                 {"chatAvatars", "Show profile pictures", "Chatters' pictures before their names · YouTube and Rumble chat"},
-                {"emoteOnly", "Show emote-only messages", "Messages with only emotes or emoji · " + chatAll},
+                {"emoteOnly", "Show emote-only messages", "Messages with only emotes or emoji · Kick, Odysee, Twitch, Vaughn and YouTube chat"},
                 {"showSupport", "Show support", "Subs, gifts, raids, Bits, Kicks, Super Chats, rants and tips · live chat, and Twitch and YouTube chat replay"},
-                {"bots", "Show bots & !commands", "Chat bots like Nightbot and StreamElements, and messages starting with ! · " + chatAll},
+                {"bots", "Show bots & !commands", "Chat bots like Nightbot and StreamElements, and messages starting with ! · Kick, Odysee, Twitch, Vaughn and YouTube chat"},
                 {"showRemoved", "Show messages moderators remove", "Twitch chat: kept, dimmed and labelled Deleted, Timed out or Banned; off: they disappear"},
                 {"chatStats", "Collect chat stats", "Counts chat in the background while it runs: messages, chatters, top emotes, moderator actions and more"},
                 {"chatStatsShown", "Show chat stats", "A panel over the video, like Stream health; also in the chat menu (Hold OK)"},
@@ -417,12 +469,11 @@ public class SettingsActivity extends Activity {
         });
     }
 
-    /** A setting with a few choices: OK moves to the next one. */
-    /** The choice after {@code v} in {@code steps}, wrapping round. */
     static String pastDaysLabel(int d) {
         return d == 0 ? I18n.t("Any age") : d == 1 ? I18n.t("Last day") : I18n.f("Last %d days", d);
     }
 
+    /** A setting with a few choices: OK moves to the next one. */
     private void cycle(String label, String note, String value, Runnable next) {
         final int my = idx;
         row(label, note, value + " ›", () -> {
@@ -455,7 +506,8 @@ public class SettingsActivity extends Activity {
     // ---------------- sections ----------------
 
     private void language() {
-        title("Language", "The language of Rewind's menus, and of the live streams in your lists.");
+        boolean streamLang = SettingGates.offered("streamLang");
+        title("Language", streamLang ? "The language of Rewind's menus, and of the live streams in your lists." : "The language of Rewind's menus");
         String[] langNames = new String[I18n.CODES.length];
         for (int k = 0; k < langNames.length; k++) langNames[k] = I18n.name(I18n.CODES[k]);
         choose("Menu language", "The language of Rewind's menus", I18n.name(store.language()), langNames,
@@ -466,6 +518,7 @@ public class SettingsActivity extends Activity {
             languageJustChanged = true;
             recreate();
         });
+        if (!streamLang) return; // no service shown says what language its streams are in
         final int liveLangIdx = idx;
         row(label("streamLang"), note("streamLang"),
                 Provider.languageName(Provider.language()) + " ›", () -> SearchActivity.languageSheet(this, () -> rebuild(liveLangIdx)));
@@ -563,7 +616,7 @@ public class SettingsActivity extends Activity {
         toggle(label("preload"), note("preload"), store.preload(), store::setPreload);
         toggle(label("autoRecover"), note("autoRecover"), store.autoRecover(), store::setAutoRecover);
         toggle(label("autoNext"), note("autoNext"), store.autoNext(), store::setAutoNext);
-        toggle(label("captions"), note("captions"), store.captions(), store::setCaptions);
+        if (SettingGates.offered("captions")) toggle(label("captions"), note("captions"), store.captions(), store::setCaptions);
         toggle(label("evenVolume"), note("evenVolume"), store.evenVolume(), store::setEvenVolume);
         int[] seekSteps = Options.SEEK_STEPS;
         choose(label("seekStep"), note("seekStep"), Options.seekName(store.seekStepSec()),
@@ -580,20 +633,17 @@ public class SettingsActivity extends Activity {
             if (store.hiddenChannels().isEmpty()) return;
             Sheet.show(this, "Hidden channels", rows -> {
                 for (Store.Followed f : store.hiddenChannels()) {
-                    rows.add(new Sheet.Row("👁  " + f.name, f.service.label + " · show again", () -> {
-                        Channel c = new Channel();
-                        c.service = f.service;
-                        c.id = f.id;
-                        store.setHidden(c, false);
+                    rows.add(new Sheet.Row("👁  " + f.name, I18n.f("%s · show again", f.service.label), () -> {
+                        store.setHidden(f.channel(), false);
                         rebuild(hiddenIdx);
                     }, false));
                 }
             });
         });
-        if (Provider.shown(Service.KICK) || Provider.shown(Service.TWITCH) || Provider.shown(Service.YOUTUBE)) group("Seek bar");
-        if (Provider.shown(Service.KICK) || Provider.shown(Service.YOUTUBE)) toggle(label("hypeMap"), note("hypeMap"), store.hypeMap(), store::setHypeMap);
-        if (Provider.shown(Service.KICK) || Provider.shown(Service.TWITCH)) toggle(label("clipsShown"), note("clipsShown"), store.clipsShown(), store::setClipsShown);
-        if (Provider.shown(Service.YOUTUBE)) toggle(label("replaysShown"), note("replaysShown"), store.replaysShown(), store::setReplaysShown);
+        if (SettingGates.offered("seekBar")) group("Seek bar");
+        if (SettingGates.offered("hypeMap")) toggle(label("hypeMap"), note("hypeMap"), store.hypeMap(), store::setHypeMap);
+        if (SettingGates.offered("clipsShown")) toggle(label("clipsShown"), note("clipsShown"), store.clipsShown(), store::setClipsShown);
+        if (SettingGates.offered("replaysShown")) toggle(label("replaysShown"), note("replaysShown"), store.replaysShown(), store::setReplaysShown);
         group("Stream health");
         toggle(label("healthShown"), note("healthShown"), store.healthShown(), store::setHealthShown);
         if (store.healthShown()) cornerRow("healthPosition", store.healthPosition(), store::setHealthPosition);
@@ -689,7 +739,7 @@ public class SettingsActivity extends Activity {
         title("Chat", "Configure live chat and past-stream chat replay. Hold OK while watching to change these for the stream you're on.");
         group("When to show");
         toggle(label("liveChat"), note("liveChat"), store.liveChat(), store::setLiveChat);
-        toggle(label("chatReplay"), note("chatReplay"), store.chatVisible(), store::setChatVisible);
+        if (SettingGates.offered("chatReplay")) toggle(label("chatReplay"), note("chatReplay"), store.chatVisible(), store::setChatVisible);
         group("Position & size");
         choose(label("chatPosition"), note("chatPosition"), ChatLayout.label(ChatLayout.place(store)),
                 ChatLayout.labels(), ChatLayout.indexOf(ChatLayout.place(store)), i -> ChatLayout.setPlace(store, ChatLayout.PLACES[i]));
@@ -705,7 +755,7 @@ public class SettingsActivity extends Activity {
         toggle(label("emoteOnly"), note("emoteOnly"), !store.hideEmoteOnly(), on -> store.setHideEmoteOnly(!on));
         toggle(label("bots"), note("bots"), !store.hideBots(), on -> store.setHideBots(!on));
         if (Support.anyShown()) toggle(label("showSupport"), note("showSupport"), store.showSupport(), store::setShowSupport);
-        if (Provider.shown(Service.TWITCH)) toggle(label("showRemoved"), note("showRemoved"), store.showRemoved(), store::setShowRemoved);
+        if (SettingGates.offered("showRemoved")) toggle(label("showRemoved"), note("showRemoved"), store.showRemoved(), store::setShowRemoved);
         group("Chat stats");
         toggle(label("chatStats"), note("chatStats"), store.chatStats(), store::setChatStats);
         if (store.chatStats()) toggle(label("chatStatsShown"), note("chatStatsShown"), store.chatStatsShown(), store::setChatStatsShown);
@@ -744,15 +794,8 @@ public class SettingsActivity extends Activity {
         LinearLayout r = new LinearLayout(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
-        EditText field = new EditText(this);
-        field.setText(store.hiddenChattersText(service));
-        field.setHint(I18n.t("username, username"));
-        field.setHintTextColor(Ui.MUTED);
-        field.setTextColor(Ui.TEXT);
-        field.setSingleLine(true);
-        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
-        field.setBackground(Ui.fieldBg(this, Ui.CARD, 2));
-        field.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
+        String key = Store.hiddenChattersKey(service);
+        EditText field = textBox(key, "username, username", store.hiddenChattersText(service));
         field.setTag(idx++);
         LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
         flp.setMargins(0, 0, Ui.dp(this, 12), 0);
@@ -760,7 +803,8 @@ public class SettingsActivity extends Activity {
         TextView save = Ui.button(this, "Save");
         save.setOnClickListener(v -> {
             store.setHiddenChatters(service, field.getText().toString());
-            field.setText(store.hiddenChattersText(service));
+            drafts.done(key);
+            field.setText(drafts.show(key, store.hiddenChattersText(service)));
             Ui.notice(this, I18n.t(store.hiddenChattersText(service).isEmpty() ? "No hidden chatters" : "Saved"));
         });
         field.setOnEditorActionListener((v, id, e) -> {
@@ -774,7 +818,7 @@ public class SettingsActivity extends Activity {
 
     private void channels() {
         title("Add channels", "Type names separated by commas (for example channelname, anotherchannel), then Add. Easier to type on the phone & computer page.");
-        for (Service s : Service.values()) namesRow(s);
+        for (Service s : Service.values()) if (SettingGates.offered("add:" + s.name())) namesRow(s);
         group("More ways");
         link("Import from a computer or phone", "Lists, links, Google Takeout for YouTube, saved Kick, Rumble and Twitch pages", () -> PhoneActivity.open(this));
         if (((TwitchProvider) Provider.of(Service.TWITCH)).signedIn()) link("Import my Twitch follows", "Follow the channels your Twitch account follows", this::importTwitch);
@@ -787,18 +831,11 @@ public class SettingsActivity extends Activity {
         r.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
         View chip = Ui.serviceChip(this, s, 14);
         r.addView(chip, new LinearLayout.LayoutParams(Ui.dp(this, 90), ViewGroup.LayoutParams.WRAP_CONTENT));
-        EditText field = new EditText(this);
         String setup = s == Service.TWITCH ? Importer.twitchSetupNeeded() : null;
-        field.setHint(I18n.t(setup != null ? (Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty() ? "Add your Twitch client ID first" : "Sign in to Twitch first")
-                : s == Service.YOUTUBE || s == Service.ODYSEE ? "@handle, @handle" : s == Service.RUMBLE || s == Service.BITCHUTE ? "ChannelName, ChannelName" : "username, username"));
-        field.setHintTextColor(Ui.MUTED);
-        field.setTextColor(Ui.TEXT);
+        EditText field = textBox("add:" + s.name(), setup != null ? (Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty() ? "Add your Twitch client ID first" : "Sign in to Twitch first")
+                : s == Service.YOUTUBE || s == Service.ODYSEE ? "@handle, @handle" : s == Service.RUMBLE || s == Service.BITCHUTE ? "ChannelName, ChannelName" : "username, username", "");
         field.setTextSize(16);
-        field.setSingleLine(true);
         field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
-        field.setBackground(Ui.fieldBg(this, Ui.CARD, 2));
-        field.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
         LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
         flp.setMargins(Ui.dp(this, 8), 0, Ui.dp(this, 12), 0);
         r.addView(field, flp);
@@ -824,13 +861,17 @@ public class SettingsActivity extends Activity {
                 }
                 ProgressPill pill = ProgressPill.of(this);
                 pill.begin("import", I18n.t("Adding…"));
-                io.execute(() -> {
-                    String msg = Importer.run(names, s.name().toLowerCase(Locale.ROOT));
+                Workers.run(() -> { // not on io: History & storage's counts would wait behind a long import
+                    Outcome done = Importer.run(names, s.name().toLowerCase(Locale.ROOT));
                     main.post(() -> {
                         pill.end("import");
                         if (isFinishing() || isDestroyed()) return;
-                        Ui.notice(this, J.brief(I18n.t(msg)));
-                        if (msg.startsWith("Imported") || msg.startsWith("All")) field.setText("");
+                        Ui.notice(this, J.brief(done.text));
+                        if (done.ok) {
+                            drafts.done("add:" + s.name());
+                            EditText box = boxes.get("add:" + s.name()); // the one on screen now, if the settings were drawn again meanwhile
+                            if (box != null) box.setText("");
+                        }
                     });
                 });
             });
@@ -847,11 +888,11 @@ public class SettingsActivity extends Activity {
     private void importTwitch() {
         ProgressPill pill = ProgressPill.of(this);
         pill.begin("twitchFollows", I18n.t("Getting the channels you follow on Twitch…"));
-        io.execute(() -> {
-            String msg = Importer.importTwitchAccount();
+        Workers.run(() -> {
+            String msg = Importer.importTwitchAccount().text;
             main.post(() -> {
                 pill.end("twitchFollows");
-                if (!isFinishing() && !isDestroyed()) Ui.notice(this, J.brief(I18n.t(msg)));
+                if (!isFinishing() && !isDestroyed()) Ui.notice(this, J.brief(msg));
             });
         });
     }
@@ -861,7 +902,7 @@ public class SettingsActivity extends Activity {
         TwitchProvider p = (TwitchProvider) Provider.of(Service.TWITCH);
         boolean hasId = !Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty();
         group("Status");
-        String status = !hasId ? "Not set up" : p.signedIn() ? "Signed in" + (p.auth().userName().isEmpty() ? "" : " as " + p.auth().userName())
+        String status = !hasId ? "Not set up" : p.signedIn() ? (p.auth().userName().isEmpty() ? "Signed in" : I18n.f("Signed in as %s", p.auth().userName()))
                 : p.hasSecret() ? "Ready" : "Ready to sign in";
         String step = !hasId ? "Step 1: add your Twitch client ID" : p.signedIn() || p.hasSecret() ? "Twitch works in search, live lists and channels" : "Step 2: sign in with a code";
         row(status, step, null, () -> {
@@ -900,13 +941,9 @@ public class SettingsActivity extends Activity {
         link("Change your Twitch client ID", "Opens the phone & computer page to paste it in", () -> PhoneActivity.open(this));
         if (Keys.entered(Keys.TWITCH_CLIENT_ID)) {
             final int my = idx;
-            link("Remove your Twitch client ID", "Twitch stops working until you add one again", () -> Sheet.show(this, "Remove your Twitch client ID?", rows -> {
-                rows.add(new Sheet.Row("🗑  Yes, remove it", null, () -> {
-                    for (String k : Keys.ALL) Keys.set(k, "");
-                    rebuild(my);
-                }, false));
-                rows.add(new Sheet.Row("✕  Keep it", null, () -> {
-                }, false));
+            link("Remove your Twitch client ID", "Twitch stops working until you add one again", () -> confirm("Remove your Twitch client ID?", "🗑  Yes, remove it", () -> {
+                for (String k : Keys.ALL) Keys.set(k, "");
+                rebuild(my);
             }));
         }
     }
@@ -980,17 +1017,11 @@ public class SettingsActivity extends Activity {
                 storage -> diagnostics("Storage dashboard", storage.rows)));
         final int my = idx;
         View cache = row("Clear cache", "Saved pictures, emotes, hype maps and web pages · they download again when needed", "…", () ->
-                Sheet.show(this, I18n.t("Clear cache") + "?", rows -> {
-                    rows.add(new Sheet.Row("🗑  Yes, clear it", null, () -> {
-                        CacheLimit.clearAll(() -> {
-                            if (isDestroyed()) return;
-                            Ui.notice(this, I18n.t("Cleared"));
-                            rebuild(my);
-                        });
-                    }, false));
-                    rows.add(new Sheet.Row("✕  Keep it", null, () -> {
-                    }, false));
-                }));
+                confirm(I18n.t("Clear cache") + "?", "🗑  Yes, clear it", () -> CacheLimit.clearAll(() -> {
+                    if (isDestroyed()) return;
+                    Ui.notice(this, I18n.t("Cleared"));
+                    rebuild(my);
+                })));
         io.execute(() -> {
             String size = Stats.bytes(CacheLimit.bytesIn(getCacheDir()));
             main.post(() -> {
@@ -1002,21 +1033,15 @@ public class SettingsActivity extends Activity {
                 names(CacheLimit.SIZES_MB, CacheLimit::label), at(CacheLimit.SIZES_MB, CacheLimit.maxMb()), i -> CacheLimit.setMaxMb(CacheLimit.SIZES_MB[i]));
     }
 
-    /** The web pages' own cache (Twitch, YouTube and Rumble players), through WebView so it isn't pulled from under it. */
-    /** Everything else in the cache folder: saved pictures (closed and opened again), emotes and hype maps. */
     /** A row that asks first, then clears and shows the section again. */
     private void clearRow(String label, String note, boolean any, Runnable clear) {
         final int my = idx;
         link(label, any ? note : I18n.t("Nothing to clear"), () -> {
             if (!any) return;
-            Sheet.show(this, I18n.t(label) + "?", rows -> {
-                rows.add(new Sheet.Row("🗑  Yes, clear it", null, () -> {
-                    clear.run();
-                    Ui.notice(this, I18n.t("Cleared"));
-                    rebuild(my);
-                }, false));
-                rows.add(new Sheet.Row("✕  Keep it", null, () -> {
-                }, false));
+            confirm(I18n.t(label) + "?", "🗑  Yes, clear it", () -> {
+                clear.run();
+                Ui.notice(this, I18n.t("Cleared"));
+                rebuild(my);
             });
         });
     }
@@ -1048,7 +1073,7 @@ public class SettingsActivity extends Activity {
 
     static String startLabel(String s) {
         if (s.equals("last")) return "Last live channel";
-        if (s.startsWith("lineup:")) return "Line-up \"" + s.substring(7) + "\"";
+        if (s.startsWith("lineup:")) return I18n.f("Line-up \"%s\"", s.substring(7));
         return "Home";
     }
 
@@ -1071,17 +1096,17 @@ public class SettingsActivity extends Activity {
         int k = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
         View f = getCurrentFocus();
-        if (f != null && isIn(f, nav)) {
+        if (f != null && Ui.isInside(f, nav)) {
             if (k == KeyEvent.KEYCODE_DPAD_RIGHT) {
                 if (down) focusPane();
                 return true;
             }
             if (k == KeyEvent.KEYCODE_DPAD_LEFT) return true;
-        } else if (f != null && isIn(f, pane)) {
+        } else if (f != null && Ui.isInside(f, pane)) {
             boolean atStart = !(f instanceof EditText) || ((EditText) f).getSelectionStart() == 0;
             if (k == KeyEvent.KEYCODE_DPAD_LEFT && atStart) {
                 View next = android.view.FocusFinder.getInstance().findNextFocus((ViewGroup) f.getRootView(), f, View.FOCUS_LEFT);
-                if (next == null || !isIn(next, pane)) {
+                if (next == null || !Ui.isInside(next, pane)) {
                     if (down) focusNav();
                     return true;
                 }

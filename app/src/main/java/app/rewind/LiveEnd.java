@@ -1,10 +1,8 @@
 package app.rewind;
 
 import java.util.ArrayList;
-import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 
 /**
  * When a live stream ends: where to go next, as Settings → Live streams says. A raid (when the streamer sent
@@ -52,54 +50,42 @@ final class LiveEnd {
             }
             List<Channel> mine = liveFollowed(s.store, ended, raid);
             final Channel r = raid;
-            s.main.post(() -> show(s, ended, mode, r, mine));
+            s.main.post(() -> show(s, ended, mode, r, mine, 0));
         });
     }
 
     /** Channels you follow that are live now (not the one that ended, nor hidden ones), most watched first. */
     private static List<Channel> liveFollowed(Store store, Channel ended, Channel raid) {
-        Map<Service, List<Store.Followed>> by = new EnumMap<>(Service.class);
-        for (Store.Followed f : store.allFollowed()) {
-            if (!Provider.usable(f.service)) continue;
-            List<Store.Followed> l = by.get(f.service);
-            if (l == null) by.put(f.service, l = new ArrayList<>());
-            l.add(f);
-        }
         String gone = ended.key().toLowerCase(Locale.ROOT), raided = raid == null ? "" : raid.key().toLowerCase(Locale.ROOT);
+        // A check from the last minute will do; an older one could offer a stream that has ended too.
+        LiveState.Result r = LiveState.check(store.allFollowed(), null, Math.min(60_000, LiveState.freshMs()), 0, null);
+        if (r.interrupted) return new ArrayList<>();
         List<Channel> out = new ArrayList<>();
-        Workers.Batch batch = Workers.batch();
-        try {
-            List<java.util.concurrent.Future<List<Channel>>> requests = new ArrayList<>();
-            for (Map.Entry<Service, List<Store.Followed>> e : by.entrySet()) {
-                requests.add(batch.submit(() -> Provider.of(e.getKey()).refresh(e.getValue())));
-            }
-            for (java.util.concurrent.Future<List<Channel>> request : requests) {
-                try {
-                    for (Channel c : request.get()) {
-                        String k = c.key().toLowerCase(Locale.ROOT);
-                        if (c.live && !k.equals(gone) && !k.equals(raided)) out.add(c);
-                    }
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    return new ArrayList<>();
-                } catch (Exception ignored) {
-                    // A failed service doesn't hide the others.
-                }
-            }
-        } finally {
-            batch.shutdownNow();
+        for (Channel c : r.live()) {
+            String k = LiveState.key(c);
+            if (!k.equals(gone) && !k.equals(raided)) out.add(c);
         }
         out = Store.dropHidden(out);
         java.util.Collections.sort(out, (x, y) -> Long.compare(y.viewers, x.viewers));
         return out.size() > MAX_FOLLOWED ? new ArrayList<>(out.subList(0, MAX_FOLLOWED)) : out;
     }
 
-    private static void show(StreamView s, Channel ended, String mode, Channel raid, List<Channel> mine) {
+    /**
+     * How long until the offer is tried again while another menu is open or Rewind isn't in front ({@code tries} so
+     * far): every second for half a minute, then every 5 s; after 5 minutes it's dropped (-1): who's live has changed
+     * by then, and a screen left in the background would otherwise be woken every second for good.
+     */
+    static long retryIn(int tries) {
+        return tries < 30 ? 1000 : tries < 84 ? 5000 : -1;
+    }
+
+    private static void show(StreamView s, Channel ended, String mode, Channel raid, List<Channel> mine, int tries) {
         if (s.isFinishing() || !s.leads() || !mode.equals(s.store.liveEnd())) return;
         if (raid == null && mine.isEmpty()) return; // nowhere to go: the player already says the stream ended
         if (!s.a.hasWindowFocus() || Sheet.isOpen(s.a)) {
             // A different menu may be open while the provider requests finish.
-            s.main.postDelayed(() -> show(s, ended, mode, raid, mine), 1000);
+            long wait = retryIn(tries);
+            if (wait >= 0) s.main.postDelayed(() -> show(s, ended, mode, raid, mine, tries + 1), wait);
             return;
         }
         final Channel auto = RAID.equals(mode) ? (raid != null ? raid : mine.isEmpty() ? null : mine.get(0))

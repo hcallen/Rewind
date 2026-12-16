@@ -17,8 +17,8 @@ android {
         applicationId = 'app.rewind'
         minSdk = 24
         targetSdk = 35
-        versionCode = 45
-        versionName = '1.1.1'
+        versionCode = 46
+        versionName = '1.2.0'
         buildConfigField 'String', 'TWITCH_CLIENT_ID', key('TWITCH_CLIENT_ID')
     }
 
@@ -26,12 +26,28 @@ android {
         buildConfig = true
     }
 
+    // Signing key. It is never stored in this repository:
+    //  - on this computer the release is signed with the key Gradle keeps at ~/.android/debug.keystore;
+    //  - on GitHub Actions the same key comes from repository secrets through REWIND_KEYSTORE (a file),
+    //    REWIND_KEYSTORE_PASSWORD and, optionally, REWIND_KEY_ALIAS and REWIND_KEY_PASSWORD.
+    def keystore = System.getenv('REWIND_KEYSTORE')
+    signingConfigs {
+        if (keystore) {
+            release {
+                storeFile = file(keystore)
+                storePassword = System.getenv('REWIND_KEYSTORE_PASSWORD')
+                keyAlias = System.getenv('REWIND_KEY_ALIAS') ?: 'androiddebugkey'
+                keyPassword = System.getenv('REWIND_KEY_PASSWORD') ?: System.getenv('REWIND_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled = true
             shrinkResources = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            signingConfig = signingConfigs.debug
+            signingConfig = keystore ? signingConfigs.release : signingConfigs.debug
         }
     }
 
@@ -49,9 +65,9 @@ android {
 dependencies {
     testImplementation "junit:junit:4.13.2"
     testImplementation "org.json:json:20240303"
-    implementation "androidx.core:core:1.9.0"
-    implementation "androidx.webkit:webkit:1.12.1"
-    def media3 = '1.6.1'
+    implementation "androidx.core:core:1.16.0"
+    implementation "androidx.webkit:webkit:1.15.0"
+    def media3 = '1.9.0'
     implementation "io.nayuki:qrcodegen:1.8.0"
     implementation "androidx.media3:media3-exoplayer:$media3"
     implementation "androidx.media3:media3-exoplayer-hls:$media3"

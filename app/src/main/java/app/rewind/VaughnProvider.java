@@ -26,8 +26,8 @@ final class VaughnProvider extends Provider {
         return Service.VAUGHN;
     }
 
-    private static List<Channel> liveCache;
-    private static long liveAt;
+    /** Who's live, kept for a minute; one fetch at a time (it opens Vaughn's page and asks about every channel on it). */
+    private static final Cached<List<Channel>> LIVE = new Cached<>(60_000);
 
     /** Live streams about what was typed: its name or title mentions it (and the channel of that exact name). */
     @Override
@@ -54,10 +54,11 @@ final class VaughnProvider extends Provider {
 
     /** Who's live: the channels Vaughn's own pages list, each checked with the API; the most watched first. */
     @Override
-    List<Channel> liveNow() {
-        synchronized (VaughnProvider.class) {
-            if (liveCache != null && System.currentTimeMillis() - liveAt < 60_000) return new ArrayList<>(liveCache);
-        }
+    List<Channel> liveNow() throws IOException {
+        return new ArrayList<>(LIVE.get(this::fetchLive));
+    }
+
+    private List<Channel> fetchLive() {
         java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>(VaughnWeb.channelNames(SITE + "/", 20_000));
         List<Channel> out = new ArrayList<>();
         java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(8);
@@ -79,20 +80,18 @@ final class VaughnProvider extends Provider {
             pool.shutdownNow();
         }
         java.util.Collections.sort(out, (x, y) -> Long.compare(y.viewers, x.viewers));
-        synchronized (VaughnProvider.class) {
-            liveCache = out;
-            liveAt = System.currentTimeMillis();
-        }
-        return new ArrayList<>(out);
+        return out;
     }
 
-    /** A name Vaughn accepts: letters, digits and underscores. */
     /** Vaughn's live playlists (the same ones its site plays). */
     private static final String HLS = "https://gateway33.vaughnsoft.net/vl/";
 
+    private static final Pattern SITE_LINK = Pattern.compile("(?i)^(https?://)?(www\\.)?(vaughn\\.live|vaughnlive\\.tv)/");
+
+    /** A name Vaughn accepts, from a name, "@name" or a vaughn.live link: in lower case. */
     static String clean(String name) {
-        return name == null ? "" : J.before(name.trim().replaceFirst("(?i)^(https?://)?(www\\.)?(vaughn\\.live|vaughnlive\\.tv)/", ""), "/?#")
-                .replaceFirst("^@", "").toLowerCase(Locale.ROOT);
+        String n = J.linkName(name, SITE_LINK, "/?#");
+        return (n.startsWith("@") ? n.substring(1) : n).toLowerCase(Locale.ROOT);
     }
 
     @Override
@@ -161,7 +160,7 @@ final class VaughnProvider extends Provider {
 
     /** The channel of that exact name, then live channels whose names contain it. */
     @Override
-    List<Channel> search(String q) {
+    List<Channel> search(String q) throws IOException {
         List<Channel> out = new ArrayList<>();
         String name = clean(q);
         if (!name.matches("[\\w ]{2,40}")) return out;

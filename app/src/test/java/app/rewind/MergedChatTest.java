@@ -51,7 +51,7 @@ public class MergedChatTest {
             assertTrue(player, src.contains("if (liveChat != null && liveChat.panel() != null) out.add(liveChat.panel());"));
             assertTrue(player, src.contains("if (chat != null) out.add(chat);"));
             assertTrue(player, src.contains("        if (released) return;\n        leaveMergedChat();"));
-            assertTrue(player, src.contains("    void relayout() {\n") && src.contains("routeChat();"));
+            assertTrue(player, Sources.method(src, "    void relayout() {").contains("routeChat();")); // inside relayout itself
             assertTrue(player, src.contains("liveChat.wanted = () -> chatWanted(true);"));
         }
         String web = DriftTest.src("WebStream.java");

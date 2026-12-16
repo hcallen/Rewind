@@ -3,7 +3,6 @@ package app.rewind;
 import org.junit.Test;
 
 import java.io.File;
-import java.nio.file.Files;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
@@ -147,9 +146,10 @@ public class DevicePanelTest {
     @Test
     public void streamPanelsShowThePicture() throws Exception {
         String url = "https://example.com/a.png", site = "https://kick.com/favicon.ico";
-        assertEquals(InfoPanel.icon("round:" + url) + "  " + InfoPanel.icon(site), StreamHealth.who("Moon Lofi", url, Service.KICK, site));
-        assertEquals(InfoPanel.icon("round:" + url) + "  Kick", StreamHealth.who("Moon Lofi", url, Service.KICK, "")); // no site icon: its name
-        assertEquals("Moon Lofi  " + InfoPanel.icon(site), StreamHealth.who("Moon Lofi", "", Service.KICK, site)); // no picture (yet): the name
+        // A picture inside a panel row is its address between the marks \u0001 and \u0002; "round:" draws it round.
+        assertEquals("\u0001round:" + url + "\u0002  \u0001" + site + "\u0002", StreamHealth.who("Moon Lofi", url, Service.KICK, site));
+        assertEquals("\u0001round:" + url + "\u0002  Kick", StreamHealth.who("Moon Lofi", url, Service.KICK, "")); // no site icon: its name
+        assertEquals("Moon Lofi  \u0001" + site + "\u0002", StreamHealth.who("Moon Lofi", "", Service.KICK, site)); // no picture (yet): the name
         assertEquals("Moon Lofi · Kick", StreamHealth.who("Moon Lofi", "", Service.KICK, ""));
         // each service's own site icon (Vaughn's site doesn't hand it out: its name instead)
         assertEquals("https://kick.com/favicon.ico", SiteLinks.favicon(Service.KICK));
@@ -184,10 +184,9 @@ public class DevicePanelTest {
     /** One panel per screen: made by the player screen alone (never by each stream), and placed at each layout. */
     @Test
     public void madeOncePerScreen() throws Exception {
-        File dir = new File("src/main/java/app/rewind");
         int made = 0;
-        for (File f : dir.listFiles()) {
-            String src = new String(Files.readAllBytes(f.toPath()));
+        for (File f : Sources.mainFiles()) {
+            String src = Sources.text(f);
             int n = src.split("new DevicePanel\\(", -1).length - 1;
             if (n > 0) assertEquals(f.getName(), "MultiView.java", f.getName());
             made += n;

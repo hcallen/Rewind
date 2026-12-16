@@ -57,42 +57,43 @@ public class KickChatTest {
     @Test public void aBusyChatLosesNoLinesAndKeepsTheirOrder() throws Exception {
         Chat chat = new Chat(200);
         Set<String> seen = seenTo(90); // 110 new ones since
-        assertEquals(ids(91, 200), fresh(LiveChat.kickLines(chat, seen, LiveChat.KICK_PAGES), seen));
+        assertEquals(ids(91, 200), fresh(LiveChat.kickLines(chat, seen::contains, LiveChat.KICK_PAGES), seen));
         assertEquals(5, chat.reads);
     }
 
     @Test public void aCalmChatNeedsOneList() throws Exception {
         Chat chat = new Chat(100);
         Set<String> seen = seenTo(80);
-        assertEquals(ids(81, 100), fresh(LiveChat.kickLines(chat, seen, LiveChat.KICK_PAGES), seen));
+        assertEquals(ids(81, 100), fresh(LiveChat.kickLines(chat, seen::contains, LiveChat.KICK_PAGES), seen));
         assertEquals(1, chat.reads);
     }
 
     @Test public void joiningReadsOneListAndAFloodStopsAtTheLimit() throws Exception {
         Chat joining = new Chat(1000), flood = new Chat(1000);
-        assertEquals(25, LiveChat.kickLines(joining, new HashSet<>(), 1).size());
+        assertEquals(25, LiveChat.kickLines(joining, id -> false, 1).size());
         assertEquals(1, joining.reads);
-        assertEquals(25 * LiveChat.KICK_PAGES, LiveChat.kickLines(flood, seenTo(10), LiveChat.KICK_PAGES).size());
-        assertEquals(LiveChat.KICK_PAGES, flood.reads);
+        assertEquals(8, LiveChat.KICK_PAGES); // eight lists of 25 a read at most
+        assertEquals(200, LiveChat.kickLines(flood, seenTo(10)::contains, LiveChat.KICK_PAGES).size());
+        assertEquals(8, flood.reads);
     }
 
     @Test public void theStartOfAChatAndAnEmptyOneEnd() throws Exception {
         Chat small = new Chat(30), none = new Chat(0);
-        assertEquals(30, LiveChat.kickLines(small, new HashSet<>(), LiveChat.KICK_PAGES).size());
+        assertEquals(30, LiveChat.kickLines(small, id -> false, LiveChat.KICK_PAGES).size());
         assertEquals(3, small.reads); // 30 lines: the newest list of 25, the older one, then one that's empty
-        assertTrue(LiveChat.kickLines(none, new HashSet<>(), LiveChat.KICK_PAGES).isEmpty());
+        assertTrue(LiveChat.kickLines(none, id -> false, LiveChat.KICK_PAGES).isEmpty());
         assertEquals(1, none.reads);
-        assertTrue(LiveChat.kickLines(c -> new JSONObject(), new HashSet<>(), LiveChat.KICK_PAGES).isEmpty());
+        assertTrue(LiveChat.kickLines(c -> new JSONObject(), id -> false, LiveChat.KICK_PAGES).isEmpty());
     }
 
     @Test public void whatWasReadIsKeptWhenAnOlderListFails() throws Exception {
         Chat chat = new Chat(200);
         chat.failFrom = 3;
-        assertEquals(50, LiveChat.kickLines(chat, seenTo(90), LiveChat.KICK_PAGES).size());
+        assertEquals(50, LiveChat.kickLines(chat, seenTo(90)::contains, LiveChat.KICK_PAGES).size());
         chat = new Chat(200);
         chat.failFrom = 1;
         try {
-            LiveChat.kickLines(chat, seenTo(90), LiveChat.KICK_PAGES);
+            LiveChat.kickLines(chat, seenTo(90)::contains, LiveChat.KICK_PAGES);
             fail();
         } catch (IOException expected) {
         }

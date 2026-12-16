@@ -138,8 +138,23 @@ final class InfoPanel {
 
     /** This panel's own copies of moving pictures (chat's are shared at emote size), kept so each keeps playing between refreshes. */
     private final Map<String, Drawable> moving = new HashMap<>();
+    /** The moving pictures the rows shown now use: the rest are let go when the rows are next filled. */
+    private final java.util.Set<String> movingShown = new java.util.HashSet<>();
+
+    /** Drops what's kept under keys no longer in use, and gives back what was dropped (to stop it). */
+    static <V> List<V> dropUnused(Map<String, V> kept, java.util.Set<String> used) {
+        List<V> gone = new ArrayList<>();
+        for (java.util.Iterator<Map.Entry<String, V>> it = kept.entrySet().iterator(); it.hasNext(); ) {
+            Map.Entry<String, V> e = it.next();
+            if (used.contains(e.getKey())) continue;
+            gone.add(e.getValue());
+            it.remove();
+        }
+        return gone;
+    }
 
     private Drawable moving(String url, Emotes.Pic pic) {
+        movingShown.add(url);
         Drawable d = moving.get(url);
         // Played by the screen's own thread. Wrapped: drawn bare, an animated picture skips the span's centring and
         // sits low (seen on the Fire TV); in a plain wrapper it's placed like a still one.
@@ -232,7 +247,13 @@ final class InfoPanel {
         shownItems = items;
         if (!layoutSame || sp != builtSp) build(sp, compact); // new rows, or the pane changed size
         builtSp = sp;
+        movingShown.clear();
         for (int i = 0; i < items.size(); i++) fill(box.getChildAt(i), items.get(i));
+        // A picture no row shows any more (the top emotes change as chat goes) stops playing and is freed.
+        for (Drawable d : dropUnused(moving, movingShown)) {
+            Drawable in = d instanceof android.graphics.drawable.InsetDrawable ? ((android.graphics.drawable.InsetDrawable) d).getDrawable() : d;
+            if (in instanceof android.graphics.drawable.Animatable) ((android.graphics.drawable.Animatable) in).stop();
+        }
     }
 
     private static boolean same(List<String[]> x, List<String[]> y) {

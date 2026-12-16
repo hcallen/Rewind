@@ -72,7 +72,7 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 ### Chat stats
 - **Live panel:** chatters, message rate, top chatter, top emote and moderator actions, in the corner you choose, with chat on screen or hidden.
 - **Support:** Twitch new subs, resubs, bits and raids; Kick new subs, resubs, gifted subs, Kicks and hosts; YouTube memberships, Super Chats and Super Stickers; Rumble rants; and Odysee tips.
-- **Support earnings:** what viewers paid for each kind of support, and an estimate of what the streamer gets after the service's cut (a range for Twitch subs, whose cut varies by streamer).
+- **Support earnings:** what viewers paid for each kind of support, and an estimate of what the streamer gets after the service's cut (a range for Twitch subs, whose cut varies by streamer; Bits and Kicks count at what the streamer gets).
 - **Icons:** sub tiers, support and chatter roles wear the channel's own badges, or matching icons.
 - **Every stream in multi-view:** each one is counted, selected or not, so its stats are ready when you select it.
 - **History:** look back at your last 5 to 50 streams, or download them as JSON.
@@ -185,6 +185,8 @@ Your build is signed with your own key, which Gradle creates at `~/.android/debu
 
 - Install your build on a TV that doesn't have the downloaded release, or uninstall that first (back up on the companion page to keep your follows and settings).
 - Update your build by building again, and turn off automatic checks in **Settings ▶︎ About & updates**.
+
+To sign with a key kept elsewhere, point `REWIND_KEYSTORE` at the keystore file and set `REWIND_KEYSTORE_PASSWORD` (plus `REWIND_KEY_ALIAS` and `REWIND_KEY_PASSWORD` if they differ). On GitHub, the **Build signed Rewind APK** workflow does this from the repository secrets `REWIND_KEYSTORE_BASE64` (the keystore in base64) and `REWIND_KEYSTORE_PASSWORD`.
 
 ## Privacy
 

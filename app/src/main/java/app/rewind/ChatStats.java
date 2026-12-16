@@ -11,7 +11,6 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -43,8 +42,28 @@ final class ChatStats {
     /** Each service's support, in the order shown (Twitch's has its own fields). */
     private static final String[] YOUTUBE_SUPPORT = {"Super Chats", "Super Stickers", "Memberships", "Gifted memberships"},
             RUMBLE_SUPPORT = {"Rants"}, ODYSEE_SUPPORT = {"Tips"};
-    /** A busy chat over hours: past this many chatters, new names still count as messages. */
-    private static final int MAX_CHATTERS = 200_000, MAX_EMOTES = 20_000;
+    /**
+     * A busy chat over hours: past this many chatters, new names still count as messages, and Chatters shows the
+     * number with a "+" ("50,000+"). Each name kept takes about 170 bytes, so a stream holds 9 MB at the most and
+     * four of them stay within what a Fire TV Stick has.
+     */
+    static final int MAX_CHATTERS = 50_000;
+    private static final int MAX_EMOTES = 20_000;
+    /**
+     * Every chatter, emote and minute (the history entry's detail file) is written with a session's first checkpoint,
+     * then this often, and when the session ends; the checkpoints in between, every minute, save only the counts shown.
+     */
+    static final long DETAIL_EVERY_MS = 15 * 60_000L;
+
+    /** Whether a save writes the detail too ({@code lastDetailAt}: when it last did, 0 for never). */
+    static boolean detailDue(boolean ending, long lastDetailAt, long now) {
+        return ending || lastDetailAt == 0 || now - lastDetailAt >= DETAIL_EVERY_MS;
+    }
+
+    /** "1,234" chatters; with a "+" once more have chatted than are kept by name; {@code zero} for none. */
+    static String chatters(int counted, boolean more, String zero) {
+        return counted == 0 ? zero : Support.num(counted) + (more ? "+" : "");
+    }
     /** A chat's first few seconds can be earlier messages it shows on joining: not counted in the pace. */
     private static final long BACKLOG_MS = 5000;
     private static final long TICK_MS = 2000, VIEWERS_MS = 120_000;
@@ -74,6 +93,10 @@ final class ChatStats {
     private long resubs, unsplitSubs;
     private long timeouts, bans, deleted, cleared;
     private Who leader;
+    /** More people have chatted than {@link #MAX_CHATTERS}: those past it aren't kept by name. */
+    private boolean chattersFull;
+    /** When the detail was last saved (uptime; 0: not in this session). */
+    private long detailAt;
     private final PaidChat paidChat = new PaidChat();
     /** Super Stickers' amounts (Super Chats' are in paidChat, which also keeps the ids seen for both). */
     private final PaidChat paidStickers = new PaidChat();
@@ -103,7 +126,7 @@ final class ChatStats {
         synchronized (this) {
             checkpointPending = false;
             retryLive();
-            save();
+            save(false);
         }
     };
     private Whole whole;
@@ -251,7 +274,7 @@ final class ChatStats {
     private void endSession() {
         main.removeCallbacks(checkpoint);
         checkpointPending = false;
-        save();
+        save(true);
         sessionStart = 0;
     }
 
@@ -312,6 +335,8 @@ final class ChatStats {
         paidChat.clear();
         paidStickers.clear();
         leader = null;
+        chattersFull = false;
+        detailAt = 0;
         sessionStart = ChatStatsHistory.nextId();
         earlier = new JSONArray();
         earlierCounted = stitchedId = 0;
@@ -350,6 +375,7 @@ final class ChatStats {
             String k = user.toLowerCase(Locale.ROOT);
             Who w = chatters.get(k);
             if (w == null && chatters.size() < MAX_CHATTERS) chatters.put(k, w = new Who(user));
+            if (w == null) chattersFull = true;
             if (w != null) {
                 w.n++;
                 if (leader == null || w.n > leader.n) leader = w;
@@ -466,21 +492,14 @@ final class ChatStats {
      */
     synchronized void youTube(JSONObject m) {
         if (m == null || !on() || sessionStart == 0 || service != Service.YOUTUBE) return;
-        String user = J.str(m, "u").replaceFirst("^@", ""), type = J.str(m, "t"), kind = J.str(m, "k");
+        String user = LiveChat.youTubeName(m), type = J.str(m, "t"), kind = J.str(m, "k");
         int roles = "moderator".equals(type) ? MOD : "member".equals(type) ? MEMBER : 0;
         boolean paid = m.optBoolean("paid") || !J.str(m, "a").isEmpty();
         if ((paid || !kind.isEmpty()) && !paidChat.first(J.str(m, "id"))) return;
         if (kind.isEmpty()) {
-            List<Emotes.Part> parts = new ArrayList<>();
+            List<Emotes.Part> parts = LiveChat.youTubeParts(m); // read the same way as the line chat shows
             boolean said = false;
-            JSONArray p = m.optJSONArray("p");
-            for (int k = 0; p != null && k < p.length(); k++) {
-                JSONArray q = p.optJSONArray(k);
-                if (q == null) continue;
-                String text = q.optString(0, ""), pic = q.length() > 1 ? q.optString(1, null) : null;
-                if (pic != null) parts.add(new Emotes.Part(text, pic));
-                if (pic != null || !text.trim().isEmpty()) said = true;
-            }
+            for (Emotes.Part p : parts) said |= p.emote() || !p.text.trim().isEmpty();
             if (paid) {
                 support("Super Chats", 1, 0);
                 paidChat.add(J.str(m, "a"));
@@ -766,6 +785,7 @@ final class ChatStats {
     private JSONObject numbers() throws org.json.JSONException {
         JSONObject d = new JSONObject().put("chatters", chatters.size()).put("messages", messages)
                 .put("messages_per_minute_now", pace()).put("peak_messages_per_minute", peak > 0 ? peak : JSONObject.NULL);
+        if (chattersFull) d.put("chatters_capped", true); // more chatted than are kept by name
         d.put("top_chatter", leader == null ? JSONObject.NULL : new JSONObject().put("name", leader.name).put("messages", leader.n));
         String top = null;
         int n = 0;
@@ -798,7 +818,7 @@ final class ChatStats {
             sup.put(key(k), c == null ? 0 : c[0]);
         }
         if (service == Service.YOUTUBE) sup.put("paid_chat_totals", paidChat.json()).put("sticker_totals", paidStickers.json());
-        if (service == Service.RUMBLE) sup.put("rant_dollars", paidCents / 100.0);
+        putPaid(sup, service, paidCents);
         if (sup.length() > 0) d.put("support", sup);
         Whole w = whole;
         if (replay && w != null) { // Kick: the whole stream, worked out from samples
@@ -884,7 +904,7 @@ final class ChatStats {
 
     /** "Tier 1: 33 (5 gifted)": the colon keeps a tier's number apart from its count. */
     static String tierField(String tier, String count, long gifted) {
-        return I18n.t(tier) + ": " + count + (gifted > 0 ? " (" + I18n.f("%s gifted", num(gifted)) + ")" : "");
+        return I18n.t(tier) + ": " + count + (gifted > 0 ? " (" + I18n.f("%s gifted", Support.num(gifted)) + ")" : "");
     }
 
     /** "Prime: 1  ·  Tier 1: 13 (10 gifted)  ·  Tier 2: 0  ·  Tier 3: 1" */
@@ -987,8 +1007,9 @@ final class ChatStats {
                     c[0] += n;
                 }
             }
-            paidCents += Math.round(sup.optDouble("rant_dollars", 0) * 100);
+            paidCents += paidCents(sup);
         }
+        if (d.optBoolean("chatters_capped")) chattersFull = true;
         if (e.has("spanFrom")) {
             spanFrom = spanFrom == 0 ? e.optLong("spanFrom") : Math.min(spanFrom, e.optLong("spanFrom"));
             spanTo = Math.max(spanTo, e.optLong("spanTo"));
@@ -1003,7 +1024,10 @@ final class ChatStats {
             String k = name.toLowerCase(Locale.ROOT);
             Who w = chatters.get(k);
             if (w == null && chatters.size() < MAX_CHATTERS) chatters.put(k, w = new Who(name));
-            if (w == null) continue;
+            if (w == null) {
+                chattersFull = true;
+                continue;
+            }
             w.n += x.optInt("messages");
             if (leader == null || w.n > leader.n) leader = w;
             int roles = 0;
@@ -1031,6 +1055,17 @@ final class ChatStats {
             if (c == null && minutes.size() < MAX_MINUTES) minutes.put(m, c = new int[1]);
             if (c != null) c[0] += mi.optInt(k);
         }
+    }
+
+    /** What was paid in dollars (Rumble's rants, Odysee's tips), saved with a session so it's there when the stream is come back to. */
+    static void putPaid(JSONObject support, Service service, long cents) throws org.json.JSONException {
+        if (service == Service.RUMBLE) support.put("rant_dollars", cents / 100.0);
+        else if (service == Service.ODYSEE) support.put("tip_dollars", cents / 100.0);
+    }
+
+    /** …and read back, in cents (a session saved either way). */
+    static long paidCents(JSONObject support) {
+        return Math.round((support.optDouble("rant_dollars", 0) + support.optDouble("tip_dollars", 0)) * 100);
     }
 
     /** Everything needed to add sessions of one stream together: each chatter (messages, roles), each emote's uses, and messages per minute. */
@@ -1109,7 +1144,7 @@ final class ChatStats {
     }
 
     /** Keeps what was counted in the history (Settings → History & storage), with what stream it was. */
-    private void save() {
+    private void save(boolean ending) {
         int keep = store.chatStatsKeep();
         boolean supported = !support.isEmpty() || subs > 0 || bits > 0 || gifts > 0 || raids > 0;
         if (keep <= 0 || service == null || sessionStart == 0 || (messages == 0 && !supported)) return;
@@ -1159,11 +1194,21 @@ final class ChatStats {
                 if (c.viewers > 0) e.put("viewers", c.viewers);
             } else return;
             long generation = ChatStatsHistory.clearGeneration;
-            Snapshot snapshot = new Snapshot(this);
+            long up = SystemClock.uptimeMillis();
+            final boolean detail = detailDue(ending, detailAt, up);
+            if (detail) detailAt = up;
+            // Ending: copied now, the counts are about to start over. A checkpoint's copy is made on the history's own
+            // thread instead (under the same lock), so the main thread never walks every chatter while chat runs.
+            final Snapshot atEnd = ending ? new Snapshot(this) : null;
+            final long session = sessionStart;
             long replaces = stitchedId;
             ChatStatsHistory.worker.execute(() -> {
                 try {
-                    ChatStatsHistory.add(e, snapshot.detail(), keep, replaces, generation);
+                    Snapshot snapshot = atEnd;
+                    if (snapshot == null && detail) synchronized (ChatStats.this) {
+                        if (sessionStart == session) snapshot = new Snapshot(ChatStats.this); // else its last save follows
+                    }
+                    ChatStatsHistory.add(e, snapshot == null ? null : snapshot.detail(), keep, replaces, generation);
                 } catch (org.json.JSONException ex) {
                     android.util.Log.w("Rewind", "Could not encode chat stats");
                 }
@@ -1173,33 +1218,40 @@ final class ChatStats {
         }
     }
 
-    /** The top emote's picture: from memory if chat already drew it, else loaded once off the main thread. */
+    /**
+     * The top emote's picture: a still one from memory if chat already drew it; otherwise loaded off the main thread,
+     * as is a moving one's own copy (decoded again from its file). The picture it replaces stops moving.
+     */
     private void picture(android.widget.ImageView iv, String url) {
         if (url.equals(iv.getTag())) return;
         iv.setTag(url);
         Emotes.Pic p = Emotes.cached(url);
-        if (p != null) {
-            show(iv, p);
+        stop(iv.getDrawable());
+        if (p != null && p.still != null) {
+            iv.setImageBitmap(p.still);
             return;
         }
         iv.setImageDrawable(null);
         try {
             io.execute(() -> {
-                Emotes.Pic got = Emotes.fetch(url);
-                if (got != null) main.post(() -> {
-                    if (url.equals(iv.getTag())) show(iv, got);
+                Emotes.Pic got = p != null ? p : Emotes.fetch(url);
+                if (got == null) return;
+                android.graphics.drawable.Drawable copy = got.still != null ? null : Emotes.ownCopy(url, got);
+                main.post(() -> {
+                    if (!url.equals(iv.getTag())) {
+                        stop(copy); // another emote is on top by now
+                        return;
+                    }
+                    if (got.still != null) iv.setImageBitmap(got.still);
+                    else iv.setImageDrawable(copy);
                 });
             });
         } catch (java.util.concurrent.RejectedExecutionException ignored) {
         }
     }
 
-    private static void show(android.widget.ImageView iv, Emotes.Pic p) {
-        if (p.still != null) iv.setImageBitmap(p.still);
-        else {
-            iv.setImageDrawable(p.moving);
-            if (p.moving instanceof android.graphics.drawable.Animatable) ((android.graphics.drawable.Animatable) p.moving).start();
-        }
+    private static void stop(android.graphics.drawable.Drawable d) {
+        if (d instanceof android.graphics.drawable.Animatable) ((android.graphics.drawable.Animatable) d).stop();
     }
 
     private void liveRows() {
@@ -1209,7 +1261,8 @@ final class ChatStats {
         // Every row shows from the start ("—" until there's something counted or named), so the panel doesn't jump about.
         long viewers = channel == null ? 0 : channel.viewers;
         int people = chatters.size();
-        row(ChatMetric.CHATTERS, people > 0 && viewers > 0 ? I18n.f("%s of %s watching", num(people), Ui.count(viewers)) + "  (" + pct(people, viewers) + ")" : count(people));
+        row(ChatMetric.CHATTERS, people > 0 && viewers > 0 ? I18n.f("%s of %s watching", chatters(people, chattersFull, NONE), Ui.count(viewers)) + "  (" + pct(people, viewers) + ")"
+                : chatters(people, chattersFull, saving ? "0" : NONE));
         row(ChatMetric.MESSAGES, messagesText());
         topRows();
         // Each row only for the chats that say it (shown with a dash there, so "none" reads as none).
@@ -1229,7 +1282,7 @@ final class ChatStats {
         if (display(ChatMetric.GIFTS)) fields.add(I18n.t("Gifted subs") + " " + count(gifts));
         if (display(ChatMetric.BITS)) fields.add(I18n.t("Bits") + " " + count(bits));
         if (display(ChatMetric.RAIDS)) fields.add(I18n.t("Raids") + " " + count(raids)
-                + (raids > 0 ? " (" + I18n.f("%s viewers", num(raidViewers)) + ")" : ""));
+                + (raids > 0 ? " (" + I18n.f("%s viewers", Support.num(raidViewers)) + ")" : ""));
         if (!fields.isEmpty()) out.row("Support", anyData(fields) ? String.join("  ·  ", iconed(fields)) : NONE);
         row(ChatMetric.TIERS, tiersText()); // under Support, which it breaks down
         earningsRow();
@@ -1243,8 +1296,8 @@ final class ChatStats {
         if (w != null) {
             section(I18n.t("Whole stream") + " · " + span(w.durMs), I18n.f("estimated from %d samples", w.samples));
             row(ChatMetric.CHATTERS, I18n.f("%s seen", count(w.chatters)) + (views > 0 ? "  ·  " + I18n.f("%s views", Ui.count(views)) : ""));
-            row(ChatMetric.MESSAGES, w.total > 0 || saving ? I18n.f("About %s", num(w.total)) + "  ·  " + I18n.f("%s/min on average", num(w.avg)) : NONE);
-            row(ChatMetric.BUSIEST, w.busiest <= 0 ? NONE : Ui.clock(w.busiestAt) + "  ·  " + num(w.busiest) + "/min"
+            row(ChatMetric.MESSAGES, w.total > 0 || saving ? I18n.f("About %s", Support.num(w.total)) + "  ·  " + I18n.f("%s/min on average", Support.num(w.avg)) : NONE);
+            row(ChatMetric.BUSIEST, w.busiest <= 0 ? NONE : Ui.clock(w.busiestAt) + "  ·  " + Support.num(w.busiest) + "/min"
                     + (w.avg > 0 ? "  (" + I18n.f("%s× the average", String.format(Locale.US, "%.1f", (double) w.busiest / w.avg)) + ")" : ""));
             String best = w.top.isEmpty() ? NONE : w.top.get(0);
             int space = best.lastIndexOf(' ');
@@ -1259,7 +1312,7 @@ final class ChatStats {
                 int sp = e.lastIndexOf(' ');
                 String name = sp > 0 ? e.substring(0, sp) : e, share = sp > 0 ? e.substring(sp + 1) : "";
                 double p = share.startsWith("<") ? -1 : J.parseLong(share.replace("%", "").replace(".", "")) / (share.contains(".") ? 10.0 : 1.0);
-                emoteRow(name, p > 0 ? I18n.f("About %s", num(Math.round(w.total * p / 100))) : share, w.emoteUrl);
+                emoteRow(name, p > 0 ? I18n.f("About %s", Support.num(Math.round(w.total * p / 100))) : share, w.emoteUrl);
             }
             if (rolesZero() != null) {
                 List<String> rs = new ArrayList<>();
@@ -1270,7 +1323,7 @@ final class ChatStats {
             line(I18n.t("Counting the whole stream's chat…"));
         }
         section(I18n.t("This replay so far"), span(covered) + sessionsNote());
-        row(ChatMetric.CHATTERS, count(chatters.size()) + (w == null && views > 0 ? "  ·  " + I18n.f("%s views", Ui.count(views)) : ""));
+        row(ChatMetric.CHATTERS, chatters(chatters.size(), chattersFull, saving ? "0" : NONE) + (w == null && views > 0 ? "  ·  " + I18n.f("%s views", Ui.count(views)) : ""));
         row(ChatMetric.MESSAGES, messagesText());
         if (w == null) {
             topRows();
@@ -1300,7 +1353,7 @@ final class ChatStats {
      */
     static String messagesText(long messages, int now, int peak) {
         int top = Math.max(peak, now);
-        return num(messages) + "  ·  " + I18n.f("%s/min now", num(now)) + "  ·  " + I18n.f("Peak %s/min", top > 0 ? num(top) : NONE);
+        return Support.num(messages) + "  ·  " + I18n.f("%s/min now", Support.num(now)) + "  ·  " + I18n.f("Peak %s/min", top > 0 ? Support.num(top) : NONE);
     }
 
     /** The top emote: its picture and how many messages had it (its name only when there's no picture). */
@@ -1316,7 +1369,7 @@ final class ChatStats {
         if (display(ChatMetric.TOP_CHATTER)) {
             String text = NONE;
             if (leader != null && leader.n > 1) {
-                String count = compact() ? num(leader.n) : I18n.f("%s messages", num(leader.n));
+                String count = compact() ? Support.num(leader.n) : I18n.f("%s messages", Support.num(leader.n));
                 text = leader.name + "  ·  " + count + "  (" + pct(leader.n, messages) + ")";
             }
             row(ChatMetric.TOP_CHATTER, text);
@@ -1332,7 +1385,7 @@ final class ChatStats {
             }
         }
         leadEmote = top;
-        if (top != null) emoteRow(top, num(n), emoteUrl.get(top));
+        if (top != null) emoteRow(top, Support.num(n), emoteUrl.get(top));
         else row(ChatMetric.TOP_EMOTE, NONE);
     }
 
@@ -1372,7 +1425,7 @@ final class ChatStats {
     static List<String> subFields(long subs, long resubs, long unsplitSubs, boolean skipZero, String gap, String zero) {
         List<String> out = new ArrayList<>();
         if (unsplitSubs > 0) {
-            if (!(skipZero && subs == 0)) out.add(I18n.t("Subs") + gap + count(subs, zero) + (resubs > 0 ? " (" + I18n.f("%s resubs", num(resubs)) + ")" : ""));
+            if (!(skipZero && subs == 0)) out.add(I18n.t("Subs") + gap + count(subs, zero) + (resubs > 0 ? " (" + I18n.f("%s resubs", Support.num(resubs)) + ")" : ""));
             return out;
         }
         long fresh = Math.max(0, subs - resubs);
@@ -1397,7 +1450,7 @@ final class ChatStats {
             long n = (Long) x[2];
             if (compact() && n == 0) continue;
             fields.add(I18n.t((String) x[1]) + (compact() ? "\u00a0" : " ") + count(n)
-                    + (x[0] == ChatMetric.RAIDS && n > 0 ? " (" + I18n.f("%s viewers", num(raidViewers)) + ")" : ""));
+                    + (x[0] == ChatMetric.RAIDS && n > 0 ? " (" + I18n.f("%s viewers", Support.num(raidViewers)) + ")" : ""));
         }
         if (enabled) out.row("Support", supportText(iconed(fields), compact()));
     }
@@ -1441,12 +1494,12 @@ final class ChatStats {
             case TWITCH:
                 out.add(Earnings.tiers("Subs", subTier));
                 out.add(Earnings.tiers("Gifted subs", giftTier));
-                out.add(Earnings.count("Bits", bits, Earnings.BITS_PRICE, Earnings.BITS_PAYOUT));
+                out.add(Earnings.units("Bits", bits, Earnings.BIT_WORTH));
                 break;
             case KICK:
                 out.add(Earnings.count("Subs", subs, Earnings.KICK_SUB_PRICE, Earnings.KICK_SUB_PAYOUT));
                 out.add(Earnings.count("Gifted subs", gifts, Earnings.KICK_SUB_PRICE, Earnings.KICK_SUB_PAYOUT));
-                out.add(Earnings.count("Kicks", kicks, Earnings.KICKS_PRICE, Earnings.KICKS_PAYOUT));
+                out.add(Earnings.units("Kicks", kicks, Earnings.KICK_WORTH));
                 break;
             case YOUTUBE:
                 Earnings.shares(out, "Super Chats", paidChat.totals(), Earnings.YOUTUBE_SHARE);
@@ -1470,27 +1523,19 @@ final class ChatStats {
         return out;
     }
 
-    private static void add(List<String> out, String label, long n) {
-        if (n > 0) out.add(I18n.t(label) + " " + num(n));
-    }
-
     /** A count as the panel shows it: a dash until there's any; a saved copy keeps the 0. */
     private String count(long n) {
         return count(n, saving ? "0" : NONE);
     }
 
     static String count(long n, String zero) {
-        return n == 0 ? zero : num(n);
+        return n == 0 ? zero : Support.num(n);
     }
 
     /** Whether any part of a row has something counted (a part still at nothing ends in the dash). */
     static boolean anyData(List<String> parts) {
         for (String p : parts) if (!p.endsWith(" " + NONE) && !p.endsWith("\u00a0" + NONE)) return true;
         return false;
-    }
-
-    private static String num(long n) {
-        return String.format(Locale.US, "%,d", n);
     }
 
     /** "45%", "2.9%", "<0.1%". */
@@ -1556,7 +1601,7 @@ final class ChatStats {
         }
     }
 
-    private static final int MIN_SAMPLES = 30, MAX_SAMPLES = 120, FULL_BATCH = 25, KEEP_FILES = 50;
+    private static final int MIN_SAMPLES = 30, MAX_SAMPLES = 120, KEEP_FILES = 50;
     private static ExecutorService pool;
 
     private static synchronized ExecutorService pool() {
@@ -1584,16 +1629,7 @@ final class ChatStats {
             Whole w = null;
             try {
                 if (f.length() > 0 && f.length() <= 1 << 20) try {
-                    byte[] raw = new byte[(int) f.length()];
-                    try (FileInputStream in = new FileInputStream(f)) {
-                        int got = 0;
-                        while (got < raw.length) {
-                            int k = in.read(raw, got, raw.length - got);
-                            if (k < 0) break;
-                            got += k;
-                        }
-                    }
-                    w = Whole.cached(raw);
+                    w = Whole.cached(CacheLimit.read(f, 1 << 20));
                 } catch (Exception corrupt) {
                     w = null;
                 }
@@ -1679,9 +1715,8 @@ final class ChatStats {
                     c[0]++;
                 }
             }
-            // Like the hype map: a batch short of full is a few seconds' worth; a full one is scaled by how short a time it covers.
-            double per5 = k < FULL_BATCH ? k : k * 5000.0 / Math.max(1000, hi - lo + 1000);
-            int perMin = (int) Math.round(per5 * 12);
+            // The hype map's own measure: a batch short of full is a few seconds' worth; a full one is scaled by how short a time it covers.
+            int perMin = (int) Math.round(ChatSource.perMinute(k, lo, hi));
             total += perMin * (slice / 60_000.0);
             if (perMin > w.busiest) {
                 w.busiest = perMin;

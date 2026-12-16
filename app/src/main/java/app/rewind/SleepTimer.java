@@ -26,8 +26,8 @@ final class SleepTimer {
         if (atEnd) return "End of video";
         if (endsAt == 0) return "Off";
         long min = Math.max(1, (endsAt - System.currentTimeMillis() + 59_999) / 60_000);
-        if (min < 60) return min + " min left";
-        return min % 60 == 0 ? (min / 60) + " h left" : (min / 60) + " h " + (min % 60) + " min left";
+        if (min < 60) return I18n.f("%d min left", min);
+        return min % 60 == 0 ? I18n.f("%d h left", min / 60) : I18n.f("%d h %d min left", min / 60, min % 60);
     }
 
     /** Called when a past stream finishes. Returns true if playback was stopped by the timer. */
@@ -46,7 +46,7 @@ final class SleepTimer {
         String[] out = new String[STEPS.length + 1];
         for (int i = 0; i < STEPS.length; i++) {
             int m = STEPS[i];
-            out[i] = m == 0 ? "Off" : m < 60 ? m + " min" : m % 60 == 0 ? (m / 60) + " h" : (m / 60) + " h " + (m % 60) + " min";
+            out[i] = m == 0 ? "Off" : m < 60 ? I18n.f("%d min", m) : m % 60 == 0 ? I18n.f("%d h", m / 60) : I18n.f("%d h %d min", m / 60, m % 60);
         }
         out[STEPS.length] = "End of video";
         return out;

@@ -112,13 +112,19 @@ public class CachePruneTest {
     /** No sort reads a file's date while sorting (CacheLimit.oldestFirst reads each once). */
     @Test
     public void noSortReadsDatesWhileSorting() throws Exception {
-        File dir = new File("src/main/java/app/rewind");
-        if (!dir.exists()) dir = new File("app/src/main/java/app/rewind");
-        java.util.regex.Pattern bad = java.util.regex.Pattern.compile("sort\\([^;]*lastModified\\(\\)");
+        // Every way of reading a date: lastModified(), File::lastModified, and through a comparator kept in a variable.
+        java.util.regex.Pattern date = java.util.regex.Pattern.compile("lastModified\\b");
         StringBuilder found = new StringBuilder();
-        for (File f : dir.listFiles())
-            if (bad.matcher(new String(java.nio.file.Files.readAllBytes(f.toPath()), java.nio.charset.StandardCharsets.UTF_8)).find())
-                found.append(f.getName()).append(' ');
+        for (File f : Sources.mainFiles()) {
+            String[] lines = Sources.main(f.getName()).split("\n");
+            for (int i = 0; i < lines.length; i++) {
+                if (!date.matcher(lines[i]).find()) continue;
+                // Allowed only where CacheLimit reads each file's date once, before sorting.
+                if (lines[i].contains("::lastModified") || lines[i].contains("Comparator") || lines[i].contains("sort(")
+                        || lines[i].contains("compare("))
+                    found.append(f.getName()).append(':').append(i + 1).append(' ');
+            }
+        }
         assertEquals("", found.toString());
     }
 }

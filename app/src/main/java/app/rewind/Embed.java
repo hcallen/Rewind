@@ -72,11 +72,39 @@ final class Embed {
         }
     }
 
-    /** A Twitch video (id digits) from startMs, or a channel live when video is null. */
-    static String twitch(String channelLogin, String video, long startMs, boolean muted) {
-        return twitch(channelLogin, video, startMs, muted, 0);
+    // ---------------- page functions sent once ----------------
+
+    /** What a call answers on a page that doesn't have the function (yet: a new page, or one that loaded again). */
+    static final String NOT_INSTALLED = "__rwNotInstalled";
+
+    /** Calls the page function {@code name} with {@code args}: a few dozen characters, however long the function is. */
+    static String installedCall(String name, String args) {
+        return "(window." + name + "?window." + name + "(" + args + "):'" + NOT_INSTALLED + "')";
     }
 
+    /** Gives the page the function (a function expression) under {@code name}. */
+    static String install(String name, String function) {
+        return "window." + name + "=" + function + ";";
+    }
+
+    static boolean notInstalled(String result) {
+        return result != null && result.contains(NOT_INSTALLED);
+    }
+
+    /**
+     * Runs a page function that's polled (every second, for some): its text goes to the page once, and again only after
+     * the page has changed, instead of with every call. {@code before} runs ahead of each call; {@code then} gets the
+     * function's answer (may be null).
+     */
+    static void call(android.webkit.WebView w, String before, String name, String function, String args, android.webkit.ValueCallback<String> then) {
+        String call = installedCall(name, args);
+        w.evaluateJavascript(before + call, r -> {
+            if (notInstalled(r)) w.evaluateJavascript(install(name, function) + call, then);
+            else if (then != null) then.onReceiveValue(r);
+        });
+    }
+
+    /** A Twitch video (id digits) from startMs, or a channel live when video is null; {@code maxQuality}: a height, 0 = best. */
     static String twitch(String channelLogin, String video, long startMs, boolean muted, int maxQuality) {
         long s = startMs / 1000;
         StringBuilder o = new StringBuilder("{width:'100%',height:'100%',parent:['localhost'],autoplay:true,controls:false,muted:" + muted);
@@ -138,10 +166,6 @@ final class Embed {
         } catch (Exception e) {
             return false;
         }
-    }
-
-    static String youtube(String videoId, long startMs, boolean live, boolean muted) {
-        return youtube(videoId, startMs, live, muted, 0);
     }
 
     static String youtube(String videoId, long startMs, boolean live, boolean muted, int maxQuality) {

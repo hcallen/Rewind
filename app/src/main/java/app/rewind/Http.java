@@ -75,7 +75,7 @@ final class Http {
                     String loc = c.getHeaderField("Location");
                     c.disconnect();
                     if (loc == null) throw new IOException("Redirect without location");
-                    u = new URL(curUrl, loc).toString();
+                    u = redirect(curUrl, loc);
                     continue;
                 }
                 if (code >= 400) {
@@ -210,26 +210,12 @@ final class Http {
         }
     }
 
-    /** Where url redirects to, or null when it answers directly. */
-    static String redirectOf(String url, Map<String, String> headers) throws IOException {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        try {
-            c.setConnectTimeout(15000);
-            c.setReadTimeout(30000);
-            c.setInstanceFollowRedirects(false);
-            c.setUseCaches(false);
-            c.setRequestProperty("User-Agent", UA);
-            if (headers != null) for (Map.Entry<String, String> h : headers.entrySet()) c.setRequestProperty(h.getKey(), h.getValue());
-            int code = c.getResponseCode();
-            if (code >= 300 && code < 400) {
-                String loc = c.getHeaderField("Location");
-                return loc == null ? "" : loc;
-            }
-            if (code >= 400) throw new HttpError(code, "");
-            return null;
-        } finally {
-            c.disconnect();
-        }
+    /** Where a redirect leads; one from a protected (https) address to an open (http) one is refused. */
+    static String redirect(URL from, String location) throws IOException {
+        URL to = new URL(from, location);
+        if ("https".equalsIgnoreCase(from.getProtocol()) && !"https".equalsIgnoreCase(to.getProtocol()))
+            throw new IOException("Redirect to an unprotected address refused");
+        return to.toString();
     }
 
     static String getString(String url, Map<String, String> headers) throws IOException {

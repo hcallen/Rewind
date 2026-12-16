@@ -133,10 +133,7 @@ final class SideBar {
     }
 
     boolean contains(View v) {
-        for (View p = v; p != null; p = p.getParent() instanceof View ? (View) p.getParent() : null) {
-            if (p == view) return true;
-        }
-        return false;
+        return Ui.isInside(v, view);
     }
 
     boolean isOpen() {
@@ -166,7 +163,8 @@ final class SideBar {
 
     /** Called when focus moves: open while it's inside, a slim rail otherwise. */
     void focusChanged(View now) {
-        setOpen(now != null && contains(now));
+        boolean on = now != null && contains(now);
+        if (on != open) setOpen(on); // every D-pad step on the page comes through here: nothing to lay out again
     }
 
     private void setOpen(boolean on) {

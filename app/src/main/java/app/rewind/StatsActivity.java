@@ -9,9 +9,6 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import java.util.List;
-import java.util.Map;
-
 /** How much you've watched: totals, streaks, the last two weeks, services, channels, categories, hours. */
 public class StatsActivity extends Activity {
     private LinearLayout col;
@@ -35,7 +32,6 @@ public class StatsActivity extends Activity {
     }
 
     private void build() {
-        Stats.flush();
         col.removeAllViews();
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
@@ -45,111 +41,29 @@ public class StatsActivity extends Activity {
         reading.setFocusable(true);
         col.addView(reading, new LinearLayout.LayoutParams(1, 1));
 
-        // Totals
-        LinearLayout tiles = new LinearLayout(this);
-        tiles.setPadding(0, Ui.dp(this, 14), 0, 0);
-        tile(tiles, "Today", Stats.time(Stats.today()));
-        tile(tiles, "Last 7 days", Stats.time(Stats.lastDays(7)));
-        tile(tiles, "Last 30 days", Stats.time(Stats.lastDays(30)));
-        tile(tiles, "All time", Stats.time(Stats.get("total")));
-        int sessions = Stats.prefs().getInt("sessions", 0);
-        if (sessions > 0) tile(tiles, "Sessions", String.valueOf(sessions), Stats.time(Stats.get("total") / sessions) + " " + I18n.t("on average"));
-        addTiles(tiles);
-        int[] st = Stats.streaks();
-        LinearLayout streaks = new LinearLayout(this);
-        tile(streaks, "Streak", I18n.days(st[0]));
-        tile(streaks, "Best streak", I18n.days(st[1]));
-        addTiles(streaks);
-
-        // Last 14 days
-        heading("The last two weeks");
-        String[] dates = new String[14], labels = new String[14];
-        long now = System.currentTimeMillis();
-        java.text.SimpleDateFormat dow = new java.text.SimpleDateFormat("EEE", I18n.locale());
-        for (int i = 0; i < 14; i++) {
-            long t = now - (13 - i) * 86_400_000L;
-            dates[i] = Stats.day(t);
-            labels[i] = i == 13 ? "Today" : dow.format(t);
-        }
-        columns(Stats.stacks("day:", "dsvc:", dates), labels);
-
-        // Data used
-        Stats.sampleData();
-        heading("Data used");
-        LinearLayout data = new LinearLayout(this);
-        tile(data, "Today", Stats.bytes(Stats.dataToday()));
-        tile(data, "Last 7 days", Stats.bytes(Stats.dataLastDays(7)));
-        tile(data, "Last 30 days", Stats.bytes(Stats.dataLastDays(30)));
-        tile(data, "All time", Stats.bytes(Stats.get("net:total")));
-        addTiles(data);
-        columns(Stats.stacks("net:day:", "net:dsvc:", dates), labels);
-        List<Map.Entry<String, Long>> net = Stats.top("net:svc:", 8);
-        long browse = Stats.get("net:browse");
-        long netMax = Math.max(browse, net.isEmpty() ? 0 : net.get(0).getValue());
-        for (Map.Entry<String, Long> e : net) {
-            Service s = Service.tryOf(e.getKey());
-            if (s != null) bar(s.label, e.getValue(), netMax, s.color, Stats.bytes(e.getValue()) + Stats.pct(e.getValue(), Stats.get("net:total")));
-        }
-        long chatNet = Stats.get("net:chat");
-        if (chatNet > 0) bar("Chat", chatNet, Math.max(netMax, chatNet), Stats.CHAT_COLOR, Stats.bytes(chatNet) + Stats.pct(chatNet, Stats.get("net:total")));
-        if (browse > 0) bar("Browsing", browse, Math.max(netMax, chatNet), 0xFF8B949E, Stats.bytes(browse) + Stats.pct(browse, Stats.get("net:total")));
-        if (Stats.get("net:total") == 0) col.addView(Ui.text(this, "Counted from now on, while Rewind is open.", 14, Ui.MUTED, false));
-
-        // Services
-        heading("Watch duration by service");
-        List<Map.Entry<String, Long>> svc = Stats.top("svc:", 8);
-        if (svc.isEmpty()) col.addView(Ui.text(this, "Watch something and it shows up here.", 15, Ui.MUTED, false));
-        long svcMax = svc.isEmpty() ? 1 : svc.get(0).getValue();
-        for (Map.Entry<String, Long> e : svc) {
-            Service s = Service.of(e.getKey());
-            if (s == null) continue;
-            bar(s.label, e.getValue(), svcMax, s.color, Stats.time(e.getValue()) + Stats.pct(e.getValue(), Stats.get("total")));
-        }
-
-        // Live, past and multi-view
-        long live = Stats.get("kind:live"), past = Stats.get("kind:past"), multi = Stats.get("kind:multi");
-        if (live + past + multi > 0) {
-            heading("How you watch");
-            long max = Math.max(live, Math.max(past, multi));
-            long all = live + past + multi;
-            bar("Live", live, max, 0xFFE5484D, Stats.time(live) + Stats.pct(live, all));
-            bar("Past streams", past, max, 0xFF5EA8E3, Stats.time(past) + Stats.pct(past, all));
-            bar("Multi-view", multi, max, 0xFFB57EDC, Stats.time(multi) + Stats.pct(multi, all));
-        }
-
-        // Channels
-        List<Map.Entry<String, Long>> ch = Stats.top("ch:", 10);
-        if (!ch.isEmpty()) {
-            heading("Most watched channels");
-            long max = ch.get(0).getValue();
-            for (Map.Entry<String, Long> e : ch) {
-                String key = e.getKey();
-                int colon = key.indexOf(':');
-                if (colon < 0) continue;
-                Service s = Service.tryOf(key.substring(0, colon));
-                bar(Stats.channelLabel(key), e.getValue(), max, s == null ? Ui.ACCENT : s.color, Stats.time(e.getValue()) + Stats.pct(e.getValue(), Stats.get("total")));
+        // The same pieces, in the same order, as the Stats tab of the phone & computer page.
+        boolean first = true;
+        for (Stats.Block k : Stats.blocks()) {
+            switch (k.kind) {
+                case Stats.Block.HEADING:
+                    heading(k.text);
+                    break;
+                case Stats.Block.TILES:
+                    LinearLayout tiles = new LinearLayout(this);
+                    if (first) tiles.setPadding(0, Ui.dp(this, 14), 0, 0);
+                    for (String[] t : k.tiles) tile(tiles, t[0], t[1], t[2]);
+                    addTiles(tiles);
+                    break;
+                case Stats.Block.COLUMNS:
+                    columns(k.stacks, k.labels);
+                    break;
+                case Stats.Block.BAR:
+                    bar(k.text, k.value, k.max, k.color, k.shown);
+                    break;
+                default:
+                    col.addView(Ui.text(this, k.text, k.alone ? 15 : 14, Ui.MUTED, false));
             }
-        }
-
-        // Categories
-        List<Stats.Category> cats = Stats.topCategories(8);
-        if (!cats.isEmpty()) {
-            heading("Top categories");
-            long max = cats.get(0).ms;
-            for (Stats.Category c : cats) bar(c.label(), c.ms, max, c.color(), Stats.time(c.ms) + Stats.pct(c.ms, Stats.get("total")));
-        }
-
-        // Hours
-        String[] hk = new String[24], hl = new String[24];
-        long any = 0;
-        for (int h = 0; h < 24; h++) {
-            hk[h] = String.valueOf(h);
-            hl[h] = h % 3 == 0 ? hk[h] : "";
-            any += Stats.get("hour:" + h);
-        }
-        if (any > 0) {
-            heading("When you watch (hour of the day)");
-            columns(Stats.stacks("hour:", "hsvc:", hk), hl);
+            first = false;
         }
         reading.requestFocus();
         scroll.post(() -> scroll.scrollTo(0, 0));
@@ -163,10 +77,6 @@ public class StatsActivity extends Activity {
 
     /** Tiles per row everywhere, so every tile is the same width. */
     private static final int TILES_PER_ROW = 5;
-
-    private void tile(LinearLayout row, String label, String value) {
-        tile(row, label, value, null);
-    }
 
     /** A tile; every tile keeps room for a second line, so all are the same height. */
     private void tile(LinearLayout row, String label, String value, String sub) {

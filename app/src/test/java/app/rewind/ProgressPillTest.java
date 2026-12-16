@@ -2,9 +2,6 @@ package app.rewind;
 
 import org.junit.Test;
 
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Paths;
 
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.*;
@@ -42,18 +39,18 @@ public class ProgressPillTest {
                 "Switching to the live stream…", "Ui.notice(Provider.app, I18n.t(\"Opening on the TV…\")");
         java.util.regex.Pattern toast = java.util.regex.Pattern.compile("(?:Toast\\.makeText|Ui\\.notice|\\btoast)\\([^;]*…[^;]*;");
         StringBuilder bad = new StringBuilder();
-        try (java.util.stream.Stream<java.nio.file.Path> files = Files.list(Paths.get("src/main/java/app/rewind"))) {
-            for (java.nio.file.Path f : (Iterable<java.nio.file.Path>) files::iterator) {
-                java.util.regex.Matcher m = toast.matcher(new String(Files.readAllBytes(f), StandardCharsets.UTF_8));
+        {
+            for (java.io.File f : Sources.mainFiles()) {
+                java.util.regex.Matcher m = toast.matcher(Sources.text(f));
                 while (m.find()) {
                     String hit = m.group();
-                    if (allowed.stream().noneMatch(hit::contains)) bad.append(f.getFileName()).append(": ").append(hit).append('\n');
+                    if (allowed.stream().noneMatch(hit::contains)) bad.append(f.getName()).append(": ").append(hit).append('\n');
                 }
             }
         }
         assertEquals("", bad.toString());
         for (String[] w : new String[][]{{"Updater", "\"download\", I18n.f(\"Downloading Rewind %s…\""},
-                {"TvSync", "\"transfer\", I18n.t(push ? \"Waiting for confirmation on "}, {"Ui", "key, I18n.t(\"Checking the stream…"},
+                {"TvSync", "\"transfer\", I18n.f(push ? \"Waiting for confirmation on %s…"}, {"Ui", "key, I18n.t(\"Checking the stream…"},
                 {"SettingsActivity", "\"import\", I18n.t(\"Adding…"}, {"Links", "key, I18n.t(\"Opening on the TV…"}})
             assertTrue(w[0] + " " + w[1], src(w[0]).contains(".begin(" + w[1]));
     }
@@ -135,10 +132,10 @@ public class ProgressPillTest {
         java.util.regex.Pattern wait = java.util.regex.Pattern.compile(
                 "(?:new Sheet\\.Row|link|Ui\\.message|Ui\\.text|loadingRow|setText)\\(\"[^\"]*(?:Loading|Searching|Checking|Finding|Looking|Getting)[^\"]*…");
         StringBuilder bad = new StringBuilder();
-        try (java.util.stream.Stream<java.nio.file.Path> files = Files.list(Paths.get("src/main/java/app/rewind"))) {
-            for (java.nio.file.Path f : (Iterable<java.nio.file.Path>) files::iterator) {
-                java.util.regex.Matcher m = wait.matcher(new String(Files.readAllBytes(f), StandardCharsets.UTF_8));
-                while (m.find()) bad.append(f.getFileName()).append(": ").append(m.group()).append('\n');
+        {
+            for (java.io.File f : Sources.mainFiles()) {
+                java.util.regex.Matcher m = wait.matcher(Sources.text(f));
+                while (m.find()) bad.append(f.getName()).append(": ").append(m.group()).append('\n');
             }
         }
         assertEquals("", bad.toString());
@@ -179,10 +176,7 @@ public class ProgressPillTest {
         assertTrue(StreamView.jumpPillDue(500));
         assertTrue(StreamView.jumpPillDue(5_000));
         // The web player asks it on each poll; the app's own player waits that long, and a landing cancels the wait.
-        java.io.File d = new java.io.File("src/main/java/app/rewind");
-        if (!d.isDirectory()) d = new java.io.File("app/src/main/java/app/rewind");
-        String web = new String(java.nio.file.Files.readAllBytes(new java.io.File(d, "WebStream.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
-        String nat = new String(java.nio.file.Files.readAllBytes(new java.io.File(d, "NativeStream.java").toPath()), java.nio.charset.StandardCharsets.UTF_8);
+        String web = Sources.main("WebStream"), nat = Sources.main("NativeStream");
         assertTrue(web.contains("else if (jumpPillDue(waited)) {"));
         assertTrue(nat.contains("main.postDelayed(jumpSlow, JUMP_PILL_AFTER_MS);"));
         assertTrue(nat.contains("main.removeCallbacks(jumpSlow);"));
@@ -192,12 +186,12 @@ public class ProgressPillTest {
     @Test
     public void messagesUseThePill() throws Exception {
         StringBuilder bad = new StringBuilder();
-        try (java.util.stream.Stream<java.nio.file.Path> files = Files.list(Paths.get("src/main/java/app/rewind"))) {
-            for (java.nio.file.Path f : (Iterable<java.nio.file.Path>) files::iterator) {
-                String code = new String(Files.readAllBytes(f), StandardCharsets.UTF_8);
+        {
+            for (java.io.File f : Sources.mainFiles()) {
+                String code = Sources.text(f);
                 int n = code.split("Toast\\.makeText", -1).length - 1;
-                int allowed = f.getFileName().toString().equals("Ui.java") ? 1 : 0; // Ui.notice's own fallback
-                if (n != allowed) bad.append(f.getFileName()).append(' ').append(n).append('\n');
+                int allowed = f.getName().equals("Ui.java") ? 1 : 0; // Ui.notice's own fallback
+                if (n != allowed) bad.append(f.getName()).append(' ').append(n).append('\n');
             }
         }
         assertEquals("", bad.toString());

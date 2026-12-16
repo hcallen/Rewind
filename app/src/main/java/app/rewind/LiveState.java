@@ -7,9 +7,16 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.Future;
 
 /**
  * Who was live at the last check, kept between launches: the home screen opens with it straight away (and says
@@ -20,6 +27,8 @@ final class LiveState {
     private static final String PREFS = "livestate";
     private static Map<String, Channel> live;
     private static long at;
+    /** The channels the last check got an answer about (live or not): it says nothing about any other. */
+    private static Set<String> answered = new HashSet<>();
 
     private LiveState() {
     }
@@ -28,10 +37,20 @@ final class LiveState {
     static final class Snapshot {
         final Map<String, Channel> live;
         final long at;
+        private final Set<String> answered;
 
-        Snapshot(Map<String, Channel> live, long at) {
+        Snapshot(Map<String, Channel> live, long at, Set<String> answered) {
             this.live = live;
             this.at = at;
+            this.answered = answered;
+        }
+
+        /**
+         * Whether it answers for all these channels: not for one followed (or whose service was turned on) since,
+         * nor for one whose service didn't answer in time; those would be taken as offline.
+         */
+        boolean covers(java.util.Collection<String> keys) {
+            return answered.containsAll(keys);
         }
 
         long age() {
@@ -50,24 +69,197 @@ final class LiveState {
         if (at <= seen || at > System.currentTimeMillis()) return null;
         Map<String, Channel> copy = new HashMap<>();
         for (Map.Entry<String, Channel> e : live.entrySet()) copy.put(e.getKey(), e.getValue().copy());
-        return new Snapshot(copy, at);
+        return new Snapshot(copy, at, new HashSet<>(answered));
+    }
+
+    // ---------------- the check ----------------
+
+    /** How a channel is named in every map here. */
+    static String key(Store.Followed f) {
+        return f.key().toLowerCase(Locale.ROOT);
+    }
+
+    static String key(Channel c) {
+        return c.key().toLowerCase(Locale.ROOT);
+    }
+
+    /** How old the last check may be for a screen to use it instead of asking again: a little under the time between checks. */
+    static long freshMs() {
+        return Store.liveCheckSec() * 1000L - 10_000;
+    }
+
+    /** One service's answer about the channels it was asked about (Provider.refresh). */
+    interface Source {
+        List<Channel> refresh(Service s, List<Store.Followed> channels) throws Exception;
+    }
+
+    /** Told (on the checking threads) as each service answers; {@code got} is null and {@code ms} -1 when it failed. */
+    interface Each {
+        void answered(Service s, List<Channel> got, long ms);
+    }
+
+    /** What a check found. */
+    static final class Result {
+        /** Every channel a service answered about, live or not, by key. From a saved check: its live ones only. */
+        final Map<String, Channel> channels = new HashMap<>();
+        /** The channels asked about that nothing is known of this time (their service failed or left them out). */
+        final Set<String> unknown = new HashSet<>();
+        /** Services that failed or didn't answer in time. */
+        final Set<Service> failed = EnumSet.noneOf(Service.class);
+        /** A service answered, or there was none to ask: there is something new to show. */
+        boolean answered;
+        /** Stopped before the answers were in (the screen closed): nothing to use. */
+        boolean interrupted;
+        /** When it was saved as the last check; 0 when it wasn't. */
+        long at;
+
+        List<Channel> live() {
+            List<Channel> out = new ArrayList<>();
+            for (Channel c : channels.values()) if (c.live) out.add(c);
+            return out;
+        }
+
+        /**
+         * The keys live now, given the ones live before: a channel nothing is known of this time stays as it was,
+         * so a failed request neither ends its stream nor announces it again.
+         */
+        Set<String> liveKeys(Set<String> before) {
+            Set<String> out = new HashSet<>();
+            for (Map.Entry<String, Channel> e : channels.entrySet()) if (e.getValue().live) out.add(e.getKey());
+            if (before != null) for (String k : before) if (unknown.contains(k)) out.add(k);
+            return out;
+        }
+
+        /** Every channel to show: the answers, and for channels nothing is known of this time, what was shown before. */
+        Map<String, Channel> over(Map<String, Channel> before) {
+            Map<String, Channel> out = new HashMap<>(channels);
+            if (before != null) for (String k : unknown) if (before.get(k) != null) out.put(k, before.get(k));
+            return out;
+        }
+    }
+
+    /** The channels by service, leaving out services that can't be asked now (and, with {@code only}, every other one). */
+    static Map<Service, List<Store.Followed>> byService(List<Store.Followed> channels, Service only, java.util.function.Predicate<Service> usable) {
+        Map<Service, List<Store.Followed>> by = new EnumMap<>(Service.class);
+        for (Store.Followed f : channels) {
+            if ((only != null && f.service != only) || !usable.test(f.service)) continue;
+            List<Store.Followed> l = by.get(f.service);
+            if (l == null) by.put(f.service, l = new ArrayList<>());
+            l.add(f);
+        }
+        return by;
     }
 
     /**
-     * A check just finished: `checked` holds every channel it looked at (live or not), by lower-case key; others
-     * keep what the last check said. Returns its time.
+     * Asks every service at once about its channels and waits for the answers; with {@code withinMs} over 0, no
+     * longer than that for all of them. A service that fails doesn't hide the others.
      */
-    static synchronized long save(Map<String, Channel> checked) {
-        load();
+    static Result ask(Map<Service, List<Store.Followed>> by, Source source, long withinMs, Each each) {
+        Result r = new Result();
+        r.answered = by.isEmpty();
+        List<Service> services = new ArrayList<>(by.keySet());
+        Workers.Batch batch = Workers.batch();
+        try {
+            List<Future<List<Channel>>> asks = new ArrayList<>();
+            for (Service s : services) {
+                asks.add(batch.submit(() -> {
+                    long t0 = System.nanoTime();
+                    List<Channel> got = null;
+                    try {
+                        return got = source.refresh(s, by.get(s));
+                    } finally {
+                        if (each != null) each.answered(s, got, got == null ? -1 : (System.nanoTime() - t0) / 1_000_000);
+                    }
+                }));
+            }
+            r.interrupted = !Workers.inTurn(asks, withinMs, (i, got) -> {
+                if (got == null) {
+                    r.failed.add(services.get(i));
+                    return;
+                }
+                r.answered = true;
+                for (Channel c : got) if (c != null) r.channels.put(key(c), c);
+            });
+        } finally {
+            batch.shutdownNow();
+        }
+        for (List<Store.Followed> l : by.values()) for (Store.Followed f : l) if (!r.channels.containsKey(key(f))) r.unknown.add(key(f));
+        return r;
+    }
+
+    /**
+     * Who's live among these channels: the one check every screen shares (home, the live pop-ups, Search,
+     * multi-view, what to watch when a stream ends). A check no older than {@code maxAgeMs} is used as it is;
+     * otherwise every usable service is asked, and the answer saved for the others. {@code only}: just that service.
+     */
+    static Result check(List<Store.Followed> channels, Service only, long maxAgeMs, long withinMs, Each each) {
+        return check(channels, only, maxAgeMs, withinMs, each, (s, l) -> Provider.of(s).refresh(l), Provider::usable);
+    }
+
+    /** The same, asking {@code source} about the services {@code usable} allows. */
+    static Result check(List<Store.Followed> channels, Service only, long maxAgeMs, long withinMs, Each each,
+                        Source source, java.util.function.Predicate<Service> usable) {
+        Map<Service, List<Store.Followed>> by = byService(channels, only, usable);
+        Set<String> wanted = new HashSet<>();
+        for (List<Store.Followed> l : by.values()) for (Store.Followed f : l) wanted.add(key(f));
+        Snapshot snap = maxAgeMs > 0 ? read() : null;
+        if (snap != null && snap.age() >= 0 && snap.age() < maxAgeMs && snap.covers(wanted)) {
+            Result r = new Result();
+            r.answered = true;
+            for (Map.Entry<String, Channel> e : snap.live.entrySet()) if (wanted.contains(e.getKey())) r.channels.put(e.getKey(), e.getValue());
+            return r;
+        }
+        Result r = ask(by, source, withinMs, each);
+        if (!r.interrupted && r.answered) r.at = save(r.channels, wanted, r.unknown, only);
+        return r;
+    }
+
+    /**
+     * What the saved map of live channels becomes after a check: `checked` holds every channel it got an answer
+     * about (live or not), `wanted` every channel it asked about. Channels asked about but not answered keep what
+     * the last check said; the ones no longer asked about (unfollowed, or their service turned off) are dropped.
+     * {@code only}: the check was about that one service, so the others' channels are left alone.
+     */
+    static void merge(Map<String, Channel> live, Map<String, Channel> checked, Set<String> wanted, Service only) {
+        live.entrySet().removeIf(e -> (only == null || e.getValue().service == only) && !wanted.contains(e.getKey()));
         for (Map.Entry<String, Channel> e : checked.entrySet()) {
             if (e.getValue() != null && e.getValue().live) live.put(e.getKey(), e.getValue().copy());
             else live.remove(e.getKey());
         }
+    }
+
+    /**
+     * What home shows after adopting a check another screen made: of the `wanted` channels, the ones live in it
+     * are shown live, and the ones home had as live but it doesn't are no longer. Everything else stays.
+     */
+    static Map<String, Channel> adopt(Map<String, Channel> shown, Map<String, Channel> liveNow, Set<String> wanted) {
+        Map<String, Channel> m = shown == null ? new HashMap<>() : new HashMap<>(shown);
+        for (String k : wanted) {
+            Channel c = liveNow.get(k);
+            if (c != null) m.put(k, c);
+            else if (m.get(k) != null && m.get(k).live) m.remove(k); // live then, not now
+        }
+        return m;
+    }
+
+    /** A check just finished ({@link #merge}): saved for the next launch and for the other screens. Returns its time. */
+    private static synchronized long save(Map<String, Channel> checked, Set<String> wanted, Set<String> unknown, Service only) {
+        load();
+        merge(live, checked, wanted, only);
+        if (only != null) return 0; // one service's check: the others weren't asked, so this isn't a new check of everything
         at = System.currentTimeMillis();
+        answered = new HashSet<>(wanted);
+        answered.removeAll(unknown);
         JSONArray a = new JSONArray();
         for (Channel c : live.values()) a.put(toJson(c));
-        prefs().edit().putString("live", a.toString()).putLong("at", at).apply();
+        prefs().edit().putString("live", a.toString()).putLong("at", at).putString("answered", new JSONArray(answered).toString()).apply();
         return at;
+    }
+
+    /** Forgets what was read of the saved check, so it's read again (another TV's data, or a test's). */
+    static synchronized void reload() {
+        live = null;
+        answered = new HashSet<>();
     }
 
     private static void load() {
@@ -77,10 +269,12 @@ final class LiveState {
         SharedPreferences p = prefs();
         at = p.getLong("at", 0);
         try {
+            JSONArray k = new JSONArray(p.getString("answered", "[]")); // none before 1.2: such a check is asked again
+            for (int i = 0; i < k.length(); i++) answered.add(k.optString(i));
             JSONArray a = new JSONArray(p.getString("live", "[]"));
             for (int i = 0; i < a.length(); i++) {
                 Channel c = fromJson(a.optJSONObject(i));
-                if (c != null) live.put(c.key().toLowerCase(Locale.ROOT), c);
+                if (c != null) live.put(key(c), c);
             }
         } catch (JSONException e) {
             at = 0;

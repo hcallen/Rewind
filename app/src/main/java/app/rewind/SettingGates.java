@@ -1,0 +1,44 @@
+package app.rewind;
+
+import java.util.function.Predicate;
+
+/**
+ * Which settings mean anything with the services that are shown (Settings → Services). Settings on the TV and the
+ * phone & computer page both ask here, so a setting is listed on both or on neither.
+ */
+final class SettingGates {
+    private SettingGates() {
+    }
+
+    /** With the services shown now. */
+    static boolean offered(String id) {
+        return offered(id, Provider::shown);
+    }
+
+    /** {@code id}: a setting's id in {@link SettingsActivity#TEXT}, "seekBar" for that group, or "add:KICK" for a service's Add channels box. */
+    static boolean offered(String id, Predicate<Service> shown) {
+        if (id.startsWith("add:")) {
+            Service s = Service.tryOf(id.substring(4));
+            return s != null && shown.test(s);
+        }
+        switch (id) {
+            case "streamLang": // only these say what language a stream is in
+                for (Service s : Service.values()) if (s.languages() && shown.test(s)) return true;
+                return false;
+            case "captions":
+            case "replaysShown":
+                return shown.test(Service.YOUTUBE);
+            case "chatReplay":
+            case "seekBar":
+                return shown.test(Service.KICK) || shown.test(Service.TWITCH) || shown.test(Service.YOUTUBE);
+            case "hypeMap":
+                return shown.test(Service.KICK) || shown.test(Service.YOUTUBE);
+            case "clipsShown":
+                return shown.test(Service.KICK) || shown.test(Service.TWITCH);
+            case "showRemoved": // only Twitch says when a moderator removes a message
+                return shown.test(Service.TWITCH);
+            default:
+                return true;
+        }
+    }
+}

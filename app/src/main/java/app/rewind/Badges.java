@@ -112,12 +112,17 @@ final class Badges {
      * {@code channel}: Kick's slug, or Twitch's numeric user id.
      */
     static List<Emotes.Part> resolve(List<Emotes.Part> badges, String channel) {
+        return resolve(badges, channel, true);
+    }
+
+    /** {@code wait} false (for a line of live chat, which never waits): with the channel's lists as far as they're loaded. */
+    static List<Emotes.Part> resolve(List<Emotes.Part> badges, String channel, boolean wait) {
         if (badges == null) return null;
         List<Emotes.Part> out = new ArrayList<>(badges.size());
         for (Emotes.Part p : badges) {
             if (p.url.startsWith(TWITCH_BADGE)) {
                 String b = p.url.substring(TWITCH_BADGE.length());
-                String pic = Emotes.twitchBadge(b, channel);
+                String pic = Emotes.twitchBadge(b, channel, wait);
                 if (pic == null) pic = drawn(b.substring(0, b.indexOf('/')), Service.TWITCH);
                 if (pic != null) out.add(new Emotes.Part("", pic));
                 continue;
@@ -126,16 +131,20 @@ final class Badges {
                 out.add(p);
                 continue;
             }
-            out.add(new Emotes.Part("", kickSubscriber(channel, Integer.parseInt(p.url.substring(KICK_SUB.length())))));
+            out.add(new Emotes.Part("", kickSubscriber(channel, Integer.parseInt(p.url.substring(KICK_SUB.length())), wait)));
         }
         return out;
     }
 
     /** A Kick channel's own subscriber badge for that many months ({@code slug}: the channel's), else the drawn one (may load: not on the main thread). */
     static String kickSubscriber(String slug, int months) {
+        return kickSubscriber(slug, months, true);
+    }
+
+    static String kickSubscriber(String slug, int months, boolean wait) {
         int best = 0;
         String url = drawn("subscriber", Service.KICK);
-        for (Map.Entry<String, String> e : Emotes.kickSubBadges(slug).entrySet()) {
+        for (Map.Entry<String, String> e : Emotes.kickSubBadges(slug, wait).entrySet()) {
             int m = Integer.parseInt(e.getKey());
             if (m <= months && m > best) {
                 best = m;

@@ -13,20 +13,18 @@ import java.util.regex.Pattern;
 
 /** Gross amounts printed by YouTube, grouped by displayed currency. Never infer a payout or exchange rate. */
 final class PaidChat {
-    private static final Pattern PRICE = Pattern.compile("([^0-9]*)([0-9][0-9.,]*)([^0-9]*)");
+    private static final Pattern PRICE = Pattern.compile("([^0-9]*)([0-9][0-9.,]*)([^0-9]*)"),
+            BLANKS = Pattern.compile("[\\s\\p{Z}\\p{Cf}]"), GROUPED = Pattern.compile("[0-9]+|[0-9]{1,3}([,.])[0-9]{3}(?:\\1[0-9]{3})*");
     private final Map<String, BigDecimal> totals = new TreeMap<>();
 
     // A seek or reconnect can recreate the same paid card with a new DOM element.
-    private final java.util.LinkedHashSet<String> recentIds = new java.util.LinkedHashSet<>();
+    private final Seen recentIds = new Seen(4096);
 
     boolean first(String id) {
-        if (id == null || id.isEmpty()) return true;
-        if (!recentIds.add(id)) return false;
-        if (recentIds.size() > 4096) recentIds.remove(recentIds.iterator().next());
-        return true;
+        return recentIds.first(id);
     }
 
-    JSONArray ids() { return new JSONArray(recentIds); }
+    JSONArray ids() { return new JSONArray(recentIds.ids()); }
 
     void restoreIds(JSONArray ids) {
         if (ids != null) for (int i = 0; i < ids.length(); i++) first(ids.optString(i));
@@ -68,7 +66,7 @@ final class PaidChat {
 
     boolean add(String price) {
         if (price == null || price.length() > 64) return false;
-        Matcher m = PRICE.matcher(price.replaceAll("[\\s\\p{Z}\\p{Cf}]", ""));
+        Matcher m = PRICE.matcher(BLANKS.matcher(price).replaceAll(""));
         if (!m.matches() || (!m.group(1).isEmpty() && !m.group(3).isEmpty())) return false;
         String code = currency(m.group(1) + m.group(3));
         if (code.isEmpty()) return false;
@@ -82,7 +80,7 @@ final class PaidChat {
             digits = digits.substring(0, split);
             if (digits.indexOf(decimal) >= 0) return false;
         }
-        if (!digits.matches("[0-9]+|[0-9]{1,3}([,.])[0-9]{3}(?:\\1[0-9]{3})*")) return false;
+        if (!GROUPED.matcher(digits).matches()) return false;
         BigDecimal value = new BigDecimal(digits.replace(",", "").replace(".", "") + "." + fraction);
         if (value.signum() <= 0 || value.precision() > 14) return false;
         totals.merge(code, value, BigDecimal::add);
@@ -109,14 +107,5 @@ final class PaidChat {
     /** The amounts so far, by currency. */
     Map<String, BigDecimal> totals() {
         return java.util.Collections.unmodifiableMap(totals);
-    }
-
-    String display() {
-        StringBuilder b = new StringBuilder();
-        for (Map.Entry<String, BigDecimal> e : totals.entrySet()) {
-            if (b.length() != 0) b.append(" · ");
-            b.append(e.getKey()).append('\u00a0').append(e.getValue().stripTrailingZeros().toPlainString());
-        }
-        return b.length() == 0 ? "—" : b.toString();
     }
 }

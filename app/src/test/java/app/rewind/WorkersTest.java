@@ -78,4 +78,93 @@ public class WorkersTest {
         assertTrue(DriftTest.src("MultiView.java").contains("Workers.asTheyFinish(asks"));
         assertFalse(DriftTest.src("MultiView.java").contains("fut.get(6, java.util.concurrent.TimeUnit.SECONDS)"));
     }
+
+    /** One request per followed channel: several run together, never more than the width, and the answers keep their order. */
+    @Test(timeout = 30_000)
+    public void atOnceRunsAFewTogether() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger running = new java.util.concurrent.atomic.AtomicInteger(), most = new java.util.concurrent.atomic.AtomicInteger();
+        List<Callable<String>> tasks = new ArrayList<>();
+        for (int i = 0; i < 9; i++) {
+            final int k = i;
+            tasks.add(() -> {
+                int n = running.incrementAndGet();
+                most.accumulateAndGet(n, Math::max);
+                try {
+                    Thread.sleep(150);
+                    if (k == 4) throw new java.io.IOException("that channel failed");
+                    return "c" + k;
+                } finally {
+                    running.decrementAndGet();
+                }
+            });
+        }
+        assertEquals(Arrays.asList("c0", "c1", "c2", "c3", null, "c5", "c6", "c7", "c8"), Workers.atOnce(3, tasks));
+        assertEquals(3, most.get());
+        assertTrue(Workers.atOnce(3, new ArrayList<Callable<String>>()).isEmpty());
+    }
+
+    /** A cancelled check stops its requests and says so, rather than handing back half an answer. */
+    @Test(timeout = 15_000)
+    public void atOnceStopsWhenInterrupted() throws Exception {
+        CountDownLatch never = new CountDownLatch(1), started = new CountDownLatch(1), cancelled = new CountDownLatch(1);
+        List<Callable<String>> tasks = Arrays.asList(() -> {
+            started.countDown();
+            try {
+                never.await();
+            } catch (InterruptedException e) {
+                cancelled.countDown();
+                throw e;
+            }
+            return "never";
+        });
+        Thread waiting = Thread.currentThread();
+        new Thread(() -> {
+            try {
+                if (started.await(5, TimeUnit.SECONDS)) waiting.interrupt();
+            } catch (InterruptedException ignored) {
+            }
+        }).start();
+        try {
+            Workers.atOnce(2, tasks);
+            org.junit.Assert.fail("should say it was cancelled");
+        } catch (java.io.InterruptedIOException expected) {
+        } finally {
+            Thread.interrupted();
+        }
+        assertTrue(cancelled.await(5, TimeUnit.SECONDS));
+    }
+
+    /** Waiting for answers in order: a failed one is handed over as null; interrupted, it stops instead of waiting for the next. */
+    @Test(timeout = 15_000) // a version that swallows the interruption waits forever on the second: fails instead
+    public void inTurnStopsAtAnInterruption() {
+        java.util.concurrent.CompletableFuture<String> failed = new java.util.concurrent.CompletableFuture<>();
+        failed.completeExceptionally(new java.io.IOException("down"));
+        List<String> seen = new ArrayList<>();
+        assertTrue(Workers.inTurn(Arrays.asList(java.util.concurrent.CompletableFuture.completedFuture("a"), failed), 0, (i, v) -> seen.add(i + "=" + v)));
+        assertEquals(Arrays.asList("0=a", "1=null"), seen);
+
+        seen.clear();
+        Thread.currentThread().interrupt();
+        try {
+            List<java.util.concurrent.Future<String>> never = Arrays.asList(new java.util.concurrent.CompletableFuture<>(), new java.util.concurrent.CompletableFuture<>());
+            assertFalse(Workers.inTurn(never, 0, (i, v) -> seen.add(i + "=" + v)));
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+        assertTrue(seen.isEmpty());
+    }
+
+    /** With a time limit, all the answers together get that long; what's late is handed over as null. */
+    @Test(timeout = 15_000)
+    public void inTurnGivesUpOnLateAnswers() {
+        List<java.util.concurrent.Future<String>> fs = Arrays.asList(new java.util.concurrent.CompletableFuture<>(),
+                java.util.concurrent.CompletableFuture.completedFuture("b"), new java.util.concurrent.CompletableFuture<>());
+        List<String> seen = new ArrayList<>();
+        long t0 = System.nanoTime();
+        assertTrue(Workers.inTurn(fs, 400, (i, v) -> seen.add(i + "=" + v)));
+        long ms = (System.nanoTime() - t0) / 1_000_000;
+        assertEquals(Arrays.asList("0=null", "1=b", "2=null"), seen);
+        assertTrue("waited " + ms, ms >= 350 && ms < 750); // one limit for all three, not one each
+    }
 }

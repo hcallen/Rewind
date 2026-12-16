@@ -28,6 +28,15 @@ final class Video implements Serializable {
     /** YouTube: why its page won't play it ("This live stream recording is not available"), where it says; else "". */
     String unplayable = "";
 
+    /** Whose it is: the channel's id, link name, name and picture. */
+    Video by(Channel c) {
+        channelId = c.id;
+        channelLogin = c.login;
+        channelName = c.name;
+        avatar = c.avatar;
+        return this;
+    }
+
     Video copy() {
         Video v = new Video();
         v.liveChecked = liveChecked;

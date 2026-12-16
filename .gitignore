@@ -7,3 +7,8 @@ local.properties
 .DS_Store
 *.apk
 HANDOFF.md
+HANDOFF-ARCHIVE.md
+*.jks
+*.keystore
+*.p12
+keys.properties

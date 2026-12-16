@@ -471,7 +471,7 @@ final class Sheet extends FrameLayout {
 
     private View rowView(Row r) {
         if (r.heading) {
-            TextView h = Ui.text(a, r.title.toUpperCase(java.util.Locale.getDefault()), 12, Ui.MUTED, true);
+            TextView h = Ui.rawText(a, I18n.upper(r.title), 12, Ui.MUTED, true);
             h.setLetterSpacing(0.08f);
             h.setPadding(Ui.dp(a, 4), Ui.dp(a, 10), 0, Ui.dp(a, 2));
             h.setFocusable(false);

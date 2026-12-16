@@ -192,11 +192,14 @@ final class EvenVolume {
             var ON=%s,T=%s,UP=%s,DOWN=%s,GATE=%s,ctx=null,items=[],db=null,dbAt=0,n=0,timer=0;
             function kids(o){var f=document.getElementsByTagName('iframe');for(var i=0;i<f.length;i++){try{f[i].contentWindow.postMessage({__rwEven:o},'*');}catch(e){}}}
             function wire(it){if(it.track){if(!ON)release(it);return;}try{it.src.disconnect();}catch(e){}it.src.connect(it.hp);it.src.connect(ON?it.g:ctx.destination);}
-            function sync(o){o=!!o;if(o!==ON){ON=o;items.slice().forEach(wire);}kids(o);run();}
+            // Frames are told only when the setting changes; a frame that loads later asks for it (below).
+            function sync(o){o=!!o;if(o!==ON){ON=o;items.slice().forEach(wire);kids(o);}run();}
             function up(v){if(W.parent!==W){try{W.parent.postMessage({__rwEvenDb:v},'*');}catch(e){}}else{db=v;dbAt=Date.now();}}
             W.addEventListener('message',function(e){var d=e.data;if(!d||typeof d!=='object')return;
             if('__rwEven' in d){if(W.parent!==W&&e.source===W.parent)sync(d.__rwEven);}
+            else if('__rwEvenAsk' in d){if(e.source&&e.source!==W){try{e.source.postMessage({__rwEven:ON},'*');}catch(x){}}}
             else if('__rwEvenDb' in d&&e.source!==W&&typeof d.__rwEvenDb==='number')up(d.__rwEvenDb);});
+            if(W.parent!==W){try{W.parent.postMessage({__rwEvenAsk:1},'*');}catch(e){}}
             function release(it){
               it.src.disconnect();it.track.stop();it.hp.disconnect();
               if(it.v.volume===it.applied)it.v.volume=it.base;

@@ -76,7 +76,8 @@ final class Clips {
         }, "clips").start();
     }
 
-    private static String iso(long ms) {
+    /** "2026-01-31T18:05:00Z" (UTC), as Twitch's API and the stats export write a moment. */
+    static String iso(long ms) {
         java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.ROOT);
         f.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
         return f.format(new java.util.Date(ms));
@@ -179,29 +180,10 @@ final class Clips {
             int i = (int) Math.min(n - 1, Math.max(0, (x.atMs + x.lengthMs / 2) * n / durMs));
             c[i]++;
         }
-        float[] s = new float[n];
-        float max = 0;
-        for (int i = 0; i < n; i++) {
-            s[i] = (c[Math.max(0, i - 1)] + 2 * c[i] + c[Math.min(n - 1, i + 1)]) / 4f;
-            max = Math.max(max, s[i]);
-        }
+        float[] s = Hype.smooth(c); // the hype map's own smoothing and choice of moments
+        float max = Hype.max(s);
         if (max <= 0) return null;
-        List<Integer> tops = new ArrayList<>();
-        for (int i = 0; i < n; i++) {
-            boolean localMax = (i == 0 || s[i] >= s[i - 1]) && (i == n - 1 || s[i] > s[i + 1]);
-            if (localMax && c[i] >= 2) tops.add(i);
-        }
-        Collections.sort(tops, (x, y) -> Float.compare(s[y], s[x]));
-        boolean[] peak = new boolean[n];
-        List<Integer> kept = new ArrayList<>();
-        for (int i : tops) {
-            if (kept.size() >= 10) break;
-            boolean near = false;
-            for (int k : kept) if (Math.abs(k - i) < 3) near = true;
-            if (near) continue;
-            kept.add(i);
-            peak[i] = true;
-        }
+        boolean[] peak = Hype.peaks(s, i -> c[i] >= 2, 10);
         float[] levels = new float[n];
         int[] from = new int[n];
         for (int i = 0; i < n; i++) {

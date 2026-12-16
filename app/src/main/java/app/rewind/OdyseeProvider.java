@@ -28,9 +28,7 @@ final class OdyseeProvider extends Provider {
     private static final String COMMENTS = "https://comments.odysee.tv/api/v2";
 
     /** Who is live (one list for everything), kept briefly so a home refresh makes one request. */
-    private static final long LIVE_TTL_MS = 30_000;
-    private static List<JSONObject> liveCache;
-    private static long liveAt;
+    private static final Cached<List<JSONObject>> LIVE = new Cached<>(30_000);
 
     @Override
     Service service() {
@@ -86,9 +84,11 @@ final class OdyseeProvider extends Provider {
     }
 
     /** Every live stream on Odysee right now (api.odysee.live's list). */
-    private static synchronized List<JSONObject> liveList() throws IOException {
-        long now = System.currentTimeMillis();
-        if (liveCache != null && now - liveAt < LIVE_TTL_MS) return liveCache;
+    private static List<JSONObject> liveList() throws IOException {
+        return LIVE.get(OdyseeProvider::fetchLive);
+    }
+
+    private static List<JSONObject> fetchLive() throws IOException {
         JSONArray a = Http.getJsonObject(LIVE_ALL).optJSONArray("data");
         List<JSONObject> out = new ArrayList<>();
         for (int i = 0; a != null && i < a.length(); i++) {
@@ -98,8 +98,6 @@ final class OdyseeProvider extends Provider {
             out.add(o);
         }
         Collections.sort(out, (x, y) -> Long.compare(y.optLong("ViewerCount"), x.optLong("ViewerCount")));
-        liveCache = out;
-        liveAt = now;
         return out;
     }
 
@@ -261,9 +259,11 @@ final class OdyseeProvider extends Provider {
         return c;
     }
 
+    private static final java.util.regex.Pattern SITE_LINK = java.util.regex.Pattern.compile("(?i)^(https?://)?(www\\.)?odysee\\.com/");
+
     /** A channel by its name ("@Name" or "@Name:ab"). */
     Channel byName(String name) throws IOException {
-        String n = J.before(name.trim().replaceFirst("(?i)^(https?://)?(www\\.)?odysee\\.com/", ""), "/");
+        String n = J.linkName(name, SITE_LINK, "/");
         if (!n.startsWith("@")) n = "@" + n;
         try {
             String url = "lbry://" + n.replace(':', '#');

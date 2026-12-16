@@ -2,9 +2,6 @@ package app.rewind;
 
 import org.junit.Test;
 
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Paths;
 import java.util.List;
 
 import static org.junit.Assert.*;
@@ -24,7 +21,7 @@ public class KeyHintsTest {
     @Test
     public void translationsKeepTheirKeys() throws Exception {
         int checked = 0;
-        for (String line : Files.readAllLines(Paths.get("src/main/assets/i18n.tsv"), StandardCharsets.UTF_8)) {
+        for (String line : Sources.i18n().split("\n")) {
             String[] c = line.split("\t", -1);
             if (!c[0].matches("(?s)(OK|Hold OK|BACK|[◀▶▲▼ ]+|OK or BACK)  \\S.*")) continue;
             checked++;

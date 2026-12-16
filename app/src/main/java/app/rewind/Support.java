@@ -373,7 +373,7 @@ final class Support {
      * or "subscribed with Prime.", then " They've subscribed for 39 months, currently on…" for a resub. Group 1: the
      * tier (none: Prime); group 2: the months. Read here and, as is, by the page's own script (WebStream.TWITCH_EMOTES_JS).
      */
-    static final String PAGE_SUB = "^subscribed (?:at Tier ([1-3])|with Prime)\\.(?:\\s+They've subscribed for (\\d+) months?\\b.*)?$";
+    static final String PAGE_SUB = "^subscribed (?:at Tier ([1-3])|with Prime)\\.(?:\\s+They've subscribed for (\\d{1,4}) months?\\b.*)?$";
     private static final Pattern PAGE_SUB_RE = Pattern.compile(PAGE_SUB, Pattern.CASE_INSENSITIVE);
 
     /**
@@ -432,7 +432,7 @@ final class Support {
     static int tier(String plan) {
         if (plan == null || plan.isEmpty()) return -1;
         if (plan.equalsIgnoreCase("Prime")) return 0;
-        return plan.matches("[1-3]000") ? plan.charAt(0) - '0' : -1;
+        return plan.length() == 4 && plan.endsWith("000") && plan.charAt(0) >= '1' && plan.charAt(0) <= '3' ? plan.charAt(0) - '0' : -1;
     }
 
     static String bits(long bits) {
@@ -615,7 +615,8 @@ final class Support {
         return dollars ? PAID_ICON + " $" + n : PAID_ICON + " " + n + " LBC";
     }
 
-    private static String num(long n) {
+    /** A count with thousands apart, the same in chat and in Chat stats: "12,345". */
+    static String num(long n) {
         return String.format(Locale.US, "%,d", n);
     }
 }

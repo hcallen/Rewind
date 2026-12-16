@@ -35,14 +35,16 @@ final class J {
         return 0;
     }
 
-    /** "2.76K", "1,234", "3.1M" → number. */
+    private static final java.util.regex.Pattern COUNT = java.util.regex.Pattern.compile("([\\d.,]+)\\s*([KMB])?", java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern DURATION_PART = java.util.regex.Pattern.compile("(\\d+)([HhMmSsDd])");
+
     /**
      * A count as sites write it, words around it allowed: "1,234", "1.2K", "3,4 M watching", "17K watching". Without a
      * unit, separators are thousands; with one, the separator is the decimal point.
      */
     static long count(String s) {
         if (s == null) return 0;
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("([\\d.,]+)\\s*([KMB])?", java.util.regex.Pattern.CASE_INSENSITIVE).matcher(s);
+        java.util.regex.Matcher m = COUNT.matcher(s);
         if (!m.find()) return 0;
         String n = m.group(1);
         String unit = m.group(2) == null ? "" : m.group(2).toUpperCase(Locale.ROOT);
@@ -92,7 +94,7 @@ final class J {
     static long duration(String s) {
         if (s == null) return 0;
         long ms = 0;
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(\\d+)([HhMmSsDd])").matcher(s.replace("PT", "").replace("P", ""));
+        java.util.regex.Matcher m = DURATION_PART.matcher(s.replace("PT", "").replace("P", ""));
         while (m.find()) {
             long n = Long.parseLong(m.group(1));
             switch (Character.toLowerCase(m.group(2).charAt(0))) {
@@ -125,6 +127,22 @@ final class J {
     static String before(String s, String chars) {
         for (int i = 0; i < s.length(); i++) if (chars.indexOf(s.charAt(i)) >= 0) return s.substring(0, i);
         return s;
+    }
+
+    /**
+     * The name in a pasted name or link: without the site's address in front ({@code site}, matched at the start)
+     * and without whatever follows the first of {@code ends}. Null is empty.
+     */
+    static String linkName(String s, java.util.regex.Pattern site, String ends) {
+        return s == null ? "" : before(site.matcher(s.trim()).replaceFirst(""), ends);
+    }
+
+    private static final java.util.regex.Pattern NOT_SLUG = java.util.regex.Pattern.compile("[^a-z0-9]+");
+
+    /** A category as sites write it in links: lower case, with a "-" for everything that isn't a letter or digit, none at the ends. */
+    static String slug(String name) {
+        String s = NOT_SLUG.matcher(name.trim().toLowerCase(Locale.ROOT)).replaceAll("-");
+        return s.substring(s.startsWith("-") ? 1 : 0, s.endsWith("-") && s.length() > 1 ? s.length() - 1 : s.length());
     }
 
     /** Everything between each start and the first end after it. */
@@ -174,6 +192,13 @@ final class J {
     /** Short enough for a pop-up message: Android runs out of memory laying out a very long one. */
     static String brief(String s) {
         return s.length() <= 300 ? s : s.substring(0, 300) + "…";
+    }
+
+    /** Text for inside a JavaScript string in single quotes. */
+    static String escJs(String t) {
+        if (t == null) return "";
+        return t.replace("\\", "\\\\").replace("'", "\\'").replace("<", "\\x3c").replace("\"", "\\x22")
+                .replace("\r", "\\r").replace("\n", "\\n").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029");
     }
 
     /** Decodes the few HTML entities that appear in page text. */

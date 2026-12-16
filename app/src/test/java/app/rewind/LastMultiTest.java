@@ -52,6 +52,24 @@ public class LastMultiTest {
         assertNull(Store.lineupOf(old).sideBySide);
     }
 
+    /** A line-up saved by an earlier build, written out by hand: renaming a key in both directions would lose every saved one. */
+    @Test
+    public void readsALineupAsSaved() throws Exception {
+        Store.Lineup l = Store.lineupOf(new JSONObject("{\"name\":\"Evening\",\"focus\":true,\"chatSide\":\"right\",\"sideBySide\":false,"
+                + "\"channels\":[{\"service\":\"RUMBLE\",\"id\":\"77\",\"login\":\"starchess\",\"name\":\"StarChess\",\"avatar\":\"https://example.com/a.png\"}]}"));
+        assertEquals("Evening", l.name);
+        assertTrue(l.focus);
+        assertEquals("right", l.chatSide);
+        assertEquals(Boolean.FALSE, l.sideBySide);
+        assertEquals(1, l.channels.size());
+        Channel c = l.channels.get(0);
+        assertEquals(Service.RUMBLE, c.service);
+        assertEquals("77", c.id);
+        assertEquals("starchess", c.login);
+        assertEquals("StarChess", c.name);
+        assertEquals("https://example.com/a.png", c.avatar);
+    }
+
     /** Line-ups say how two streams sit. */
     @Test
     public void labelSaysSideBySide() {

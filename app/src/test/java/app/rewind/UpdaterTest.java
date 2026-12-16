@@ -1,5 +1,8 @@
 package app.rewind;
 
+import java.io.IOException;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.Test;
 
 import static org.junit.Assert.*;
@@ -14,5 +17,50 @@ public class UpdaterTest {
         assertEquals(0, Updater.compare("1.0", "1.0.0"));
         assertTrue(Updater.compare("0.10.13", "0.9.20") > 0);
         assertTrue(Updater.compare("1.0.1", "1.0.0") > 0);
+    }
+
+    private static JSONObject asset(String name, String url, long size) throws Exception {
+        return new JSONObject().put("name", name).put("browser_download_url", url).put("size", size);
+    }
+
+    /** GitHub's answer for a newer release: its version, notes, and the Rewind.apk asset even when another APK is listed first. */
+    @Test
+    public void newerReleaseOffersRewindApk() throws Exception {
+        JSONObject o = new JSONObject().put("tag_name", "v1.2.0").put("body", "- Faster chat")
+                .put("assets", new JSONArray()
+                        .put(asset("notes.txt", "https://example.com/notes.txt", 10))
+                        .put(asset("debug.apk", "https://example.com/debug.apk", 99))
+                        .put(asset("Rewind.apk", "https://example.com/Rewind.apk", 1_200_000)));
+        Updater.Release r = Updater.releaseFrom(o, "1.1.1");
+        assertEquals("1.2.0", r.version);
+        assertEquals("- Faster chat", r.notes);
+        assertEquals("https://example.com/Rewind.apk", r.apkUrl);
+        assertEquals(1_200_000, r.size);
+    }
+
+    @Test
+    public void sameOrOlderReleaseOffersNothing() throws Exception {
+        JSONObject apk = new JSONObject().put("assets", new JSONArray().put(asset("Rewind.apk", "https://example.com/Rewind.apk", 1)));
+        assertNull(Updater.releaseFrom(new JSONObject(apk.toString()).put("tag_name", "v1.1.1"), "1.1.1"));
+        assertNull(Updater.releaseFrom(new JSONObject(apk.toString()).put("tag_name", "1.0.0"), "1.1.1"));
+        assertNull(Updater.releaseFrom(new JSONObject(apk.toString()), "1.1.1")); // no tag at all
+    }
+
+    /** A release published before its APK was uploaded (or with only notes) says so rather than offering nothing to install. */
+    @Test
+    public void releaseWithoutApkSaysSo() throws Exception {
+        JSONObject o = new JSONObject().put("tag_name", "v2.0.0")
+                .put("assets", new JSONArray().put(asset("notes.txt", "https://example.com/n", 1)).put(asset("Rewind.apk", "", 5)));
+        IOException e = assertThrows(IOException.class, () -> Updater.releaseFrom(o, "1.1.1"));
+        assertTrue(e.getMessage().contains("2.0.0"));
+        assertThrows(IOException.class, () -> Updater.releaseFrom(new JSONObject().put("tag_name", "v2.0.0"), "1.1.1"));
+    }
+
+    /** Only some other APK in the release: that one is offered, as before. */
+    @Test
+    public void anyApkWhenNoRewindApk() throws Exception {
+        JSONObject o = new JSONObject().put("tag_name", "v1.1.2")
+                .put("assets", new JSONArray().put(asset("Rewind-1.1.2.apk", "https://example.com/r.apk", 7)));
+        assertEquals("https://example.com/r.apk", Updater.releaseFrom(o, "1.1.1").apkUrl);
     }
 }

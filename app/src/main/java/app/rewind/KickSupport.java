@@ -4,7 +4,6 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.util.LinkedHashSet;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
@@ -59,9 +58,9 @@ final class KickSupport implements AutoCloseable {
     }
 
     private void run() {
-        long backoffMs = 5000;
+        Workers.Backoff backoff = new Workers.Backoff(10_000, 120_000);
         long channel = 0, room = 0;
-        Seen seen = new Seen();
+        Seen seen = new Seen(SEEN);
         while (running()) {
             boolean heard = false;
             try {
@@ -79,9 +78,11 @@ final class KickSupport implements AutoCloseable {
                 // dropped or refused: try again in a moment
             }
             if (!running()) return;
-            backoffMs = heard || !needed() ? 5000 : Math.min(120_000, backoffMs * 2);
+            long waitMs = AGAIN_MS; // it worked (or isn't needed now): a short wait; refused: longer each time
+            if (heard || !needed()) backoff.worked();
+            else waitMs = backoff.next();
             try {
-                Thread.sleep(backoffMs);
+                Thread.sleep(waitMs);
             } catch (InterruptedException e) {
                 return;
             }
@@ -98,18 +99,16 @@ final class KickSupport implements AutoCloseable {
         boolean ready = false;
         try (WebSocketLite ws = new WebSocketLite(at[0], at[1], QUIET_MS)) {
             socket = ws;
-            boolean asked = false;
+            if (closed) return false; // closed while it was connecting: close() found no socket to shut
             while (running() && needed()) {
                 String msg = ws.receiveOrQuiet();
                 if (msg == null) {
-                    if (asked) break;
-                    ws.send("{\"event\":\"pusher:ping\",\"data\":{}}");
-                    asked = true;
+                    if (!ws.ask("{\"event\":\"pusher:ping\",\"data\":{}}")) break;
                     continue;
                 }
-                asked = false;
                 if (msg.contains(CHAT_LINE) && !msg.contains(RENEWED)) continue; // chat itself is read elsewhere: not worth parsing
-                JSONObject o = new JSONObject(msg);
+                JSONObject o = frame(msg);
+                if (o == null) continue; // one unreadable message: the feed itself is fine
                 String event = J.str(o, "event");
                 if (event.equals("pusher:connection_established")) {
                     for (String ch : new String[]{"chatrooms." + room + ".v2", "chatroom_" + room, "chatrooms." + room, "channel_" + channel})
@@ -133,6 +132,15 @@ final class KickSupport implements AutoCloseable {
             socket = null;
         }
         return ready;
+    }
+
+    /** One message of the feed as JSON; null for one that can't be read (it's skipped, the connection kept). */
+    static JSONObject frame(String msg) {
+        try {
+            return new JSONObject(msg);
+        } catch (JSONException e) {
+            return null;
+        }
     }
 
     /** {host, path} of the feed in Kick's answer; null when it offers none this can read. */
@@ -235,15 +243,8 @@ final class KickSupport implements AutoCloseable {
         }
     }
 
-    /** The last ones counted, so one sent twice counts once. */
-    static final class Seen {
-        private final LinkedHashSet<String> ids = new LinkedHashSet<>();
-
-        boolean first(String id) {
-            if (id.isEmpty()) return true;
-            if (!ids.add(id)) return false;
-            if (ids.size() > 500) ids.remove(ids.iterator().next());
-            return true;
-        }
-    }
+    /** The last ones counted are remembered ({@link Seen}), so one sent twice counts once. */
+    static final int SEEN = 500;
+    /** The wait before listening again after the feed worked. */
+    private static final long AGAIN_MS = 5000;
 }

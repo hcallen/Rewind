@@ -48,15 +48,15 @@ abstract class Provider {
         return null;
     }
 
+    /** How many channels a service is asked about together when each takes a request of its own. */
+    static final int AT_ONCE = 4;
+
     /** Live status for followed channels. Returns only those it could load. */
     List<Channel> refresh(List<Store.Followed> list) throws IOException {
-        List<Channel> out = new ArrayList<>();
-        for (Store.Followed f : list) {
-            try {
-                out.add(channel(f.id));
-            } catch (IOException ignored) {
-            }
-        }
+        List<java.util.concurrent.Callable<Channel>> asks = new ArrayList<>();
+        for (Store.Followed f : list) asks.add(() -> channel(f.id));
+        List<Channel> out = Workers.atOnce(AT_ONCE, asks);
+        out.removeIf(java.util.Objects::isNull);
         return out;
     }
 

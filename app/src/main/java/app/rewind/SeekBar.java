@@ -187,10 +187,6 @@ final class SeekBar extends LinearLayout {
         below.invalidate();
     }
 
-    void setTitle(String t) {
-        title.setText(t);
-    }
-
     /** Saved bookmark timestamps in ms, drawn as gold ticks along the seek bar. */
     void setBookmarks(List<Long> times) {
         marks = times == null ? new ArrayList<>() : new ArrayList<>(times);
