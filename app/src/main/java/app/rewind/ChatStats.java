@@ -231,12 +231,12 @@ final class ChatStats {
                         i -> store.setChatStatsKeep(options[i]),
                         () -> menu(source, past, back, startCounting).focusRow("Keep chat stats history"));
             }, false));
-            rows.add(Sheet.Row.heading(source.label + " · " + I18n.t("Stats to display")));
+            rows.add(Sheet.Row.heading("Stats to display")); // one switch per row for every service, as in Settings
             for (ChatMetric metric : ChatMetric.values()) {
                 if (!metric.availableDuring(source, past)) continue;
                 boolean enabled = store.chatMetricShown(source, metric);
                 rows.add(new Sheet.Row(metric.settingLabel(source), enabled ? "Shown" : "Hidden",
-                        () -> store.setChatMetricShown(source, metric, !enabled), true));
+                        () -> store.setChatMetricShown(metric, !enabled), true));
             }
         }).onBack(back);
     }
@@ -544,6 +544,14 @@ final class ChatStats {
         return t < 0 ? 1 : t;
     }
 
+    /**
+     * A sub given to someone, as Twitch's notices name it: by a viewer or anonymously. (A mass gift's own notice isn't:
+     * a notice for each of its gifts follows it.)
+     */
+    static boolean gift(String kind) {
+        return "subgift".equals(kind) || "anonsubgift".equals(kind);
+    }
+
     /** A Twitch USERNOTICE: sub, resub, subgift, raid … ; {@code plan}: the sub's tier. */
     synchronized void notice(String kind, int viewers, String plan) {
         scheduleCheckpoint();
@@ -551,7 +559,7 @@ final class ChatStats {
             subs++;
             if ("resub".equals(kind)) resubs++;
             subTier[tier(plan)]++;
-        } else if ("subgift".equals(kind)) {
+        } else if (gift(kind)) {
             gifts++;
             giftTier[tier(plan)]++;
         }
@@ -1482,7 +1490,7 @@ final class ChatStats {
         out.row("Support", supportText(iconed(fields), compact()));
     }
 
-    /** Support earnings: each kind of paid support with what it cost and about what the streamer gets after the cut. */
+    /** Support earnings: about what the streamer gets from each kind of paid support, after the cut. */
     private void earningsRow() {
         if (!display(ChatMetric.EARNINGS)) return;
         row(ChatMetric.EARNINGS, supportText(iconed(Earnings.parts(earnings(), compact())), compact())); // with the Support row's icons
@@ -1492,14 +1500,10 @@ final class ChatStats {
         List<Earnings.Item> out = new ArrayList<>();
         switch (service) {
             case TWITCH:
-                out.add(Earnings.tiers("Subs", subTier));
-                out.add(Earnings.tiers("Gifted subs", giftTier));
-                out.add(Earnings.units("Bits", bits, Earnings.BIT_WORTH));
+                out.addAll(Earnings.twitch(subTier, giftTier, bits));
                 break;
             case KICK:
-                out.add(Earnings.count("Subs", subs, Earnings.KICK_SUB_PRICE, Earnings.KICK_SUB_PAYOUT));
-                out.add(Earnings.count("Gifted subs", gifts, Earnings.KICK_SUB_PRICE, Earnings.KICK_SUB_PAYOUT));
-                out.add(Earnings.units("Kicks", kicks, Earnings.KICK_WORTH));
+                out.addAll(Earnings.kick(subs, gifts, kicks));
                 break;
             case YOUTUBE:
                 Earnings.shares(out, "Super Chats", paidChat.totals(), Earnings.YOUTUBE_SHARE);

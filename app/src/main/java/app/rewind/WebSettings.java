@@ -251,19 +251,10 @@ final class WebSettings {
                 cornerOpts(), s::chatStatsPosition, s::setChatStatsPosition);
         if (s.chatStats()) chat.ints("chatStatsKeep", SettingsActivity.label("chatStatsKeep"), SettingsActivity.note("chatStatsKeep"), ChatStatsHistory.KEEP,
                 ChatStatsHistory::keepLabel, s::chatStatsKeep, s::setChatStatsKeep);
-        if (s.chatStats()) {
-            List<Service> chatServices = ChatMetric.services();
-            if (!chatServices.isEmpty()) {
-                Service selected = s.chatStatsEditor(chatServices);
-                String[][] opts = new String[chatServices.size()][];
-                for (int i = 0; i < opts.length; i++) opts[i] = new String[]{chatServices.get(i).name(), chatServices.get(i).label};
-                chat.heading("Stats to display")
-                        .choice("chatStatsEditor", "Chat service", "Choose which stats to show for this service.",
-                                opts, selected::name, v -> s.setChatStatsEditor(Service.of(v)));
-                for (ChatMetric metric : ChatMetric.values()) if (metric.supported(selected))
-                    chat.bool(metric.key(selected), metric.settingLabel(selected), null,
-                            () -> s.chatMetricShown(selected, metric), on -> s.setChatMetricShown(selected, metric, on));
-            }
+        if (s.chatStats() && !ChatMetric.services().isEmpty()) {
+            chat.heading("Stats to display"); // one switch per row for every service, as on the TV
+            for (ChatMetric metric : ChatMetric.values()) if (!metric.shownIn().isEmpty())
+                chat.bool(metric.key(), metric.settingLabel(), metric.servicesNote(), () -> s.chatMetricShown(metric), on -> s.setChatMetricShown(metric, on));
         }
         chat.heading("Hidden chatters")
                 .text(Store.hiddenChattersKey(null), "All services", "Messages from these usernames never show. Type names separated by commas, then Save.",

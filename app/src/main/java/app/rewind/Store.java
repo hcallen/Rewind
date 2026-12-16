@@ -37,6 +37,7 @@ final class Store {
                     keepAccountFollows();
                     keepEndedLive();
                     trimRecent(); // lists from before they were kept to their row's size
+                    oneChatMetricSwitch();
                     migrated = true; // only now: a Store made meanwhile on another thread waits for the moves to finish
                 }
             }
@@ -509,22 +510,54 @@ final class Store {
         settings.edit().putBoolean("chatStatsShown", on).apply();
     }
 
-    /** The settings editor's service is independent of what is playing in each pane. */
-    Service chatStatsEditor(java.util.List<Service> services) {
-        Service selected = Service.tryOf(settings.getString("chatStatsEditor", ""));
-        return services.contains(selected) ? selected : services.get(0);
-    }
-
-    void setChatStatsEditor(Service service) {
-        settings.edit().putString("chatStatsEditor", service.name()).apply();
-    }
-
+    /** Whether the chat stats panel shows {@code metric} for {@code service}: one switch for every service that has it. */
     boolean chatMetricShown(Service service, ChatMetric metric) {
-        return metric.supported(service) && settings.getBoolean(metric.key(service), true);
+        return metric.supported(service) && chatMetricShown(metric);
     }
 
-    void setChatMetricShown(Service service, ChatMetric metric, boolean visible) {
-        if (metric.supported(service)) settings.edit().putBoolean(metric.key(service), visible).apply();
+    boolean chatMetricShown(ChatMetric metric) {
+        return settings.getBoolean(metric.key(), true);
+    }
+
+    void setChatMetricShown(ChatMetric metric, boolean visible) {
+        settings.edit().putBoolean(metric.key(), visible).apply();
+    }
+
+    /**
+     * Chat stats rows were switched per service ("chatMetric_KICK_SUBS"); now one switch covers them all
+     * ("chatMetric_SUBS"). Once: a row hidden for any service stays hidden (hiding was the only change anyone made:
+     * rows start shown), unless its new switch is already set; the old switches and the service chooser go.
+     */
+    private void oneChatMetricSwitch() {
+        SharedPreferences.Editor e = null;
+        java.util.Set<String> hide = new java.util.HashSet<>();
+        for (Map.Entry<String, ?> en : settings.getAll().entrySet()) {
+            String key = en.getKey();
+            if (!key.startsWith(ChatMetric.PREFIX) && !key.equals("chatStatsEditor")) continue;
+            ChatMetric metric = oldChatMetric(key);
+            if (metric == null && !key.equals("chatStatsEditor")) continue;
+            if (metric != null && Boolean.FALSE.equals(en.getValue())) hide.add(metric.key());
+            if (e == null) e = settings.edit();
+            e.remove(key);
+        }
+        if (e == null) return;
+        for (String key : hide) if (!settings.contains(key)) e.putBoolean(key, false);
+        e.apply();
+    }
+
+    /** The row an old per-service switch was for ("chatMetric_KICK_SUBS": SUBS); null for any other key. */
+    static ChatMetric oldChatMetric(String key) {
+        if (!key.startsWith(ChatMetric.PREFIX)) return null;
+        String rest = key.substring(ChatMetric.PREFIX.length());
+        for (Service s : Service.values()) {
+            if (!rest.startsWith(s.name() + "_")) continue;
+            try {
+                return ChatMetric.valueOf(rest.substring(s.name().length() + 1));
+            } catch (IllegalArgumentException unknown) {
+                return null;
+            }
+        }
+        return null;
     }
 
     /** How many streams' chat stats are kept in the history (0: none). */

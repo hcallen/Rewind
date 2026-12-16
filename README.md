@@ -72,7 +72,8 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 ### Chat stats
 - **Live panel:** chatters, message rate, top chatter, top emote and moderator actions, in the corner you choose, with chat on screen or hidden.
 - **Support:** Twitch new subs, resubs, bits and raids; Kick new subs, resubs, gifted subs, Kicks and hosts; YouTube memberships, Super Chats and Super Stickers; Rumble rants; and Odysee tips.
-- **Support earnings:** what viewers paid for each kind of support, and an estimate of what the streamer gets after the service's cut (a range for Twitch subs, whose cut varies by streamer; Bits and Kicks count at what the streamer gets).
+- **Support earnings:** an estimate of what the streamer gets from each kind of support after the service's cut (a range for Twitch subs, whose cut varies by streamer; gifted subs count as subs, Prime subs at the flat $2.25 Twitch pays, and Bits and Kicks at full value).
+- **Choose the rows:** one switch per stat, the same on every service that has it.
 - **Icons:** sub tiers, support and chatter roles wear the channel's own badges, or matching icons.
 - **Every stream in multi-view:** each one is counted, selected or not, so its stats are ready when you select it.
 - **History:** look back at your last 5 to 50 streams, or download them as JSON.

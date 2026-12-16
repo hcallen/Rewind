@@ -762,19 +762,10 @@ public class SettingsActivity extends Activity {
         if (store.chatStats() && store.chatStatsShown()) cornerRow("chatStatsPosition", store.chatStatsPosition(), store::setChatStatsPosition);
         if (store.chatStats()) choose(label("chatStatsKeep"), note("chatStatsKeep"), ChatStatsHistory.keepLabel(store.chatStatsKeep()),
                 names(ChatStatsHistory.KEEP, ChatStatsHistory::keepLabel), at(ChatStatsHistory.KEEP, store.chatStatsKeep()), i -> store.setChatStatsKeep(ChatStatsHistory.KEEP[i]));
-        if (store.chatStats()) {
-            java.util.List<Service> services = ChatMetric.services();
-            if (!services.isEmpty()) {
-                group("Stats to display");
-                Service selected = store.chatStatsEditor(services);
-                String[] labels = new String[services.size()];
-                for (int i = 0; i < labels.length; i++) labels[i] = services.get(i).label;
-                choose("Chat service", "Choose which stats to show for this service.", selected.label,
-                        labels, services.indexOf(selected), i -> store.setChatStatsEditor(services.get(i)));
-                for (ChatMetric metric : ChatMetric.values()) if (metric.supported(selected))
-                    toggle(metric.settingLabel(selected), null, store.chatMetricShown(selected, metric),
-                            on -> store.setChatMetricShown(selected, metric, on));
-            }
+        if (store.chatStats() && !ChatMetric.services().isEmpty()) {
+            group("Stats to display"); // one switch per row for every service: noted with the services that have it
+            for (ChatMetric metric : ChatMetric.values()) if (!metric.shownIn().isEmpty())
+                toggle(metric.settingLabel(), metric.servicesNote(), store.chatMetricShown(metric), on -> store.setChatMetricShown(metric, on));
         }
         group("Hidden chatters");
         hiddenChattersRow(null);

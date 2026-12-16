@@ -369,4 +369,59 @@ public class StoreTest {
         assertEquals("no picture yet: the channel's", "p.png", got.video.thumb);
         assertEquals("Chan 5", got.video.channelName);
     }
+
+    // ---- chat stats rows: one switch for every service
+
+    /** Hiding a row hides it for every service that has it; a service without the row never shows it. */
+    @Test
+    public void oneChatStatsSwitchCoversEveryService() {
+        assertTrue(store.chatMetricShown(Service.KICK, ChatMetric.SUBS)); // rows start shown
+        store.setChatMetricShown(ChatMetric.SUBS, false);
+        assertFalse(store.chatMetricShown(Service.KICK, ChatMetric.SUBS));
+        assertFalse(store.chatMetricShown(Service.TWITCH, ChatMetric.SUBS));
+        assertTrue(store.chatMetricShown(Service.TWITCH, ChatMetric.BITS)); // other rows untouched
+        store.setChatMetricShown(ChatMetric.SUBS, true);
+        assertTrue(store.chatMetricShown(Service.TWITCH, ChatMetric.SUBS));
+        assertFalse("YouTube has no subs row", store.chatMetricShown(Service.YOUTUBE, ChatMetric.SUBS));
+    }
+
+    /**
+     * Switches saved per service by earlier versions (and old backups) move once: a row hidden for any service stays
+     * hidden, rows left on stay shown, a switch already set the new way wins, and the old keys and the service chooser
+     * are dropped.
+     */
+    @Test
+    public void perServiceChatStatsSwitchesMoveToOne() {
+        FakePrefs settings = app.file("settings");
+        settings.edit().putBoolean("chatMetric_KICK_SUBS", false).putBoolean("chatMetric_TWITCH_SUBS", true)
+                .putBoolean("chatMetric_TWITCH_BITS", true).putBoolean("chatMetric_TWITCH_TOP_EMOTE", false)
+                .putBoolean("chatMetric_RUMBLE_SUPPORT", false).putBoolean("chatMetric_SUPPORT", true)
+                .putString("chatStatsEditor", "KICK").commit();
+        Store moved = FakePrefs.store(app);
+        assertFalse(moved.chatMetricShown(Service.TWITCH, ChatMetric.SUBS)); // hidden on Kick before: hidden everywhere
+        assertFalse(moved.chatMetricShown(Service.KICK, ChatMetric.TOP_EMOTE)); // a row with an underscore in its name
+        assertTrue(moved.chatMetricShown(Service.TWITCH, ChatMetric.BITS));
+        assertTrue("set the new way already", moved.chatMetricShown(Service.RUMBLE, ChatMetric.SUPPORT));
+        for (String key : settings.getAll().keySet()) {
+            assertNull(key, Store.oldChatMetric(key));
+            assertFalse(key, key.equals("chatStatsEditor"));
+        }
+        assertEquals(ChatMetric.TOP_EMOTE, Store.oldChatMetric("chatMetric_YOUTUBE_TOP_EMOTE"));
+        assertNull(Store.oldChatMetric("chatMetric_TOP_EMOTE"));
+        assertNull(Store.oldChatMetric("chatMetric_KICK_NOPE"));
+    }
+
+    /** Settings name each row once for every service, noting which services have it where not all do. */
+    @Test
+    public void chatStatsSettingsRowsNameTheirServices() {
+        assertEquals("Raids and hosts", ChatMetric.RAIDS.settingLabel());
+        assertEquals("Rants and tips", ChatMetric.SUPPORT.settingLabel());
+        assertEquals("Hosts", ChatMetric.RAIDS.settingLabel(Service.KICK)); // the player's menu names its own service's
+        assertEquals("Kick, Twitch", ChatMetric.SUBS.servicesNote());
+        assertEquals("YouTube", ChatMetric.SUPER_CHATS.servicesNote());
+        assertNull("every service with a chat has it", ChatMetric.CHATTERS.servicesNote());
+        Provider.setShown(Service.KICK, false); // a hidden service isn't named
+        assertEquals("Twitch", ChatMetric.SUBS.servicesNote());
+        assertTrue(ChatMetric.KICKS.shownIn().isEmpty()); // so Settings leaves the row out
+    }
 }

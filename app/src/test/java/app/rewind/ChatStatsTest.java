@@ -76,7 +76,6 @@ public class ChatStatsTest {
         assertFalse(ChatMetric.TOP_EMOTE.supported(Service.ODYSEE));
         assertFalse(ChatMetric.ROLES.supported(Service.VAUGHN));
         assertTrue(ChatMetric.ROLES.supported(Service.RUMBLE));
-        assertNotEquals(ChatMetric.TOP_CHATTER.key(Service.KICK), ChatMetric.TOP_CHATTER.key(Service.TWITCH));
     }
 
     /** Totals saved by an earlier build, written out by hand: amounts kept as text add up exactly, per currency. */

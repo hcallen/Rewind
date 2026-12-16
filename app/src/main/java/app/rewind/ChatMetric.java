@@ -3,7 +3,10 @@ package app.rewind;
 import java.util.ArrayList;
 import java.util.List;
 
-/** One switch per overlay row. The player, TV settings and phone page share these capabilities. */
+/**
+ * One switch per overlay row, the same for every service (it shows wherever the service has it). The player, TV
+ * settings and phone page share these capabilities.
+ */
 enum ChatMetric {
     CHATTERS("Chatters"), MESSAGES("Messages"), BUSIEST("Busiest moment"),
     TOP_CHATTER("Top chatter"), TOP_EMOTE("Top emote"), ROLES("Of chatters"),
@@ -61,8 +64,15 @@ enum ChatMetric {
         }
     }
 
-    String key(Service s) {
-        return PREFIX + s.name() + "_" + name();
+    String key() {
+        return PREFIX + name();
+    }
+
+    /** The row's name in Settings, where one switch covers every service: "Raids and hosts", not one of them. */
+    String settingLabel() {
+        if (this == SUPPORT) return "Rants and tips";
+        if (this == RAIDS) return "Raids and hosts";
+        return label;
     }
 
     String settingLabel(Service s) {
@@ -70,6 +80,25 @@ enum ChatMetric {
         if (this == SUPPORT && s == Service.RUMBLE) return "Rants";
         if (this == RAIDS && s == Service.KICK) return "Hosts";
         return label;
+    }
+
+    /** The shown services with a chat that have this row, in order. */
+    List<Service> shownIn() {
+        List<Service> out = new ArrayList<>();
+        for (Service s : services()) if (supported(s)) out.add(s);
+        return out;
+    }
+
+    /**
+     * Under the row's switch in Settings: the services that have it ("Twitch, Kick"), or null where every service
+     * with a chat does.
+     */
+    String servicesNote() {
+        List<Service> mine = shownIn();
+        if (mine.size() == services().size()) return null;
+        StringBuilder b = new StringBuilder();
+        for (Service s : mine) b.append(b.length() == 0 ? "" : ", ").append(s.label);
+        return b.toString();
     }
 
     static List<Service> services() {
