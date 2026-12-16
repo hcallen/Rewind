@@ -239,15 +239,18 @@ abstract class StreamView {
     static final String SEEK_HINT = "OK  pause  ·  ◀ ▶  seek  ·  Hold OK  options";
     /** With several streams ◀ ▶ move between them, as for live ones: Rewind & fast-forward is in the options. */
     static final String MULTI_SEEK_HINT = "OK  pause  ·  Hold OK  options";
+    /** Paused: OK plays (also a live stream's bar, {@link LiveBar#hint}). */
+    static final String PAUSED_HINT = "OK  play  ·  Hold OK  options", PAUSED_SEEK_HINT = "OK  play  ·  ◀ ▶  seek  ·  Hold OK  options";
     static final String SEEKING_HINT = "◀ ▶  move"; // the banner above says OK finishes
 
     /** The keys under this past stream's bar, as things are now. */
     String seekHint() {
-        return seekHint(host.seeking(this), several());
+        return seekHint(host.seeking(this), several(), pausedSign != null && pausedSign.shown());
     }
 
-    static String seekHint(boolean seeking, boolean several) {
-        return seeking ? SEEKING_HINT : several ? MULTI_SEEK_HINT : SEEK_HINT;
+    /** Paused, OK plays: said as the live bar says it ({@link LiveBar#hint}). */
+    static String seekHint(boolean seeking, boolean several, boolean paused) {
+        return seeking ? SEEKING_HINT : several ? (paused ? PAUSED_HINT : MULTI_SEEK_HINT) : paused ? PAUSED_SEEK_HINT : SEEK_HINT;
     }
 
     /**
@@ -394,6 +397,24 @@ abstract class StreamView {
     /** The Sleep timer row, the same in every menu; Back from its choices goes to {@code back}. */
     static Sheet.Row sleepRow(Activity a, Runnable back) {
         return new Sheet.Row("🌙  Sleep timer", SleepTimer.label(), () -> Ui.choiceSheet(a, "Sleep timer", SleepTimer.choices(), SleepTimer.choiceIndex(), SleepTimer::set, back), false);
+    }
+
+    // ---------------- the paused sign ----------------
+
+    /** The big sign over a paused stream ({@link PausedSign}); each player makes its own and says when it shows. */
+    PausedSign pausedSign;
+
+    /** Makes the paused sign over the picture ({@code over}, in {@code root}), standing in for {@code under} while it shows. */
+    final void addPausedSign(FrameLayout root, java.util.function.Supplier<View> over, View... under) {
+        pausedSign = new PausedSign(a, over, under);
+        root.addView(pausedSign, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    /** Puts the paused sign up or takes it down. */
+    final void showPaused(boolean on) {
+        if (pausedSign == null || pausedSign.shown() == (on && !released)) return;
+        pausedSign.show(on && !released);
+        rehint(); // a past stream's bar says what OK does now
     }
 
     // ---------------- audio only ----------------

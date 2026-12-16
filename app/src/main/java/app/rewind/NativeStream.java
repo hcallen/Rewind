@@ -237,6 +237,7 @@ final class NativeStream extends StreamView {
         message.setGravity(Gravity.CENTER);
         message.setVisibility(View.GONE);
         root.addView(message, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        addPausedSign(root, () -> surface, spinner, startText);
 
         FrameLayout.LayoutParams bottom = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
         if (video == null) {
@@ -371,6 +372,7 @@ final class NativeStream extends StreamView {
                         if (snapshot && d != C.TIME_UNSET && at > d - 10_000) player.seekTo(onPicture(Math.max(0, d - 10_000), false));
                         if (!growing() && speed != 1f) setSpeed(speed);
                         showOverlay();
+                        if (!player.getPlayWhenReady()) main.removeCallbacks(hideOverlay); // paused while it loaded: the bar stays, as for any pause
                     }
                 }
                 if (state == Player.STATE_ENDED) {
@@ -382,6 +384,11 @@ final class NativeStream extends StreamView {
                     else if (snapshot && video.live) caughtUpOrEnded();
                     else finished();
                 }
+            }
+
+            @Override
+            public void onEvents(Player p, Player.Events events) {
+                syncPaused();
             }
 
             @Override
@@ -618,9 +625,12 @@ final class NativeStream extends StreamView {
         if (liveRetry != null) main.removeCallbacks(liveRetry);
         spinner.setVisibility(View.VISIBLE);
         message.setVisibility(View.GONE);
-        livePaused = false;
+        if (attempt == 0) { // a retry while it loads keeps a pause pressed meanwhile
+            livePaused = false;
+            liveBar.setPaused(false);
+        }
         liveLagMs = 0;
-        liveBar.setPaused(false);
+        syncPaused();
         final Channel c0 = channel;
         io.execute(() -> {
             Channel c = null;
@@ -666,7 +676,7 @@ final class NativeStream extends StreamView {
                 }
                 player.setMediaItem(mediaItem(ch.playUrl));
                 player.prepare();
-                if (started) player.play();
+                if (started && !livePaused) player.play(); // paused while it loaded: it loads, and waits for OK
                 if (recovery.attempts == 0) showOverlay();
                 fetchLiveRec(ch);
             });
@@ -680,7 +690,7 @@ final class NativeStream extends StreamView {
     }
 
     private void pauseLive() {
-        if (livePaused || player == null || channel == null || !channel.live || livePlayStartMs == 0) {
+        if (livePaused || player == null || channel == null || !channel.live || message.getVisibility() == View.VISIBLE) {
             showOverlay();
             return;
         }
@@ -688,12 +698,14 @@ final class NativeStream extends StreamView {
         long behind = player.getCurrentLiveOffset();
         if (behind == C.TIME_UNSET || behind < 0) behind = 15_000 + liveLagMs;
         livePausedWall = System.currentTimeMillis();
+        // Also while it still loads: the spot is where live was then (worked out from the clock), so playing carries on from there.
         livePausedAt = began > 0 ? Math.max(0, livePausedWall - began - behind) : -1;
         livePaused = true;
         player.pause();
         saveLive();
         liveBar.setPaused(true);
         showOverlay();
+        syncPaused();
     }
 
     /** Carries on from the pause: from what the player still has, else from the stream's recording, else at live. */
@@ -715,6 +727,7 @@ final class NativeStream extends StreamView {
         livePaused = false;
         liveBar.setPaused(false);
         showOverlay();
+        syncPaused();
     }
 
     @Override
@@ -831,7 +844,8 @@ final class NativeStream extends StreamView {
         else player.setMediaItem(mediaItem(url), startMs);
         player.setPlaybackSpeed(speed);
         player.prepare();
-        player.play();
+        // Plays as it was told: it starts out playing, and a pause pressed while the address was looked up, or
+        // before a retry after an error, holds.
     }
 
     /** The start is set once the playlist is in: only then is it known which part of the stream it holds. */
@@ -1053,7 +1067,7 @@ final class NativeStream extends StreamView {
         boolean playing = player.isPlaying();
         String state = pendingSeekMs >= 0 ? (pendingSeekMs > pos ? "▶▶ " : "◀◀ ") + Ui.clock(Math.abs(pendingSeekMs - pos))
                 : atLiveEdge() ? "LIVE" : video.live && playing ? "LIVE · " + Ui.clock(Math.max(0, liveEdgeMs() - pos)) + " behind"
-                : player.getPlaybackState() == Player.STATE_ENDED ? "FINISHED" : !playing && startApplied ? "PAUSED" : "";
+                : player.getPlaybackState() == Player.STATE_ENDED ? "FINISHED" : ""; // paused: the big sign says so (PausedSign)
         seekBar.update(pos, pendingSeekMs, dur, state, video.live ? I18n.f("%s so far", Ui.clock(dur)) : Ui.clock(dur));
     }
 
@@ -1221,6 +1235,23 @@ final class NativeStream extends StreamView {
         startText.setVisibility(View.GONE);
         message.setText(s);
         message.setVisibility(View.VISIBLE);
+        syncPaused();
+    }
+
+    /** The big paused sign: up while paused by you (also while it loads), down once it ended or failed. */
+    private void syncPaused() {
+        if (player == null) return;
+        // A paused live stream's player error is left for playing again (onPlayerError): it's still paused, not failed.
+        boolean failed = message.getVisibility() == View.VISIBLE || (player.getPlayerError() != null && !livePaused);
+        showPaused(signShown(video == null, player.getPlayWhenReady(), livePaused, player.getPlaybackState() == Player.STATE_ENDED, failed));
+    }
+
+    /**
+     * Whether the paused sign shows: a live stream while you paused it (its player is also stopped while it loads again
+     * after you pressed play), a past stream while told not to play; neither once ended or failed.
+     */
+    static boolean signShown(boolean live, boolean playWhenReady, boolean livePaused, boolean ended, boolean failed) {
+        return (live ? livePaused : !playWhenReady) && !ended && !failed;
     }
 
     private void fitVideo(VideoSize s) {
@@ -1259,6 +1290,7 @@ final class NativeStream extends StreamView {
                     if (!centerLongPressed) {
                         if (message.getVisibility() == View.VISIBLE) {
                             recovery.reset();
+                            player.play(); // OK to try again: it plays
                             playVideo();
                         } else togglePlay();
                     }

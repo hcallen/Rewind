@@ -757,6 +757,7 @@ final class WebStream extends StreamView {
         cl.addView(coverText, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         cover.addView(cl, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
         root.addView(cover, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        addPausedSign(root, () -> web, cl);
 
         if (video != null) {
             overlay = new SeekBar(a, video, SEEK_HINT);
@@ -919,7 +920,8 @@ final class WebStream extends StreamView {
     void setMuted(boolean m) {
         stats.changed();
         muted = m;
-        js("m.muted=" + m + ";if(!" + m + "&&m.volume<0.05)m.volume=1;", "r.mute&&r.mute(" + m + ");");
+        boolean q = m || holdingFirst; // silent while it loads to its first picture (holdFirstFrame)
+        js("m.muted=" + q + ";if(!" + q + "&&m.volume<0.05)m.volume=1;", "r.mute&&r.mute(" + q + ");");
     }
 
     /**
@@ -1006,7 +1008,7 @@ final class WebStream extends StreamView {
         found = false;
         warm = false; // stuck: a whole new page, not just another channel in the same player
         cover.setVisibility(View.VISIBLE);
-        coverText.setText(I18n.t("Loading…"));
+        coverSays(I18n.t("Loading…"));
         openedAt = SystemClock.uptimeMillis();
         load(0);
     }
@@ -1388,7 +1390,8 @@ final class WebStream extends StreamView {
                 : video.live && pendingSeekMs < 0 && !paused ? "LIVE · " + Ui.clock(liveEdgeMs() - posMs) + " behind"
                 : ended ? "FINISHED"
                 : pendingSeekMs >= 0 ? (pendingSeekMs > posMs ? "▶▶ " : "◀◀ ") + Ui.clock(Math.abs(pendingSeekMs - posMs))
-                : paused && found && readyState > 0 ? (!userPaused && readyState < 3 ? "LOADING…" : "PAUSED") : ""; // after a seek the page waits for the video, not you
+                : paused && found && readyState > 0 && !userPaused && readyState < 3 ? "LOADING…" // after a seek the page waits for the video, not you
+                : ""; // paused: the big sign says so (PausedSign)
         long total = video.live ? Math.max(durMs, liveEdgeMs()) : durMs;
         overlay.update(posMs, pendingSeekMs, total, state,
                 video.live ? I18n.f("%s so far", Ui.clock(liveEdgeMs())) : durMs > 0 ? Ui.clock(durMs) : "");
@@ -1505,6 +1508,18 @@ final class WebStream extends StreamView {
         }
         boolean wasPaused = paused;
         if (isStream) paused = o.optBoolean("p", true);
+        if (holdingFirst) {
+            js("m.muted=true;", "r.mute&&r.mute(true);"); // silent until it stops (a page made since starts with its sound)
+            if (firstFrameIn(found, readyState, o.optBoolean("played", true), ad)) { // paused while it loaded: its first picture is in
+                holdFirstFrame(false);
+                pausePage();
+                paused = true;
+            }
+        } else if (holdPause(userPaused, found, paused, readyState, ad, ended)) { // paused, and the page started again by itself
+            pausePage();
+            paused = true;
+        }
+        syncPaused();
         stats.changed();
         if (health.shown()) {
             StreamHealth.State state = ended ? StreamHealth.State.ENDED
@@ -1557,7 +1572,7 @@ final class WebStream extends StreamView {
                 // short, the stream is over and this is now an ordinary past stream (except 24/7 YouTube DVR).
                 boolean yt247 = video.service == Service.YOUTUBE && durMs > 11 * 3600_000L;
                 if (video.live && !yt247 && video.startedAt > 0 && liveEdgeMs() - durMs > 5 * 60_000) video.live = false;
-                if (twitchVodPage) web.evaluateJavascript("(function(){var m=window.__ktv&&window.__ktv.main;if(m){m.muted=" + muted + ";if(m.volume<0.05)m.volume=1;" + TWITCH_PLAY_JS + "(m,true);}})()", null);
+                if (twitchVodPage) web.evaluateJavascript("(function(){var m=window.__ktv&&window.__ktv.main;if(m){m.muted=" + (muted || holdingFirst) + ";if(m.volume<0.05)m.volume=1;" + TWITCH_PLAY_JS + "(m," + (!userPaused || holdingFirst) + ");}})()", null);
                 if (speed != 1f) setSpeed(speed);
                 if (twitchVodPage || quality() > 0) applyQuality();
                 if (video.live && durMs > 0 && startMs > durMs - 10_000) {
@@ -1601,7 +1616,7 @@ final class WebStream extends StreamView {
             cover.setVisibility(View.GONE);
             showOverlay();
         }
-        if (!waitingForSwitch && !playing && cover.getVisibility() == View.VISIBLE) passGate();
+        if (gateDue(waitingForSwitch, playing, loading(), userPaused && !holdingFirst)) passGate(); // loading to its first picture: helped along
         if (video == null) {
             // The bar's timer leaves it up while paused; a slow autoplay starts later, so time it again from then.
             if (wasPaused && !paused && liveBar != null && liveBar.getVisibility() == View.VISIBLE) {
@@ -1753,7 +1768,7 @@ final class WebStream extends StreamView {
         positionTrusted = false;
         found = false;
         cover.setVisibility(View.VISIBLE);
-        coverText.setText(I18n.t("Loading…"));
+        coverSays(I18n.t("Loading…"));
         openedAt = SystemClock.uptimeMillis();
         load(posMs);
     }
@@ -1835,10 +1850,12 @@ final class WebStream extends StreamView {
         positionTrusted = false;
         pendingSeekMs = -1;
         userPaused = false;
+        holdFirstFrame(false);
+        syncPaused();
         found = false;
         overlay.setVisibility(View.GONE);
         cover.setVisibility(View.VISIBLE);
-        coverText.setText(I18n.f("Loading the stream at %s…", Ui.clock(ms)));
+        coverSays(I18n.f("Loading the stream at %s…", Ui.clock(ms)));
         openedAt = SystemClock.uptimeMillis();
         load(ms);
     }
@@ -1850,20 +1867,25 @@ final class WebStream extends StreamView {
     }
 
     private void pauseLive() {
-        if (livePaused || channel == null || !channel.live || !everPlayed || cover.getVisibility() == View.VISIBLE) {
+        if (livePaused || channel == null || !channel.live) {
             showOverlay();
             return;
         }
         long began = channel.liveStartedAt > 0 ? channel.liveStartedAt : liveRec != null ? liveRec.startedAt : 0;
         livePausedWall = System.currentTimeMillis();
+        // Worked out from the clock, so also while it loads (or loads again): playing carries on from this spot.
         livePausedAt = began > 0 ? Math.max(0, livePausedWall - began - 15_000 - liveLagMs) : -1;
         livePaused = true;
-        pauseVideo();
-        paused = true;
+        if (loading()) holdFirstFrame(true); // it loads on to its first picture, then stops there
+        else {
+            pauseVideo();
+            paused = true;
+        }
         userPaused = true;
         saveLive();
         liveBar.setPaused(true);
         showOverlay();
+        syncPaused();
         getReady();
     }
 
@@ -1887,7 +1909,14 @@ final class WebStream extends StreamView {
         userPaused = false;
         paused = false;
         liveBar.setPaused(false);
+        holdFirstFrame(false);
+        loadWaitFromNow();
+        if (waitingForSwitch) { // its deadline passed while paused (it doesn't retry then): it gets another
+            main.removeCallbacks(switchDeadline);
+            main.postDelayed(switchDeadline, 10_000);
+        }
         showOverlay();
+        syncPaused();
         if (!liveGone) return;
         liveGone = false; // back to live: its player loads again
         web.setVisibility(View.VISIBLE);
@@ -1903,15 +1932,103 @@ final class WebStream extends StreamView {
         else play();
     }
 
+    /** The page is still loading (its black cover is up). */
+    private boolean loading() {
+        return cover != null && cover.getVisibility() == View.VISIBLE;
+    }
+
+    /** The big paused sign: up while you paused it (also while it loads), not once it ended or the loading screen says it's stuck. */
+    private void syncPaused() {
+        showPaused(signShown(userPaused, ended, ad, loading() && helpShown));
+    }
+
+    /** Whether the paused sign shows: paused by you, not ended, no ad playing, and not over the words saying the stream isn't starting. */
+    static boolean signShown(boolean userPaused, boolean ended, boolean ad, boolean stuck) {
+        return userPaused && !ended && !ad && !stuck;
+    }
+
+    /** The loading screen says the stream isn't starting (passGate); cleared whenever it says it's loading again. */
+    private boolean helpShown;
+
+    /** The loading screen says it's loading (again). */
+    private void coverSays(String text) {
+        coverText.setText(text);
+        helpShown = false;
+    }
+
+    /**
+     * Whether the page plays though you paused it, and is paused again: a pause pressed while it loaded (the site's
+     * player starts itself once it's there). Only with a picture playing (readyState 3+): YouTube's live player, paused,
+     * keeps loading and says it isn't paused.
+     */
+    static boolean holdPause(boolean userPaused, boolean found, boolean pagePaused, int readyState, boolean ad, boolean ended) {
+        return userPaused && found && !pagePaused && readyState >= 3 && !ad && !ended;
+    }
+
+    /**
+     * Whether the loading screen helps the page along (Twitch's gate taps, then "This stream isn't starting"): only while
+     * it's meant to start. Paused by you while it loads, it's waiting for you, not stuck.
+     */
+    static boolean gateDue(boolean waitingForSwitch, boolean playing, boolean loading, boolean userPaused) {
+        return !waitingForSwitch && !playing && loading && !userPaused;
+    }
+
+    /**
+     * Paused while it loads: it loads on, silent, until its first picture shows, and stops there (rather than staying
+     * black); false: that's over (its sound as it was).
+     */
+    private boolean holdingFirst;
+
+    private void holdFirstFrame(boolean on) {
+        if (holdingFirst == on) return;
+        holdingFirst = on;
+        if (on) js("m.muted=true;", "r.mute&&r.mute(true);");
+        else setMuted(muted);
+    }
+
+    /** Pauses the page's video; on Twitch's past-stream page with its own button (the page undoes changes behind its back). */
+    private void pausePage() {
+        js(TWITCH_PLAY_JS + "(m,false);", "r.pause();");
+    }
+
+    /** The first picture of a page paused while it loaded is in: a frame to show (Twitch's embed: it has played), no ad. */
+    static boolean firstFrameIn(boolean found, int readyState, boolean played, boolean ad) {
+        return found && readyState >= 2 && played && !ad;
+    }
+
+    /** Played again while it still loads: the wait before it's called stuck counts from now, not from before the pause. */
+    private void loadWaitFromNow() {
+        if (loading() && openedAt > 0) openedAt = SystemClock.uptimeMillis();
+    }
+
+    /** Paused as the keys see it: while loading, what you chose; after that, what the page says. */
+    static boolean pausedForKeys(boolean loading, boolean userPaused, boolean pagePaused) {
+        return loading ? userPaused : pagePaused;
+    }
+
     private void togglePlay() {
         if (video == null) {
             toggleLive();
             return;
         }
+        if (loading()) { // nothing to pause yet: it loads on to its first picture and stops there (see onPoll)
+            userPaused = !userPaused;
+            holdFirstFrame(userPaused);
+            if (userPaused) cancelLiveSwitch();
+            else {
+                loadWaitFromNow();
+                play();
+            }
+            stats.changed();
+            syncPaused();
+            return;
+        }
         if (ended && video != null) {
             seekTo(0);
+            userPaused = false;
             play();
             ended = false;
+            syncPaused();
             return;
         }
         if (paused) play();
@@ -1919,6 +2036,7 @@ final class WebStream extends StreamView {
         paused = !paused;
         userPaused = paused;
         stats.changed();
+        syncPaused();
         if (userPaused) cancelLiveSwitch();
         if (paused) {
             save();
@@ -1969,6 +2087,7 @@ final class WebStream extends StreamView {
                 posMs = 0;
                 positionTrusted = true;
                 save();
+                userPaused = false;
                 play(); // starts playing, as on every player
             }, false));
             if (maps != null) maps.rows(rows);
@@ -2015,6 +2134,7 @@ final class WebStream extends StreamView {
             // the site's own reason where it gave one (YouTube: "This live stream recording is not available")
             String why = video != null && video.unplayable != null && !video.unplayable.isEmpty() ? video.service.label + ": " + video.unplayable : "";
             coverText.setText(why.isEmpty() ? I18n.t("This stream isn't starting · Hold OK for options") : why + "  ·  " + I18n.t("Hold OK for options"));
+            helpShown = true;
         }
     }
 
@@ -2060,10 +2180,7 @@ final class WebStream extends StreamView {
                         showOptions();
                     }
                 } else {
-                    if (!centerLongPressed) {
-                        if (cover.getVisibility() == View.VISIBLE) return true;
-                        togglePlay();
-                    }
+                    if (!centerLongPressed) togglePlay(); // also while it loads: a pause then holds once it plays
                     centerLongPressed = false;
                 }
                 return true;
@@ -2071,8 +2188,9 @@ final class WebStream extends StreamView {
             case KeyEvent.KEYCODE_MEDIA_PLAY:
             case KeyEvent.KEYCODE_MEDIA_PAUSE:
                 if (down && e.getRepeatCount() == 0) {
-                    if (k == KeyEvent.KEYCODE_MEDIA_PLAY && !paused) return true;
-                    if (k == KeyEvent.KEYCODE_MEDIA_PAUSE && paused) return true;
+                    boolean now = pausedForKeys(loading(), userPaused, paused);
+                    if (k == KeyEvent.KEYCODE_MEDIA_PLAY && !now) return true;
+                    if (k == KeyEvent.KEYCODE_MEDIA_PAUSE && now) return true;
                     togglePlay();
                 }
                 return true;
@@ -2181,8 +2299,10 @@ final class WebStream extends StreamView {
                 play(); // it was playing when the screen went away (a QR code, the phone page): it carries on
                 paused = false;
             } else {
+                userPaused = !ended; // away too long to play on: it waits for you, as a pause of yours does
                 overlay.setVisibility(View.VISIBLE);
                 updateOverlay();
+                syncPaused();
             }
             playOnResume = false;
         }

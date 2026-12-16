@@ -14,7 +14,7 @@ final class LiveBar extends LinearLayout {
     private final Store store;
     private final Runnable fromStart, touched, multi;
     private TextView first;
-    private TextView pauseBadge, hint;
+    private TextView hint;
     private boolean paused;
 
     LiveBar(Activity a, ImageLoader images, Store store, Runnable fromStart, Runnable multi, Runnable touched) {
@@ -30,11 +30,10 @@ final class LiveBar extends LinearLayout {
         setBackground(Ui.bottomShade());
     }
 
-    /** Says the stream is paused, and that OK plays it. */
+    /** Paused: the hint says OK plays it (the big sign over the picture says it's paused). */
     void setPaused(boolean on) {
         if (paused == on) return;
         paused = on;
-        if (pauseBadge != null) pauseBadge.setVisibility(on ? VISIBLE : GONE);
         showHint();
     }
 
@@ -56,11 +55,11 @@ final class LiveBar extends LinearLayout {
 
     /** What the keys do on a live stream's bar; null with several streams (multi-view's own bar says it). */
     static String hint(boolean paused, boolean several) {
-        return several ? null : paused ? "OK  play  ·  Hold OK  options" : "OK  pause  ·  Hold OK  options";
+        return several ? null : paused ? StreamView.PAUSED_HINT : StreamView.MULTI_SEEK_HINT; // the same words as a past stream's bar
     }
 
     void show(Channel c) {
-        pauseBadge = hint = null;
+        hint = null;
         removeAllViews();
         LinearLayout top = new LinearLayout(a);
         top.setOrientation(HORIZONTAL);
@@ -70,27 +69,17 @@ final class LiveBar extends LinearLayout {
         info.setOrientation(VERTICAL);
         info.setPadding(Ui.dp(a, 16), 0, 0, 0);
         TextView nm = Ui.rawText(a, c.name, 22, Ui.TEXT, true);
-        // A long name gets cut short rather than pushing the service and "Paused" off a narrow pane;
-        // where there's hardly room for both, "Paused" matters more than the service.
+        // A long name gets cut short rather than pushing the service off a narrow pane.
         LinearLayout name = new LinearLayout(a) {
             @Override
             protected void onMeasure(int widthSpec, int heightSpec) {
-                int room = MeasureSpec.getSize(widthSpec), free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
                 if (MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED) {
-                    int rest = room, chipWidth = 0;
+                    int rest = MeasureSpec.getSize(widthSpec), free = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
                     for (int i = 1; i < getChildCount(); i++) {
                         android.view.View v = getChildAt(i);
-                        if (i > 1 && v.getVisibility() == GONE) continue;
                         v.measure(free, free);
                         LayoutParams lp = (LayoutParams) v.getLayoutParams();
-                        int width = v.getMeasuredWidth() + lp.leftMargin + lp.rightMargin;
-                        rest -= width;
-                        if (i == 1) chipWidth = width;
-                    }
-                    if (getChildCount() > 2) {
-                        boolean tight = paused && rest < Ui.dp(a, 90);
-                        getChildAt(1).setVisibility(tight ? GONE : VISIBLE);
-                        if (tight) rest += chipWidth;
+                        rest -= v.getMeasuredWidth() + lp.leftMargin + lp.rightMargin;
                     }
                     nm.setMaxWidth(Math.max(Ui.dp(a, 40), rest));
                 }
@@ -102,11 +91,6 @@ final class LiveBar extends LinearLayout {
         nm.setEllipsize(TextUtils.TruncateAt.END);
         name.addView(nm);
         name.addView(Ui.serviceChip(a, c.service, 11), Ui.gap(a));
-        if (c.live) {
-            pauseBadge = Ui.text(a, "Paused", 14, Ui.ACCENT, true);
-            pauseBadge.setVisibility(paused ? VISIBLE : GONE);
-            name.addView(pauseBadge, Ui.gap(a));
-        }
         info.addView(name);
         if (!c.liveTitle.isEmpty()) {
             TextView t = Ui.rawText(a, c.liveTitle, 15, Ui.TEXT, false);

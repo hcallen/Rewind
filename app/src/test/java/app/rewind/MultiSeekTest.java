@@ -31,9 +31,14 @@ public class MultiSeekTest {
 
     @Test
     public void hintSaysWhatTheArrowsDo() {
-        assertEquals("OK  pause  ·  ◀ ▶  seek  ·  Hold OK  options", StreamView.seekHint(false, false)); // one stream
-        assertEquals("OK  pause  ·  Hold OK  options", StreamView.seekHint(false, true)); // several: no ◀ ▶ seek
-        assertEquals("◀ ▶  move", StreamView.seekHint(true, true)); // moving through it from its options
+        assertEquals("OK  pause  ·  ◀ ▶  seek  ·  Hold OK  options", StreamView.seekHint(false, false, false)); // one stream
+        assertEquals("OK  pause  ·  Hold OK  options", StreamView.seekHint(false, true, false)); // several: no ◀ ▶ seek
+        assertEquals("◀ ▶  move", StreamView.seekHint(true, true, false)); // moving through it from its options
+        // paused, OK plays (as the live bar says it)
+        assertEquals("OK  play  ·  ◀ ▶  seek  ·  Hold OK  options", StreamView.seekHint(false, false, true));
+        assertEquals("OK  play  ·  Hold OK  options", StreamView.seekHint(false, true, true));
+        assertEquals(LiveBar.hint(true, false), StreamView.seekHint(false, true, true));
+        assertEquals("◀ ▶  move", StreamView.seekHint(true, false, true));
     }
 
     /** Both players use the hint when their bar shows; the screen asks the shared rule; the options offer the way to seek. */

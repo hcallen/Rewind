@@ -81,6 +81,7 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 ### Made for a remote
 - **Key hints** on screen show what each button does where you are.
 - **Hold OK** for options, on a tile or while you watch.
+- **Clear pause:** a large pause symbol shows over a paused stream or replay, even one paused while it loads; a live stream carries on from where you paused.
 - **Preload channels:** keeps live channels ready for quick switching.
 - **Automatic recovery:** frozen streams are retried.
 - **Low memory mode:** lighter on older TVs and sticks.
