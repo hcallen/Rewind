@@ -219,9 +219,6 @@ public class MainActivity extends Activity {
         if (b == null && Intent.ACTION_MAIN.equals(getIntent().getAction())) {
             openStartScreen();
             main.postDelayed(() -> {
-                if (!gone() && hasWindowFocus()) Stats.weeklyRecap(this);
-            }, 2500);
-            main.postDelayed(() -> {
                 if (!gone()) Updater.checkDaily(this, io);
                 Importer.repairNames();
             }, 6000);

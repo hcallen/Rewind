@@ -1,6 +1,5 @@
 package app.rewind;
 
-import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
@@ -215,15 +214,6 @@ final class Stats {
         return new String[][]{dates, labels};
     }
 
-    /** Week id: year and week of the year (weeks start on Monday). */
-    static String week(long t) {
-        Calendar c = Calendar.getInstance();
-        c.setFirstDayOfWeek(Calendar.MONDAY);
-        c.setMinimalDaysInFirstWeek(4);
-        c.setTimeInMillis(t);
-        return c.getWeekYear() + "-W" + c.get(Calendar.WEEK_OF_YEAR);
-    }
-
     private static synchronized void addSession() {
         pendingSessions++;
     }
@@ -231,7 +221,6 @@ final class Stats {
     private static synchronized void add(Item it, long ms) {
         long now = System.currentTimeMillis();
         bump("day:" + day(now), ms);
-        bump("week:" + week(now), ms);
         bump("svc:" + it.service.name(), ms);
         bump("kind:" + it.kind, ms);
         int hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
@@ -241,7 +230,6 @@ final class Stats {
         bump("total", ms);
         if (!it.channelKey.isEmpty()) {
             bump("ch:" + it.channelKey, ms);
-            bump("wch:" + week(now) + "|" + it.channelKey, ms);
             if (!it.channelName.isEmpty()) names.put("chn:" + it.channelKey, it.channelName);
         }
         // Per service: Kick's "Just Chatting" and Twitch's are told apart ("cat:" alone, from before, has no service).
@@ -265,11 +253,9 @@ final class Stats {
         if (pendingSessions > 0) e.putInt("sessions", p.getInt("sessions", 0) + pendingSessions);
         if (!p.contains("since")) e.putLong("since", System.currentTimeMillis());
         if (netLast >= 0) e.putLong("net:last", netLast).putLong("net:boot", System.currentTimeMillis() - SystemClock.elapsedRealtime());
-        // Weekly channel totals are only needed for the recap: keep the last few weeks.
         String oldestDay = day(System.currentTimeMillis() - 15 * 86_400_000L);
-        String keep1 = week(System.currentTimeMillis()), keep2 = week(System.currentTimeMillis() - 7 * 86_400_000L);
         for (String k : p.getAll().keySet()) {
-            if (k.startsWith("wch:") && !k.startsWith("wch:" + keep1 + "|") && !k.startsWith("wch:" + keep2 + "|")) e.remove(k);
+            if (retired(k)) e.remove(k);
             // Days split by service only colour the two-week charts.
             if (k.startsWith("dsvc:") || k.startsWith("net:dsvc:")) {
                 int a = k.indexOf(':', 4) + 1, b = k.indexOf('|');
@@ -699,7 +685,15 @@ final class Stats {
         return n;
     }
 
-        // ---------------- daily reminder and weekly recap ----------------
+    // ---------------- daily reminder ----------------
+
+    /**
+     * What the weekly recap kept (week totals, each channel's week, the week it last showed), from before the stats
+     * opened only when asked for: dropped when the stats are saved and when a backup is restored.
+     */
+    static boolean retired(String key) {
+        return key.equals("recapFor") || key.startsWith("week:") || key.startsWith("wch:");
+    }
 
     /** Hours of watching a day before a reminder; 0 = off. */
     static int reminderHours() {
@@ -718,35 +712,6 @@ final class Stats {
         if (p.getLong("day:" + today, 0) < h * 3_600_000L) return;
         p.edit().putString("remindedOn", today).apply();
         Ui.notice(Provider.app, "⏰ " + I18n.f("You've watched %s today", Stats.time(p.getLong("day:" + today, 0))));
-    }
-
-    /** Once a week, on the first visit: a short look back at last week. */
-    static void weeklyRecap(Activity a) {
-        SharedPreferences p = prefs();
-        long now = System.currentTimeMillis();
-        String thisWeek = week(now), lastWeek = week(now - 7 * 86_400_000L);
-        if (thisWeek.equals(p.getString("recapFor", ""))) return;
-        p.edit().putString("recapFor", thisWeek).apply();
-        long total = p.getLong("week:" + lastWeek, 0);
-        if (total < 10 * 60_000) return;
-        long before = p.getLong("week:" + week(now - 14 * 86_400_000L), 0);
-        String topKey = "";
-        long topMs = 0;
-        for (Map.Entry<String, ?> x : p.getAll().entrySet()) {
-            if (x.getKey().startsWith("wch:" + lastWeek + "|") && x.getValue() instanceof Long && (Long) x.getValue() > topMs) {
-                topMs = (Long) x.getValue();
-                topKey = x.getKey().substring(x.getKey().indexOf('|') + 1);
-            }
-        }
-        final String top = topKey;
-        final long topTime = topMs;
-        Sheet.show(a, "Your week on Rewind", rows -> {
-            rows.add(new Sheet.Row("⏱  " + I18n.f("%s watched", time(total)), before > 0 ? I18n.f(total >= before ? "Up %s on the week before" : "Down %s on the week before", time(Math.abs(total - before))) : null, () -> {
-            }, true));
-            if (!top.isEmpty()) rows.add(new Sheet.Row(I18n.f("🏆  Most watched: %s", channelName(top)), time(topTime), () -> {
-            }, true));
-            rows.add(new Sheet.Row("📊  See all your stats", null, () -> a.startActivity(new android.content.Intent(a, StatsActivity.class)), false));
-        });
     }
 
     /**

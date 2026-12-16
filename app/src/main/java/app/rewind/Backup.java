@@ -63,6 +63,7 @@ final class Backup {
                 String type = v.getString("t");
                 Object raw = v.get("v");
                 if (!valid(f, k, type, raw)) throw new Exception("Invalid value in " + f);
+                if (f.equals("stats") && Stats.retired(k)) continue;
                 if (f.equals("progress")) new JSONObject((String) raw);
                 if (f.equals("follows") && (k.equals("local") || k.equals("groups"))) new JSONArray((String) raw);
                 // Never replace a key on this TV with an empty one (older backups saved blanks).
