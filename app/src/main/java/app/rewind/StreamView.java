@@ -20,6 +20,8 @@ import java.util.concurrent.Executors;
 abstract class StreamView {
     /** The player screen around the streams. */
     interface Host {
+        boolean started();
+
         /** How many streams are showing. */
         int count();
 
@@ -77,7 +79,7 @@ abstract class StreamView {
                 : new WebStream(a, host, box, store, c, v, startMs, atLive);
         if (v == null) {
             ON_SCREEN.add(view);
-            view.main.postDelayed(view.endCheck, 5000);
+            view.updateEndChecks();
         }
         return view;
     }
@@ -107,7 +109,37 @@ abstract class StreamView {
 
     /** How often a live stream on screen checks that it's still live; a "no" is checked again sooner. */
     private static final long END_CHECK_MS = 60_000, RECHECK_MS = 15_000;
-    private int notLive;
+    /** A result must belong to the current uninterrupted stretch of visible playback. */
+    static final class EndChecks {
+        private int generation;
+        private boolean active;
+        private int notLive;
+
+        boolean change(boolean started, String mode) {
+            boolean enabled = started && !LiveEnd.OFF.equals(mode);
+            if (enabled == active) return false;
+            active = enabled;
+            generation++;
+            notLive = 0;
+            return true;
+        }
+
+        int ticket() { return generation; }
+        boolean accepts(int ticket) { return active && ticket == generation; }
+        int record(boolean live) { return notLive = live ? 0 : notLive + 1; }
+    }
+
+    private final EndChecks checks = new EndChecks();
+    private boolean pendingEnd;
+
+    void updateEndChecks() {
+        if (released || endSeen || video() != null) return;
+        if (!checks.change(host.started(), store.liveEnd())) return;
+        if (!checks.active) main.removeCallbacks(endCheck);
+        else if (pendingEnd) liveEnded();
+        else main.postDelayed(endCheck, 5000);
+    }
+
     private boolean endSeen, checkedOnce;
     private final Runnable endCheck = this::checkLiveEnd;
     /** Streams that may be showing, for raid news. */
@@ -126,11 +158,11 @@ abstract class StreamView {
      * can't always tell: a site's player may just show its own offline screen.) Only while Rewind is on screen.
      */
     private void checkLiveEnd() {
-        if (released || endSeen) return;
+        if (released || endSeen || !checks.active) return;
         final Channel c = channel();
         String mode = store.liveEnd();
         if (c == null || !c.live || !a.hasWindowFocus() || LiveEnd.OFF.equals(mode)) {
-            notLive = 0;
+            checks.record(true);
             main.postDelayed(endCheck, END_CHECK_MS);
             return;
         }
@@ -143,6 +175,7 @@ abstract class StreamView {
                 return;
             }
         }
+        int ticket = checks.ticket();
         io.execute(() -> {
             boolean live;
             try {
@@ -153,11 +186,12 @@ abstract class StreamView {
             }
             final boolean stillLive = live;
             main.post(() -> {
+                if (!checks.accepts(ticket)) return;
                 if (released || endSeen || channel() != c) {
                     if (!released && !endSeen) main.postDelayed(endCheck, checkEvery(c));
                     return;
                 }
-                notLive = stillLive ? 0 : notLive + 1;
+                int notLive = checks.record(stillLive);
                 if (notLive >= 2) liveEnded();
                 else main.postDelayed(endCheck, notLive > 0 ? RECHECK_MS : checkEvery(c));
             });
@@ -173,6 +207,10 @@ abstract class StreamView {
     void liveEnded() {
         Channel c = channel();
         if (released || endSeen || c == null || video() != null) return;
+        if (!host.started()) {
+            pendingEnd = !LiveEnd.OFF.equals(store.liveEnd());
+            return;
+        }
         endSeen = true;
         main.removeCallbacks(endCheck);
         LiveEnd.offer(this, c);

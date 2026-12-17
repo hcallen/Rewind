@@ -33,6 +33,20 @@ public class SettingsScreensTest {
         Stats.OldCategories.reset();
     }
 
+    @Test public void closingChoiceOrSelectingCheckedValueLeavesPaneAndSettingAlone() {
+        StringBuilder calls = new StringBuilder();
+        SettingsActivity.Choice choice = new SettingsActivity.Choice(2,
+                index -> calls.append("set ").append(index), () -> calls.append(" refresh"));
+        choice.close();
+        assertEquals("", calls.toString());
+        choice.select(2);
+        choice.close();
+        assertEquals("", calls.toString());
+        choice.select(0);
+        choice.close();
+        assertEquals("set 0 refresh", calls.toString());
+    }
+
     // ---------------- settings only where a shown service can use them ----------------
 
     private static boolean offered(String id, Service... shown) {

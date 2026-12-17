@@ -56,6 +56,8 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
     private boolean focusLayout;
     private boolean allMuted;
     private boolean started;
+
+    @Override public boolean started() { return started; }
     /** Device status: one panel for the screen, with the highlighted stream's panels. */
     private DevicePanel device;
     private TextView hint;
@@ -563,6 +565,8 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
     private static final String COLUMN_NOTE_IN_PAGE = "Twitch shows this past stream's chat in its own player: watch it full screen to see the chat";
     /** The column's side or width changed in a stream's chat options. */
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener columnPrefs = (sp, key) -> {
+        if ("liveEnd".equals(key) || key == null)
+            for (Pane pane : panes) if (pane.s != null) pane.s.updateEndChecks();
         if (chatFilterKey(key)) main.post(() -> {
             for (Pane pane : panes) if (pane.s != null && !pane.s.released) pane.s.refreshChatFilters();
         });
@@ -1740,6 +1744,7 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
         device.started(true);
         for (Pane p : panes) {
             p.s.resume();
+            p.s.updateEndChecks();
             p.s.resetProgress();
         }
         main.removeCallbacks(preload);
@@ -1760,7 +1765,10 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
         ChatLayout.clearColumn(chatColumn); // other screens place their chat as usual
         main.removeCallbacks(watchdog);
         NowOnTv.clearNow(this);
-        for (Pane p : panes) p.s.pause();
+        for (Pane p : panes) {
+            p.s.updateEndChecks();
+            p.s.pause();
+        }
     }
 
     /** No Rewind screen shows (also when another of Rewind's screens covered this one first): the decoders go. */

@@ -12,6 +12,12 @@ import static org.junit.Assert.*;
 
 /** Crash reports carry what's needed to find the cause, and nothing that names what was watched. */
 public class CrashReportTest {
+    @Test public void stripsUserInfoAndHostOnlySecrets() {
+        for (String url : new String[]{"https://example.org?q=private", "https://example.org#private",
+                "https://user:private@example.org/path", "https://example.org?q=a@b"})
+            assertEquals("https://example.org/…", Crashes.withoutLinks(url));
+    }
+
 
     private static Map<String, String> header() {
         Map<String, String> h = new LinkedHashMap<>();

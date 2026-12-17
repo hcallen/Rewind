@@ -79,6 +79,10 @@ final class ImageLoader {
         return tag instanceof String && ((String) tag).startsWith(url + "@");
     }
 
+    static boolean deferRetry(boolean cached, Long failedAt, long now) {
+        return !cached && failedAt != null && now - failedAt < 60_000;
+    }
+
     void load(final String url, final ImageView iv, final int requested) {
         load(url, iv, requested, false);
     }
@@ -94,14 +98,15 @@ final class ImageLoader {
             if (old != null) old.remove(iv);
         }
         iv.setTag(key);
+        Bitmap hit = cache.get(key);
         Long failedAt = url == null ? null : failed.get(url);
-        if (url == null || url.isEmpty() || (failedAt != null && now - failedAt < 60_000)) {
+        if (url == null || url.isEmpty() || deferRetry(hit != null, failedAt, now)) {
             iv.setImageDrawable(null);
             if (failedAt != null) missing.put(iv, new Object[]{url, requested});
             return;
         }
-        Bitmap hit = cache.get(key);
         if (hit != null) {
+            missing.remove(iv);
             iv.setImageBitmap(hit);
             return;
         }

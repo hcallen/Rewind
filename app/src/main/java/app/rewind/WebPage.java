@@ -502,7 +502,7 @@ function nowRow(s,several){var d=document.createElement('div'),top=document.crea
  var sub=document.createElement('p');sub.className='muted';sub.style.margin='4px 0 0';sub.textContent=(s.channel&&s.channel!=s.title?s.channel+' · ':'')+s.service+(s.live?' · LIVE':'');
  d.appendChild(top);d.appendChild(sub);return d}
 var nowKey='';
-function pollNow(){fetch(K+'/now',{cache:'no-store'}).then(function(r){return r.json()}).then(function(o){
+function pollNow(){return fetch(K+'/now',{cache:'no-store'}).then(function(r){return r.json()}).then(function(o){
  var b=$('nowBox');b.hidden=!o.watching;
  if(o.watching){var list=o.streams&&o.streams.length?o.streams:[o],k=JSON.stringify(list);
   if(k!=nowKey){nowKey=k;var rows=$('nowRows');rows.textContent='';list.forEach(function(s){rows.appendChild(nowRow(s,list.length>1))})}}
@@ -618,13 +618,28 @@ function twPoll(){clearTimeout(twT);fetch(K+'/twitch/state',{cache:'no-store'}).
  if(o.state=='waiting')twT=setTimeout(twPoll,2000)}).catch(function(){twT=setTimeout(twPoll,5000)})}
 function copyCode(){var c=$('twcode').textContent;if(navigator.clipboard)navigator.clipboard.writeText(c).then(function(){say('Code copied')});else say(c)}
 (function(o){if(o&&o.state=='waiting'&&$('twbox')){twShow(o);twPoll()}})({{TW_INITIAL}});
-var offline=false,next=0,lastStatus='';
-function lost(){if(!offline){offline=true;document.body.classList.add('off');$('cs').textContent='Reconnecting…';next=Date.now()+5000}}
-function poll(){fetch(K+'/status',{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.text()}).then(function(s){
- if(offline){location.reload();return}if(s&&s!=lastStatus){lastStatus=s;say(s)}pollNow()}).catch(function(){lost();next=Date.now()+5000})}
-setInterval(function(){if(offline){var left=Math.max(0,Math.ceil((next-Date.now())/1000));$('offt').textContent='Trying again in '+left+' s';if(left<=0){next=Date.now()+5000;poll()}}},500);
-setInterval(function(){if(!offline)poll()},5000);
-document.addEventListener('visibilitychange',function(){if(!document.hidden)poll()});
+var offline=false,next=0,lastStatus='',pollTimer,polling=false;
+function schedulePoll(){
+ clearTimeout(pollTimer);
+ if(document.hidden)return;
+ if(!offline){pollTimer=setTimeout(poll,5000);return}
+ var left=Math.max(0,Math.ceil((next-Date.now())/1000));
+ if(!left){poll();return}
+ var label='Trying again in '+left+' s';
+ if($('offt').textContent!=label)$('offt').textContent=label;
+ pollTimer=setTimeout(schedulePoll,1000)
+}
+function lost(){if(!offline){offline=true;document.body.classList.add('off');$('cs').textContent='Reconnecting…';next=Date.now()+5000;schedulePoll()}}
+function poll(){
+ clearTimeout(pollTimer);
+ if(document.hidden||polling)return;
+ polling=true;
+ fetch(K+'/status',{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.text()}).then(function(s){
+ if(document.hidden)return;
+ if(offline){location.reload();return}if(s&&s!=lastStatus){lastStatus=s;say(s)}return pollNow()
+ }).catch(function(){lost();next=Date.now()+5000}).then(function(){polling=false;schedulePoll()})
+}
+document.addEventListener('visibilitychange',poll);
 // ◀ ▶ ▲ ▼ sit low in most fonts: move each so its middle is at the middle of the capitals, measured in this font.
 var TRI=/[◀▶▲▼](?!\\uFE0F)/,triOff={};
 (function(){var c=document.createElement('canvas').getContext('2d');if(!c||!c.measureText)return;c.font='100px '+getComputedStyle(document.body).fontFamily;

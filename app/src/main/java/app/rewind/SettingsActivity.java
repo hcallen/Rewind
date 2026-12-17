@@ -484,7 +484,35 @@ public class SettingsActivity extends Activity {
     /** A setting with more than two choices: a sub-menu lists them all (current one ticked). */
     private void choose(String label, String note, String value, String[] names, int current, java.util.function.IntConsumer pick) {
         final int my = idx;
-        row(label, note, value + " ›", () -> Ui.choiceSheet(this, label.replaceAll("^[^\\p{L}]+", ""), names, current, pick, () -> rebuild(my)));
+        Choice choice = new Choice(current, pick, () -> rebuild(my));
+        row(label, note, value + " ›", () -> Ui.choiceSheet(this, label.replaceAll("^[^\\p{L}]+", ""), names, current, choice::select, choice::close));
+    }
+
+    static final class Choice {
+        private final int current;
+        private final java.util.function.IntConsumer pick;
+        private final Runnable refresh;
+        private boolean changed;
+
+        Choice(int current, java.util.function.IntConsumer pick, Runnable refresh) {
+            this.current = current;
+            this.pick = pick;
+            this.refresh = refresh;
+        }
+
+        void select(int index) {
+            if (index == current) return;
+            changed = true;
+            pick.accept(index);
+        }
+
+        void close() {
+            // Sheet.dismiss already restores focus when nothing changed.
+            if (changed) {
+                changed = false;
+                refresh.run();
+            }
+        }
     }
 
     private static int at(int[] steps, int v) {

@@ -111,6 +111,13 @@ public class EfficiencyTest {
         assertTrue(rows.same("recent", now));
     }
 
+    @Test public void anotherScreensCachedPictureOverridesLocalDownloadBackoff() {
+        assertTrue(ImageLoader.deferRetry(false, 1000L, 2000L));
+        assertFalse(ImageLoader.deferRetry(true, 1000L, 2000L));
+        assertFalse(ImageLoader.deferRetry(false, 1000L, 61000L));
+        assertFalse(ImageLoader.deferRetry(false, null, 2000L));
+    }
+
     @Test public void picturesThatFailedAreRetriedOnlyWhereStillWanted() {
         assertTrue(ImageLoader.belongs("https://example.com/a.jpg@240", "https://example.com/a.jpg"));
         assertTrue(ImageLoader.belongs("https://example.com/a.jpg@240s", "https://example.com/a.jpg")); // low memory

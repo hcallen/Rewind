@@ -210,7 +210,7 @@ final class Crashes {
     }
 
     private static final java.util.regex.Pattern LINK = java.util.regex.Pattern.compile(
-            "(https?://[^/\\s\"'<>]+)(?:/[^\\s\"'<>]*)?|([a-z][a-z0-9+.-]*://)[^\\s\"'<>]*", java.util.regex.Pattern.CASE_INSENSITIVE);
+            "(https?://)([^/?#\\s\"'<>]+)(?:[/?#][^\\s\"'<>]*)?|([a-z][a-z0-9+.-]*://)[^\\s\"'<>]*", java.util.regex.Pattern.CASE_INSENSITIVE);
 
     /**
      * Links in a text (Android's own errors quote the address they failed on) cut to their site, other kinds
@@ -220,7 +220,12 @@ final class Crashes {
         if (text.indexOf("://") < 0) return text;
         java.util.regex.Matcher m = LINK.matcher(text);
         StringBuffer out = new StringBuffer();
-        while (m.find()) m.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(m.group(1) != null ? m.group(1) + "/…" : m.group(2) + "…"));
+        while (m.find()) {
+            String authority = m.group(2);
+            String site = authority == null ? m.group(3)
+                    : m.group(1) + authority.substring(authority.lastIndexOf('@') + 1) + "/";
+            m.appendReplacement(out, java.util.regex.Matcher.quoteReplacement(site + "…"));
+        }
         return m.appendTail(out).toString();
     }
 

@@ -11,6 +11,11 @@ import static org.junit.Assert.assertTrue;
 
 /** Run the actual player wrapper offline with a deterministic Twitch player in Node.js. */
 public class EmbedTest {
+    @Test public void companionPolling() throws Exception {
+        String page = WebPage.PAGE;
+        runScript("/companion-poll.js", page.substring(page.indexOf("var offline="), page.indexOf("// ◀ ▶ ▲ ▼")));
+    }
+
     @Test
     public void twitchSwitching() throws Exception {
         String html = Embed.twitch("first", null, 0, false, 0);
