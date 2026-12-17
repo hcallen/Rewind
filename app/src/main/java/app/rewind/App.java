@@ -14,6 +14,20 @@ final class App implements Application.ActivityLifecycleCallbacks {
     /** Rewind screens that are started (on screen or about to be); a set can't drift like a count. */
     private static final java.util.Set<Activity> shown = java.util.Collections.synchronizedSet(
             java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
+    /** A screen that lets go of the TV's decoders (other apps need them) once no Rewind screen shows. */
+    interface Background {
+        void toBackground();
+    }
+
+    /** No Rewind screen shows any more: Home was pressed, another app opened, or the screensaver came on. */
+    private static final Runnable toBackground = () -> {
+        if (!shown.isEmpty()) return; // one came back meanwhile
+        java.util.List<Activity> open;
+        synchronized (App.language) {
+            open = new java.util.ArrayList<>(App.language.keySet());
+        }
+        for (Activity a : open) if (a instanceof Background && !a.isDestroyed()) ((Background) a).toBackground();
+    };
     /** The main thread's one shared handler. */
     static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Handler main = MAIN;
@@ -91,6 +105,8 @@ final class App implements Application.ActivityLifecycleCallbacks {
         if (shown.isEmpty()) {
             main.removeCallbacks(stopAll);
             main.postDelayed(stopAll, 20_000);
+            main.removeCallbacks(toBackground);
+            main.post(toBackground); // after the screen's own onStop (it pauses first)
         }
     }
 
@@ -117,7 +133,7 @@ final class App implements Application.ActivityLifecycleCallbacks {
         }
     }
 
-    /** The language generation each open screen was drawn in. */
+    /** The language generation each open screen was drawn in; its keys are every open Rewind screen. */
     private static final java.util.Map<Activity, Integer> language = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
 
     @Override

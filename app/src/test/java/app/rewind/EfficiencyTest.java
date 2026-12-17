@@ -212,13 +212,68 @@ public class EfficiencyTest {
 
         androidx.media3.common.TrackSelectionParameters start = new androidx.media3.common.TrackSelectionParameters.Builder()
                 .setMaxVideoSize(1288, 720).setMaxVideoBitrate(2_000_000).build();
-        assertSame(start, NativeStream.withAudio(start, true)); // nothing to change: no new selection
-        androidx.media3.common.TrackSelectionParameters off = NativeStream.withAudio(start, false);
+        assertSame(start, NativeStream.decoding(start, false, false, true)); // heard: nothing to change, no new selection
+        androidx.media3.common.TrackSelectionParameters off = NativeStream.decoding(start, false, true, true);
         assertTrue(off.disabledTrackTypes.contains(androidx.media3.common.C.TRACK_TYPE_AUDIO));
+        assertFalse(off.disabledTrackTypes.contains(androidx.media3.common.C.TRACK_TYPE_VIDEO)); // the picture still plays
         assertEquals(720, off.maxVideoHeight); // the pane's quality limits stay
         assertEquals(2_000_000, off.maxVideoBitrate);
-        assertSame(off, NativeStream.withAudio(off, false));
-        assertEquals(start, NativeStream.withAudio(off, true));
+        assertSame(off, NativeStream.decoding(off, false, true, true));
+        assertEquals(start, NativeStream.decoding(off, false, false, true));
+    }
+
+    // ---------------- decoders ----------------
+
+    private static androidx.media3.exoplayer.mediacodec.MediaCodecInfo codec(String name, String mime, boolean hardware) {
+        return androidx.media3.exoplayer.mediacodec.MediaCodecInfo.newInstance(name, mime, mime, null, hardware, !hardware, hardware, false, false);
+    }
+
+    private static List<String> names(List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> l) {
+        List<String> out = new java.util.ArrayList<>();
+        for (androidx.media3.exoplayer.mediacodec.MediaCodecInfo i : l) out.add(i.name);
+        return out;
+    }
+
+    /**
+     * Hardware decoders are tried first, whatever order the system lists them in; the software ones stay after them
+     * as the fallback for when every hardware decoder is taken (each group keeps the system's own order).
+     */
+    @Test public void hardwareDecodersFirstSoftwareAfter() {
+        List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> listed = Arrays.asList(
+                codec("c2.android.avc.decoder", "video/avc", false), codec("c2.vendor.avc.decoder", "video/avc", true),
+                codec("OMX.google.h264.decoder", "video/avc", false), codec("c2.vendor.avc.decoder.low_latency", "video/avc", true));
+        assertEquals(Arrays.asList("c2.vendor.avc.decoder", "c2.vendor.avc.decoder.low_latency", "c2.android.avc.decoder", "OMX.google.h264.decoder"),
+                names(NativeStream.decodersInOrder("video/avc", listed)));
+        assertTrue(NativeStream.decodersInOrder("video/avc", Collections.emptyList()).isEmpty());
+        // Sound decoders keep the order the system and Media3 gave (a vendor's sound decoder isn't pushed first).
+        List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> sound = Arrays.asList(
+                codec("c2.android.aac.decoder", "audio/mp4a-latm", false), codec("OMX.vendor.aac.decoder", "audio/mp4a-latm", true));
+        assertEquals(Arrays.asList("c2.android.aac.decoder", "OMX.vendor.aac.decoder"), names(NativeStream.decodersInOrder("audio/mp4a-latm", sound)));
+    }
+
+    // ---------------- background ----------------
+
+    /**
+     * With Rewind in the background a native player decodes neither picture nor sound, so the TV's decoders are free
+     * for other apps (it kept both before); back on screen it decodes as it did, at the same quality limits.
+     */
+    @Test public void inTheBackgroundNothingIsDecoded() {
+        androidx.media3.common.TrackSelectionParameters start = new androidx.media3.common.TrackSelectionParameters.Builder()
+                .setMaxVideoSize(1288, 720).setMaxVideoBitrate(2_000_000).build();
+        androidx.media3.common.TrackSelectionParameters away = NativeStream.decoding(start, true, false, false); // one stream, heard
+        assertTrue(away.disabledTrackTypes.contains(androidx.media3.common.C.TRACK_TYPE_VIDEO));
+        assertTrue(away.disabledTrackTypes.contains(androidx.media3.common.C.TRACK_TYPE_AUDIO));
+        assertEquals(720, away.maxVideoHeight);
+        assertEquals(2_000_000, away.maxVideoBitrate);
+        // Muted or not, beside others or not: nothing.
+        assertSame(away, NativeStream.decoding(away, true, true, true));
+        assertSame(away, NativeStream.decoding(away, true, false, true));
+        // Back on screen: picture and sound again, exactly as before.
+        assertEquals(start, NativeStream.decoding(away, false, false, false));
+        // A muted stream beside others comes back with its picture only.
+        androidx.media3.common.TrackSelectionParameters muted = NativeStream.decoding(away, false, true, true);
+        assertFalse(muted.disabledTrackTypes.contains(androidx.media3.common.C.TRACK_TYPE_VIDEO));
+        assertTrue(muted.disabledTrackTypes.contains(androidx.media3.common.C.TRACK_TYPE_AUDIO));
     }
 
     // ---------------- multi-view quality ----------------

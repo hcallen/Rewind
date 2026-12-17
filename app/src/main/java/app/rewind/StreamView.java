@@ -195,6 +195,13 @@ abstract class StreamView {
     /** The screen went away: save and pause. */
     abstract void pause();
 
+    /**
+     * Rewind went to the background (paused already): let go of the TV's decoders, which other apps need;
+     * {@link #resume} takes them again. A site player's WebView lets go of its own once it's paused and hidden.
+     */
+    void freeDecoders() {
+    }
+
     /** Saves, stops and frees everything. */
     abstract void release();
 

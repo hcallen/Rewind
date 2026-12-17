@@ -73,6 +73,7 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 - **Clear pause:** a large pause symbol; live streams carry on from where you paused.
 - **Quick and steady:** live channels preloaded for fast switching, and frozen streams retried.
 - **Low memory mode:** lighter on older TVs and sticks.
+- **Shares the TV's decoders:** hardware first, software when they're all busy, and none held in the background.
 - **Stream health and Device status:** quality, buffer, dropped frames, memory, CPU and network in a corner.
 
 ### Stats, languages and more

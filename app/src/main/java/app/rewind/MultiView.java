@@ -33,7 +33,7 @@ import java.util.concurrent.Future;
  * fills the screen or shares it. With several, the highlighted one has the sound, the keys and the
  * chat; arrows move between them, Back keeps the highlighted one full screen.
  */
-public class MultiView extends Activity implements StreamView.Host {
+public class MultiView extends Activity implements StreamView.Host, App.Background {
     static final String EXTRA_CHANNEL = "channel";
     static final String EXTRA_CHANNELS = "channels";
     static final String EXTRA_VIDEO = "video";
@@ -838,11 +838,18 @@ public class MultiView extends Activity implements StreamView.Host {
             final StreamView s = p.s;
             main.postDelayed(() -> {
                 if (s.released || isFinishing()) return;
-                s.begin();
-                if (!started) s.pause();
+                beginPane(s);
             }, delay);
             delay += WEB_STAGGER_MS;
         }
+    }
+
+    /** Starts a stream; with this screen away it waits paused, and with Rewind in the background it takes no decoders. */
+    private void beginPane(StreamView s) {
+        s.begin();
+        if (started) return;
+        s.pause();
+        if (inBackground) s.freeDecoders();
     }
 
     /** Adds a stream beside the others; it gets the highlight. */
@@ -853,8 +860,7 @@ public class MultiView extends Activity implements StreamView.Host {
         Pane p = newPane(c, v, startMs, false);
         active = panes.size() - 1;
         settle();
-        p.s.begin();
-        if (!started) p.s.pause();
+        beginPane(p.s);
     }
 
     /** Puts another stream in a pane's place. */
@@ -868,8 +874,7 @@ public class MultiView extends Activity implements StreamView.Host {
         old.release();
         p.s = StreamView.create(this, this, p.box, store, c, v, startMs, atLive);
         settle();
-        p.s.begin();
-        if (!started) p.s.pause();
+        beginPane(p.s);
     }
 
     /** Ui's openers land here while this screen is open: the highlighted stream changes in place. */
@@ -1729,6 +1734,7 @@ public class MultiView extends Activity implements StreamView.Host {
     protected void onStart() {
         super.onStart();
         started = true;
+        inBackground = false;
         lastPlayedAt = android.os.SystemClock.uptimeMillis(); // back on screen: awake again, for a while at least
         layout(); // the chat column again, if it's on
         device.started(true);
@@ -1756,6 +1762,16 @@ public class MultiView extends Activity implements StreamView.Host {
         NowOnTv.clearNow(this);
         for (Pane p : panes) p.s.pause();
     }
+
+    /** No Rewind screen shows (also when another of Rewind's screens covered this one first): the decoders go. */
+    @Override
+    public void toBackground() {
+        if (started) return;
+        inBackground = true; // streams started meanwhile (a stream's recording taking over) free theirs too
+        for (Pane p : panes) p.s.freeDecoders();
+    }
+
+    private boolean inBackground;
 
     @Override
     protected void onDestroy() {

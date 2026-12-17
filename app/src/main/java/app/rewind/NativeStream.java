@@ -310,6 +310,14 @@ final class NativeStream extends StreamView {
 
         store.evenVolume(); // read now: the audio thread only reads EvenVolume.on
         evenVolume = new EvenVolume.Renderers(a);
+        // Hardware decoders first; when they're all taken (other streams, other apps) or one fails to start, the next
+        // on the list is tried, down to the software ones, instead of the stream failing.
+        evenVolume.setMediaCodecSelector((mime, secure, tunneling) -> {
+            List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> all =
+                    androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling);
+            return decodersInOrder(mime, all);
+        });
+        evenVolume.setEnableDecoderFallback(true);
         ExoPlayer.Builder pb = new ExoPlayer.Builder(a, evenVolume)
                 .setTrackSelector(new androidx.media3.exoplayer.trackselection.DefaultTrackSelector(a, new PaneSelection(limit)));
         // Data used: the player counts what it downloads as it arrives (the stats ticker collects it).
@@ -345,7 +353,7 @@ final class NativeStream extends StreamView {
         applyQuality();
         player.setVolume(muted ? 0f : 1f);
         soundAskedAt = 0; // a stream starting isn't a pane being chosen
-        decodeAudio(decodesAudio(muted, several()));
+        decode();
         player.addAnalyticsListener(soundTimer);
         player.setVideoSurfaceView(surface);
         player.setPlayWhenReady(true);
@@ -490,7 +498,7 @@ final class NativeStream extends StreamView {
         stats.changed();
         muted = m;
         if (player == null) return;
-        decodeAudio(decodesAudio(m, several()));
+        decode();
         player.setVolume(m ? 0f : 1f);
     }
 
@@ -503,28 +511,53 @@ final class NativeStream extends StreamView {
         return !muted || !several;
     }
 
-    /** The same parameters with sound on or off; the very same object when nothing changes. */
-    static androidx.media3.common.TrackSelectionParameters withAudio(androidx.media3.common.TrackSelectionParameters p, boolean on) {
-        if (p.disabledTrackTypes.contains(C.TRACK_TYPE_AUDIO) != on) return p;
-        return p.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, !on).build();
+    /**
+     * The same parameters, decoding what's needed: nothing while Rewind is in the background ({@code away}: its
+     * decoders are let go, for other apps), else the picture, and the sound as {@link #decodesAudio} says. The very
+     * same object when nothing changes.
+     */
+    static androidx.media3.common.TrackSelectionParameters decoding(androidx.media3.common.TrackSelectionParameters p,
+                                                                   boolean away, boolean muted, boolean several) {
+        boolean audio = !away && decodesAudio(muted, several), video = !away;
+        if (p.disabledTrackTypes.contains(C.TRACK_TYPE_AUDIO) != audio && p.disabledTrackTypes.contains(C.TRACK_TYPE_VIDEO) != video) return p;
+        return p.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, !audio).setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !video).build();
     }
 
-    private void decodeAudio(boolean on) {
-        androidx.media3.common.TrackSelectionParameters now = player.getTrackSelectionParameters(), next = withAudio(now, on);
+    /** Rewind is in the background: nothing is decoded until the screen comes back ({@link #freeDecoders}). */
+    private boolean away;
+
+    private void decode() {
+        androidx.media3.common.TrackSelectionParameters now = player.getTrackSelectionParameters(), next = decoding(now, away, muted, several());
         if (next == now) return;
-        soundAskedAt = on ? SystemClock.elapsedRealtime() : 0;
+        boolean soundOn = now.disabledTrackTypes.contains(C.TRACK_TYPE_AUDIO) && !next.disabledTrackTypes.contains(C.TRACK_TYPE_AUDIO),
+                screenBack = now.disabledTrackTypes.contains(C.TRACK_TYPE_VIDEO) && !next.disabledTrackTypes.contains(C.TRACK_TYPE_VIDEO);
+        soundAskedAt = soundOn && !screenBack ? SystemClock.elapsedRealtime() : 0; // timed when a muted stream is chosen, not on coming back
         player.setTrackSelectionParameters(next);
     }
 
     /** When a muted stream's sound was switched on, until it plays; 0 otherwise. */
     private long soundAskedAt;
 
-    /** For checking: how long a stream chosen in multi-view takes to be heard, and the picture size it plays at. */
+    /** Picture decoders hardware first, each group in the system's own order; sound keeps the system's (and Media3's) order. */
+    static List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> decodersInOrder(String mime, List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> all) {
+        if (!MimeTypes.isVideo(mime)) return all;
+        List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> out = new ArrayList<>(all.size());
+        for (androidx.media3.exoplayer.mediacodec.MediaCodecInfo i : all) if (i.hardwareAccelerated) out.add(i);
+        for (androidx.media3.exoplayer.mediacodec.MediaCodecInfo i : all) if (!i.hardwareAccelerated) out.add(i);
+        return out;
+    }
+
+    /** For checking: how long a stream chosen in multi-view takes to be heard, the picture size it plays at and its decoder. */
     private final androidx.media3.exoplayer.analytics.AnalyticsListener soundTimer = new androidx.media3.exoplayer.analytics.AnalyticsListener() {
         @Override
         public void onVideoInputFormatChanged(androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime t, androidx.media3.common.Format f,
                                               androidx.media3.exoplayer.DecoderReuseEvaluation reuse) {
             android.util.Log.i("Rewind", "Video " + f.width + "x" + f.height + " (limit " + limit.height + "p)");
+        }
+
+        @Override
+        public void onVideoDecoderInitialized(androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime t, String name, long at, long tookMs) {
+            android.util.Log.i("Rewind", "Video decoder " + name);
         }
 
         @Override
@@ -1350,6 +1383,11 @@ final class NativeStream extends StreamView {
     @Override
     void resume() {
         started = true;
+        boolean back = away && player != null;
+        away = false;
+        // Its picture and sound decoders again: from where it was, or (live, playing) from live, after the jump below.
+        boolean atLive = video == null && channel != null && channel.live && !livePaused;
+        if (back && !atLive) decode();
         main.removeCallbacks(tick);
         main.postDelayed(tick, 1000);
         stats.start();
@@ -1370,6 +1408,7 @@ final class NativeStream extends StreamView {
         if (player != null && video == null && channel != null && channel.live) {
             liveLagMs = 0;
             player.seekToDefaultPosition();
+            if (back) decode();
             player.play();
         }
     }
@@ -1392,6 +1431,15 @@ final class NativeStream extends StreamView {
         playOnResume = video != null && player.getPlayWhenReady();
         pausedAt = android.os.SystemClock.uptimeMillis();
         player.pause();
+    }
+
+    @Override
+    void freeDecoders() {
+        if (started || released) return;
+        if (seekBar != null) seekBar.freePreviews();
+        if (player == null || away) return;
+        away = true;
+        decode();
     }
 
     @Override

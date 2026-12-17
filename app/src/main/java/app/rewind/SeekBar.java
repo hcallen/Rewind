@@ -111,11 +111,16 @@ final class SeekBar extends LinearLayout {
 
     /** Small pictures of the stream above the seek marker; null for none. */
     void setPreviews(Previews p) {
-        if (previews != null) previews.release();
+        freePreviews();
         previews = p;
         if (p != null) p.onReady = () -> {
             if (previewAt >= 0) showPreview(previewAt);
         };
+    }
+
+    /** Rewind went to the background: the pictures and any decoder making them go (the next seek starts again). */
+    void freePreviews() {
+        if (previews != null) previews.release();
     }
 
     /** Pictures are let go a while after the bar hides (four streams' worth add up), kept for a quick second seek. */
@@ -135,7 +140,7 @@ final class SeekBar extends LinearLayout {
     protected void onDetachedFromWindow() {
         removeCallbacks(trimPreviews);
         super.onDetachedFromWindow();
-        if (previews != null) previews.release();
+        freePreviews();
     }
 
     /** The picture takes the title's place while you seek. */
