@@ -22,81 +22,67 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 ## Features
 
 ### Live streams
-- **Rewind live streams:** go back or watch from the start on Kick, Rumble, Twitch and YouTube, then catch up at 1.25× to 2×.
-- **Channel surfing:** CH+ / CH− switches between the channels you follow that are live.
+- **Rewind live streams:** go back or start from the beginning on Kick, Rumble, Twitch and YouTube, then catch up at up to 2×.
+- **Channel surfing:** CH+ / CH− moves between live channels you follow.
 - **Live alerts:** a pop-up when a channel you follow goes live.
-- **When a stream ends:** follow a Twitch raid while signed in, go to the live channel you follow with the most viewers, choose a channel or stay put.
-- **Quality, captions and audio only:** chosen while you watch, YouTube included, with captions on YouTube. Twitch picks the highest available quality within your limit.
+- **When a stream ends:** follow the raid, jump to another live channel or stay put.
+- **Quality, captions and audio only:** change them while you watch.
 - **Even volume:** loud and quiet streams play at about the same volume.
 - **Clean Twitch player:** no ad banners or links a remote can't reach.
 
 ### Past streams
-- **Continue watching:** pick up any stream where you left off.
-- **Watch later:** queue streams from the TV or your phone, including Twitch past-stream links.
-- **Seek previews and bookmarks:** see where you're going and save the moments you like. Jumps land quickly, with a note if one takes a moment.
+- **Continue watching:** pick up where you left off.
+- **Watch later:** queue streams from the TV or your phone.
+- **Seek previews and bookmarks:** see where you're jumping to and save moments.
 - **Chat replay:** chat in sync with the video on Kick, Twitch and YouTube.
-- **Muted parts:** parts of Twitch past streams muted for copyright show in red on the seek bar.
-- **Hype map:** see and jump to the busiest chat moments on Kick and YouTube.
-- **Clips:** see where people clipped on Kick and Twitch, and jump to any clip.
-- **Most replayed:** see and jump to the parts of YouTube videos people watch again most.
-- **Playback speed:** 1× to 2×.
-- **Sleep timer:** stops playback when you choose.
+- **Highlights on the seek bar:** the busiest chat moments, clips, most-replayed parts and Twitch's muted parts.
+- **Playback speed and sleep timer:** 1× to 2×, and stop when you choose.
 
 ### Multi-view
-- **Up to four at once:** mix live and past streams from any service.
-- **Grid or Focus:** all the same size (two stacked or side by side), or one large with the rest beside it.
-- **Fits each tile:** every stream plays at a quality that suits its size, so four at once stay smooth.
-- **Steps down when it stutters:** on Auto, a stream that keeps dropping frames moves to a lower quality, with a short notice.
-- **Select a stream:** sound, chat and its panels follow it, and each stream has its own controls.
-- **Chat beside the streams:** never over a video, on the side you choose.
-- **Merge chats:** every stream's chat in one, each line marked with its streamer's picture or initials. Each stream keeps its own chat on/off choice and filters.
-- **Rewind & fast-forward:** move through any stream from its options, while ◀ ▶ keep moving between streams.
-- **Watch together:** one press opens the live channels from **Live now** or a follow group side by side.
-- **Line-ups:** save your favorite combinations and switch between them with CH+ / CH−.
+- **Up to four at once:** live and past streams from any service.
+- **Grid or Focus:** all the same size, or one large with the rest beside it.
+- **Smooth with four:** each stream plays at a quality that fits its tile, and steps down if it stutters.
+- **Select a stream:** its sound, chat, panels and controls follow it.
+- **Chat beside the streams:** one per stream, or all merged into one.
+- **Watch together and line-ups:** open your live channels side by side, or save combinations and switch with CH+ / CH−.
 
 ### Finding things
-- **Home screen:** Live now, past streams, follow groups and line-ups. Reorder, hide or filter any row.
-- **Live now:** shows who was live last time straight away, then refreshes as often as you choose.
-- **Search:** channels on all seven services, and live streams by category or language. **Clear** resets the search and filters at once, in pop-up lists too.
+- **Home screen:** Live now, past streams, follow groups and line-ups, in any order.
+- **Search:** channels on all seven services, and live streams by category or language.
 - **Follow groups:** sort channels into your own lists.
 - **Hide channels:** hold OK on a tile.
 
 ### Chat
-- **Beside or over the video:** in a column, or as a transparent overlay.
+- **Beside or over the video:** in a column or as a see-through overlay.
 - **Badges and emotes:** including 7TV, BetterTTV and FrankerFaceZ.
-- **Support in chat:** subs (with Prime or tier), gifts, raids, Bits, Kicks, Super Chats, rants and tips, with the same icons as Chat stats (the channel's own badges on Twitch and Kick), above what the person said.
-- **Profile pictures:** beside names in YouTube and Rumble chat. Turn them off in Settings or the chat options.
-- **Filters:** hide bots, commands, emote-only messages, support or chatters you name.
+- **Support in chat:** subs, gifts, raids, Bits, Kicks, Super Chats, rants and tips.
+- **Profile pictures:** in YouTube and Rumble chat.
+- **Filters:** hide bots, commands, emote-only lines, support or chatters you name.
 - **Chat from your phone:** scan the QR code on the TV.
 
 ### Chat stats
-- **Live panel:** chatters, message rate, top chatter, top emote and moderator actions, in the corner you choose, with chat on screen or hidden.
-- **Support:** Twitch new subs, resubs, bits and raids; Kick new subs, resubs, gifted subs, Kicks and hosts; YouTube memberships, Super Chats and Super Stickers; Rumble rants; and Odysee tips.
-- **Support earnings:** an estimate of what the streamer gets from each kind of support after the service's cut (a range for Twitch subs, whose cut varies by streamer; gifted subs count as subs, Prime subs at the flat $2.25 Twitch pays, and Bits and Kicks at full value).
-- **Choose the rows:** one switch per stat, the same on every service that has it.
-- **Icons:** sub tiers, support and chatter roles wear the channel's own badges, or matching icons.
-- **Every stream in multi-view:** each one is counted, selected or not, so its stats are ready when you select it.
-- **History:** look back at your last 5 to 50 streams, or download them as JSON.
+- **Live panel:** chatters, message rate, top chatter, top emote and moderator actions.
+- **Support:** subs, gifts, Bits, Kicks, Super Chats, rants and tips on every service that has them.
+- **Earnings estimate:** what the streamer gets after the service's cut.
+- **Your rows:** pick which stats to show.
+- **History:** your last 5 to 50 streams, or download them as JSON.
 
 ### Made for a remote
-- **Key hints** on screen show what each button does where you are.
+- **Key hints:** what each button does, on screen.
 - **Hold OK** for options, on a tile or while you watch.
-- **Clear pause:** a large pause symbol shows over a paused stream or replay, even one paused while it loads; a live stream carries on from where you paused.
-- **Preload channels:** keeps live channels ready for quick switching.
-- **Automatic recovery:** frozen streams are retried.
+- **Clear pause:** a large pause symbol; live streams carry on from where you paused.
+- **Quick and steady:** live channels preloaded for fast switching, and frozen streams retried.
 - **Low memory mode:** lighter on older TVs and sticks.
-- **Stream health:** resolution, frame rate, bitrate, buffer, dropped frames (total and recent rate per second), live delay and Even volume's adjustment in a corner.
-- **Device status:** memory, CPU, network, storage and heat in a corner, shown once in multi-view.
-- **Panels in multi-view:** Stream health, Chat stats and Device status sit in the screen's corners for the selected stream, with its streamer's picture and site icon.
+- **Stream health and Device status:** quality, buffer, dropped frames, memory, CPU and network in a corner.
 
 ### Stats, languages and more
-- **Stats:** watch time, streaks, top channels and data used by service, all kept on the TV.
-- **13 menu languages:** English, Español, Français, Deutsch, Português, Italiano, 中文（简体）, 日本語, 한국어, हिन्दी, Tiếng Việt, ไทย and Bahasa Indonesia.
-- **Companion page:** a remote, links, Watch later, follow imports, settings and backups, from a phone or computer on your home network. It shows what's on the TV (every stream in multi-view), each with a link to open it on your phone or computer. Open **Phone & computer** in the side menu and scan the QR code, or visit `http://<tv-ip>:13390/rewind`.
+- **Stats:** watch time, streaks, top channels and data used, kept on the TV.
+- **13 menu languages.**
+- **Companion page:** a remote, links, Watch later, imports, settings and backups from your phone or computer. Open **Phone & computer** in the side menu and scan the QR code, or visit `http://<tv-ip>:13390/rewind`.
 - **History & storage:** see and clear what's saved, and set the cache size.
 - **Sync with another TV:** copy your setup to another TV on your home network.
-- **Diagnostics:** startup and Twitch playback times on the TV, and crash reports on the companion page.
-- **Updates:** install new versions from **Settings ▶︎ About & updates**.
+- **Diagnostics:** startup and playback times, and crash reports.
+- **Updates:** from **Settings ▶︎ About & updates**.
 
 ## Installing
 
