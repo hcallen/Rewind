@@ -44,7 +44,7 @@ public class PhoneActivity extends Activity {
         LinearLayout right = new LinearLayout(this);
         right.setOrientation(LinearLayout.VERTICAL);
         right.setPadding(Ui.dp(this, 48), 0, 0, 0);
-        right.addView(Ui.text(this, "Use your phone or computer", 28, Ui.TEXT, true));
+        right.addView(Ui.title(this, "Use your phone or computer"));
         TextView how = Ui.text(this, "Scan the code with your phone, or open the address on the left in any browser on your computer (same network).", 15, Ui.MUTED, false);
         how.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 14));
         right.addView(how);

@@ -13,7 +13,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.WebView;
-import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -94,7 +93,7 @@ final class LiveChat {
 
     /** Attaches chat views to `outer`; `video` gets narrower while side chat shows. */
     void attach(FrameLayout outer, View video) {
-        this.video = video;
+        video(video);
         nativePanel = new ChatLines(a);
         nativePanel.setOrientation(LinearLayout.VERTICAL);
         nativePanel.setGravity(Gravity.BOTTOM);
@@ -104,6 +103,11 @@ final class LiveChat {
         nativeEmpty = Ui.text(a, "Live chat", 13, Ui.MUTED, true);
         nativePanel.addView(nativeEmpty);
         outer.addView(nativePanel, new FrameLayout.LayoutParams(Ui.dp(a, WIDTH_DP), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END));
+    }
+
+    /** The video it sits beside is now this view (its player's page was made again, in the same place). */
+    void video(View video) {
+        this.video = video;
     }
 
     /** Only YouTube's chat is read off its web page, so only it needs one (a page takes tens of MB). */
@@ -118,11 +122,24 @@ final class LiveChat {
         FrameLayout outer = (FrameLayout) nativePanel.getParent();
         web = WebContext.page(new WebView(new WebContext(a)));
         web.setBackgroundColor(0xFF0E0E10);
-        web.setWebViewClient(new WebViewClient());
+        web.setWebViewClient(new RewindWebClient(this::pageGone));
         web.setFocusable(false);
         web.setVisibility(View.GONE);
         outer.addView(web, outer.indexOfChild(nativePanel),
                 new FrameLayout.LayoutParams(Ui.dp(a, WIDTH_DP), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END));
+    }
+
+    /**
+     * The page's renderer went away (it's freed already): a running chat carries on in a new page, as when the screen
+     * comes back (lines already shown aren't shown again); a stopped one makes its page when it starts again.
+     */
+    private void pageGone(WebView dead) {
+        if (dead != web) return;
+        web = null;
+        loaded = null;
+        if (!ircActive || currentChannel == null || !needsPage(currentChannel.service)) return;
+        stopIrc();
+        show(currentChannel, here);
     }
 
     /** Chat for the channel's current stream, as the settings say: shown, read only for Chat stats, or neither. */

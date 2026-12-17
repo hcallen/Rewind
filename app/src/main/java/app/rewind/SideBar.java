@@ -21,7 +21,7 @@ import java.util.List;
  */
 final class SideBar {
     static final int RAIL_DP = 76;
-    private static final int OPEN_DP = 270;
+    static final int OPEN_DP = 270;
 
     private final Activity a;
     final ScrollView view;
@@ -34,29 +34,16 @@ final class SideBar {
 
     SideBar(Activity a) {
         this.a = a;
-        view = new ScrollView(a);
-        view.setVerticalScrollBarEnabled(false);
-        view.setFillViewport(true);
-        view.setBackgroundColor(0xFF0A0C0D);
-        col = new LinearLayout(a);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(Ui.dp(a, 12), Ui.dp(a, 18), Ui.dp(a, 12), Ui.dp(a, 24));
-        view.addView(col);
+        col = column(a);
+        view = panel(a, col);
 
-        LinearLayout brand = new LinearLayout(a);
-        brand.setGravity(Gravity.CENTER_VERTICAL);
-        brand.setPadding(Ui.dp(a, 7), 0, 0, Ui.dp(a, 18));
         ImageView logo = new ImageView(a);
         logo.setImageResource(R.mipmap.ic_launcher);
-        brand.addView(logo, new LinearLayout.LayoutParams(Ui.dp(a, 38), Ui.dp(a, 38)));
-        TextView name = Ui.text(a, "Rewind", 22, Ui.ACCENT, true);
-        name.setPadding(Ui.dp(a, 12), 0, 0, 0);
-        brand.addView(name);
-        labels.add(name);
+        LinearLayout brand = header(a, logo, "Rewind");
+        labels.add((TextView) brand.getChildAt(1));
         col.addView(brand);
 
-        jumpTitle = Ui.text(a, "JUMP TO", 12, Ui.MUTED, true);
-        jumpTitle.setLetterSpacing(0.12f);
+        jumpTitle = Ui.caps(a, "JUMP TO");
         jumpTitle.setPadding(Ui.dp(a, 14), Ui.dp(a, 18), 0, Ui.dp(a, 4));
         jump = new LinearLayout(a);
         jump.setOrientation(LinearLayout.VERTICAL);
@@ -64,13 +51,8 @@ final class SideBar {
     }
 
     /** Adds an entry with an icon. The first one added is where focus lands at first. */
-    View item(int icon, String label, Runnable run) {
-        LinearLayout row = entry(label, run);
-        ImageView iv = new ImageView(a);
-        iv.setImageResource(icon);
-        iv.setImageTintList(new ColorStateList(new int[][]{{android.R.attr.state_focused}, {}}, new int[]{0xFF0B0D0E, Ui.TEXT}));
-        iv.setDuplicateParentStateEnabled(true);
-        row.addView(iv, 0, new LinearLayout.LayoutParams(Ui.dp(a, 24), Ui.dp(a, 24)));
+    View item(String icon, String label, Runnable run) {
+        LinearLayout row = entry(icon, label, run);
         col.addView(row, col.getChildCount());
         if (current == null) current = row;
         return row;
@@ -86,7 +68,7 @@ final class SideBar {
         for (int i = 0; i < jump.getChildCount(); i++) labels.remove(((LinearLayout) jump.getChildAt(i)).getChildAt(0));
         jump.removeAllViews();
         for (int i = 0; i < names.size(); i++) {
-            LinearLayout row = entry(names.get(i), actions.get(i));
+            LinearLayout row = entry(null, names.get(i), actions.get(i));
             jumpNames.put(row, names.get(i));
             row.getChildAt(0).setPadding(Ui.dp(a, 2), 0, 0, 0);
             jump.addView(row);
@@ -100,23 +82,9 @@ final class SideBar {
         setOpen(open);
     }
 
-    private LinearLayout entry(String label, Runnable run) {
-        LinearLayout row = new LinearLayout(a);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(Ui.dp(a, 14), Ui.dp(a, 10), Ui.dp(a, 14), Ui.dp(a, 10));
-        row.setFocusable(true);
-        row.setClickable(true);
-        android.graphics.drawable.StateListDrawable s = new android.graphics.drawable.StateListDrawable();
-        s.addState(new int[]{android.R.attr.state_focused}, Ui.rounded(Ui.ACCENT, Ui.dp(a, 12)));
-        s.addState(new int[]{}, Ui.rounded(0x00000000, Ui.dp(a, 12)));
-        row.setBackground(s);
-        TextView t = Ui.text(a, label, 17, Ui.TEXT, true);
-        t.setSingleLine(true);
-        t.setPadding(Ui.dp(a, 16), 0, 0, 0);
-        t.setTextColor(new ColorStateList(new int[][]{{android.R.attr.state_focused}, {}}, new int[]{0xFF0B0D0E, Ui.TEXT}));
-        t.setDuplicateParentStateEnabled(true);
-        row.addView(t);
-        labels.add(t);
+    private LinearLayout entry(String icon, String label, Runnable run) {
+        LinearLayout row = entry(a, icon, label);
+        labels.add((TextView) row.getChildAt(row.getChildCount() - 1));
         row.setOnClickListener(v -> {
             current = v;
             run.run();
@@ -126,6 +94,67 @@ final class SideBar {
             // The first entry: back to the very top, so the logo and name show again.
             if (has && col.indexOfChild(v) == 1) view.post(() -> view.smoothScrollTo(0, 0));
         });
+        return row;
+    }
+
+    // ---------------- shared with Settings' section list, so both menus look and behave alike ----------------
+
+    /** The column a menu's entries go in, padded like Home's menu. */
+    static LinearLayout column(Activity a) {
+        LinearLayout col = new LinearLayout(a);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(Ui.dp(a, 12), Ui.dp(a, 18), Ui.dp(a, 12), Ui.dp(a, 24));
+        return col;
+    }
+
+    /** The dark panel a menu lies on, scrolling when it's taller than the screen. */
+    static ScrollView panel(Activity a, View content) {
+        ScrollView v = new ScrollView(a);
+        v.setVerticalScrollBarEnabled(false);
+        v.setFillViewport(true);
+        v.setBackgroundColor(Ui.PANEL);
+        v.addView(content);
+        return v;
+    }
+
+    /** A menu's heading: a picture and a name in the accent (Home: the logo and "Rewind"). */
+    static LinearLayout header(Activity a, ImageView icon, String name) {
+        LinearLayout h = new LinearLayout(a);
+        h.setGravity(Gravity.CENTER_VERTICAL);
+        h.setPadding(Ui.dp(a, 7), 0, 0, Ui.dp(a, 18));
+        h.addView(icon, new LinearLayout.LayoutParams(Ui.dp(a, 38), Ui.dp(a, 38)));
+        TextView t = Ui.text(a, name, 22, Ui.ACCENT, true);
+        t.setPadding(Ui.dp(a, 12), 0, 0, 0);
+        h.addView(t);
+        return h;
+    }
+
+    /**
+     * One menu entry: an icon (or none) and a label. Solid accent while focused, a card with an accent label while
+     * selected (Settings' open section); the colours follow by themselves, so moving costs no redraw work.
+     */
+    static LinearLayout entry(Activity a, String icon, String label) {
+        LinearLayout row = new LinearLayout(a);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(Ui.dp(a, 14), Ui.dp(a, 10), Ui.dp(a, 14), Ui.dp(a, 10));
+        row.setFocusable(true);
+        row.setClickable(true);
+        row.setBackground(Ui.menuBg(a));
+        ColorStateList colors = Ui.menuColors();
+        if (icon != null) {
+            ImageView iv = new ImageView(a);
+            iv.setImageDrawable(Icons.drawable(a, icon, 24));
+            iv.setImageTintList(colors);
+            iv.setDuplicateParentStateEnabled(true);
+            row.addView(iv, new LinearLayout.LayoutParams(Ui.dp(a, 24), Ui.dp(a, 24)));
+        }
+        TextView t = Ui.text(a, label, 17, Ui.TEXT, true);
+        t.setMaxLines(2); // long translations ("Sauvegarde et synchronisation") wrap rather than being cut
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        t.setPadding(Ui.dp(a, 16), 0, 0, 0);
+        t.setTextColor(colors);
+        t.setDuplicateParentStateEnabled(true);
+        row.addView(t);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = Ui.dp(a, 4);
         row.setLayoutParams(lp);

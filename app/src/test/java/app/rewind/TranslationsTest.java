@@ -294,8 +294,8 @@ public class TranslationsTest {
     private static final Set<String> NOT_SCREENS = new HashSet<>(Arrays.asList(
             "WebPage.java", "WebFollows.java", "WebTwitch.java", "PhoneGuard.java", "Http.java", "WebSocketLite.java", "Crashes.java", "I18n.java"));
 
-    /** Lines that don't put their text on the TV: errors for logs and reports, answers to the phone page, patterns, row lookups. */
-    private static final Pattern NOT_SHOWN = Pattern.compile("throw new|Log\\.[a-z]\\(|send\\(out|Pattern\\.compile\\(|SuppressLint|Exception\\("
+    /** Lines that don't put their text on the TV: errors for logs and reports (crash reports are in English, like Android's log), answers to the phone page, patterns, row lookups. */
+    private static final Pattern NOT_SHOWN = Pattern.compile("throw new|Log\\.[a-z]\\(|Crashes\\.(log|warn|note|state)\\(|send\\(out|Pattern\\.compile\\(|SuppressLint|Exception\\("
             + "|reply = |result\\.set\\(|\\.put\\(\"[a-z_]+\", \"|\\bh\\.put\\(|reopenMenu\\(|focusRow\\(");
 
     /** A text the code compares or searches with, not one it shows: x.equals("…"), msg.startsWith("…"), case "…". */

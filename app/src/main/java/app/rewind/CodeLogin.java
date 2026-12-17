@@ -25,6 +25,9 @@ public class CodeLogin extends Activity {
     private TextView url, codeView, status;
     private android.widget.ImageView qr;
     private volatile boolean done;
+    private final Runnable pollRun = this::poll;
+    private boolean stopped; // off screen (Home pressed, another app): no asking Twitch every few seconds then
+    private boolean asking; // a question to Twitch on its way: one at a time
 
     static void open(Context c, Service s) {
         c.startActivity(new Intent(c, CodeLogin.class).putExtra(EXTRA_SERVICE, s.name()));
@@ -42,7 +45,7 @@ public class CodeLogin extends Activity {
         col.setOrientation(LinearLayout.VERTICAL);
         col.setGravity(Gravity.CENTER);
         col.setPadding(Ui.dp(this, 48), Ui.dp(this, 24), Ui.dp(this, 48), Ui.dp(this, 24));
-        TextView title = Ui.text(this, I18n.f("Sign in to %s", service.label), 26, Ui.TEXT, true);
+        TextView title = Ui.title(this, I18n.f("Sign in to %s", service.label));
         col.addView(title);
         TextView step = Ui.text(this, "On your phone or computer, go to", 16, Ui.MUTED, false);
         step.setPadding(0, Ui.dp(this, 18), 0, Ui.dp(this, 4));
@@ -84,7 +87,7 @@ public class CodeLogin extends Activity {
                     String link = J.first(c.verifyUrlComplete, c.verifyUrl);
                     if (!link.isEmpty()) qr.setImageBitmap(PhoneLink.qr(link, Ui.dp(this, 140)));
                     status.setText(I18n.t("Waiting for you to enter the code… (Back cancels)"));
-                    main.postDelayed(this::poll, c.intervalSec * 1000L);
+                    main.postDelayed(pollRun, c.intervalSec * 1000L);
                 });
             } catch (Http.HttpError e) {
                 main.post(() -> {
@@ -101,16 +104,20 @@ public class CodeLogin extends Activity {
     }
 
     private void poll() {
-        if (done || isFinishing() || code == null) return;
+        if (done || stopped || asking || isFinishing() || code == null) return; // back on screen, onStart asks again
         if (System.currentTimeMillis() > code.expiresAt) {
             status.setText(I18n.t("The code expired."));
             start();
             return;
         }
+        asking = true;
         io.execute(() -> {
             try {
                 if (!auth.poll(code)) {
-                    main.postDelayed(this::poll, code.intervalSec * 1000L);
+                    main.post(() -> {
+                        asking = false;
+                        if (!stopped) main.postDelayed(pollRun, code.intervalSec * 1000L);
+                    });
                     return;
                 }
                 done = true;
@@ -125,9 +132,29 @@ public class CodeLogin extends Activity {
                     if (!isFinishing() && !isDestroyed()) finish();
                 });
             } catch (Exception e) {
-                main.post(() -> status.setText(I18n.f("%s Press Back and try again.", e.getMessage())));
+                main.post(() -> {
+                    asking = false;
+                    status.setText(I18n.f("%s Press Back and try again.", e.getMessage()));
+                });
             }
         });
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (stopped) {
+            stopped = false;
+            main.removeCallbacks(pollRun);
+            main.post(pollRun); // at once: the code may have been entered meanwhile (one already asking: skipped)
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        stopped = true;
+        main.removeCallbacks(pollRun);
+        super.onStop();
     }
 
     @Override

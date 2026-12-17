@@ -80,6 +80,106 @@ final class Diagnostics {
         rows.put(label, ms < 0 ? "…" : ms + " ms");
     }
 
+    // ---------------- the device's specs: the phone page's "This TV" and every crash report ----------------
+
+    /** What never changes while Rewind runs (looked up once: the video decoders take a moment to list). */
+    private static volatile Map<String, String> fixedSpecs;
+
+    /**
+     * The TV's specs as {label, value}: model, Android, processor, memory, storage, display, video decoders, web
+     * engine, network and Rewind. {@code quick}: leave out what isn't known yet rather than look it up (in a crash).
+     */
+    static Map<String, String> specs(Context c, boolean quick) {
+        Map<String, String> fixed = fixedSpecs;
+        // Quick (a crash): all but the decoders, the one slow part; they show once the phone page has read them.
+        if (fixed == null) fixed = quick ? fixedSpecs(c, false) : (fixedSpecs = fixedSpecs(c, true));
+        Map<String, String> rows = new LinkedHashMap<>();
+        rows.put("Model", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + " (" + android.os.Build.DEVICE + ")");
+        rows.put("Android", android.os.Build.VERSION.RELEASE + " · API " + android.os.Build.VERSION.SDK_INT
+                + (android.os.Build.VERSION.SECURITY_PATCH.isEmpty() ? "" : " · " + I18n.f("security patch %s", android.os.Build.VERSION.SECURITY_PATCH)));
+        rows.putAll(fixed);
+        // Read each time: matching a stream's frame rate changes the TV's mode while Rewind runs.
+        rows.put("Display", Device.join(Device.display(c), c.getResources().getDisplayMetrics().densityDpi + " dpi"));
+        File data = c.getFilesDir();
+        rows.put("Storage", I18n.f("%1$s free of %2$s", Stats.bytes(data.getUsableSpace()), Stats.bytes(data.getTotalSpace())));
+        rows.put("Network", Device.network(c));
+        rows.put("Rewind", BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")");
+        rows.values().removeIf(v -> v == null || v.isEmpty());
+        return rows;
+    }
+
+    private static Map<String, String> fixedSpecs(Context c, boolean decoders) {
+        Map<String, String> rows = new LinkedHashMap<>();
+        String soc = android.os.Build.VERSION.SDK_INT >= 31 && !android.os.Build.SOC_MODEL.equals(android.os.Build.UNKNOWN)
+                ? android.os.Build.SOC_MANUFACTURER + " " + android.os.Build.SOC_MODEL : android.os.Build.HARDWARE;
+        rows.put("Processor", Device.join(soc, I18n.f("%s cores", String.valueOf(Runtime.getRuntime().availableProcessors())),
+                android.os.Build.SUPPORTED_ABIS.length > 0 ? android.os.Build.SUPPORTED_ABIS[0] : ""));
+        android.app.ActivityManager am = (android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
+        if (am != null) {
+            android.app.ActivityManager.MemoryInfo mem = new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mem);
+            rows.put("Memory", Device.join(Stats.bytes(mem.totalMem), I18n.f("Rewind may use %s", Stats.bytes(Runtime.getRuntime().maxMemory())),
+                    am.isLowRamDevice() ? I18n.t("Low-memory device") : ""));
+        }
+        if (decoders) rows.put("Video decoders", videoDecoders(hardwareDecoders()));
+        try {
+            android.content.pm.PackageInfo web = androidx.webkit.WebViewCompat.getCurrentWebViewPackage(c);
+            if (web != null) rows.put("Web engine", web.packageName + " " + web.versionName);
+        } catch (RuntimeException ignored) {
+        }
+        return rows;
+    }
+
+    /** The codecs Rewind's streams use, with the tallest picture each hardware decoder takes. */
+    private static final String[][] CODECS = {{"video/avc", "H.264"}, {"video/hevc", "H.265"}, {"video/x-vnd.on2.vp9", "VP9"}, {"video/av01", "AV1"}};
+
+    /** {codec name, tallest height} of the TV's hardware video decoders, in {@link #CODECS} order. */
+    private static Map<String, Integer> hardwareDecoders() {
+        Map<String, Integer> tallest = new LinkedHashMap<>();
+        try {
+            for (android.media.MediaCodecInfo info : new android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+                if (info.isEncoder() || !hardware(info)) continue;
+                for (String[] codec : CODECS) {
+                    for (String type : info.getSupportedTypes()) {
+                        if (!type.equalsIgnoreCase(codec[0])) continue;
+                        int h = info.getCapabilitiesForType(type).getVideoCapabilities().getSupportedHeights().getUpper();
+                        Integer was = tallest.get(codec[1]);
+                        if (was == null || h > was) tallest.put(codec[1], h);
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
+        Map<String, Integer> ordered = new LinkedHashMap<>();
+        for (String[] codec : CODECS) if (tallest.containsKey(codec[1])) ordered.put(codec[1], tallest.get(codec[1]));
+        return ordered;
+    }
+
+    private static boolean hardware(android.media.MediaCodecInfo info) {
+        if (android.os.Build.VERSION.SDK_INT >= 29) return info.isHardwareAccelerated();
+        String n = info.getName().toLowerCase(java.util.Locale.ROOT);
+        return !n.startsWith("omx.google.") && !n.startsWith("c2.android.") && !n.contains(".sw.");
+    }
+
+    /** "H.264 up to 2160p · H.265 up to 2160p"; "None in hardware" when there are none. */
+    static String videoDecoders(Map<String, Integer> tallest) {
+        if (tallest.isEmpty()) return I18n.t("None in hardware");
+        StringBuilder b = new StringBuilder();
+        for (Map.Entry<String, Integer> e : tallest.entrySet()) {
+            if (b.length() > 0) b.append(" · ");
+            b.append(I18n.f("%1$s up to %2$s", e.getKey(), standard(e.getValue()) + "p"));
+        }
+        return b.toString();
+    }
+
+    private static final int[] HEIGHTS = {4320, 2160, 1440, 1080, 720, 576, 480, 360};
+
+    /** A decoder's limit as the picture size it plays: 2176 (rounded up to its blocks) is 2160p, 4096 is still 2160p. */
+    static int standard(int height) {
+        for (int h : HEIGHTS) if (height >= h) return h;
+        return height;
+    }
+
     /** Built on a worker thread by both History screens. Values are sizes on disk. */
     static final class Storage {
         final Map<String, String> rows = new LinkedHashMap<>();
@@ -232,7 +332,7 @@ final class Diagnostics {
             return b.toString();
         }
 
-        private static String network(Context c) {
+        static String network(Context c) {
             try {
                 android.net.ConnectivityManager cm = (android.net.ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
                 android.net.NetworkCapabilities n = cm == null ? null : cm.getNetworkCapabilities(cm.getActiveNetwork());
@@ -248,7 +348,7 @@ final class Diagnostics {
             }
         }
 
-        private static String display(Context c) {
+        static String display(Context c) {
             android.view.WindowManager wm = (android.view.WindowManager) c.getSystemService(Context.WINDOW_SERVICE);
             if (wm == null) return "";
             android.view.Display d = wm.getDefaultDisplay();

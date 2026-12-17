@@ -68,16 +68,16 @@ public class RegressionTest {
     }
 
     @Test public void historyRowsStayUnlessTheSavedCountChanges() {
-        SettingsActivity.SavedCount c = new SettingsActivity.SavedCount();
-        assertTrue(c.shown < 0);
+        SettingsActivity.Loaded<Integer> c = new SettingsActivity.Loaded<>();
+        assertNull(c.shown);
         assertTrue(c.stale());
-        assertTrue(c.counted(9)); // the first count replaces "Loading…"
+        assertTrue(c.loaded(9)); // the first count replaces "Loading…"
         assertFalse(c.stale()); // that redraw doesn't count again
         assertTrue(c.stale()); // clearing something else redraws with the count it has
-        assertEquals(9, c.shown);
-        assertFalse(c.counted(9));
+        assertEquals(Integer.valueOf(9), c.shown);
+        assertFalse(c.loaded(9));
         assertTrue(c.stale());
-        assertTrue(c.counted(0)); // saved chat stats cleared
+        assertTrue(c.loaded(0)); // saved chat stats cleared
     }
 
     @Test public void repeatedReadyThenErrorExhaustsRecovery() {

@@ -361,7 +361,7 @@ final class NativeStream extends StreamView {
             @Override
             public void onPlaybackStateChanged(int state) {
                 spinner.setVisibility(state == Player.STATE_BUFFERING && !jumping ? View.VISIBLE : View.GONE);
-                if (state == Player.STATE_BUFFERING && player.getCurrentPosition() > 0) android.util.Log.i("Rewind", "Waiting for data");
+                if (state == Player.STATE_BUFFERING && player.getCurrentPosition() > 0) Crashes.log("Waiting for data");
                 if (state == Player.STATE_READY || state == Player.STATE_ENDED || state == Player.STATE_IDLE) jumpLanded();
                 if (state == Player.STATE_READY) {
                     everPlayed = true;
@@ -455,6 +455,7 @@ final class NativeStream extends StreamView {
                     main.removeCallbacks(retryLoad);
                     main.postDelayed(retryLoad, 1500);
                 } else {
+                    Crashes.note("Player stopped: " + error.getErrorCodeName() + (video == null ? "" : " (" + video.service.label + (video.live ? " live)" : " past)")));
                     showMessage(I18n.f("Playback stopped: %s", error.getErrorCodeName()) + tryAgain());
                 }
             }
@@ -552,18 +553,18 @@ final class NativeStream extends StreamView {
         @Override
         public void onVideoInputFormatChanged(androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime t, androidx.media3.common.Format f,
                                               androidx.media3.exoplayer.DecoderReuseEvaluation reuse) {
-            android.util.Log.i("Rewind", "Video " + f.width + "x" + f.height + " (limit " + limit.height + "p)");
+            Crashes.log("Video " + f.width + "x" + f.height + " (limit " + limit.height + "p)");
         }
 
         @Override
         public void onVideoDecoderInitialized(androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime t, String name, long at, long tookMs) {
-            android.util.Log.i("Rewind", "Video decoder " + name);
+            Crashes.log("Video decoder " + name);
         }
 
         @Override
         public void onAudioPositionAdvancing(androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime t, long playoutStartSystemTimeMs) {
             if (soundAskedAt == 0) return;
-            android.util.Log.i("Rewind", "Sound after " + (SystemClock.elapsedRealtime() - soundAskedAt) + " ms");
+            Crashes.log("Sound after " + (SystemClock.elapsedRealtime() - soundAskedAt) + " ms");
             soundAskedAt = 0;
         }
     };
@@ -672,7 +673,7 @@ final class NativeStream extends StreamView {
                 c = Provider.of(c0.service).channel(c0.id);
             } catch (Exception e) {
                 err = e;
-                android.util.Log.w("Rewind", "live stream: " + c0.service.label + " didn't answer (" + e.getClass().getSimpleName() + ")");
+                Crashes.warn("live stream: " + c0.service.label + " didn't answer", e);
                 // The service didn't answer, but the list it came from already gave the stream's address: play that.
                 if (c0.live && !c0.playUrl.isEmpty()) c = c0;
             }

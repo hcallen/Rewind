@@ -58,6 +58,15 @@ final class ChatStatsHistory {
         }
     }
 
+    /** How many are saved, known from the last save or clear (-1: not yet read), so counting doesn't read the whole list. */
+    private static int count = -1;
+
+    /** How many are saved: read from the file only the first time. */
+    static synchronized int count() {
+        if (count < 0) count = all().length();
+        return count;
+    }
+
     private static File details() {
         return new File(Provider.app.getFilesDir(), "chatstats");
     }
@@ -144,6 +153,7 @@ final class ChatStatsHistory {
 
     static synchronized void clear() {
         clearGeneration++;
+        count = -1; // read again (quickly: no file) in case it couldn't be deleted
         //noinspection ResultOfMethodCallIgnored
         file().delete();
         File[] fs = details().listFiles();
@@ -161,6 +171,7 @@ final class ChatStatsHistory {
     /** The list, and only the detail files it still names. */
     private static void save(JSONArray a) {
         if (!write(file(), a.toString())) return;
+        count = a.length();
         java.util.Set<String> keep = new java.util.HashSet<>();
         for (int i = 0; i < a.length(); i++) {
             JSONObject o = a.optJSONObject(i);

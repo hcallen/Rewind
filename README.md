@@ -14,9 +14,9 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 | **Add stream:** followed live channels first, or search any streamer | **Live options:** add or change a stream, quality, captions, audio only and watch from the start |
 | ![Search: chess channels from BitChute, Kick, Odysee, Rumble, Twitch, Vaughn and YouTube in one list](docs/screenshots/search.jpg) | ![A channel page: live now, follow, groups and hide, and past streams](docs/screenshots/channel.jpg) |
 | **Search:** channels from every service in one list | **Channel page:** live now, follow, groups and past streams |
-| ![Live streams settings with When a live stream ends selected](docs/screenshots/live-streams.jpg) | ![The phone & computer page: send links, Watch later, a remote D-pad and the sleep timer, with the TV's settings sections in the menu](docs/screenshots/web.jpg) |
+| ![Live streams settings with When a live stream ends selected](docs/screenshots/live-streams.jpg) | ![The phone & computer page: type or send links, Watch later and a remote D-pad, with the TV's settings sections in the menu](docs/screenshots/web.jpg) |
 | **Live streams** lets you choose what happens when a stream ends. | **Companion page:** send links, Watch later, a remote and the sleep timer |
-| ![Chat settings with history and per-service controls for Kick chat stats](docs/screenshots/settings.jpg) | ![Your stats: watch time, sessions, streaks and the last two weeks by service](docs/screenshots/stats.jpg) |
+| ![Chat settings: chat stats, their history and which stats to show](docs/screenshots/settings.jpg) | ![Your stats: watch time, sessions, streaks and the last two weeks by service](docs/screenshots/stats.jpg) |
 | **Settings:** sections on the left, choices on the right | **Stats:** watch time, streaks, the last two weeks, data used and services |
 
 ## Features
@@ -82,7 +82,7 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 - **Companion page:** a remote, links, Watch later, imports, settings and backups from your phone or computer. Open **Phone & computer** in the side menu and scan the QR code, or visit `http://<tv-ip>:13390/rewind`.
 - **History & storage:** see and clear what's saved, and set the cache size.
 - **Sync with another TV:** copy your setup to another TV on your home network.
-- **Diagnostics:** startup and playback times, and crash reports.
+- **Diagnostics:** startup and playback times, crash reports with what led up to them, and the TV's specs on the companion page.
 - **Updates:** from **Settings ▶︎ About & updates**.
 
 ## Installing

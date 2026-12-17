@@ -16,11 +16,17 @@ final class WebPage {
     static String diagnostics(String title, java.util.Map<String, String> data) {
         StringBuilder b = new StringBuilder();
         b.append("<details class=card><summary>").append(J.escHtml(I18n.t(title))).append("</summary>");
+        return b.append(rows(data)).append("</details>").toString();
+    }
+
+    /** {label, value} rows, a label on the left and its value on the right (Startup diagnostics, Storage, This TV). */
+    static String rows(java.util.Map<String, String> data) {
+        StringBuilder b = new StringBuilder();
         for (java.util.Map.Entry<String, String> e : data.entrySet()) {
             b.append("<div class=hrow><b>").append(J.escHtml(I18n.t(e.getKey()))).append("</b><span>")
                     .append(J.escHtml(e.getValue())).append("</span></div>");
         }
-        return b.append("</details>").toString();
+        return b.toString();
     }
 
     /** Escapes JSON text safely for embedding directly inside a <script> block. */
@@ -49,6 +55,20 @@ final class WebPage {
         return icon;
     }
 
+    /** The page's sections: its own first, then the TV's Settings list in the same order, names and icons. */
+    static String nav() {
+        // Icons from the same table as the TV's menus (Icons), so the TV and this page show the same pictures.
+        StringBuilder nav = new StringBuilder("<a href='#home'><i>" + Icons.svg(Icons.REMOTE) + "</i>Home &amp; remote</a><a href='#following'><i>" + Icons.svg(Icons.PEOPLE)
+                + "</i>Following</a><a href='#stats'><i>" + Icons.svg(Icons.STATS) + "</i>Stats</a><span class=navsep>Settings</span>");
+        java.util.Map<String, String> hash = new java.util.HashMap<>();
+        hash.put("home", "homescreen"); // #home is Home & remote
+        for (String[] sec : SettingsActivity.SECTIONS) {
+            String id = hash.containsKey(sec[0]) ? hash.get(sec[0]) : sec[0];
+            nav.append("<a href='#").append(id).append("'><i>").append(Icons.svg(sec[1])).append("</i>").append(J.escHtml(sec[2])).append("</a>");
+        }
+        return nav.toString();
+    }
+
     static String html(String key) {
         String k = "/" + key;
         String device = PhoneLink.deviceName();
@@ -72,19 +92,11 @@ final class WebPage {
         vars.put("DEVICE_JS", J.escJs(device));
         vars.put("MODEL", J.escHtml(model));
         vars.put("IP", J.escHtml(PhoneLink.localIp()));
-        vars.put("ADDR", J.escHtml(PhoneLink.address()));
+        vars.put("SPECS", rows(Diagnostics.specs(Provider.app, false)));
         vars.put("VERSION", J.escHtml(BuildConfig.VERSION_NAME));
         StringBuilder priv = new StringBuilder();
         for (String line : SettingsActivity.PRIVACY) priv.append("<li>").append(J.escHtml(line)).append("</li>");
-        // The page's sections: its own first, then the TV's Settings list in the same order and names.
-        StringBuilder nav = new StringBuilder("<a href='#home'><i>🎮</i>Home &amp; remote</a><a href='#following'><i>👥</i>Following</a><a href='#stats'><i>📊</i>Stats</a><span class=navsep>Settings</span>");
-        java.util.Map<String, String> hash = new java.util.HashMap<>();
-        hash.put("home", "homescreen"); // #home is Home & remote
-        for (String[] sec : SettingsActivity.SECTIONS) {
-            String id = hash.containsKey(sec[0]) ? hash.get(sec[0]) : sec[0];
-            nav.append("<a href='#").append(id).append("'><i>").append(sec[1]).append("</i>").append(J.escHtml(sec[2])).append("</a>");
-        }
-        vars.put("NAV", nav.toString());
+        vars.put("NAV", nav());
         vars.put("PRIVACY", priv.toString());
         vars.put("FOLLOWS", follows + (follows == 1 ? " channel" : " channels"));
         vars.put("TODAY", J.escHtml(Stats.time(Stats.today())));
@@ -217,7 +229,7 @@ final class WebPage {
     static final String PAGE = """
 <!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>
 <meta name=theme-color content='#0e1012'><link rel=icon type='image/png' href='{{K}}/icon.png'><link rel=apple-touch-icon href='{{K}}/icon.png'><title>Rewind · {{DEVICE}}</title><style>
-:root{--bg:#0e1012;--card:#1b1f22;--card2:#2a3035;--sel:#1e3224;--line:#262c31;--text:#f2f4f5;--muted:#9aa3a8;--acc:#5ee37a;--accd:#06210d;--warn:#f0b429;--tw:#9146ff;--bad:#ff6b6b}
+:root{--bg:#0e1012;--panel:#0a0c0d;--ink:#0b0d0e;--card:#1b1f22;--card2:#2a3035;--sel:#1e3224;--line:#262c31;--text:#f2f4f5;--muted:#9aa3a8;--acc:#5ee37a;--accd:#06210d;--warn:#f0b429;--tw:#9146ff;--bad:#ff6b6b}
 html{overflow-y:scroll;scrollbar-color:#3a4248 var(--bg)}
 *{box-sizing:border-box}[hidden]{display:none!important}
 .navsep{font-size:11px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);padding:14px 14px 2px}
@@ -233,7 +245,7 @@ html{overflow-y:scroll;scrollbar-color:#3a4248 var(--bg)}
 input[type=file]{font-size:16px;color:#c9d1d9;padding:6px 0;max-width:100%}
 input[type=file]::file-selector-button,input[type=file]::-webkit-file-upload-button{font-family:inherit;font-weight:600;font-size:17px;padding:14px 26px;margin-right:14px;border:0;border-radius:10px;background:#5ee37a;color:#0e1012;cursor:pointer}
 input[type=file]::file-selector-button:hover{filter:brightness(1.1)}
-body{margin:0;font:16px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:var(--text);background:var(--bg)}
+body{margin:0;font:16px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:var(--text);background:var(--bg);background:linear-gradient(90deg,var(--panel) max(270px,calc(50% - 320px)),var(--bg) 0)}
 a{color:var(--acc)}
 .app{display:grid;grid-template-columns:270px minmax(0,1fr);max-width:1180px;margin:0 auto;min-height:100vh}
 aside{position:sticky;top:0;align-self:start;height:100vh;overflow:hidden auto;scrollbar-width:thin;padding:26px 18px 20px 26px}
@@ -243,9 +255,10 @@ aside{position:sticky;top:0;align-self:start;height:100vh;overflow:hidden auto;s
 .dot{width:8px;height:8px;border-radius:50%;background:var(--acc);display:inline-block}
 nav{display:flex;flex-direction:column;gap:4px}
 nav a{display:flex;align-items:center;gap:12px;padding:9px 14px;border-radius:12px;border:2px solid transparent;color:var(--text);text-decoration:none;font-weight:700;font-size:17px}
-nav a i{font-style:normal;width:24px;text-align:center}
-nav a:hover{background:var(--card)}
-nav a.on{background:var(--sel);border-color:var(--acc);color:var(--acc)}
+nav a i{font-style:normal;width:24px;height:24px;flex:none}nav a i svg{width:100%;height:100%;display:block}
+nav a:hover{background:var(--card2)}
+nav a.on{background:var(--card);color:var(--acc)}
+nav a:focus-visible{background:var(--acc);color:var(--ink);outline:none}
 main{padding:26px 30px 80px;min-width:0;max-width:820px}
 h1{color:var(--acc);font-size:30px;margin:4px 0 6px}
 .desc{color:var(--muted);margin:0 0 6px;font-size:15px}
@@ -316,9 +329,9 @@ body.off #off{display:flex}body.off .dot{background:var(--bad)}
 .pad{display:grid;grid-template-columns:repeat(3,72px);grid-template-rows:repeat(3,64px);gap:8px;justify-content:center;margin:4px 0 4px}.pad button{margin:0;font-size:20px;border-radius:14px}
 code{background:var(--card2);padding:2px 6px;border-radius:6px;font-size:14px;word-break:break-all}
 .tri{display:inline-block;position:relative}
-@media(max-width:820px){.app{display:block}aside{position:sticky;height:auto;z-index:5;background:rgba(14,16,18,.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);padding:14px 16px 10px;border-bottom:1px solid var(--line)}
+@media(max-width:820px){body{background:var(--bg)}.app{display:block}aside{position:sticky;height:auto;z-index:5;background:rgba(14,16,18,.94);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);padding:14px 16px 10px;border-bottom:1px solid var(--line)}
 .brand b{font-size:20px}.hint{margin:4px 0 8px}nav{flex-direction:row;overflow-x:auto;scrollbar-width:none}nav::-webkit-scrollbar{display:none}
-nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{padding:12px 16px 70px}h1{font-size:26px}}
+nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:20px;height:20px}main{padding:12px 16px 70px}h1{font-size:26px}}
 </style></head><body>
 <div class=app><aside>
 <div class=brand><img class=logo src='{{K}}/icon.png' alt='' onerror="this.style.visibility='hidden'">
@@ -419,8 +432,7 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:auto}main{
 <div class=grp>Privacy</div>
 <div class=card><ul class=priv>{{PRIVACY}}</ul></div>
 <div class=grp>This TV</div>
-<div class=card><h2>{{DEVICE}}</h2><p class=sub>{{MODEL}} · {{IP}}</p><p class=muted>This page: <code>{{ADDR}}</code></p>
-</div>
+<div class=card><h2>{{DEVICE}}</h2>{{SPECS}}</div>
 </section>
 </main></div>
 

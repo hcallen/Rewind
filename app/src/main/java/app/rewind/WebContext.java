@@ -42,9 +42,32 @@ final class WebContext extends MutableContextWrapper {
     /** Lets a page go for good: off the screen, stopped, emptied and freed. */
     static void destroy(android.webkit.WebView w) {
         if (w == null) return;
-        if (w.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) w.getParent()).removeView(w);
+        unparent(w);
         w.stopLoading();
         w.loadUrl("about:blank");
         w.destroy();
+    }
+
+    /** A page whose renderer went away ({@link RewindWebClient}): off the screen and freed, and nothing else asked of it. */
+    static void gone(android.webkit.WebView w) {
+        markGone(w);
+        unparent(w);
+        w.destroy();
+    }
+
+    /** Pages whose renderer went (forgotten with the page): a cache asked for one before its owner heard hands out none. */
+    private static final java.util.Set<Object> GONE = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+
+    static synchronized void markGone(Object page) {
+        GONE.add(page);
+    }
+
+    static synchronized boolean isGone(Object page) {
+        return page != null && GONE.contains(page);
+    }
+
+    /** Takes a page off the screen, if it's on one. */
+    static void unparent(android.webkit.WebView w) {
+        if (w.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) w.getParent()).removeView(w);
     }
 }

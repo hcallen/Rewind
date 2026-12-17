@@ -2,7 +2,6 @@ package app.rewind;
 
 import android.app.Activity;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.StateListDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -98,9 +97,7 @@ final class Sheet extends FrameLayout {
 
         panel = new LinearLayout(a);
         panel.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = Ui.rounded(0xF2121619, Ui.dp(a, 12));
-        bg.setStroke(Ui.dp(a, 1), 0x445EE37A);
-        panel.setBackground(bg);
+        panel.setBackground(panelBg(0xF2121619));
         panel.setPadding(Ui.dp(a, 20), Ui.dp(a, 22), Ui.dp(a, 20), Ui.dp(a, 20));
         TextView t = Ui.text(a, title, 20, Ui.TEXT, true);
         t.setSingleLine(true);
@@ -121,6 +118,13 @@ final class Sheet extends FrameLayout {
         LayoutParams lp = new LayoutParams(Ui.dp(a, 370), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END);
         lp.setMargins(Ui.dp(a, 24), Ui.dp(a, 24), Ui.dp(a, 24), Ui.dp(a, 24));
         addView(panel, lp);
+    }
+
+    /** The panel: its fill, with a faint accent edge. */
+    private GradientDrawable panelBg(int fill) {
+        GradientDrawable bg = Ui.rounded(fill, Ui.dp(a, 12));
+        bg.setStroke(Ui.dp(a, 1), 0x445EE37A);
+        return bg;
     }
 
     static Sheet show(Activity a, String title, Rows rows) {
@@ -194,9 +198,7 @@ final class Sheet extends FrameLayout {
         ViewGroup.LayoutParams pp = panel.getLayoutParams();
         pp.width = Ui.dp(a, 480);
         panel.setLayoutParams(pp);
-        GradientDrawable bg = Ui.rounded(0xFF121619, Ui.dp(a, 12)); // solid: nothing shows through the text
-        bg.setStroke(Ui.dp(a, 1), 0x445EE37A);
-        panel.setBackground(bg);
+        panel.setBackground(panelBg(0xFF121619)); // solid: nothing shows through the text
         scroll.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView h = Ui.text(a, heading, 16, Ui.ACCENT, true);
         h.setPadding(Ui.dp(a, 4), Ui.dp(a, 10), 0, Ui.dp(a, 8));
@@ -252,7 +254,7 @@ final class Sheet extends FrameLayout {
         search.setSingleLine(true);
         search.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-        search.setBackground(Ui.fieldBg(a, 0xFF1B2023, 3));
+        search.setBackground(Ui.fieldBg(a, Ui.CARD, 3));
         search.setPadding(Ui.dp(a, 14), Ui.dp(a, 10), Ui.dp(a, 14), Ui.dp(a, 10));
         search.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence x, int b, int c, int d) {}
@@ -306,7 +308,7 @@ final class Sheet extends FrameLayout {
             tv.setFocusable(true);
             clearChip = chipViews.size();
             tv.setOnClickListener(v -> selectChip(clearChip));
-            chipColors.add(0xFF28323B);
+            chipColors.add(Ui.ACCENT);
             chipRow.addView(tv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             chipViews.add(tv);
         }
@@ -378,20 +380,7 @@ final class Sheet extends FrameLayout {
     }
 
     private void styleChips() {
-        for (int i = 0; i < chipViews.size(); i++) {
-            TextView tv = chipViews.get(i);
-            boolean sel = i == chipSelected && i != clearChip;
-            int col = chipColors.get(i);
-            StateListDrawable bg = new StateListDrawable();
-            GradientDrawable on = Ui.rounded(sel ? col : 0xFF28323B, Ui.dp(a, 14));
-            on.setStroke(Ui.dp(a, 2), sel ? 0xFFFFFFFF : Ui.ACCENT);
-            bg.addState(new int[]{android.R.attr.state_focused}, on);
-            GradientDrawable off = Ui.rounded(sel ? col : 0xFF1B2023, Ui.dp(a, 14));
-            if (sel) off.setStroke(Ui.dp(a, 1), 0x55FFFFFF);
-            bg.addState(new int[]{}, off);
-            tv.setBackground(bg);
-            tv.setTextColor(sel && (col == Ui.ACCENT || col == 0xFF53FC18 || col == 0xFF85C742) ? 0xFF0A0D0F : 0xFFFFFFFF);
-        }
+        for (int i = 0; i < chipViews.size(); i++) Ui.chip(chipViews.get(i), chipColors.get(i), i == chipSelected && i != clearChip, false);
     }
 
     android.widget.EditText searchBox() {
@@ -471,8 +460,7 @@ final class Sheet extends FrameLayout {
 
     private View rowView(Row r) {
         if (r.heading) {
-            TextView h = Ui.rawText(a, I18n.upper(r.title), 12, Ui.MUTED, true);
-            h.setLetterSpacing(0.08f);
+            TextView h = Ui.caps(a, r.title);
             h.setPadding(Ui.dp(a, 4), Ui.dp(a, 10), 0, Ui.dp(a, 2));
             h.setFocusable(false);
             return h;
@@ -480,12 +468,7 @@ final class Sheet extends FrameLayout {
         LinearLayout row = new LinearLayout(a);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setPadding(Ui.dp(a, 14), Ui.dp(a, 11), Ui.dp(a, 14), Ui.dp(a, 11));
-        StateListDrawable bg = new StateListDrawable();
-        GradientDrawable on = Ui.rounded(0x405EE37A, Ui.dp(a, 10));
-        on.setStroke(Ui.dp(a, 3), Ui.ACCENT);
-        bg.addState(new int[]{android.R.attr.state_focused}, on);
-        bg.addState(new int[]{}, Ui.rounded(0xFF1B2023, Ui.dp(a, 10)));
-        row.setBackground(bg);
+        row.setBackground(Ui.rowBg(a));
         row.setFocusable(true);
         TextView t = Ui.rawText(a, "", 15, Ui.TEXT, true);
         t.setText(iconSlot(colorIcon(I18n.t(r.title))));

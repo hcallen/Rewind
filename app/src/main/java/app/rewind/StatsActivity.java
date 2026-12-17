@@ -35,7 +35,7 @@ public class StatsActivity extends Activity {
         col.removeAllViews();
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.addView(Ui.text(this, "Your stats", 26, Ui.ACCENT, true), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        head.addView(Ui.title(this, "Your stats"), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         col.addView(head); // resetting is in Settings → History & storage
         reading = new View(this);
         reading.setFocusable(true);
@@ -140,7 +140,7 @@ public class StatsActivity extends Activity {
             for (long v : st.parts[i]) sum += v;
             LinearLayout b = new LinearLayout(this);
             b.setOrientation(LinearLayout.VERTICAL);
-            b.setBackground(Ui.rounded(0xFF2A3035, Ui.dp(this, 3)));
+            b.setBackground(Ui.rounded(Ui.CARD_FOCUS, Ui.dp(this, 3)));
             b.setClipToOutline(true); // the parts get the bar's rounded corners
             for (int k = st.keys.size() - 1; k >= 0; k--) { // first service at the bottom
                 if (st.parts[i][k] <= 0) continue;

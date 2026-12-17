@@ -30,14 +30,32 @@ final class NowOnTv {
     static void setNow(Activity owner, java.util.List<Now> streams) {
         nowOwner = new java.lang.ref.WeakReference<>(owner);
         nowStreams = Collections.unmodifiableList(new java.util.ArrayList<>(streams));
+        changed();
     }
 
     static void clearNow(Activity owner) {
         if (nowOwner.get() == owner) {
             nowOwner = new java.lang.ref.WeakReference<>(null);
             nowStreams = Collections.emptyList();
+            changed();
         }
     }
+
+    private static volatile String lastSummary = "";
+
+    /** A change in what plays goes into the crash reports' trail (only when it really changed). */
+    private static void changed() {
+        String s = summary();
+        if (s.equals(lastSummary)) return;
+        lastSummary = s;
+        Crashes.note("Playing: " + s);
+    }
+
+    /** What plays now, for crash reports: services and live or past only, no titles, channels or links. */
+    static String summary() {
+        return Crashes.playing(nowOwner.get() != null ? nowStreams : Collections.<Now>emptyList());
+    }
+
 
     /**
      * The phone page's "On your TV": the highlighted stream's title, channel, service and link at the top (as before),

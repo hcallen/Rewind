@@ -213,11 +213,7 @@ final class ChatLayout {
     static void place(View chat, View video, boolean on, boolean overVideo, Store store) {
         if (toColumn(chat, on)) {
             chat.setAlpha(1f);
-            if (video != null) {
-                ViewGroup.MarginLayoutParams v = (ViewGroup.MarginLayoutParams) video.getLayoutParams();
-                v.leftMargin = v.rightMargin = 0;
-                video.setLayoutParams(v);
-            }
+            noChatBeside(video);
             return;
         }
         Context c = chat.getContext();
@@ -245,6 +241,14 @@ final class ChatLayout {
             v.rightMargin = push && pos.equals("right") ? w : 0;
             video.setLayoutParams(v);
         }
+    }
+
+    /** `video` fills its width again: no chat at its side takes room from it. */
+    static void noChatBeside(View video) {
+        if (video == null) return;
+        ViewGroup.MarginLayoutParams v = (ViewGroup.MarginLayoutParams) video.getLayoutParams();
+        v.leftMargin = v.rightMargin = 0;
+        video.setLayoutParams(v);
     }
 
     /** {left, right} margins for bars along the bottom, so they stay clear of the chat. */

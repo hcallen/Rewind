@@ -13,7 +13,6 @@ import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
-import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
@@ -140,7 +139,11 @@ public class TwitchPlayerLogin extends Activity {
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         cm.setAcceptThirdPartyCookies(web, true);
-        web.setWebViewClient(new WebViewClient() {
+        web.setWebViewClient(new RewindWebClient(dead -> { // its page can't go on: the sign-in closes, as BACK does
+            web = null;
+            ProgressPill.of(this).end("page");
+            finish();
+        }) {
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 ProgressPill.of(TwitchPlayerLogin.this).begin("page", I18n.t("Loading…")); // Twitch's page, each step

@@ -3,7 +3,6 @@ package app.rewind;
 import android.annotation.SuppressLint;
 import android.os.Handler;
 import android.webkit.WebView;
-import android.webkit.WebViewClient;
 
 import org.json.JSONArray;
 
@@ -48,7 +47,10 @@ final class VaughnWeb {
                 holder.set(w);
                 w.getSettings().setMediaPlaybackRequiresUserGesture(true); // nothing plays
                 w.getSettings().setBlockNetworkImage(true); // the links are all that's wanted
-                w.setWebViewClient(new WebViewClient() {
+                w.setWebViewClient(new RewindWebClient(dead -> { // no page to read: no names, as when it can't load
+                    holder.compareAndSet(dead, null);
+                    done.countDown();
+                }) {
                     @Override
                     public void onPageFinished(WebView view, String u) {
                         // Lists are often filled in by script after the page loads: look twice.

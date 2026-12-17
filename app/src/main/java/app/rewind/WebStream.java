@@ -15,7 +15,6 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
-import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -720,7 +719,7 @@ final class WebStream extends StreamView {
         prepared = ready != null;
         twitchVodPage = prepared || (video != null && video.service == Service.TWITCH && vodPage(store));
         web = kept != null ? kept : ready != null ? ready : TwitchWarm.make(a);
-        show(web);
+        show(web, null);
 
         if (video != null) {
             if (replayChat(video, p -> {
@@ -828,10 +827,17 @@ final class WebStream extends StreamView {
         applyChatLayout();
     }
 
-    /** Puts a player's WebView on screen, behind everything else. */
-    private void show(WebView w) {
+    /** Puts a player's WebView on screen, behind everything else: filling it, or placed as {@code lp} says. */
+    private void show(WebView w, ViewGroup.LayoutParams lp) {
         w.setBackgroundColor(0xFF000000);
-        w.setWebViewClient(new WebViewClient() {
+        w.setWebViewClient(new RewindWebClient(this::playerGone) {
+            @android.annotation.TargetApi(android.os.Build.VERSION_CODES.O)
+            @Override
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                if (view == web) embedUp = false; // until playerGone (a moment later), not kept for another player as it closes
+                return super.onRenderProcessGone(view, detail);
+            }
+
             @Override
             public void onPageFinished(WebView view, String url) {
                 if (!polls(web != null, liveGone, resumed)) return; // the screen is away: resume() starts it
@@ -846,7 +852,56 @@ final class WebStream extends StreamView {
             }
         });
         w.setFocusable(false);
-        root.addView(w, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(w, 0, lp != null ? lp : new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    /** What a player does once its page's renderer went away: */
+    static final int GONE_WAITS_FOR_PLAY = 0, GONE_LOADS_NOW = 1, GONE_LOADS_ON_RESUME = 2, GONE_LOADS_PAUSED = 3;
+
+    /**
+     * Paused live, the page waits for play, which loads it again (as after {@link #letLiveGo}); else it loads again
+     * where it was, as after a stall ({@link #recover}), once the screen is back if it's away; a past video you paused
+     * loads there and stays paused ({@code pastPaused}).
+     */
+    static int afterGone(boolean livePaused, boolean pastPaused, boolean resumed) {
+        return livePaused ? GONE_WAITS_FOR_PLAY : !resumed ? GONE_LOADS_ON_RESUME : pastPaused ? GONE_LOADS_PAUSED : GONE_LOADS_NOW;
+    }
+
+    /** The page went while the screen was away: it loads again when the screen is back. */
+    private boolean recoverOnResume;
+
+    /** The player's page lost its renderer (it crashed, or was closed for memory; it's freed already): a new page takes its place. */
+    private void playerGone(WebView dead) {
+        if (isFinishing() || dead != web) return; // the screen closed meanwhile: release() lets the page go
+        web = TwitchWarm.make(a);
+        show(web, dead.getLayoutParams()); // the same place, chat beside it and all
+        if (liveChat != null) liveChat.video(web);
+        prepared = false; // a new page: nothing loaded ahead in it, and no player to switch channel in
+        warm = false;
+        embedUp = false;
+        carryOnAfterGone(afterGone(livePaused, video != null && userPaused, resumed));
+    }
+
+    /** Carries on in the player's new page, as {@link #afterGone} says. */
+    private void carryOnAfterGone(int how) {
+        switch (how) {
+            case GONE_WAITS_FOR_PLAY:
+                liveGone = true;
+                web.setVisibility(View.INVISIBLE);
+                break;
+            case GONE_LOADS_NOW:
+                recover();
+                break;
+            case GONE_LOADS_PAUSED:
+                recover();
+                userPaused = true; // as when paused while it loads (togglePlay): it loads on to its first picture and stops there
+                holdFirstFrame(true);
+                syncPaused();
+                break;
+            default:
+                web.onPause();
+                recoverOnResume = true;
+        }
     }
 
     // ---------------- the recording, loaded ahead ----------------
@@ -900,6 +955,7 @@ final class WebStream extends StreamView {
     @Override
     void begin() {
         resumed = true;
+        recoverOnResume = false; // it loads now anyway
         stats.start();
         if (video != null) store.recordWatched(Ui.channelOf(video));
         else {
@@ -1187,7 +1243,7 @@ final class WebStream extends StreamView {
     private void setupYtChat() {
         ytChat = WebContext.page(new WebView(new WebContext(a)));
         ytChat.setBackgroundColor(0xFF0F0F0F);
-        ytChat.setWebViewClient(new WebViewClient());
+        ytChat.setWebViewClient(new RewindWebClient(this::ytChatGone));
         ytChat.setFocusable(false);
         ytChat.setVisibility(View.GONE);
         root.addView(ytChat, new FrameLayout.LayoutParams(Ui.dp(a, CHAT_W), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END));
@@ -1207,6 +1263,17 @@ final class WebStream extends StreamView {
                 main.postDelayed(() -> lookForYtChat(20), 1000);
             });
         });
+    }
+
+    /** The chat replay page lost its renderer (it's freed already): the stream plays on without it. */
+    private void ytChatGone(WebView dead) {
+        if (dead != ytChat) return;
+        ytChat = null;
+        ytChatOk = false;
+        main.removeCallbacks(ytCount);
+        feedYtChat(); // its hidden feed into the merged chat goes too
+        ChatLayout.noChatBeside(web); // its room beside the video goes back to the video
+        barClearOfChat(false);
     }
 
     /** Shows the chat replay (and offers its options) once the page has one; videos that were never live have none. */
@@ -1354,13 +1421,7 @@ final class WebStream extends StreamView {
                 feed.setClear(clear);
                 ChatLayout.place(feed, web, on, clear, store);
             }
-            if (overlay != null) {
-                FrameLayout.LayoutParams olp = (FrameLayout.LayoutParams) overlay.getLayoutParams();
-                int[] bm = ChatLayout.barMargins(box, store, chatOn());
-                olp.leftMargin = bm[0];
-                olp.rightMargin = bm[1];
-                overlay.setLayoutParams(olp);
-            }
+            barClearOfChat(chatOn());
             return;
         }
         if (ytChat != null) feedYtChat();
@@ -1372,14 +1433,17 @@ final class WebStream extends StreamView {
         if (chat != null) chat.setClear(clear);
         else styleYtChat(clear);
         ChatLayout.place(cv, web, on, clear, store);
-        if (overlay != null) {
-            FrameLayout.LayoutParams olp = (FrameLayout.LayoutParams) overlay.getLayoutParams();
-            // The title and bar stay clear of the chat, also when the chat sits over the video.
-            int[] bm = ChatLayout.barMargins(box, store, on);
-            olp.leftMargin = bm[0];
-            olp.rightMargin = bm[1];
-            overlay.setLayoutParams(olp);
-        }
+        barClearOfChat(on);
+    }
+
+    /** The title and bar stay clear of the chat ({@code on}: it shows), also when the chat sits over the video. */
+    private void barClearOfChat(boolean on) {
+        if (overlay == null) return;
+        FrameLayout.LayoutParams olp = (FrameLayout.LayoutParams) overlay.getLayoutParams();
+        int[] bm = ChatLayout.barMargins(box, store, on);
+        olp.leftMargin = bm[0];
+        olp.rightMargin = bm[1];
+        overlay.setLayoutParams(olp);
     }
 
     // ---------------- overlay ----------------
@@ -2286,6 +2350,12 @@ final class WebStream extends StreamView {
         if (liveChat != null) liveChat.pause(false);
         main.removeCallbacks(poll);
         main.postDelayed(poll, POLL_MS);
+        if (recoverOnResume) { // its page went while away: a past video plays on, or waits for you, as below
+            recoverOnResume = false;
+            carryOnAfterGone(afterGone(livePaused, video != null && !resumesPlaying(), true));
+            playOnResume = false;
+            return;
+        }
         if (video == null) {
             if (livePaused) {
                 showOverlay(); // still paused, where you left it

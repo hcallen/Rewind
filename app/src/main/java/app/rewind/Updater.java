@@ -247,6 +247,7 @@ final class Updater {
                     listen(app);
                     int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
                     PendingIntent done = PendingIntent.getBroadcast(app, id, new Intent(ACTION).setPackage(app.getPackageName()).putExtra("token", TOKEN), flags);
+                    ReopenAfterUpdate.updating(app.getFilesDir()); // the installer's screen takes Rewind off screen: it reopens anyway
                     session.commit(done.getIntentSender());
                     committed = true;
                     main.post(() -> pill.end("download")); // the installer takes over from here
@@ -283,6 +284,7 @@ final class Updater {
                         c.startActivity(confirm);
                     }
                 } else if (status != PackageInstaller.STATUS_SUCCESS) {
+                    ReopenAfterUpdate.notUpdating(c.getFilesDir()); // cancelled or failed
                     String msg = i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
                     Ui.notice(c, msg == null ? I18n.t("The update wasn't installed.") : I18n.f("The update wasn't installed: %s", msg));
                 }

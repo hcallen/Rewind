@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.ColorStateList;
-import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -33,19 +32,19 @@ public class SettingsActivity extends Activity {
 
     static final String LANGUAGE = "language", SERVICES = "services", HOME = "home", WATCHING = "watching", LIVE = "live", CHAT = "chat",
             CHANNELS = "channels", TWITCH = "twitch", BACKUP = "backup", HISTORY = "history", ABOUT = "about";
-    /** {id, icon, name}: the TV's Settings list, in order (the phone & computer page lists the same). */
+    /** {id, icon (an {@link Icons} path), name}: the TV's Settings list, in order (the phone & computer page lists the same). */
     static final String[][] SECTIONS = {
-            {LANGUAGE, "🌐", "Language"},
-            {SERVICES, "📺", "Services"},
-            {HOME, "🏠", "Home screen"},
-            {WATCHING, "▶️", "Watching"},
-            {LIVE, "🔴", "Live streams"},
-            {CHAT, "💬", "Chat"},
-            {CHANNELS, "➕", "Add channels"},
-            {TWITCH, "🟣", "Twitch"},
-            {BACKUP, "💾", "Backup & sync"},
-            {HISTORY, "🧹", "History & storage"},
-            {ABOUT, "ℹ️", "About & updates"},
+            {LANGUAGE, Icons.LANGUAGE, "Language"},
+            {SERVICES, Icons.TV, "Services"},
+            {HOME, Icons.HOME, "Home screen"},
+            {WATCHING, Icons.PLAY, "Watching"},
+            {LIVE, Icons.LIVE, "Live streams"},
+            {CHAT, Icons.CHAT, "Chat"},
+            {CHANNELS, Icons.ADD_PERSON, "Add channels"},
+            {TWITCH, Icons.KEY, "Twitch"},
+            {BACKUP, Icons.BACKUP, "Backup & sync"},
+            {HISTORY, Icons.HISTORY, "History & storage"},
+            {ABOUT, Icons.INFO, "About & updates"},
     };
 
     /** Opens Settings at a section (SERVICES, TWITCH, …). */
@@ -60,7 +59,7 @@ public class SettingsActivity extends Activity {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private Store store;
     private LinearLayout nav, pane;
-    private ScrollView paneScroll;
+    private ScrollView paneScroll, navScroll;
     private String section = LANGUAGE;
     /** Where focus goes after the next rebuild of the settings (-1: the first one). */
     private int focusAfter = -1;
@@ -84,37 +83,39 @@ public class SettingsActivity extends Activity {
         if (s != null) section = s;
 
         LinearLayout root = new LinearLayout(this);
-        root.setPadding(Ui.dp(this, 40), Ui.dp(this, 26), Ui.dp(this, 40), 0);
 
-        LinearLayout left = new LinearLayout(this);
-        left.setOrientation(LinearLayout.VERTICAL);
-        TextView title = Ui.text(this, "⚙  Settings", 26, Ui.TEXT, true);
-        title.setPadding(Ui.dp(this, 10), 0, 0, Ui.dp(this, 4));
-        left.addView(title);
+        // The sections: the same panel, heading and entries as Home's menu (SideBar), so the two menus match.
+        LinearLayout left = SideBar.column(this);
+        android.widget.ImageView gear = new android.widget.ImageView(this);
+        gear.setImageDrawable(Icons.drawable(this, Icons.SETTINGS, 28));
+        gear.setImageTintList(ColorStateList.valueOf(Ui.ACCENT));
+        gear.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        LinearLayout head = SideBar.header(this, gear, "Settings");
+        head.setPadding(head.getPaddingLeft(), 0, 0, Ui.dp(this, 4));
+        left.addView(head);
         TextView hint = Ui.keys(this, "OK  change  ·  ◀ ▶  switch sides", 13, Ui.MUTED, false);
-        hint.setPadding(Ui.dp(this, 10), 0, 0, Ui.dp(this, 14));
+        hint.setPadding(Ui.dp(this, 14), 0, 0, Ui.dp(this, 14));
         left.addView(hint);
-        ScrollView navScroll = new ScrollView(this);
-        navScroll.setVerticalScrollBarEnabled(false);
         nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.VERTICAL);
-        navScroll.addView(nav);
-        left.addView(navScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-        root.addView(left, new LinearLayout.LayoutParams(Ui.dp(this, 270), ViewGroup.LayoutParams.MATCH_PARENT));
+        left.addView(nav);
+        navScroll = SideBar.panel(this, left);
+        root.addView(navScroll, new LinearLayout.LayoutParams(Ui.dp(this, SideBar.OPEN_DP), ViewGroup.LayoutParams.MATCH_PARENT));
 
         paneScroll = new ScrollView(this);
         paneScroll.setVerticalScrollBarEnabled(false);
         paneScroll.setClipToPadding(false);
-        paneScroll.setPadding(0, 0, 0, Ui.dp(this, 32));
+        paneScroll.setPadding(0, Ui.dp(this, 22), 0, Ui.dp(this, 32));
         pane = new LinearLayout(this);
         pane.setOrientation(LinearLayout.VERTICAL);
         paneScroll.addView(pane);
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1);
-        plp.leftMargin = Ui.dp(this, 28);
+        plp.leftMargin = Ui.dp(this, 36);
+        plp.rightMargin = Ui.dp(this, 40);
         root.addView(paneScroll, plp);
         setContentView(root);
 
-        for (String[] sec : SECTIONS) nav.addView(navItem(sec[0], sec[1] + "  " + sec[2]));
+        for (String[] sec : SECTIONS) nav.addView(navItem(sec[0], sec[1], sec[2]));
     }
 
     @Override
@@ -154,13 +155,12 @@ public class SettingsActivity extends Activity {
 
     // ---------------- layout ----------------
 
-    private TextView navItem(String id, String label) {
-        TextView t = Ui.text(this, label, 17, Ui.TEXT, true);
+    private View navItem(String id, String icon, String label) {
+        View t = SideBar.entry(this, icon, label);
         t.setTag(id);
-        t.setPadding(Ui.dp(this, 16), Ui.dp(this, 11), Ui.dp(this, 16), Ui.dp(this, 11));
-        t.setFocusable(true);
-        t.setClickable(true);
         t.setOnFocusChangeListener((v, has) -> {
+            // The first section: back to the very top, so the heading shows again (as on Home's menu).
+            if (has && nav.indexOfChild(v) == 0) navScroll.post(() -> navScroll.smoothScrollTo(0, 0));
             if (building) return;
             if (has && !inNav) {
                 // Focus fell onto the left list when a Sheet closed or a row rebuilt: stay in this section's right pane.
@@ -173,7 +173,11 @@ public class SettingsActivity extends Activity {
                 section = id;
                 focusAfter = -1;
                 lastPaneIdx = 0;
-                build(true);
+                main.removeCallbacks(buildPane);
+                paneStale = true;
+                // One step: at once. A held ▲▼ passes sections by: only the one it stops on is built.
+                if (held) main.postDelayed(buildPane, 150);
+                else buildPane.run();
             }
             styleNav();
         });
@@ -181,25 +185,26 @@ public class SettingsActivity extends Activity {
             inNav = false;
             focusPane();
         });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = Ui.dp(this, 4);
-        t.setLayoutParams(lp);
         return t;
     }
 
-    /** The chosen section: green when the list has focus, outlined while you're in its settings. */
+    /** The open section is marked (a card, accent label) while you're in its settings; focus draws itself. Nothing is allocated per move. */
     private void styleNav() {
         for (int i = 0; i < nav.getChildCount(); i++) {
-            TextView t = (TextView) nav.getChildAt(i);
-            boolean sel = section.equals(t.getTag()), focused = t.isFocused();
-            android.graphics.drawable.GradientDrawable bg = Ui.rounded(focused ? Ui.ACCENT : sel ? 0xFF1E3224 : 0x00000000, Ui.dp(this, 12));
-            if (sel && !focused) bg.setStroke(Ui.dp(this, 2), Ui.ACCENT);
-            t.setBackground(bg);
-            t.setTextColor(focused ? 0xFF0B0D0E : sel ? Ui.ACCENT : Ui.TEXT);
+            View t = nav.getChildAt(i);
+            t.setSelected(section.equals(t.getTag()));
         }
     }
 
+    private boolean held, paneStale; // ▲▼ held down; the right side not yet built for the section shown as open
+    private final Runnable buildPane = () -> {
+        if (!paneStale) return;
+        paneStale = false;
+        build(true);
+    };
+
     private void focusPane() {
+        buildPane.run(); // ▶ or OK before a held key's section was built
         inNav = false;
         int want = focusAfter >= 0 ? focusAfter : lastPaneIdx;
         View v = pane.findViewWithTag(Math.max(0, want));
@@ -326,7 +331,7 @@ public class SettingsActivity extends Activity {
     private int idx;
 
     private void title(String t, String sub) {
-        TextView h = Ui.text(this, t, 24, Ui.ACCENT, true);
+        TextView h = Ui.title(this, t);
         pane.addView(h);
         if (sub != null) {
             TextView s = Ui.text(this, sub, 14, Ui.MUTED, false);
@@ -336,8 +341,7 @@ public class SettingsActivity extends Activity {
     }
 
     private void group(String t) {
-        TextView g = Ui.rawText(this, I18n.upper(t), 13, Ui.MUTED, true);
-        g.setLetterSpacing(0.1f);
+        TextView g = Ui.caps(this, t);
         g.setPadding(Ui.dp(this, 4), Ui.dp(this, 18), 0, Ui.dp(this, 6));
         pane.addView(g);
     }
@@ -351,12 +355,7 @@ public class SettingsActivity extends Activity {
         r.setPadding(Ui.dp(this, 18), Ui.dp(this, 12), Ui.dp(this, 18), Ui.dp(this, 12));
         r.setFocusable(true);
         r.setClickable(true);
-        StateListDrawable s = new StateListDrawable();
-        android.graphics.drawable.GradientDrawable on = Ui.rounded(0xFF1E3224, Ui.dp(this, 12));
-        on.setStroke(Ui.dp(this, 2), Ui.ACCENT);
-        s.addState(new int[]{android.R.attr.state_focused}, on);
-        s.addState(new int[]{}, Ui.rounded(Ui.CARD, Ui.dp(this, 12)));
-        r.setBackground(s);
+        r.setBackground(Ui.rowBg(this));
         LinearLayout text = new LinearLayout(this);
         text.setOrientation(LinearLayout.VERTICAL);
         text.addView(Ui.text(this, label, 17, Ui.TEXT, true));
@@ -954,86 +953,125 @@ public class SettingsActivity extends Activity {
     }
 
     /**
-     * How many chat stats are saved, counted off the main thread. The last count stays on screen meanwhile, so the rows
-     * (and the cursor on them) stay put; "Loading…" shows only before the first count.
+     * What a section read off the main thread, kept on screen while it's read again, so the rows (and the cursor on
+     * them) stay put; "Loading…" shows only before the first read.
      */
-    static final class SavedCount {
-        int shown = -1;
+    static final class Loaded<T> {
+        T shown;
         private boolean fresh;
 
-        /** Whether to count again: not for the redraw a new count itself causes. */
+        /** Whether to read again: not for the redraw a new read itself causes. */
         boolean stale() {
             boolean s = !fresh;
             fresh = false;
             return s;
         }
 
-        /** A count came in; true when the rows need redrawing. */
-        boolean counted(int now) {
-            fresh = now != shown;
+        /** A read came in; true when the rows need redrawing. */
+        boolean loaded(T now) {
+            fresh = !java.util.Objects.equals(now, shown);
             shown = now;
             return fresh;
         }
     }
 
-    private final SavedCount savedCount = new SavedCount();
+    /** What History & storage shows from the TV's saved files: the clear-up rows, the saved chat stats, the cache's size. */
+    static final class HistoryRows {
+        final java.util.List<HistoryActions.Item> items;
+        final int saved;
+        final String cache;
+
+        HistoryRows(java.util.List<HistoryActions.Item> items, int saved, String cache) {
+            this.items = items;
+            this.saved = saved;
+            this.cache = cache;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (!(o instanceof HistoryRows)) return false;
+            HistoryRows r = (HistoryRows) o;
+            return saved == r.saved && cache.equals(r.cache) && items.equals(r.items);
+        }
+
+        @Override
+        public int hashCode() {
+            return java.util.Objects.hash(items, saved, cache);
+        }
+    }
+
+    private final Loaded<HistoryRows> historyRows = new Loaded<>();
     private int historyRequest;
 
     private void history() {
         title("History & storage", "What Rewind remembers about your watching, and the space its saved files take, kept only on this TV. Clear any of it here.");
-        final int request = ++historyRequest, saved = savedCount.shown;
-        final String wait = "history#" + request; // this count's own: an earlier one ending can't take its pill down
-        if (savedCount.stale()) io.execute(() -> {
-            int count = ChatStatsHistory.all().length();
-            main.post(() -> {
-                ProgressPill.of(this).end(wait);
-                if (isDestroyed() || isFinishing() || request != historyRequest || !HISTORY.equals(section)) return;
-                if (savedCount.counted(count)) build(false);
-            });
-        });
-        if (saved < 0) { // the first count: the pill says so, the rows come with it
+        final int request = ++historyRequest;
+        final HistoryRows shown = historyRows.shown;
+        final String wait = "history#" + request; // this read's own: an earlier one ending can't take its pill down
+        if (historyRows.stale()) readHistory(null, () -> ProgressPill.of(this).end(wait), -1);
+        if (shown == null) { // the first read: the pill says so, the rows come with it
             ProgressPill.of(this).begin(wait, I18n.t("Loading…"));
             return;
         }
         String lastGroup = null;
-        for (HistoryActions.Item it : HistoryActions.items(store, saved)) { // the phone page shows the same list
+        for (HistoryActions.Item it : shown.items) { // the phone page shows the same list
             if (it.group != null && !it.group.equals(lastGroup)) group(it.group);
             lastGroup = it.group;
             clearRow(it.label, it.note, it.any, it.run);
         }
-        link(I18n.f("Saved chat stats (%d)", saved), saved == 0 ? "Each stream's chat stats are saved when you leave it (Settings ▶ Chat ▶ Chat stats)"
+        link(I18n.f("Saved chat stats (%d)", shown.saved), shown.saved == 0 ? "Each stream's chat stats are saved when you leave it (Settings ▶ Chat ▶ Chat stats)"
                 : "Choose one to see its stats", this::savedChatStats);
         group("Storage");
         link("Storage dashboard", null, () -> loadThenShow("storage", Diagnostics.Storage::new,
                 storage -> diagnostics("Storage dashboard", storage.rows)));
         final int my = idx;
-        View cache = row("Clear cache", "Saved pictures, emotes, hype maps and web pages · they download again when needed", "…", () ->
+        row("Clear cache", "Saved pictures, emotes, hype maps and web pages · they download again when needed", shown.cache + " ›", () ->
                 confirm(I18n.t("Clear cache") + "?", "🗑  Yes, clear it", () -> CacheLimit.clearAll(() -> {
-                    if (isDestroyed()) return;
-                    Ui.notice(this, I18n.t("Cleared"));
-                    rebuild(my);
+                    if (!isDestroyed()) readHistory(null, this::cleared, my);
                 })));
-        io.execute(() -> {
-            String size = Stats.bytes(CacheLimit.bytesIn(getCacheDir()));
-            main.post(() -> {
-                View v = cache instanceof ViewGroup ? ((ViewGroup) cache).getChildAt(1) : null;
-                if (v instanceof TextView) ((TextView) v).setText(size + " ›");
-            });
-        });
         choose(label("cacheMax"), note("cacheMax"), CacheLimit.label(CacheLimit.maxMb()),
                 names(CacheLimit.SIZES_MB, CacheLimit::label), at(CacheLimit.SIZES_MB, CacheLimit.maxMb()), i -> CacheLimit.setMaxMb(CacheLimit.SIZES_MB[i]));
     }
 
-    /** A row that asks first, then clears and shows the section again. */
+    /**
+     * Reads History & storage's rows in the background ({@code first}, e.g. a clear, runs there before), then on the
+     * main thread runs {@code then} and redraws the section if anything changed: keeping {@code keepIdx} focused, or
+     * where it was (-1).
+     */
+    private void readHistory(Runnable first, Runnable then, int keepIdx) {
+        final int request = historyRequest;
+        io.execute(() -> {
+            if (first != null) try {
+                first.run();
+            } catch (RuntimeException e) { // nothing was cleared (or not all of it): say so, not "Cleared"
+                Crashes.warn("History & storage: clear failed", e);
+                main.post(() -> {
+                    if (!isDestroyed()) Ui.notice(this, I18n.f("Couldn't clear it: %s", e.getClass().getSimpleName()));
+                });
+                return;
+            }
+            int saved = ChatStatsHistory.count();
+            HistoryRows now = new HistoryRows(HistoryActions.items(store, saved), saved, Stats.bytes(CacheLimit.size()));
+            main.post(() -> {
+                if (then != null) then.run();
+                if (isDestroyed() || isFinishing() || request != historyRequest || !HISTORY.equals(section)) return;
+                if (!historyRows.loaded(now)) return;
+                if (keepIdx < 0) build(false);
+                else rebuild(keepIdx);
+            });
+        });
+    }
+
+    private void cleared() {
+        if (!isDestroyed()) Ui.notice(this, I18n.t("Cleared"));
+    }
+
+    /** A row that asks first, then clears (in the background) and shows the section again. */
     private void clearRow(String label, String note, boolean any, Runnable clear) {
         final int my = idx;
         link(label, any ? note : I18n.t("Nothing to clear"), () -> {
             if (!any) return;
-            confirm(I18n.t(label) + "?", "🗑  Yes, clear it", () -> {
-                clear.run();
-                Ui.notice(this, I18n.t("Cleared"));
-                rebuild(my);
-            });
+            confirm(I18n.t(label) + "?", "🗑  Yes, clear it", () -> readHistory(clear, this::cleared, my));
         });
     }
 
@@ -1086,6 +1124,10 @@ public class SettingsActivity extends Activity {
         if (Sheet.key(this, e)) return true;
         int k = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN) {
+            held = down && e.getRepeatCount() > 0;
+            if (!down) buildPane.run(); // let go: the section it stopped on, now
+        }
         View f = getCurrentFocus();
         if (f != null && Ui.isInside(f, nav)) {
             if (k == KeyEvent.KEYCODE_DPAD_RIGHT) {

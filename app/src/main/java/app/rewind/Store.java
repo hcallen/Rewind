@@ -1752,9 +1752,10 @@ final class Store {
         return s == null ? 0 : s.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
     }
 
-    long continueBytes() {
+    /** What {@code cont} (Continue watching, as just read) takes: given, so it isn't read again for this. */
+    long continueBytes(List<Progress> cont) {
         long n = 0;
-        for (Progress p : continueWatching()) n += textBytes(p.video.key()) + textBytes(progress().getString(p.video.key(), ""));
+        for (Progress p : cont) n += textBytes(p.video.key()) + textBytes(progress().getString(p.video.key(), ""));
         return n;
     }
 

@@ -51,7 +51,7 @@ final class ProgressPill {
     }
 
     /** The pill's text and spinner colour, dark on the accent. */
-    private static final int INK = 0xFF0B0D0E;
+    private static final int INK = Ui.INK;
 
     /** Every pill, to keep two in the same place (a stream's and its screen's) from covering each other. */
     private static final java.util.Set<ProgressPill> all = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());

@@ -114,7 +114,7 @@ public class ProgressPillTest {
                 {"SearchActivity", "ProgressPill.of(this).end(\"channels\"); // an earlier search's"},
                 {"MultiView", "pickerWait(a, null);"}, {"SeekMaps", "if (pillWaits.remove(key)) ProgressPill.of(a).end(key);"},
                 {"SeekMaps", "for (String key : pillWaits) ProgressPill.of(a).end(key);"},
-                {"SettingsActivity", "pill.end(key);"}, {"SettingsActivity", "ProgressPill.of(this).end(wait);"},
+                {"SettingsActivity", "pill.end(key);"}, {"SettingsActivity", "readHistory(null, () -> ProgressPill.of(this).end(wait), -1);"},
                 {"TvSync", "ProgressPill.of(a).end(wait);"}, {"StreamView", "ProgressPill.of(a).end(ProgressPill.key(\"carryOn\", this));"},
                 {"Ui", "pill.end(wait);"}};
         for (String[] e : ends) assertTrue(e[0] + ": " + e[1], src(e[0]).contains(e[1]));

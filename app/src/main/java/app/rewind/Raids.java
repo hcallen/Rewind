@@ -128,7 +128,7 @@ final class Raids {
                     .optJSONArray("data");
             return data != null && data.length() > 0 && "enabled".equals(data.getJSONObject(0).optString("status"));
         } catch (Exception e) {
-            android.util.Log.w("Rewind", "Twitch raid subscription failed, will retry");
+            Crashes.warn("Twitch raid subscription failed, will retry", null);
             return false;
         }
     }

@@ -268,7 +268,8 @@ public class SettingsScreensTest {
         assertEquals("THIS STREAM · DEMO", I18n.upper("This stream · Demo")); // no row: English, in capitals all the same
         String sheet = Sources.main("Sheet");
         assertFalse(sheet.contains("toUpperCase(java.util.Locale.getDefault())"));
-        assertTrue(sheet.contains("I18n.upper(r.title)"));
+        assertTrue(sheet.contains("Ui.caps(a, r.title)")); // menu headings go through the shared label…
+        assertTrue(Sources.main("Ui").contains("TextView t = rawText(c, I18n.upper(en), 13, MUTED, true);")); // …which capitalises this way
     }
 
     // ---------------- the menu ----------------

@@ -2,7 +2,7 @@ package app.rewind;
 
 import android.app.Activity;
 import android.content.Context;
-import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Outline;
 import android.graphics.Typeface;
@@ -10,7 +10,6 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.text.TextUtils;
-import android.text.format.DateUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -32,6 +31,12 @@ final class Ui {
     static final int TEXT = 0xFFF2F4F5;
     static final int MUTED = 0xFF9AA3A8;
     static final int LIVE = 0xFFE5383B;
+    /** Docked menus: Home's menu and Settings' sections. */
+    static final int PANEL = 0xFF0A0C0D;
+    /** Text and icons on the accent (or another light fill). */
+    static final int INK = 0xFF0B0D0E;
+    /** A focused row's fill, under its accent ring. */
+    static final int FOCUS_FILL = 0xFF1E3224;
 
     static final int WIDE_W = 216; // dp, 16:9 cards
     static final int CHANNEL_W = 136; // dp, round avatar cards
@@ -47,6 +52,16 @@ final class Ui {
     }
 
     /** Like {@link #text}, without translating — for user-authored names and stream titles. */
+    /**
+     * Shows a text unless it already does: setText lays the screen out again even for the same words (a clock that
+     * ticks faster than its text changes). True when it changed.
+     */
+    static boolean setText(TextView t, CharSequence s) {
+        if (android.text.TextUtils.equals(t.getText(), s)) return false;
+        t.setText(s);
+        return true;
+    }
+
     static TextView rawText(Context c, String s, float sp, int color, boolean bold) {
         TextView t = new TriText(c);
         t.setText(s == null ? "" : s);
@@ -72,22 +87,90 @@ final class Ui {
 
     /** A text box's background: its fill, with an accent outline (strokeDp wide) while it has focus. */
     static StateListDrawable fieldBg(Context c, int fill, int strokeDp) {
-        GradientDrawable on = rounded(fill, dp(c, 10));
-        on.setStroke(dp(c, strokeDp), ACCENT);
-        StateListDrawable s = new StateListDrawable();
-        s.addState(new int[]{android.R.attr.state_focused}, on);
-        s.addState(new int[]{}, rounded(fill, dp(c, 10)));
-        return s;
+        return ringBg(c, fill, fill, strokeDp, 10);
     }
 
     /** Card background that shows an accent ring when focused. */
     static StateListDrawable cardBg(Context c) {
-        GradientDrawable focused = rounded(CARD_FOCUS, dp(c, 10));
-        focused.setStroke(dp(c, 3), ACCENT);
+        return ringBg(c, CARD, CARD_FOCUS, 3, 10);
+    }
+
+    private static final int[] FOCUSED = {android.R.attr.state_focused}, SELECTED = {android.R.attr.state_selected}, ANY = {};
+
+    /** Colours that follow focus: {@code focused} while focused, {@code selected} while selected (the open section), else {@code normal}. */
+    static ColorStateList stateColors(int focused, int selected, int normal) {
+        return new ColorStateList(new int[][]{FOCUSED, SELECTED, ANY}, new int[]{focused, selected, normal});
+    }
+
+    /** A menu entry's text and icon colours (Home's menu, Settings' sections, buttons): dark on the accent while focused. */
+    static ColorStateList menuColors() {
+        return stateColors(INK, ACCENT, TEXT);
+    }
+
+    /** A menu entry's background (Home's menu, Settings' sections): solid accent while focused; the open section a card. */
+    static StateListDrawable menuBg(Context c) {
         StateListDrawable s = new StateListDrawable();
-        s.addState(new int[]{android.R.attr.state_focused}, focused);
-        s.addState(new int[]{}, rounded(CARD, dp(c, 10)));
+        s.addState(FOCUSED, rounded(ACCENT, dp(c, 12)));
+        s.addState(SELECTED, rounded(CARD, dp(c, 12)));
+        s.addState(ANY, rounded(0x00000000, dp(c, 12)));
         return s;
+    }
+
+    /** A row's background (Settings rows, menu sheets): a card, tinted with an accent ring while focused. */
+    static StateListDrawable rowBg(Context c) {
+        return ringBg(c, CARD, FOCUS_FILL, 3, 12);
+    }
+
+    /** Text boxes, cards and rows: {@code fill}, turning {@code focusFill} with an accent ring (strokeDp wide) while focused. */
+    private static StateListDrawable ringBg(Context c, int fill, int focusFill, int strokeDp, int radiusDp) {
+        GradientDrawable on = rounded(focusFill, dp(c, radiusDp));
+        on.setStroke(dp(c, strokeDp), ACCENT);
+        StateListDrawable s = new StateListDrawable();
+        s.addState(FOCUSED, on);
+        s.addState(ANY, rounded(fill, dp(c, radiusDp)));
+        return s;
+    }
+
+    /** A screen's title: the same size and colour on every screen (Settings' sections, Stats, Phone & computer, sign-in). */
+    static TextView title(Context c, String en) {
+        return text(c, en, 26, ACCENT, true);
+    }
+
+    /** The small upper-case label over a group of rows (Settings, menu sheets, Home's "Jump to"). */
+    static TextView caps(Context c, String en) {
+        TextView t = rawText(c, I18n.upper(en), 13, MUTED, true);
+        t.setLetterSpacing(0.1f);
+        return t;
+    }
+
+    /** Text on a filled colour: dark on the light ones (the accent, Kick, Rumble), else white. */
+    static int inkOn(int fill) {
+        if (fill == ACCENT) return INK;
+        for (Service s : Service.values()) if (s.color == fill) return s.textColor;
+        return 0xFFFFFFFF;
+    }
+
+    /** Buttons and chips: a pill filled with {@code focusFill} while focused, {@code idle} otherwise. */
+    private static StateListDrawable pillBg(Context c, int focusFill, GradientDrawable idle) {
+        StateListDrawable s = new StateListDrawable();
+        s.addState(FOCUSED, rounded(focusFill, dp(c, 22)));
+        s.addState(ANY, idle);
+        return s;
+    }
+
+    /**
+     * A filter chip, the same on Home, in Search and in menus: filled with its colour while focused; the chosen one
+     * ringed and written in its colour; the others plain (tintIdle: a faint ring in their colour).
+     */
+    static void chip(TextView t, int color, boolean active, boolean tintIdle) {
+        Context c = t.getContext();
+        GradientDrawable idle = rounded(active ? CARD_FOCUS : CARD, dp(c, 22));
+        if (active) idle.setStroke(dp(c, 2), color);
+        else if (tintIdle) idle.setStroke(dp(c, 1), (color & 0x00FFFFFF) | 0x77000000);
+        t.setBackground(pillBg(c, color, idle));
+        t.setTextColor(stateColors(inkOn(color), active ? color : TEXT, active ? color : TEXT));
+        t.setFocusable(true);
+        t.setClickable(true);
     }
 
     static void makeFocusable(View v) {
@@ -143,29 +226,19 @@ final class Ui {
         TextView b = text(c, label, 14, TEXT, true);
         b.setGravity(Gravity.CENTER);
         b.setPadding(dp(c, 18), dp(c, 8), dp(c, 18), dp(c, 8));
-        GradientDrawable focused = rounded(ACCENT, dp(c, 22));
-        StateListDrawable s = new StateListDrawable();
-        s.addState(new int[]{android.R.attr.state_focused}, focused);
-        s.addState(new int[]{}, rounded(0xFF2A3035, dp(c, 22)));
-        b.setBackground(s);
+        b.setBackground(pillBg(c, ACCENT, rounded(CARD_FOCUS, dp(c, 22))));
         b.setFocusable(true);
         b.setClickable(true);
-        b.setOnFocusChangeListener((v, has) -> ((TextView) v).setTextColor(has ? 0xFF0B0D0E : TEXT));
+        b.setTextColor(menuColors()); // follows focus by itself: a caller's own focus listener can't undo it
         return b;
     }
 
     /** A button with a small icon before its label; the icon turns dark with the text when focused. */
-    static TextView button(Context c, String label, int icon) {
+    static TextView button(Context c, String label, String icon) {
         TextView b = button(c, label);
-        android.graphics.drawable.Drawable d = c.getDrawable(icon);
-        if (d == null) return b;
-        d = d.mutate();
-        int s = dp(c, 18);
-        d.setBounds(0, 0, s, s);
-        b.setCompoundDrawablesRelative(d, null, null, null);
+        b.setCompoundDrawablesRelative(Icons.drawable(c, icon, 18), null, null, null);
         b.setCompoundDrawablePadding(dp(c, 7));
-        b.setCompoundDrawableTintList(new android.content.res.ColorStateList(
-                new int[][]{{android.R.attr.state_focused}, {}}, new int[]{0xFF0B0D0E, TEXT}));
+        b.setCompoundDrawableTintList(menuColors());
         b.setPadding(dp(c, 14), dp(c, 8), dp(c, 18), dp(c, 8));
         return b;
     }
@@ -674,7 +747,7 @@ final class Ui {
         View first = ((ViewGroup) card).getChildAt(0);
         if (!(first instanceof FrameLayout)) return card;
         Context c = card.getContext();
-        TextView t = text(c, "In progress", 9, 0xFF0A0D0F, true);
+        TextView t = text(c, "In progress", 9, INK, true);
         t.setBackground(rounded(ACCENT, dp(c, 4)));
         t.setPadding(dp(c, 6), dp(c, 1), dp(c, 6), dp(c, 1));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);

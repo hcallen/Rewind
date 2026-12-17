@@ -62,7 +62,22 @@ final class CacheLimit {
     static void setMaxMb(int mb) {
         // Picking the default size keeps it automatic (it follows the free space from then on).
         prefs().edit().putInt("cacheMaxMb", mb == defaultMb() ? 0 : mb).apply();
+        SIZE.forget();
         trim(true, true);
+    }
+
+    /**
+     * The whole cache's size, for History &amp; storage: measured again only after it was cleared or trimmed, the limit
+     * changed, or a minute on (pictures keep coming in), not each time the section is drawn. Not on the main thread.
+     */
+    private static final Cached<Long> SIZE = new Cached<>(60_000);
+
+    static long size() {
+        try {
+            return SIZE.get(() -> bytesIn(Provider.app.getCacheDir()));
+        } catch (java.io.IOException never) { // the walk throws none
+            return 0;
+        }
     }
 
     static String label(int mb) {
@@ -135,6 +150,7 @@ final class CacheLimit {
 
     private static void trimNow(boolean allowWeb) {
         File dir = Provider.app.getCacheDir();
+        int measured = SIZE.stamp(); // a clear while this measures makes the total too old to keep
         long max = maxMb() * (1L << 20);
         File webDir = new File(dir, "WebView"), httpDir = new File(dir, "http");
         long web = bytesIn(webDir), http = bytesIn(httpDir);
@@ -144,6 +160,7 @@ final class CacheLimit {
         long total = web + http;
         for (File f : files) total += f.length();
         lastTotal = total;
+        SIZE.put(total, measured); // measured anyway: History & storage needn't walk it again
         if (total <= max) return;
         long keep = max / 10 * 9;
         for (File f : oldestFirst(files.toArray(new File[0]))) {
@@ -152,15 +169,27 @@ final class CacheLimit {
             if (f.delete()) total -= len;
         }
         lastTotal = total;
+        SIZE.put(total, measured);
         if (total > max && web > 0 && allowWeb) {
             new Handler(Looper.getMainLooper()).post(() -> {
-                try {
-                    android.webkit.WebView w = new android.webkit.WebView(Provider.app);
-                    w.clearCache(true);
-                    w.destroy();
-                } catch (Throwable ignored) {
-                }
+                if (clearWebCache()) SIZE.forget();
             });
+        }
+    }
+
+    /**
+     * Empties the web pages' cache (main thread), through a page made only for that; false when there's no WebView
+     * on this TV. Its renderer going away meanwhile only ends that page ({@link RewindWebClient}).
+     */
+    private static boolean clearWebCache() {
+        try {
+            android.webkit.WebView w = new android.webkit.WebView(Provider.app);
+            w.setWebViewClient(new RewindWebClient());
+            w.clearCache(true);
+            w.destroy();
+            return true;
+        } catch (Throwable ignored) { // no WebView on this TV
+            return false;
         }
     }
 
@@ -171,12 +200,7 @@ final class CacheLimit {
     static void clearAll(Runnable done) {
         Handler main = new Handler(Looper.getMainLooper());
         main.post(() -> {
-            try {
-                android.webkit.WebView w = new android.webkit.WebView(Provider.app);
-                w.clearCache(true);
-                w.destroy();
-            } catch (Throwable ignored) { // no WebView on this TV
-            }
+            clearWebCache();
             new Thread(() -> {
                 File dir = Provider.app.getCacheDir();
                 android.net.http.HttpResponseCache c = android.net.http.HttpResponseCache.getInstalled();
@@ -189,6 +213,7 @@ final class CacheLimit {
                 File[] in = dir.listFiles();
                 if (in != null) for (File x : in) if (!x.getName().equals("WebView")) delete(x);
                 Http.installCache(new File(dir, "http"));
+                SIZE.forget();
                 if (done != null) main.post(done);
             }, "cache-clear").start();
         });

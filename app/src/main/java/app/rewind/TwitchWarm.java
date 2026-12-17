@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.MutableContextWrapper;
 import android.os.Handler;
 import android.os.Looper;
-import android.view.ViewGroup;
 import android.webkit.WebView;
 
 /**
@@ -42,6 +41,7 @@ final class TwitchWarm {
         if (w == null) return null;
         kept = null;
         main.removeCallbacks(expire);
+        if (WebContext.isGone(w)) return null; // its renderer went a moment ago (already freed): its owner hasn't heard yet
         if (!(w.getContext() instanceof MutableContextWrapper)) {
             WebContext.destroy(w);
             return null;
@@ -55,15 +55,22 @@ final class TwitchWarm {
     static boolean keep(WebView w, boolean lowMemory) {
         if (lowMemory || !(w.getContext() instanceof MutableContextWrapper)) return false;
         drop();
-        if (w.getParent() instanceof ViewGroup) ((ViewGroup) w.getParent()).removeView(w);
+        WebContext.unparent(w);
         w.evaluateJavascript("(function(){var r=window.__rw;if(r){r.mute(true);r.pause();}})()", null);
-        w.setWebViewClient(new android.webkit.WebViewClient());
+        w.setWebViewClient(new RewindWebClient(TwitchWarm::gone));
         w.setWebChromeClient(null);
         w.onPause();
         ((MutableContextWrapper) w.getContext()).setBaseContext(Provider.app);
         kept = w;
         main.postDelayed(expire, KEEP_MS);
         return true;
+    }
+
+    /** The kept player's renderer went away (it's freed already): nothing is kept, so the next stream loads its own. */
+    static void gone(WebView w) {
+        if (w != kept) return;
+        kept = null;
+        main.removeCallbacks(expire);
     }
 
     /** Lets the kept player go (memory is short, or it's been a while). */

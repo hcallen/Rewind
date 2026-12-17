@@ -3,8 +3,6 @@ package app.rewind;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -190,13 +188,13 @@ public class SearchActivity extends Activity {
             refreshAll();
         });
         top.addView(followBtn, Ui.gap(this));
-        langBtn = Ui.button(this, "");
+        langBtn = Ui.button(this, "", Icons.LANGUAGE);
         langBtn.setOnClickListener(v -> languageSheet(this, () -> {
             labels();
             loadLive();
         }));
         top.addView(langBtn, Ui.gap(this));
-        TextView refresh = Ui.button(this, "Refresh", R.drawable.ic_refresh);
+        TextView refresh = Ui.button(this, "Refresh", Icons.REFRESH);
         refresh.setOnClickListener(v -> {
             synchronized (this) {
                 followedLive = null;
@@ -205,7 +203,7 @@ public class SearchActivity extends Activity {
             refreshAll();
         });
         top.addView(refresh, Ui.gap(this));
-        clearBtn = Ui.button(this, "Clear", R.drawable.ic_clear);
+        clearBtn = Ui.button(this, "Clear", Icons.CLEAR);
         clearBtn.setOnClickListener(v -> clearAll());
         top.addView(clearBtn, Ui.gap(this));
         col.addView(top);
@@ -282,7 +280,7 @@ public class SearchActivity extends Activity {
 
     private void labels() {
         followBtn.setText(I18n.t(followingOnly ? "✓ Following only" : "Following only"));
-        langBtn.setText("🌐 " + I18n.t(Provider.languageName(Provider.language())) + " ▾");
+        langBtn.setText(I18n.t(Provider.languageName(Provider.language())) + " ▾");
         // Only where it means something: a service that says what language its streams are in, or all of them
         // when one of those is among them. Other services' lists never apply it.
         boolean langs = false;
@@ -355,8 +353,7 @@ public class SearchActivity extends Activity {
     private View addFilterChip(String label, Service svc) {
         boolean active = filter == svc;
         int accent = svc == null ? Ui.ACCENT : svc.color;
-        int focusText = svc == null ? 0xFF0B0D0E : svc.textColor;
-        TextView b = chip(label, active, accent, focusText);
+        TextView b = chip(label, active, accent, false);
         b.setTag(svc == null ? "all" : svc.name());
         b.setOnClickListener(v -> {
             if (filter != svc) setFilter(svc, true);
@@ -395,25 +392,11 @@ public class SearchActivity extends Activity {
         clearShown();
     }
 
-    private TextView chip(String label, boolean active, int accent, int focusText) {
-        return chip(label, active, accent, focusText, false);
-    }
-
-    private TextView chip(String label, boolean active, int accent, int focusText, boolean tintIdle) {
-        TextView b = Ui.text(this, label, 14, active ? accent : Ui.TEXT, true);
+    private TextView chip(String label, boolean active, int accent, boolean tintIdle) {
+        TextView b = Ui.text(this, label, 14, Ui.TEXT, true);
         b.setGravity(Gravity.CENTER);
         b.setPadding(Ui.dp(this, 16), Ui.dp(this, 7), Ui.dp(this, 16), Ui.dp(this, 7));
-        GradientDrawable focused = Ui.rounded(accent, Ui.dp(this, 22));
-        GradientDrawable idle = Ui.rounded(active ? 0xFF22282E : 0xFF1B1F22, Ui.dp(this, 22));
-        if (active) idle.setStroke(Ui.dp(this, 2), accent);
-        else if (tintIdle) idle.setStroke(Ui.dp(this, 1), (accent & 0x00FFFFFF) | 0x77000000);
-        StateListDrawable s = new StateListDrawable();
-        s.addState(new int[]{android.R.attr.state_focused}, focused);
-        s.addState(new int[]{}, idle);
-        b.setBackground(s);
-        b.setFocusable(true);
-        b.setClickable(true);
-        b.setOnFocusChangeListener((v, has) -> ((TextView) v).setTextColor(has ? focusText : active ? accent : Ui.TEXT));
+        Ui.chip(b, accent, active, tintIdle);
         return b;
     }
 
@@ -496,8 +479,7 @@ public class SearchActivity extends Activity {
             Service svc = catServices.get(cat.toLowerCase(Locale.ROOT));
             if (svc == null) svc = fallbackSvc;
             int accent = svc != null ? svc.color : Ui.ACCENT;
-            int focusText = svc != null ? svc.textColor : 0xFF0B0D0E;
-            TextView b = chip(cat, active, accent, focusText, svc != null);
+            TextView b = chip(cat, active, accent, svc != null);
             b.setTag(cat.toLowerCase(Locale.ROOT));
             b.setOnClickListener(v -> {
                 pendingCat = null;

@@ -27,7 +27,7 @@ public class ClearSearchTest {
         for (String step : new String[]{"field.setText(\"\")", "followingOnly = false", "store.setCategoryFollowingOnly(false)",
                 "selectedCat = null", "setFilter(null, false)"})
             assertTrue(step, body.contains(step));
-        assertTrue(s.contains("Ui.button(this, \"Clear\", R.drawable.ic_clear)"));
+        assertTrue(s.contains("Ui.button(this, \"Clear\", Icons.CLEAR)"));
         // The search box shows when it has focus (it had no outline), drawn like every other text box.
         assertTrue(s.contains("field.setBackground(Ui.fieldBg(this, Ui.CARD, 2))"));
         for (String f : new String[]{"SettingsActivity.java", "Sheet.java", "SearchActivity.java"})

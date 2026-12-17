@@ -3,7 +3,6 @@ package app.rewind;
 import android.app.Activity;
 import android.content.MutableContextWrapper;
 import android.os.Handler;
-import android.view.ViewGroup;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 
@@ -72,7 +71,7 @@ final class TwitchReady {
         drop();
         web = TwitchWarm.make(a);
         WebViewCompat.setAudioMuted(web, true);
-        web.setWebViewClient(new android.webkit.WebViewClient());
+        web.setWebViewClient(new RewindWebClient(TwitchReady::gone));
         web.setFocusable(false);
         web.setBackgroundColor(0xFF000000);
         owner = by;
@@ -86,17 +85,21 @@ final class TwitchReady {
     }
 
     static boolean has(Object by) {
-        return web != null && owner == by;
+        return web != null && owner == by && !WebContext.isGone(web);
     }
 
     /** The page loaded for this recording, or null. The caller shows it, then lets it {@link #go}. */
     @android.annotation.SuppressLint("RequiresFeature") // there's only a page when the feature is there
     static WebView take(Activity a, Video v) {
+        if (WebContext.isGone(web)) { // its renderer went a moment ago (already freed): its owner hasn't heard yet
+            web = null;
+            forget();
+        }
         if (web == null || !id.equals(v.id)) return null;
         WebView w = web;
         web = null;
         forget();
-        if (w.getParent() instanceof ViewGroup) ((ViewGroup) w.getParent()).removeView(w);
+        WebContext.unparent(w);
         ((MutableContextWrapper) w.getContext()).setBaseContext(a);
         WebViewCompat.setAudioMuted(w, false);
         return w;
@@ -126,6 +129,13 @@ final class TwitchReady {
         if (!has(by)) return;
         if (toRecording) handOver(by);
         else drop();
+    }
+
+    /** The page's renderer went away (it's freed already): there's nothing loaded ahead, so playing loads the recording as usual. */
+    static void gone(WebView w) {
+        if (w != web) return;
+        web = null;
+        forget();
     }
 
     static void drop() {

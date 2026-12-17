@@ -27,6 +27,8 @@ final class App implements Application.ActivityLifecycleCallbacks {
             open = new java.util.ArrayList<>(App.language.keySet());
         }
         for (Activity a : open) if (a instanceof Background && !a.isDestroyed()) ((Background) a).toBackground();
+        if (Provider.app != null) ReopenAfterUpdate.mark(Provider.app.getFilesDir(), false); // an update now leaves the app in front alone
+        Crashes.note("To the background");
     };
     /** The main thread's one shared handler. */
     static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -53,6 +55,7 @@ final class App implements Application.ActivityLifecycleCallbacks {
         a.registerComponentCallbacks(new android.content.ComponentCallbacks2() {
             @Override public void onConfigurationChanged(android.content.res.Configuration config) {}
             @Override public void onLowMemory() {
+                Crashes.note("Android: memory very low");
                 ImageLoader.trim(true);
                 TwitchWarm.drop();
                 TwitchReady.trim();
@@ -60,6 +63,7 @@ final class App implements Application.ActivityLifecycleCallbacks {
             @Override public void onTrimMemory(int level) {
                 // Short of memory, or Rewind went to the background: let the kept Twitch player go.
                 if (level >= TRIM_MEMORY_RUNNING_LOW) {
+                    Crashes.note("Android: memory low (trim level " + level + ")");
                     TwitchWarm.drop();
                     TwitchReady.trim();
                 }
@@ -84,6 +88,7 @@ final class App implements Application.ActivityLifecycleCallbacks {
         main.removeCallbacks(stopAll);
         PhoneLink.startGlobal();
         if (first) {
+            ReopenAfterUpdate.mark(a.getFilesDir(), true); // so an update now opens Rewind again
             Alerts.start();
             main.removeCallbacks(watch);
             main.postDelayed(watch, 10_000);
@@ -118,6 +123,8 @@ final class App implements Application.ActivityLifecycleCallbacks {
     @Override
     public void onActivityResumed(Activity a) {
         current = new WeakReference<>(a);
+        String screen = a.getClass().getSimpleName();
+        Crashes.note("Screen: " + screen);
         Ui.carryNotice(a); // a message shown just before this screen opened
         show(a); // also counts a screen whose start was missed
         Stats.startDataSampling();

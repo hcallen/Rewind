@@ -59,9 +59,34 @@ final class FakePrefs implements SharedPreferences {
     /** A Context whose saved files are these, one per name: all a Store needs. */
     static final class App extends ContextWrapper {
         private final Map<String, FakePrefs> files = new HashMap<>();
+        /** Where its files and cache folders are, for code that saves files too (null: it has none). */
+        private final java.io.File dir;
 
         App() {
+            this(null);
+        }
+
+        App(java.io.File dir) {
             super(null);
+            this.dir = dir;
+        }
+
+        @Override
+        public java.io.File getFilesDir() {
+            return folder("files");
+        }
+
+        @Override
+        public java.io.File getCacheDir() {
+            return folder("cache");
+        }
+
+        private java.io.File folder(String name) {
+            if (dir == null) throw new IllegalStateException("made without folders");
+            java.io.File f = new java.io.File(dir, name);
+            //noinspection ResultOfMethodCallIgnored
+            f.mkdirs();
+            return f;
         }
 
         @Override

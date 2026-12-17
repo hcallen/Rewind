@@ -1166,7 +1166,7 @@ final class ChatStats {
             if (replay) pastRows();
             else liveRows();
         } catch (Exception e) {
-            android.util.Log.w("Rewind", "chat stats: not saved", e);
+            Crashes.warn("chat stats: not saved", e);
             return;
         } finally {
             out = view;
@@ -1218,11 +1218,11 @@ final class ChatStats {
                     }
                     ChatStatsHistory.add(e, snapshot == null ? null : snapshot.detail(), keep, replaces, generation);
                 } catch (org.json.JSONException ex) {
-                    android.util.Log.w("Rewind", "Could not encode chat stats");
+                    Crashes.warn("Could not encode chat stats", null);
                 }
             });
         } catch (Exception e) {
-            android.util.Log.w("Rewind", "chat stats: not saved", e);
+            Crashes.warn("chat stats: not saved", e);
         }
     }
 

@@ -66,7 +66,7 @@ public class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(android.view.Gravity.CENTER);
-        box.setBackgroundColor(0xFF0A0C0D);
+        box.setBackgroundColor(Ui.PANEL);
         box.setClickable(true); // nothing underneath can be reached
         android.widget.ImageView logo = new android.widget.ImageView(this);
         logo.setImageResource(R.mipmap.ic_launcher);
@@ -116,7 +116,7 @@ public class MainActivity extends Activity {
             liveClock.setVisibility(View.GONE);
             return;
         }
-        liveClock.setText(I18n.t("Live checked") + " " + since(liveRefreshedAt));
+        Ui.setText(liveClock, I18n.t("Live checked") + " " + since(liveRefreshedAt)); // ticks every 30 s, changes once a minute
         liveClock.setVisibility(View.VISIBLE);
     }
     private int followGen;
@@ -171,12 +171,12 @@ public class MainActivity extends Activity {
 
         // Left menu (WorldTV-style): a slim rail of icons that opens with labels when focused.
         side = new SideBar(this);
-        side.item(R.drawable.ic_home, "Home", this::toTop);
-        side.item(R.drawable.ic_search, "Search & browse", () -> startActivity(new Intent(this, SearchActivity.class)));
-        side.item(R.drawable.ic_stats, "Stats", () -> startActivity(new Intent(this, StatsActivity.class)));
-        side.item(R.drawable.ic_phone, "Phone & computer", () -> PhoneActivity.open(this));
-        side.item(R.drawable.ic_settings, "Settings", () -> startActivity(new Intent(this, SettingsActivity.class)));
-        side.item(R.drawable.ic_refresh, "Refresh", () -> {
+        side.item(Icons.HOME, "Home", this::toTop);
+        side.item(Icons.SEARCH, "Search & browse", () -> startActivity(new Intent(this, SearchActivity.class)));
+        side.item(Icons.STATS, "Stats", () -> startActivity(new Intent(this, StatsActivity.class)));
+        side.item(Icons.PHONE, "Phone & computer", () -> PhoneActivity.open(this));
+        side.item(Icons.SETTINGS, "Settings", () -> startActivity(new Intent(this, SettingsActivity.class)));
+        side.item(Icons.REFRESH, "Refresh", () -> {
             pastAll.nextLoad = 0;
             loadFollowing();
             manualRefresh = true; // the pill says so even with the top-right note off
@@ -779,18 +779,7 @@ public class MainActivity extends Activity {
         TextView tv = Ui.text(this, label, 12, Ui.TEXT, true);
         tv.setSingleLine(true);
         tv.setPadding(Ui.dp(this, 12), Ui.dp(this, 5), Ui.dp(this, 12), Ui.dp(this, 5));
-        tv.setFocusable(true);
-        tv.setClickable(true);
-        android.graphics.drawable.StateListDrawable bg = new android.graphics.drawable.StateListDrawable();
-        android.graphics.drawable.GradientDrawable on = Ui.rounded(active ? color : 0xFF28323B, Ui.dp(this, 14));
-        on.setStroke(Ui.dp(this, 2), active ? 0xFFFFFFFF : Ui.ACCENT);
-        bg.addState(new int[]{android.R.attr.state_focused}, on);
-        android.graphics.drawable.GradientDrawable off = Ui.rounded(active ? color : 0xFF1B1F22, Ui.dp(this, 14));
-        if (active) off.setStroke(Ui.dp(this, 1), 0x55FFFFFF);
-        bg.addState(new int[]{}, off);
-        tv.setBackground(bg);
-        boolean lightBg = active && (color == Ui.ACCENT || color == 0xFF53FC18 || color == 0xFF85C742);
-        tv.setTextColor(lightBg ? 0xFF0A0D0F : 0xFFFFFFFF);
+        Ui.chip(tv, color, active, false);
         tv.setOnClickListener(v -> onClick.run());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.rightMargin = Ui.dp(this, 8);

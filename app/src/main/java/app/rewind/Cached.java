@@ -24,6 +24,8 @@ final class Cached<T> {
     private final long keepMs;
     private final Object fetching = new Object();
     private volatile Held<T> held;
+    /** How many times {@link #forget} was called: a fetch it overtook isn't kept. */
+    private volatile int changes;
 
     Cached(long keepMs) {
         this.keepMs = keepMs;
@@ -43,9 +45,26 @@ final class Cached<T> {
         synchronized (fetching) {
             v = peek(); // someone else fetched it while this waited
             if (v != null) return v;
+            int before = stamp();
             v = fetch.get();
-            held = new Held<>(v, System.currentTimeMillis());
+            put(v, before); // not one that changed while it was fetched
             return v;
         }
+    }
+
+    /** Taken before measuring something to {@link #put}: a {@link #forget} after it makes that measure too old. */
+    int stamp() {
+        return changes;
+    }
+
+    /** Keeps a value measured since {@code since} (a {@link #stamp}), as if just fetched: not if it changed meanwhile. */
+    synchronized void put(T value, int since) {
+        if (since == changes) held = new Held<>(value, System.currentTimeMillis());
+    }
+
+    /** It has changed: the next {@link #get} fetches again. */
+    synchronized void forget() {
+        changes++;
+        held = null;
     }
 }
