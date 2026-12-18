@@ -1154,7 +1154,17 @@ public class SettingsActivity extends Activity {
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
         if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN) {
             held = down && e.getRepeatCount() > 0;
-            if (!down) buildPane.run(); // let go: the section it stopped on, now
+            if (inNav) {
+                if (!down) {
+                    main.removeCallbacks(buildPane);
+                    buildPane.run();
+                } else {
+                    int i = nav.indexOfChild(getCurrentFocus());
+                    int to = SideBar.nextEntry(i, nav.getChildCount(), k == KeyEvent.KEYCODE_DPAD_DOWN);
+                    if (to != i) nav.getChildAt(to).requestFocus();
+                }
+                return true;
+            }
         }
         View f = getCurrentFocus();
         if (f != null && Ui.isInside(f, nav)) {

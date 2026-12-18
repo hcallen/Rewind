@@ -33,6 +33,17 @@ public class SettingsScreensTest {
         Stats.OldCategories.reset();
     }
 
+    @Test public void heldVerticalKeysStopAtBothEndsOfTheSettingsMenu() {
+        int row = 1;
+        assertEquals(2, SideBar.nextEntry(row, 4, true));
+        for (int i = 0; i < 20; i++) row = SideBar.nextEntry(row, 4, true);
+        assertEquals(3, row);
+        assertEquals(2, SideBar.nextEntry(row, 4, false));
+        for (int i = 0; i < 20; i++) row = SideBar.nextEntry(row, 4, false);
+        assertEquals(0, row);
+        assertEquals(0, SideBar.nextEntry(0, 1, true));
+    }
+
     @Test public void closingChoiceOrSelectingCheckedValueLeavesPaneAndSettingAlone() {
         StringBuilder calls = new StringBuilder();
         SettingsActivity.Choice choice = new SettingsActivity.Choice(2,

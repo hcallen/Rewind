@@ -114,8 +114,15 @@ final class WebPage {
         vars.put("KEYS_CHOICE", keysChoice(k));
         vars.put("TW_INITIAL", scriptJson(initial));
 
-        // Single-pass template replacement so user data containing {{...}} is never expanded.
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\{\\{([A-Z_]+)\\}\\}").matcher(PAGE);
+        return render(vars);
+    }
+
+    private static final java.util.regex.Pattern PLACEHOLDER =
+            java.util.regex.Pattern.compile("\\{\\{([A-Z_]+)\\}\\}");
+
+    // Single pass so user data containing {{...}} is never expanded.
+    static String render(java.util.Map<String, String> vars) {
+        java.util.regex.Matcher m = PLACEHOLDER.matcher(PAGE);
         StringBuffer out = new StringBuffer(PAGE.length() + 1024);
         while (m.find()) {
             String val = vars.get(m.group(1));
@@ -188,7 +195,7 @@ final class WebPage {
         boolean on = TwitchPlayerLogin.signedIn();
         return "<div id=twTurboDone" + (on ? "" : " hidden") + "><div class=grp>Ad-free (Twitch Turbo &amp; subs)</div><div class=card style='display:flex;align-items:center;gap:12px;flex-wrap:wrap'>"
                 + "<div style='flex:1;min-width:180px'><h2 style='color:var(--acc)'>✓ Ad-free player signed in</h2><p class=sub style='margin:2px 0 0'>Your Twitch Turbo and channel subscriptions apply to playback on this TV.</p></div>"
-                + "<button class=ghost style='margin:0' onclick=\"if(confirm('Sign out of the Twitch player on this TV?'))go('twitch/player-signout','','Signed out').then(pollNow)\">Sign out</button></div></div>"
+                + "<button class=ghost style='margin:0' onclick=\"if(confirm('Sign out of the Twitch player on this TV?'))go('twitch/player-signout','','Signed out').then(poll)\">Sign out</button></div></div>"
                 + "<div id=twTurboWrap" + (on ? " hidden" : "") + "><div class=grp>Ad-free (Twitch Turbo &amp; subs)</div><div class=card><h2>Twitch Turbo &amp; ad-free playback</h2>"
                 + "<p class=sub>Optional: sign in to the TV's Twitch player once so your Twitch Turbo or channel subscriptions play ad-free. Once the sign-in screen opens on the TV, you can type your username, password (with <i>Hide what I type</i> checked) and 2FA code from the Home &amp; remote tab.</p>"
                 + "<div class=btns><button class='go tw' onclick=\"go('twitch/player-login','','Opened on the TV').then(function(){var b=$('twTypeBtn');if(b)b.hidden=false})\">Open Twitch player sign-in on TV</button>"
@@ -492,7 +499,7 @@ function sendSmart(){var e=$('v'),v=e.value;if(!v.trim()){say('Type or paste som
  if(isLink(v.trim()))go('link',v.trim(),'Opening on the TV');else go('type',v,'Sent to the TV');e.value=''}
 function sendAs(a){var e=$('v'),v=e.value.trim();if(!v){say(a=='watchlater'?'Paste a video link first':'Type a search first');return}
  go(a,v,a=='watchlater'?'Saved to Watch later':'Searching on the TV');e.value=''}
-function cycleSleep(){go('sleep','','Sleep timer updated').then(pollNow)}
+function cycleSleep(){go('sleep','','Sleep timer updated').then(poll)}
 // One row per stream on the TV (each of several in multi-view, the one with the sound marked 🔊): what it is, and a link to open it here.
 function nowRow(s,several){var d=document.createElement('div'),top=document.createElement('div');top.style.cssText='display:flex;align-items:center;gap:10px;flex-wrap:wrap';
  var bg=document.createElement('span');bg.className='sv';bg.textContent=s.live?'LIVE':s.service;bg.style.background=s.live?'#e03e3e':'var(--acc)';bg.style.color=s.live?'#fff':'var(--accd)';top.appendChild(bg);
@@ -502,15 +509,16 @@ function nowRow(s,several){var d=document.createElement('div'),top=document.crea
  var sub=document.createElement('p');sub.className='muted';sub.style.margin='4px 0 0';sub.textContent=(s.channel&&s.channel!=s.title?s.channel+' · ':'')+s.service+(s.live?' · LIVE':'');
  d.appendChild(top);d.appendChild(sub);return d}
 var nowKey='';
-function pollNow(){return fetch(K+'/now',{cache:'no-store'}).then(function(r){return r.json()}).then(function(o){
- var b=$('nowBox');b.hidden=!o.watching;
+function setVisible(id,on){var el=$(id);if(el&&el.hidden!==!on)el.hidden=!on}
+function showNow(o){
+ setVisible('nowBox',o.watching);
  if(o.watching){var list=o.streams&&o.streams.length?o.streams:[o],k=JSON.stringify(list);
   if(k!=nowKey){nowKey=k;var rows=$('nowRows');rows.textContent='';list.forEach(function(s){rows.appendChild(nowRow(s,list.length>1))})}}
  else nowKey='';
- var sb=$('sleepBtn');if(sb)sb.textContent='🌙 Sleep: '+(o.sleep||'Off');
- var tw=$('twTurboWrap'),td=$('twTurboDone'),tb=$('twTypeBtn');if(typeof o.twitchPlayer=='boolean'){if(tw)tw.hidden=o.twitchPlayer;if(td)td.hidden=!o.twitchPlayer}
- if(tb&&typeof o.twitchLoginOpen=='boolean')tb.hidden=!o.twitchLoginOpen;
-}).catch(function(){})}
+ var sb=$('sleepBtn'),label='🌙 Sleep: '+(o.sleep||'Off');if(sb&&sb.textContent!=label)sb.textContent=label;
+ if(typeof o.twitchPlayer=='boolean'){setVisible('twTurboWrap',!o.twitchPlayer);setVisible('twTurboDone',o.twitchPlayer)}
+ if(typeof o.twitchLoginOpen=='boolean')setVisible('twTypeBtn',o.twitchLoginOpen);
+}
 $('v').addEventListener('keydown',function(e){if(e.key=='Enter'){e.preventDefault();sendSmart()}});
 function keyState(){fetch(K+'/keys',{cache:'no-store'}).then(function(r){return r.json()}).then(function(o){for(var n in o){var e=$('s_'+n);if(e)e.textContent=o[n]?'· '+o[n]:'';var inp=$('k_'+n);if(inp&&!inp.value){inp.placeholder=o[n]=='entered'?'Saved — click eye to view, or paste a new one':o[n]=='built in'?'Built into the app — paste to override':'Not set'}}}).catch(function(){})}
 function saveKeys(){var p=[],els=document.querySelectorAll('#kf input[data-key]');for(var i=0;i<els.length;i++){var e=els[i],k=e.dataset.key,v=e.value.trim(),o=e.dataset.orig||'';
@@ -618,7 +626,7 @@ function twPoll(){clearTimeout(twT);fetch(K+'/twitch/state',{cache:'no-store'}).
  if(o.state=='waiting')twT=setTimeout(twPoll,2000)}).catch(function(){twT=setTimeout(twPoll,5000)})}
 function copyCode(){var c=$('twcode').textContent;if(navigator.clipboard)navigator.clipboard.writeText(c).then(function(){say('Code copied')});else say(c)}
 (function(o){if(o&&o.state=='waiting'&&$('twbox')){twShow(o);twPoll()}})({{TW_INITIAL}});
-var offline=false,next=0,lastStatus='',pollTimer,polling=false;
+var offline=false,next=0,pollTimer,polling=false;
 function schedulePoll(){
  clearTimeout(pollTimer);
  if(document.hidden)return;
@@ -634,9 +642,9 @@ function poll(){
  clearTimeout(pollTimer);
  if(document.hidden||polling)return;
  polling=true;
- fetch(K+'/status',{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.text()}).then(function(s){
+ fetch(K+'/now',{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.json()}).then(function(o){
  if(document.hidden)return;
- if(offline){location.reload();return}if(s&&s!=lastStatus){lastStatus=s;say(s)}return pollNow()
+ if(offline){location.reload();return}showNow(o)
  }).catch(function(){lost();next=Date.now()+5000}).then(function(){polling=false;schedulePoll()})
 }
 document.addEventListener('visibilitychange',poll);

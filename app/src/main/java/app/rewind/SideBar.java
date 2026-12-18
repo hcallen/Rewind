@@ -172,14 +172,17 @@ final class SideBar {
     /** Runs before the menu opens (to refresh the "Jump to" list). */
     Runnable onOpen;
 
-    /** ▲▼ inside the menu: the previous or next entry, in order. */
+    static int nextEntry(int i, int count, boolean down) {
+        return Math.max(0, Math.min(count - 1, i + (down ? 1 : -1)));
+    }
+
     void move(boolean down) {
         List<View> all = new ArrayList<>();
         view.addFocusables((ArrayList<View>) (List<?>) all, View.FOCUS_FORWARD);
         all.removeIf(v -> !v.isShown());
         int i = all.indexOf(a.getCurrentFocus());
-        int to = i < 0 ? 0 : Math.max(0, Math.min(all.size() - 1, i + (down ? 1 : -1)));
-        if (!all.isEmpty()) all.get(to).requestFocus();
+        int to = nextEntry(i, all.size(), down);
+        if (!all.isEmpty() && to != i) all.get(to).requestFocus();
     }
 
     /** Opens the menu and moves focus into it. */

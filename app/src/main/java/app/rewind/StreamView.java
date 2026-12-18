@@ -66,6 +66,7 @@ abstract class StreamView {
 
         /** Tells the phone page what's on: every stream, the highlighted one marked. */
         void reportNow();
+        int paneIndex(StreamView s);
     }
 
     /**

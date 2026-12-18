@@ -37,7 +37,11 @@ public class NoNeedlessWorkTest {
         assertFalse("never built straight from a focus change", nav.contains("build(true)"));
         String keys = Sources.method(s, "public boolean dispatchKeyEvent(KeyEvent e)");
         assertTrue(keys.contains("held = down && e.getRepeatCount() > 0;"));
-        assertTrue("letting go builds it at once", keys.contains("if (!down) buildPane.run();"));
+        String compact = keys.replaceAll("\\s+", "");
+        assertTrue("release cancels the delayed build and builds the selected section immediately",
+                compact.contains("if(!down){main.removeCallbacks(buildPane);buildPane.run();}"));
+        assertTrue("vertical navigation uses the bounded menu step",
+                compact.contains("SideBar.nextEntry(i,nav.getChildCount(),k==KeyEvent.KEYCODE_DPAD_DOWN)"));
         assertTrue("▶ or OK first builds the section", Sources.method(s, "private void focusPane()").contains("buildPane.run();"));
     }
 }

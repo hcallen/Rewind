@@ -286,9 +286,17 @@ final class EvenVolume {
         Embed.everyFrame(w, script(on));
     }
 
-    /** Put before a player's poll: passes the setting to the page and its frames. */
-    static String syncJs() {
-        return "window.__rwEven&&window.__rwEven.sync(" + on + ");";
+    /** New frames ask their parent for the setting. Only a new top page or a change needs a push. */
+    static final class Page {
+        private Boolean sent;
+
+        void reset() { sent = null; }
+
+        String syncJs(boolean enabled) {
+            if (sent != null && sent == enabled) return "";
+            sent = enabled;
+            return "window.__rwEven&&window.__rwEven.sync(" + enabled + ");";
+        }
     }
 
     /** Evaluates to the page's gain in dB, or null. */

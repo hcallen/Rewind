@@ -523,19 +523,34 @@ final class WebStream extends StreamView {
     }
     private boolean reloading;
 
+    private final EvenVolume.Page volumePage = new EvenVolume.Page();
+
+    /** Aim for the pane's slot nearest one second from now. A late tick won't move subsequent slots. */
+    static long pollDelay(long now, int pane, int count) {
+        if (count <= 1) return POLL_MS;
+        long offset = pane * POLL_MS / MultiView.MAX;
+        long until = (offset + POLL_MS - now % POLL_MS) % POLL_MS;
+        return until >= POLL_MS / 2 ? until : until + POLL_MS;
+    }
+
+    private void schedulePoll() {
+        int count = host.count();
+        int pane = count > 1 ? Math.max(0, host.paneIndex(this)) : 0;
+        main.postDelayed(poll, pollDelay(SystemClock.uptimeMillis(), pane, count));
+    }
+
     private final Runnable poll = new Runnable() {
         @Override
         public void run() {
             if (!polls(web != null, liveGone, resumed)) return;
             boolean numbers = health.shown() || (!twitchVodPage && dropsDue()); // Stream health, or a look at dropped frames
-            store.evenVolume(); // brings EvenVolume.on up to date (it can be changed from the phone page)
             android.webkit.ValueCallback<String> then = pollAnswer();
-            String before = EvenVolume.syncJs();
+            String before = volumePage.syncJs(EvenVolume.on);
             if (twitchVodPage) Embed.call(web, before, VOD_FN, TWITCH_VOD_POLL_JS, twitchVodArgs(false), then);
             else if (sitePlayer()) Embed.call(web, before, SITE_FN, SITE_POLL, muted + "," + (numbers ? Embed.VIDEO_HEALTH : "null"), then);
             else web.evaluateJavascript(before + EMBED_POLL.replace("%b", Boolean.toString(numbers)), then);
             if (health.shown() && EvenVolume.on) web.evaluateJavascript(EvenVolume.DB_JS, r -> evenDb = EvenVolume.parseDb(r));
-            main.postDelayed(this, POLL_MS);
+            schedulePoll();
         }
     };
 
@@ -696,6 +711,7 @@ final class WebStream extends StreamView {
     @SuppressLint("SetJavaScriptEnabled")
     WebStream(Activity a, Host host, FrameLayout box, Store store, Channel c, Video v, long startMs, boolean atLive) {
         super(a, host, box, store);
+        store.evenVolume(); // seed the document script, including after a settings restore
         images = new ImageLoader();
         video = v;
         channel = v == null ? c : null;
@@ -829,6 +845,7 @@ final class WebStream extends StreamView {
 
     /** Puts a player's WebView on screen, behind everything else: filling it, or placed as {@code lp} says. */
     private void show(WebView w, ViewGroup.LayoutParams lp) {
+        volumePage.reset();
         w.setBackgroundColor(0xFF000000);
         w.setWebViewClient(new RewindWebClient(this::playerGone) {
             @android.annotation.TargetApi(android.os.Build.VERSION_CODES.O)
@@ -840,6 +857,8 @@ final class WebStream extends StreamView {
 
             @Override
             public void onPageFinished(WebView view, String url) {
+                if (view != web) return;
+                volumePage.reset();
                 if (!polls(web != null, liveGone, resumed)) return; // the screen is away: resume() starts it
                 main.removeCallbacks(poll);
                 main.post(poll);
@@ -969,7 +988,7 @@ final class WebStream extends StreamView {
         }
         if (video != null || canLoadLive()) load(startMs);
         main.removeCallbacks(poll);
-        main.postDelayed(poll, POLL_MS);
+        schedulePoll();
     }
 
     @Override
@@ -2349,7 +2368,7 @@ final class WebStream extends StreamView {
         }
         if (liveChat != null) liveChat.pause(false);
         main.removeCallbacks(poll);
-        main.postDelayed(poll, POLL_MS);
+        schedulePoll();
         if (recoverOnResume) { // its page went while away: a past video plays on, or waits for you, as below
             recoverOnResume = false;
             carryOnAfterGone(afterGone(livePaused, video != null && !resumesPlaying(), true));

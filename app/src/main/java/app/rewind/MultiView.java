@@ -42,7 +42,7 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
     static final String EXTRA_FOCUS = "focus";
     /** Opens the "Add a stream" picker straight away. */
     static final String EXTRA_PICK = "pick";
-    private static final int MAX = 4;
+    static final int MAX = 4;
     private static final long HUD_MS = 5000;
     /** Line-ups: web players start one after another so the TV isn't loading four pages at once. */
     private static final long WEB_STAGGER_MS = 1200;
@@ -565,6 +565,7 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
     private static final String COLUMN_NOTE_IN_PAGE = "Twitch shows this past stream's chat in its own player: watch it full screen to see the chat";
     /** The column's side or width changed in a stream's chat options. */
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener columnPrefs = (sp, key) -> {
+        if (key == null || "evenVolume".equals(key)) store.evenVolume();
         if ("liveEnd".equals(key) || key == null)
             for (Pane pane : panes) if (pane.s != null) pane.s.updateEndChecks();
         if (chatFilterKey(key)) main.post(() -> {
@@ -753,6 +754,12 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
 
         Pane() {
             box.setBackgroundColor(0xFF000000);
+            // settle() routes chat immediately. Only changed pane dimensions need a second pass.
+            box.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if (PaneUpdates.resized(r - l, b - t, or - ol, ob - ot)) box.post(() -> {
+                    if (started && s != null && !s.released) s.relayout();
+                });
+            });
             badge.setSingleLine(true);
             badge.setEllipsize(TextUtils.TruncateAt.END);
             badge.setPadding(Ui.dp(MultiView.this, 12), Ui.dp(MultiView.this, 6), Ui.dp(MultiView.this, 12), Ui.dp(MultiView.this, 6));
@@ -793,9 +800,15 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
         return panes.isEmpty() ? null : panes.get(Math.max(0, Math.min(active, panes.size() - 1)));
     }
 
+    @Override
+    public int paneIndex(StreamView s) {
+        for (int i = 0; i < panes.size(); i++) if (panes.get(i).s == s) return i;
+        return -1;
+    }
+
     private Pane paneOf(StreamView s) {
-        for (Pane p : panes) if (p.s == s) return p;
-        return null;
+        int i = paneIndex(s);
+        return i < 0 ? null : panes.get(i);
     }
 
     /** After streams come or go: sizes, sound, quality, chat and badges. */
@@ -809,10 +822,6 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
             p.s.relayout();
             p.s.rehint(); // one stream or several: what ◀ ▶ do
         }
-        // Once the panes have their new sizes, chat is placed again to fit.
-        root.post(() -> {
-            for (Pane p : panes) if (!p.s.released) p.s.relayout();
-        });
         Pane a = activePane();
         if (a != null && started) a.s.reportNow();
         store.setLastMulti(panes.size() > 1 ? lineupNow("") : null); // for "When Rewind starts: last live channel"
@@ -1234,6 +1243,13 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
     /** Every stream on the screen, in order, the highlighted one marked, for the phone page's "On your TV". */
     @Override
     public void reportNow() {
+        updates.report();
+    }
+
+    private final PaneUpdates updates = new PaneUpdates(this::publishNow);
+
+    private void publishNow() {
+        if (panes.isEmpty()) return;
         List<NowOnTv.Now> now = new ArrayList<>();
         Pane on = activePane();
         for (Pane p : panes) {
@@ -1742,17 +1758,17 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
         lastPlayedAt = android.os.SystemClock.uptimeMillis(); // back on screen: awake again, for a while at least
         layout(); // the chat column again, if it's on
         device.started(true);
-        for (Pane p : panes) {
-            p.s.resume();
-            p.s.updateEndChecks();
-            p.s.resetProgress();
-        }
+        updates.resumeAll(() -> {
+            for (Pane p : panes) {
+                p.s.resume();
+                p.s.updateEndChecks();
+                p.s.resetProgress();
+            }
+        });
         main.removeCallbacks(preload);
         main.postDelayed(preload, 8000);
         main.removeCallbacks(watchdog);
         main.postDelayed(watchdog, WATCH_EVERY_MS);
-        Pane a = activePane();
-        if (a != null) a.s.reportNow();
     }
 
     @Override

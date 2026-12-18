@@ -82,22 +82,42 @@ final class Diagnostics {
 
     // ---------------- the device's specs: the phone page's "This TV" and every crash report ----------------
 
-    /** What never changes while Rewind runs (looked up once: the video decoders take a moment to list). */
-    private static volatile Map<String, String> fixedSpecs;
+    private static final SpecCache fixedSpecs = new SpecCache();
+
+    /** Cache a single translation of the stable rows. Crash reports must never wait for codec discovery. */
+    static final class SpecCache {
+        private static final class Snapshot {
+            final java.util.Locale language = I18n.locale();
+            final Map<String, String> rows;
+
+            Snapshot(java.util.function.Function<Boolean, Map<String, String>> read) {
+                rows = read.apply(true);
+            }
+        }
+
+        private volatile Snapshot snapshot;
+
+        Map<String, String> get(boolean quick, java.util.function.Function<Boolean, Map<String, String>> read) {
+            Snapshot known = snapshot;
+            if (quick) return known != null && known.language.equals(I18n.locale()) ? known.rows : read.apply(false);
+            synchronized (this) {
+                if (snapshot == null || !snapshot.language.equals(I18n.locale())) snapshot = new Snapshot(read);
+                return snapshot.rows;
+            }
+        }
+    }
+
+    /** Hardware capabilities survive language changes. Only a full lookup initializes this class. */
+    private static final class Decoders {
+        static final Map<String, Integer> heights = hardwareDecoders();
+    }
 
     /**
      * The TV's specs as {label, value}: model, Android, processor, memory, storage, display, video decoders, web
      * engine, network and Rewind. {@code quick}: leave out what isn't known yet rather than look it up (in a crash).
      */
     static Map<String, String> specs(Context c, boolean quick) {
-        Map<String, String> fixed = fixedSpecs;
-        // Quick (a crash): all but the decoders, the one slow part; they show once the phone page has read them.
-        if (fixed == null) fixed = quick ? fixedSpecs(c, false) : (fixedSpecs = fixedSpecs(c, true));
-        Map<String, String> rows = new LinkedHashMap<>();
-        rows.put("Model", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + " (" + android.os.Build.DEVICE + ")");
-        rows.put("Android", android.os.Build.VERSION.RELEASE + " · API " + android.os.Build.VERSION.SDK_INT
-                + (android.os.Build.VERSION.SECURITY_PATCH.isEmpty() ? "" : " · " + I18n.f("security patch %s", android.os.Build.VERSION.SECURITY_PATCH)));
-        rows.putAll(fixed);
+        Map<String, String> rows = new LinkedHashMap<>(fixedSpecs.get(quick, full -> fixedSpecs(c, full)));
         // Read each time: matching a stream's frame rate changes the TV's mode while Rewind runs.
         rows.put("Display", Device.join(Device.display(c), c.getResources().getDisplayMetrics().densityDpi + " dpi"));
         File data = c.getFilesDir();
@@ -110,6 +130,9 @@ final class Diagnostics {
 
     private static Map<String, String> fixedSpecs(Context c, boolean decoders) {
         Map<String, String> rows = new LinkedHashMap<>();
+        rows.put("Model", android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL + " (" + android.os.Build.DEVICE + ")");
+        rows.put("Android", android.os.Build.VERSION.RELEASE + " · API " + android.os.Build.VERSION.SDK_INT
+                + (android.os.Build.VERSION.SECURITY_PATCH.isEmpty() ? "" : " · " + I18n.f("security patch %s", android.os.Build.VERSION.SECURITY_PATCH)));
         String soc = android.os.Build.VERSION.SDK_INT >= 31 && !android.os.Build.SOC_MODEL.equals(android.os.Build.UNKNOWN)
                 ? android.os.Build.SOC_MANUFACTURER + " " + android.os.Build.SOC_MODEL : android.os.Build.HARDWARE;
         rows.put("Processor", Device.join(soc, I18n.f("%s cores", String.valueOf(Runtime.getRuntime().availableProcessors())),
@@ -121,7 +144,7 @@ final class Diagnostics {
             rows.put("Memory", Device.join(Stats.bytes(mem.totalMem), I18n.f("Rewind may use %s", Stats.bytes(Runtime.getRuntime().maxMemory())),
                     am.isLowRamDevice() ? I18n.t("Low-memory device") : ""));
         }
-        if (decoders) rows.put("Video decoders", videoDecoders(hardwareDecoders()));
+        if (decoders) rows.put("Video decoders", videoDecoders(Decoders.heights));
         try {
             android.content.pm.PackageInfo web = androidx.webkit.WebViewCompat.getCurrentWebViewPackage(c);
             if (web != null) rows.put("Web engine", web.packageName + " " + web.versionName);
