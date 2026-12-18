@@ -100,7 +100,8 @@ public class SettingsActivity extends Activity {
         nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.VERTICAL);
         left.addView(nav);
-        navScroll = SideBar.panel(this, left);
+        // A lighter panel than the main menu, so the section list stands apart from it.
+        navScroll = SideBar.panel(this, left, Ui.SECTION_PANEL);
         root.addView(navScroll, new LinearLayout.LayoutParams(Ui.dp(this, SideBar.OPEN_DP), ViewGroup.LayoutParams.MATCH_PARENT));
 
         paneScroll = new ScrollView(this);
@@ -158,7 +159,7 @@ public class SettingsActivity extends Activity {
     // ---------------- layout ----------------
 
     private View navItem(String id, String icon, String label) {
-        View t = SideBar.entry(this, icon, label);
+        View t = SideBar.entry(this, icon, label, Ui.CARD_FOCUS);
         t.setTag(id);
         t.setOnFocusChangeListener((v, has) -> {
             // The first section: back to the very top, so the heading shows again (as on Home's menu).

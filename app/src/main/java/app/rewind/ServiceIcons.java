@@ -39,7 +39,8 @@ import java.util.regex.Pattern;
 final class ServiceIcons {
     private static final long DISK_TTL_MS = 7L * 24 * 3_600_000L;
     private static final int MAX_BYTES = 256 * 1024;
-    private static final Pattern LINK_TAG = Pattern.compile("<link\\b[^>]*>", Pattern.CASE_INSENSITIVE);
+    // Stop at the next opening bracket too, so malformed tags never rescan the rest of the page.
+    private static final Pattern LINK_TAG = Pattern.compile("<link\\b[^<>]*>", Pattern.CASE_INSENSITIVE);
     private static final Pattern REL_ATTR = Pattern.compile("\\brel\\s*=\\s*(?:\"([^\"]+)\"|'([^']+)'|([^\\s>]+))", Pattern.CASE_INSENSITIVE);
     private static final Pattern HREF_ATTR = Pattern.compile("\\bhref\\s*=\\s*(?:\"([^\"]+)\"|'([^']+)'|([^\\s>]+))", Pattern.CASE_INSENSITIVE);
     private static final Pattern SIZES_ATTR = Pattern.compile("\\bsizes\\s*=\\s*(?:\"(\\d+)|'(\\d+)|(\\d+))", Pattern.CASE_INSENSITIVE);

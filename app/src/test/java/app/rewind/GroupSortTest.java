@@ -8,6 +8,20 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class GroupSortTest {
+    @Test public void editOffersOrderOnlyForCustomGroupsWithMovableMembers() {
+        for (String sort : GroupSort.ALL) {
+            if (!"own".equals(sort)) assertNull(sort, Ui.orderRow(sort, 3, null));
+        }
+        assertNull(Ui.orderRow("own", 1, null));
+        assertNull(Ui.orderRow("own", 0, null));
+        int[] edits = {0};
+        Sheet.Row row = Ui.orderRow("own", 2, () -> edits[0]++);
+        assertEquals("Order", row.title);
+        assertEquals(0, edits[0]);
+        row.action.run();
+        assertEquals(1, edits[0]);
+    }
+
     @Test public void existingManualSortUsesCustomLabel() {
         assertEquals("Custom", GroupSort.label("own"));
     }
@@ -77,6 +91,48 @@ public class GroupSortTest {
         } finally {
             Provider.app = before;
         }
+    }
+
+    @Test public void defaultPutsOneLiveChannelFirstAndOrdersOfflineChannelsByLatestRecording() {
+        Store store = FakePrefs.store(new FakePrefs.App());
+        Channel older = channel("A"), newer = channel("B"), live = channel("C"), unknown = channel("D");
+        live.live = true;
+        List<Channel> members = new java.util.ArrayList<>(Arrays.asList(unknown, older, newer, live));
+        java.util.Map<String, List<Video>> cache = new java.util.HashMap<>();
+        GroupSort.order(store, members, "default", cache);
+        assertEquals(Arrays.asList(live, unknown, older, newer), members);
+        Video first = new Video(), last = new Video();
+        first.startedAt = 100;
+        last.startedAt = 200;
+        cache.put(LiveState.key(older), Arrays.asList(first));
+        cache.put(LiveState.key(newer), Arrays.asList(last));
+        GroupSort.order(store, members, "default", cache);
+        assertEquals(Arrays.asList(live, newer, older, unknown), members);
+        live.live = false;
+        GroupSort.order(store, members, "default", cache);
+        assertEquals(Arrays.asList(newer, older, live, unknown), members);
+    }
+
+    @Test public void defaultOrdersSeveralLiveChannelsByTheChosenLiveSort() {
+        Store store = FakePrefs.store(new FakePrefs.App());
+        Channel zed = channel("Zed"), amy = channel("amy"), max = channel("Max"), off = channel("Off");
+        zed.live = amy.live = max.live = true;
+        zed.viewers = 300; amy.viewers = 100; max.viewers = 200;
+        zed.liveStartedAt = 10; amy.liveStartedAt = 20; max.liveStartedAt = 30;
+        List<Channel> members = new java.util.ArrayList<>(Arrays.asList(off, amy, max, zed));
+        java.util.Map<String, List<Video>> none = new java.util.HashMap<>();
+        GroupSort.order(store, members, "default", none); // viewers unless set
+        assertEquals(Arrays.asList(zed, max, amy, off), members);
+        store.setLiveSort("newest");
+        GroupSort.order(store, members, "default", none);
+        assertEquals(Arrays.asList(max, amy, zed, off), members);
+        store.setLiveSort("name"); // ignoring case
+        GroupSort.order(store, members, "default", none);
+        assertEquals(Arrays.asList(amy, max, zed, off), members);
+        List<Channel> liveOnly = new java.util.ArrayList<>(Arrays.asList(zed, max, amy));
+        store.setLiveSort("newest");
+        GroupSort.sortLive(store, liveOnly);
+        assertEquals(Arrays.asList(max, amy, zed), liveOnly);
     }
 
     @Test public void liveSortsUseBroadcastTimesAndPutUnknownStartsAfterKnownOnes() {

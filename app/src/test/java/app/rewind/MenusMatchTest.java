@@ -68,11 +68,29 @@ public class MenusMatchTest {
 
     @Test public void settingsListIsBuiltFromHomesMenu() throws Exception {
         String s = Sources.main("SettingsActivity");
-        assertTrue("the same panel", s.contains("SideBar.panel(this, left)"));
+        assertTrue("the same panel", s.contains("SideBar.panel(this, left, Ui.SECTION_PANEL)"));
         assertTrue("the same column", s.contains("SideBar.column(this)"));
         assertTrue("the same heading", s.contains("SideBar.header(this, gear, \"Settings\")"));
-        assertTrue("the same entries", method(s, "private View navItem(").contains("SideBar.entry(this, icon, label)"));
-        assertTrue(Sources.main("SideBar").contains("LinearLayout row = entry(a, icon, label);"));
+        assertTrue("the same entries", method(s, "private View navItem(").contains("SideBar.entry(this, icon, label, Ui.CARD_FOCUS)"));
+        assertTrue(Sources.main("SideBar").contains("LinearLayout row = entry(a, icon, label, Ui.CARD);"));
+    }
+
+    /** Average step between two colours' red, green and blue, 0-255: how far apart they look on a dark screen. */
+    private static int step(int a, int b) {
+        int sum = 0;
+        for (int shift = 0; shift <= 16; shift += 8) sum += Math.abs(((a >> shift) & 0xFF) - ((b >> shift) & 0xFF));
+        return sum / 3;
+    }
+
+    @Test public void settingsSectionsStandApartFromTheMainMenu() throws Exception {
+        // The section list sits right beside the main menu (and under it when it opens), so it gets its own lighter
+        // surface, and the open section a chip that still shows up on that surface.
+        String s = Sources.main("SettingsActivity");
+        assertTrue(s.contains("SideBar.panel(this, left, Ui.SECTION_PANEL)"));
+        assertTrue(method(s, "private View navItem(").contains("Ui.CARD_FOCUS"));
+        assertTrue("sections vs main menu", step(Ui.SECTION_PANEL, Ui.PANEL) >= 12);
+        assertTrue("open section vs sections", step(Ui.CARD_FOCUS, Ui.SECTION_PANEL) >= 12);
+        assertTrue("main menu's current screen vs main menu", step(Ui.CARD, Ui.PANEL) >= 12);
     }
 
     @Test public void movingThroughSettingsSectionsDrawsNothingNew() throws Exception {

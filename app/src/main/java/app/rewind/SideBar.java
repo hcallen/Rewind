@@ -88,7 +88,7 @@ final class SideBar {
     private SideBar(Activity a) {
         this.a = a;
         col = column(a);
-        view = panel(a, col);
+        view = panel(a, col, Ui.PANEL);
 
         ImageView logo = new ImageView(a);
         logo.setImageResource(R.mipmap.ic_launcher);
@@ -136,7 +136,7 @@ final class SideBar {
     }
 
     private LinearLayout entry(String icon, String label, Runnable run) {
-        LinearLayout row = entry(a, icon, label);
+        LinearLayout row = entry(a, icon, label, Ui.CARD);
         TextView text = (TextView) row.getChildAt(row.getChildCount() - 1);
         text.setVisibility(open ? View.VISIBLE : View.GONE);
         labels.add(text);
@@ -168,12 +168,12 @@ final class SideBar {
         return col;
     }
 
-    /** The dark panel a menu lies on, scrolling when it's taller than the screen. */
-    static ScrollView panel(Activity a, View content) {
+    /** The panel a menu lies on, in {@code color}, scrolling when it's taller than the screen. */
+    static ScrollView panel(Activity a, View content, int color) {
         ScrollView v = new ScrollView(a);
         v.setVerticalScrollBarEnabled(false);
         v.setFillViewport(true);
-        v.setBackgroundColor(Ui.PANEL);
+        v.setBackgroundColor(color);
         v.addView(content);
         return v;
     }
@@ -191,16 +191,16 @@ final class SideBar {
     }
 
     /**
-     * One menu entry: an icon (or none) and a label. Solid accent while focused, a card with an accent label while
-     * selected (Settings' open section); the colours follow by themselves, so moving costs no redraw work.
+     * One menu entry: an icon (or none) and a label. Solid accent while focused, a {@code selectedFill} card with an
+     * accent label while selected (Settings' open section); the colours follow by themselves, so moving costs no redraw work.
      */
-    static LinearLayout entry(Activity a, String icon, String label) {
+    static LinearLayout entry(Activity a, String icon, String label, int selectedFill) {
         LinearLayout row = new LinearLayout(a);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(Ui.dp(a, 14), Ui.dp(a, 10), Ui.dp(a, 14), Ui.dp(a, 10));
         row.setFocusable(true);
         row.setClickable(true);
-        row.setBackground(Ui.menuBg(a));
+        row.setBackground(Ui.menuBg(a, selectedFill));
         ColorStateList colors = Ui.menuColors();
         if (icon != null) {
             ImageView iv = new ImageView(a);

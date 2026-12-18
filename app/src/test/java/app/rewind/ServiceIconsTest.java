@@ -19,6 +19,17 @@ public class ServiceIconsTest {
     }
 
     @Test
+    public void incompleteLinkTagsCannotBorrowAttributesFromTheNextTag() {
+        String base = "https://example.com/";
+        String malformed = "<link rel=icon href='/broken.png' ";
+        assertNull(ServiceIcons.discoverIconUrl(malformed + "<meta charset=utf-8>", base));
+        StringBuilder page = new StringBuilder();
+        for (int i = 0; i < 10000; i++) page.append(malformed);
+        page.append("<LINK rel=icon href='/working.png'>");
+        assertEquals(base + "working.png", ServiceIcons.discoverIconUrl(page.toString(), base));
+    }
+
+    @Test
     public void discoversSharpestPngIconAndSkipsSvgOrData() {
         String html = "<html><head>"
                 + "<link rel=\"shortcut icon\" href=\"/favicon.ico\">"

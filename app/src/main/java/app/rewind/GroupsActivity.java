@@ -158,9 +158,15 @@ public final class GroupsActivity extends Activity {
             groupServices.sort((a, b) -> a.label.compareToIgnoreCase(b.label));
             if (serviceFilter != null && !groupServices.contains(serviceFilter)) serviceFilter = null;
         }
+        boolean inGrid = sameGroup && grid.hasFocus();
+        int pos = grid.getSelectedItemPosition();
+        Channel highlighted = inGrid && pos >= 0 && pos < channels.size() ? channels.get(pos) : null;
         if (updateChannels(channels, filterService(full, serviceFilter))) {
             ((Tiles) grid.getAdapter()).notifyDataSetChanged();
-            if (!sameGroup || !grid.hasFocus()) grid.setSelection(0);
+            // Recordings arriving can re-sort the tiles: keep the highlight on the same channel, not the same slot.
+            int moved = movedTo(highlighted, channels);
+            if (!inGrid) grid.setSelection(0);
+            else if (moved >= 0 && moved != pos) grid.setSelection(moved);
         }
         boolean showEmpty = group != null && channels.isEmpty();
         if (showEmpty) {
@@ -200,7 +206,7 @@ public final class GroupsActivity extends Activity {
                     fetchMissingData(ordered());
                     return;
                 }
-                if (GroupSort.RECENT.equals(group.sort)) select(name, false);
+                if (GroupSort.DEFAULT.equals(group.sort) || GroupSort.RECENT.equals(group.sort)) select(name, false);
                 else {
                     List<Channel> full = ordered();
                     actions(false, full, channels);
@@ -223,6 +229,28 @@ public final class GroupsActivity extends Activity {
         });
     }
 
+    /** Where a highlighted channel is after the list changed, or -1 when it left. */
+    static int movedTo(Channel was, List<Channel> now) {
+        if (was == null) return -1;
+        String key = LiveState.key(was);
+        for (int i = 0; i < now.size(); i++) if (LiveState.key(now.get(i)).equals(key)) return i;
+        return -1;
+    }
+
+    /** A pill's name: its label for icon pills, else its text. */
+    private static String pillName(View v) {
+        CharSequence name = v.getContentDescription();
+        if (name == null && v instanceof TextView) name = ((TextView) v).getText();
+        return name == null ? null : name.toString();
+    }
+
+    static int barFocusAfterRebuild(boolean focus, int index, String name, List<String> names) {
+        // A background refresh can replace the focused pill while videos are loading; pills can appear before it.
+        if (!focus && index < 0) return -1;
+        int same = name == null ? -1 : names.indexOf(name);
+        return same >= 0 ? same : Math.min(Math.max(0, index), names.size() - 1);
+    }
+
     private void actions(boolean focus, List<Channel> full, List<Channel> shown) {
         barLive.clear();
         barChoices.clear();
@@ -242,6 +270,7 @@ public final class GroupsActivity extends Activity {
         if (!sig.equals(barSig)) {
             barSig = sig;
             int index = bar.indexOfChild(getCurrentFocus());
+            String focusedName = index >= 0 ? pillName(bar.getChildAt(index)) : null;
             bar.removeAllViews();
             String label = group == null ? "＋  " + I18n.t("New group") : "📁  " + group.name + "  ▾";
             TextView picker = GroupBar.pill(this, label, true, v -> Ui.pickGroup(this, v, store, group, this::select));
@@ -266,7 +295,10 @@ public final class GroupsActivity extends Activity {
                 }
                 GroupBar.add(this, bar, store, g, full.size() > 1, barLive, barChoices, () -> select(g.name, true));
             }
-            if (focus) bar.getChildAt(Math.max(0, Math.min(index, bar.getChildCount() - 1))).requestFocus();
+            List<String> names = new ArrayList<>();
+            for (int i = 0; i < bar.getChildCount(); i++) names.add(pillName(bar.getChildAt(i)));
+            int target = barFocusAfterRebuild(focus, index, focusedName, names);
+            if (target >= 0) bar.getChildAt(target).requestFocus();
         } else if (focus && bar.getChildCount() > 0 && getCurrentFocus() == null) {
             bar.getChildAt(0).requestFocus();
         }
@@ -327,6 +359,11 @@ public final class GroupsActivity extends Activity {
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         if (Sheet.key(this, event)) return true;
         if (side.secondaryKey(event)) return true;
+        // Keep vertical navigation inside the page, even while a pill changes width.
+        if (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_DOWN && bar.hasFocus()) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && !channels.isEmpty()) grid.requestFocus(View.FOCUS_DOWN);
+            return true;
+        }
         if (event.getKeyCode() == KeyEvent.KEYCODE_MENU && grid.hasFocus() && !channels.isEmpty()) {
             if (event.getAction() == KeyEvent.ACTION_UP) {
                 int pos = grid.getSelectedItemPosition();

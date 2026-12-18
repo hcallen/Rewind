@@ -5,6 +5,48 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class GroupCardsTest {
+    @Test public void downFromGroupControlsGoesToGridBeforeAndroidFocusSearch() throws Exception {
+        String keys = Sources.method(Sources.main("GroupsActivity"), "public boolean dispatchKeyEvent(");
+        int route = keys.indexOf("KeyEvent.KEYCODE_DPAD_DOWN && bar.hasFocus()");
+        assertTrue(route > keys.indexOf("side.secondaryKey(event)"));
+        int target = keys.indexOf("grid.requestFocus(View.FOCUS_DOWN)", route);
+        assertTrue(target > route);
+        int consumed = keys.indexOf("return true;", target);
+        assertTrue(consumed > target && consumed < keys.indexOf("KeyEvent.KEYCODE_MENU"));
+    }
+
+    @Test public void asyncRefreshRetainsFocusedFilterWithoutStealingGridFocus() {
+        List<String> five = Arrays.asList("Relax", "All services", "Add stream", "Sort", "Edit");
+        assertEquals(1, GroupsActivity.barFocusAfterRebuild(false, 1, null, five));
+        assertEquals(-1, GroupsActivity.barFocusAfterRebuild(false, -1, null, five));
+        assertEquals(0, GroupsActivity.barFocusAfterRebuild(true, -1, null, five));
+        assertEquals(2, GroupsActivity.barFocusAfterRebuild(false, 3, null, Arrays.asList("Relax", "Sort", "Edit")));
+    }
+
+    @Test public void refreshKeepsFocusOnTheSamePillWhenOneAppearsBeforeIt() {
+        // Random was 4th; Multi-view appears before it once enough channels are live.
+        List<String> after = Arrays.asList("Relax", "Add stream", "Multi-view", "Random", "Sort", "Edit");
+        assertEquals(3, GroupsActivity.barFocusAfterRebuild(false, 2, "Random", after));
+        // A pill that's gone: the nearest slot.
+        assertEquals(2, GroupsActivity.barFocusAfterRebuild(false, 2, "Gone", after));
+    }
+
+    @Test public void reSortKeepsHighlightOnTheSameChannel() {
+        Channel a = new Channel(), b = new Channel(), c = new Channel(), copyOfB = new Channel();
+        a.id = "a"; b.id = "b"; c.id = "c"; copyOfB.id = "b";
+        assertEquals(0, GroupsActivity.movedTo(b, Arrays.asList(copyOfB, a, c)));
+        assertEquals(2, GroupsActivity.movedTo(a, Arrays.asList(c, b, a)));
+        assertEquals(-1, GroupsActivity.movedTo(a, Arrays.asList(b, c)));
+        assertEquals(-1, GroupsActivity.movedTo(null, Arrays.asList(b, c)));
+    }
+
+    @Test public void groupsScreenUsesTheHighlightAndPillHelpers() throws Exception {
+        String src = Sources.main("GroupsActivity");
+        assertTrue(src.contains("int moved = movedTo(highlighted, channels);"));
+        assertTrue(src.contains("else if (moved >= 0 && moved != pos) grid.setSelection(moved);"));
+        assertTrue(src.contains("barFocusAfterRebuild(focus, index, focusedName, names)"));
+    }
+
     @Test public void completedGroupLoadOnlyRequestsNewOrExpiredMembersAndForgetsRemovedOnes() {
         Channel a = new Channel(), b = new Channel(), c = new Channel();
         a.id = "a"; b.id = "b"; c.id = "c";

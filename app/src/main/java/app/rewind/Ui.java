@@ -33,6 +33,8 @@ final class Ui {
     static final int LIVE = 0xFFE5383B;
     /** Docked menus: Home's menu and Settings' sections. */
     static final int PANEL = 0xFF0A0C0D;
+    /** Settings' section list: a step lighter than the main menu (PANEL) beside it, so the two read apart. */
+    static final int SECTION_PANEL = 0xFF171B1E;
     /** Text and icons on the accent (or another light fill). */
     static final int INK = 0xFF0B0D0E;
     /** A focused row's fill, under its accent ring. */
@@ -108,10 +110,10 @@ final class Ui {
     }
 
     /** A menu entry's background (Home's menu, Settings' sections): solid accent while focused; the open section a card. */
-    static StateListDrawable menuBg(Context c) {
+    static StateListDrawable menuBg(Context c, int selectedFill) {
         StateListDrawable s = new StateListDrawable();
         s.addState(FOCUSED, rounded(ACCENT, dp(c, 12)));
-        s.addState(SELECTED, rounded(CARD, dp(c, 12)));
+        s.addState(SELECTED, rounded(selectedFill, dp(c, 12)));
         s.addState(ANY, rounded(0x00000000, dp(c, 12)));
         return s;
     }
@@ -1018,12 +1020,10 @@ final class Ui {
 
     private static void choiceSheet(Activity a, View anchor, String title, String[] labels, int current,
                                     java.util.function.IntConsumer pick, Runnable back) {
-        int[] selected = {current};
         Sheet.Rows options = rows -> {
             for (int i = 0; i < labels.length; i++) {
                 final int k = i;
-                rows.add(new Sheet.Row((i == selected[0] ? "✓  " : "     ") + I18n.t(labels[i]), null, () -> {
-                    selected[0] = k;
+                rows.add(new Sheet.Row((i == current ? "✓  " : "     ") + I18n.t(labels[i]), null, () -> {
                     pick.accept(k);
                     if (back != null) back.run();
                 }, false));
@@ -1206,7 +1206,6 @@ final class Ui {
         choiceSheet(a, anchor, g.name, labels, GroupSort.ALL.indexOf(g.sort), i -> {
             String sort = GroupSort.ALL.get(i);
             if (store.setGroupSort(g.name, sort) && onChange != null) onChange.run();
-            if (GroupSort.OWN.equals(sort)) reorderGroup(a, store, g.name, onChange);
         }, null);
     }
 
@@ -1267,6 +1266,11 @@ final class Ui {
         }
     }
 
+    static Sheet.Row orderRow(String sort, int count, Runnable edit) {
+        if (count < 2 || !GroupSort.OWN.equals(sort)) return null;
+        return new Sheet.Row("Order", null, edit, false);
+    }
+
     private static void reorderGroup(Activity a, Store store, String name, Runnable onChange) {
         java.util.Map<String, Channel> followed = new java.util.HashMap<>();
         for (Store.Followed f : shownFollowed(store)) followed.put(LiveState.key(f), f.channel());
@@ -1275,7 +1279,7 @@ final class Ui {
         java.util.List<Channel> members = GroupsActivity.members(group, followed);
         if (members.size() < 2) return;
         int[] picked = {-1};
-        Sheet.show(a, GroupSort.label(GroupSort.OWN), rows -> {
+        Sheet.show(a, "Order", rows -> {
             for (Channel c : members) {
                 int index = rows.size();
                 rows.add(new Sheet.Row((picked[0] == index ? "↕  " : "") + c.name, null, () -> {
@@ -1303,9 +1307,8 @@ final class Ui {
             int count = Store.countIn(g, follows);
             if (!follows.isEmpty()) rows.add(new Sheet.Row("Add stream", I18n.channels(count),
                     () -> groupMembers(a, store, g.name, onChange), false));
-            if (count > 1 && GroupSort.OWN.equals(g.sort)) {
-                rows.add(new Sheet.Row(GroupSort.label(g.sort), null, () -> reorderGroup(a, store, g.name, onChange), false));
-            }
+            Sheet.Row order = orderRow(g.sort, count, () -> reorderGroup(a, store, g.name, onChange));
+            if (order != null) rows.add(order);
             if (a instanceof MainActivity) {
                 rows.add(new Sheet.Row("Sort a group", GroupSort.label(g.sort), () -> sortGroup(a, store, g, onChange), false));
             }

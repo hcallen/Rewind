@@ -83,30 +83,32 @@ final class GroupSort {
         return DURATION.equals(sort) ? -c.liveStartedAt : c.liveStartedAt;
     }
 
-    static void sortLive(Store store, List<Channel> live) {
+    private static java.util.Comparator<Channel> liveOrder(Store store) {
         switch (store.liveSort()) {
-            case "newest":
-                java.util.Collections.sort(live, (a, b) -> Long.compare(b.liveStartedAt, a.liveStartedAt));
-                break;
-            case "name":
-                java.util.Collections.sort(live, (a, b) -> a.name.compareToIgnoreCase(b.name));
-                break;
-            default:
-                java.util.Collections.sort(live, (a, b) -> Long.compare(b.viewers, a.viewers));
+            case "newest": return (a, b) -> Long.compare(b.liveStartedAt, a.liveStartedAt);
+            case "name": return (a, b) -> a.name.compareToIgnoreCase(b.name);
+            default: return (a, b) -> Long.compare(b.viewers, a.viewers);
         }
     }
 
+    static void sortLive(Store store, List<Channel> live) {
+        live.sort(liveOrder(store));
+    }
+
     static void order(Store store, List<Channel> members, String sort, Map<String, List<Video>> groupVideos) {
-        sort(members, sort, groupVideos);
-        if (DEFAULT.equals(sort)) {
-            List<Channel> live = new ArrayList<>();
-            for (Channel c : members) if (c.live) live.add(c);
-            if (live.size() > 1) {
-                sortLive(store, live);
-                members.removeIf(c -> c.live);
-                members.addAll(0, live);
-            }
+        if (!DEFAULT.equals(sort)) {
+            sort(members, sort, groupVideos);
+            return;
         }
+        if (members.size() < 2) return;
+        java.util.Comparator<Channel> live = liveOrder(store);
+        // Snapshot recording times once while other channels may still be loading.
+        Map<Channel, Long> latest = new HashMap<>();
+        for (Channel c : members) if (!c.live) latest.put(c, liveScore(c, RECENT, groupVideos));
+        members.sort((a, b) -> {
+            if (a.live != b.live) return a.live ? -1 : 1;
+            return a.live ? live.compare(a, b) : Long.compare(latest.get(b), latest.get(a));
+        });
     }
 
     /** Input is in membership order. Read each channel's totals once, outside the comparator. */

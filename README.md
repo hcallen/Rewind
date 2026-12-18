@@ -53,7 +53,7 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 - **Groups:** create and edit groups from the left menu. Hold OK on a stream to add or remove its channel.
 - **Group controls:** sort by live start time, viewers, watch history, name or a custom order. Pick a random stream or watch two to four live channels together.
 - **Filters:** highlight an icon to see its label, then press OK to open the choices below it.
-- **Custom group order:** choose **Sort → Custom**. Press OK to pick up a channel, move it with ↑ or ↓, then press OK to place it.
+- **Custom group order:** choose **Sort → Custom**, then **Edit → Order**. Press OK to pick up a channel, move it with ↑ or ↓, then press OK to place it.
 - **Settings:** press Left from the section list to open the main menu.
 - **Hide channels:** hold OK on a tile.
 
