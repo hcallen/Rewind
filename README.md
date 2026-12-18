@@ -154,9 +154,8 @@ Use a free **Client ID** for Twitch. The other six services work without setup.
 
 **Add it to Rewind**
 
-1. On the TV, choose **Phone & computer** in the side menu and keep Rewind open.
-2. On the computer, open the address shown under the QR code.
-3. Go to **Twitch**, paste the Client ID and choose **Save**.
+1. On the computer, open Rewind's phone & computer page. Its address is under the QR code in **Phone & computer** on the TV, and the page works while Rewind is open.
+2. Go to **Twitch**, paste the Client ID and choose **Save**.
 
 **Sign in**
 
