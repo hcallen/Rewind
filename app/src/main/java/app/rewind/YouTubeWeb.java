@@ -57,12 +57,18 @@ final class YouTubeWeb {
 
     private static final Pattern STORYBOARD = Pattern.compile("\"playerStoryboardSpecRenderer\":\\{\"spec\":\"([^\"]+)\"");
     /** The page is 1.5 MB: read once for the chat replay, the seek previews and the seek bar's maps (the last few videos). */
-    private static final Map<String, Object[]> PAGES = java.util.Collections.synchronizedMap(new LinkedHashMap<String, Object[]>(8, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<String, Object[]> e) {
-            return size() > 6;
-        }
-    });
+    private static final Map<String, Object[]> PAGES = pageCache(6);
+    private static final Map<String, Object[]> LIVE_INFO = pageCache(128);
+
+    private static Map<String, Object[]> pageCache(int limit) {
+        return java.util.Collections.synchronizedMap(new LinkedHashMap<String, Object[]>(8, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Object[]> e) {
+                return size() > limit;
+            }
+        });
+    }
+
     private static final long PAGE_KEPT_MS = 10 * 60_000L;
 
     private static final Pattern CLIENT_VERSION = Pattern.compile("\"INNERTUBE_CLIENT_VERSION\":\"([0-9.]{6,40})\"");
@@ -79,7 +85,12 @@ final class YouTubeWeb {
 
     /** A video's desktop page: the mobile one sends apps on to a list of supported browsers instead. */
     private static String watchPage(String videoId) throws IOException {
-        return Http.getString("https://www.youtube.com/watch?v=" + Http.enc(videoId) + "&app=desktop&persist_app=0", headers());
+        String html = Http.getString("https://www.youtube.com/watch?v=" + Http.enc(videoId) + "&app=desktop&persist_app=0", headers());
+        Boolean dvr = dvrIn(html);
+        Matcher started = STARTED.matcher(html);
+        long time = started.find() ? J.utc(started.group(1)) : 0;
+        if (dvr != null || time > 0) LIVE_INFO.put(videoId, new Object[]{System.currentTimeMillis(), dvr, time});
+        return html;
     }
 
     private static Replay readReplay(String html) {
@@ -524,16 +535,39 @@ final class YouTubeWeb {
     /** When a live stream started (from its watch page), or 0. */
     static long liveStartedAt(String videoId) {
         try {
-            Matcher m = STARTED.matcher(watchPage(videoId));
-            return m.find() ? J.utc(m.group(1)) : 0;
+            Object[] info = liveInfo(videoId);
+            return info == null ? 0 : (Long) info[2];
         } catch (IOException e) {
             return 0;
         }
     }
 
-    /** Whether a stream live now can be rewound (its watch page says), or null when it doesn't say or isn't live now. */
+    /** A live stream's start and DVR flag come from the same page. Keep only those fields. */
+    private static Object[] cachedLiveInfo(String videoId) {
+        Object[] kept = LIVE_INFO.get(videoId);
+        return kept != null && System.currentTimeMillis() - (Long) kept[0] < PAGE_KEPT_MS ? kept : null;
+    }
+
+    private static Object[] liveInfo(String videoId) throws IOException {
+        Object[] kept = cachedLiveInfo(videoId);
+        if (kept != null) return kept;
+        watchPage(videoId);
+        return LIVE_INFO.get(videoId);
+    }
+
     static Boolean liveDvr(String videoId) throws IOException {
-        return dvrIn(watchPage(videoId));
+        Object[] info = liveInfo(videoId);
+        return info == null ? null : (Boolean) info[1];
+    }
+
+    static Boolean knownDvr(String videoId) {
+        Object[] info = cachedLiveInfo(videoId);
+        return info == null ? null : (Boolean) info[1];
+    }
+
+    static long knownStartedAt(String videoId) {
+        Object[] info = cachedLiveInfo(videoId);
+        return info == null ? 0 : (Long) info[2];
     }
 
     static Boolean dvrIn(String html) {

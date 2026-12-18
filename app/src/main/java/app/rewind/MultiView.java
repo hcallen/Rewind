@@ -139,38 +139,60 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
         return false;
     }
 
+    static boolean inGroup(Store.Group group, Channel c) {
+        return group == null || group.keys.contains(LiveState.key(c));
+    }
+
+    static boolean inGroup(Store.Group group, Video v) {
+        return group == null || group.keys.contains(LiveState.key(Ui.channelOf(v)));
+    }
+
     /**
      * The picker's rows for who you follow, the same with and without a search: live channels first, then their
      * recent past streams ({@code past} null: none are offered). Answers how many rows it added.
      */
-    private static int followedRows(Activity a, List<Sheet.Row> rows, Store store, String q, Service f, Set<String> added, Set<String> excludeKeys,
-            List<Channel> followed, List<Video> past, java.util.function.Consumer<Channel> onPickLive, java.util.function.Consumer<Video> onPickVideo) {
+    private static int followedRows(Activity a, List<Sheet.Row> rows, Store store, String q, Service f, Store.Group group,
+            Set<String> added, Set<String> excludeKeys, List<Channel> followed, List<Video> past,
+            java.util.function.Consumer<Channel> onPickLive, java.util.function.Consumer<Video> onPickVideo) {
         int shown = 0;
         for (Channel c : followed) {
             if (f != null && c.service != f) continue;
+            if (!inGroup(group, c)) continue;
             if (!pickerMatch(q, c.name, c.login)) continue;
             if (!added.add(c.key().toLowerCase(java.util.Locale.ROOT))) continue;
             shown++;
-            String rowTitle = "★  " + c.name + "  ·  " + c.service.label;
+            String rowTitle = "★  " + c.name;
             String value = c.live ? Ui.join(c.viewers > 0 ? I18n.f("%s watching", Ui.count(c.viewers)) : "Live", c.liveTitle) : "Following";
-            rows.add(new Sheet.Row(rowTitle, value, () -> onPickLive.accept(c), false));
+            rows.add(new Sheet.Row(rowTitle, value, () -> onPickLive.accept(c), false).badge(c.service, c.live));
         }
         if (past == null) return shown;
+        List<Video> pool = past;
+        if (group != null) {
+            List<Video> merged = new ArrayList<>();
+            for (Video v : past) if (inGroup(group, v)) merged.add(v);
+            for (String k : group.keys) {
+                List<Video> gv = MainActivity.groupVideos.get(k);
+                if (gv != null) merged.addAll(gv);
+            }
+            merged.sort((x, y) -> Long.compare(y.startedAt, x.startedAt));
+            pool = merged;
+        }
         Set<String> addedVid = new HashSet<>(excludeKeys);
-        for (Video v : past) {
+        for (Video v : pool) {
             if (v.live || !Provider.shown(v.service)) continue;
             if (f != null && v.service != f) continue;
+            if (!inGroup(group, v)) continue;
             if (!pickerMatch(q, v.channelName, v.channelLogin, v.title)) continue;
             if (!addedVid.add(v.key().toLowerCase(java.util.Locale.ROOT))) continue;
             shown++;
-            String rowTitle = "🎞  " + J.first(v.channelName, v.channelLogin) + "  ·  " + v.service.label;
+            String rowTitle = "🎞  " + J.first(v.channelName, v.channelLogin);
             String when = v.durationMs > 0 ? Ui.clock(v.durationMs) : null;
             if (q.isEmpty()) { // the whole list also says how much is left, or when it was
                 Store.Progress pr = store.getFor(v);
                 when = pr != null && pr.resumable() ? I18n.f("%s left", Ui.clock(pr.durationMs - pr.positionMs))
                         : Ui.join(v.durationMs > 0 ? Ui.clock(v.durationMs) : null, Ui.when(a, v.startedAt));
             }
-            rows.add(new Sheet.Row(rowTitle, Ui.join("Past", when, v.title), () -> onPickVideo.accept(v), false));
+            rows.add(new Sheet.Row(rowTitle, Ui.join("Past", when, v.title), () -> onPickVideo.accept(v), false).badge(v.service, false));
         }
         return shown;
     }
@@ -184,6 +206,36 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
 
     /** Dedicated background pool for live-stream picker fetches so single-thread player executors never block. */
     private static final ExecutorService pickerPool = Executors.newCachedThreadPool();
+
+    /** Collapsible Service + Group filter pills for Add stream and Change stream. */
+    private static List<Sheet.Filter> pickerFilters(List<Service> services, List<Store.Group> groups,
+                                                    List<Store.Followed> followed, Service[] filterRef,
+                                                    Store.Group[] groupRef, Runnable onChanged) {
+        List<Sheet.Filter> out = new ArrayList<>();
+        if (services.size() > 1) out.add(Ui.serviceFilter(services, filterRef, onChanged));
+        if (!groups.isEmpty()) {
+            out.add(new Sheet.Filter(null, "📁",
+                    () -> (groupRef[0] == null ? I18n.t("All groups") : groupRef[0].name) + " ▾",
+                    () -> groupRef[0] != null,
+                    rows -> {
+                        rows.add(new Sheet.Row((groupRef[0] == null ? "✓  " : "     ") + I18n.t("All groups"), null, () -> {
+                            if (groupRef[0] != null) {
+                                groupRef[0] = null;
+                                onChanged.run();
+                            }
+                        }, false));
+                        Ui.groupChoices(rows, groups, followed, groupRef[0], g -> {
+                            groupRef[0] = g;
+                            onChanged.run();
+                        });
+                    },
+                    () -> {
+                        groupRef[0] = null;
+                        onChanged.run();
+                    }));
+        }
+        return out;
+    }
 
     /**
      * Unified stream picker (used for Add stream, Change stream, and Switch channel).
@@ -209,25 +261,20 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
         final List<Video>[] pastRef = new List[]{cachedPast != null ? cachedPast : new ArrayList<>()};
         final String[] qRef = {""};
         final Service[] filterRef = {null};
+        final Store.Group[] groupRef = {null};
         final List<Channel>[] foundRef = new List[]{new ArrayList<>()};
         final boolean[] searching = {false};
         final int[] genRef = {0};
         final Sheet[] sheetRef = {null};
 
         final List<Service> services = new ArrayList<>();
-        final List<String> chipLabels = new ArrayList<>();
-        chipLabels.add("All");
-        for (Provider p : Provider.readyOnes()) {
-            services.add(p.service());
-            chipLabels.add(p.service().label);
-        }
-        final int[] chipColors = new int[chipLabels.size()];
-        chipColors[0] = Ui.ACCENT;
-        for (int i = 0; i < services.size(); i++) chipColors[i + 1] = services.get(i).color;
+        for (Provider p : Provider.readyOnes()) services.add(p.service());
+        final List<Store.Group> groups = store.groups();
+        final List<Store.Followed> allFollowed = Ui.shownFollowed(store);
 
         final Runnable runSearch = () -> {
             final String q = qRef[0];
-            if (q.isEmpty()) {
+            if (q.isEmpty() || groupRef[0] != null) {
                 searching[0] = false;
                 foundRef[0] = new ArrayList<>();
                 if (sheetRef[0] != null) sheetRef[0].refresh();
@@ -271,15 +318,17 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
         sheetRef[0] = Sheet.show(a, title, rows -> {
             String q = qRef[0].toLowerCase(java.util.Locale.ROOT);
             Service f = filterRef[0];
+            Store.Group g = groupRef[0];
             // What's still on its way: the screen's pill says so, while the rows already here stay put.
             pickerWait(a, searching[0] ? (f == null ? I18n.t("Searching channels…") : I18n.f("Searching %s…", f.label))
                     : q.isEmpty() && loading[0] ? I18n.t("Checking who you follow is live…")
                     : q.isEmpty() && loadingPast[0] && onPickVideo != null ? I18n.t("Loading followed past streams…") : null);
             Set<String> added = new HashSet<>(excludeKeys);
-            int shown = followedRows(a, rows, store, q, f, added, excludeKeys, followedRef[0], onPickVideo == null ? null : pastRef[0], onPickLive, onPickVideo);
-            if (q.isEmpty()) {
+            int shown = followedRows(a, rows, store, q, f, g, added, excludeKeys, followedRef[0], onPickVideo == null ? null : pastRef[0], onPickLive, onPickVideo);
+            if (q.isEmpty() || g != null) {
                 if (!loading[0] && !loadingPast[0] && shown == 0) {
-                    String msg = f == null ? "No followed streams available" : I18n.f("No followed %s streams available", f.label);
+                    String msg = g != null ? "No streams in this group yet"
+                            : f == null ? "No followed streams available" : I18n.f("No followed %s streams available", f.label);
                     rows.add(new Sheet.Row(msg, "Press OK or ▲ to search any streamer", () -> {
                         if (sheetRef[0] != null) sheetRef[0].focusSearch();
                     }, true));
@@ -291,7 +340,7 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
                 if (f != null && c.service != f) continue;
                 if (!added.add(c.key().toLowerCase(java.util.Locale.ROOT))) continue;
                 shown++;
-                String rowTitle = c.name + "  ·  " + c.service.label;
+                String rowTitle = c.name;
                 // YouTube's search doesn't say who is live: plays the live stream if there is one.
                 boolean liveKnown = c.service != Service.YOUTUBE;
                 String value = c.live ? Ui.join(c.viewers > 0 ? I18n.f("%s watching", Ui.count(c.viewers)) : "Live", c.liveTitle)
@@ -301,7 +350,7 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
                         Ui.notice(a, I18n.f("%s doesn't seem to be live; trying anyway…", c.name));
                     }
                     onPickLive.accept(c);
-                }, false));
+                }, false).badge(c.service, c.live));
             }
             if (!searching[0] && shown == 0) {
                 rows.add(new Sheet.Row("No channels found", "Press OK to try another name or service", () -> {
@@ -311,7 +360,7 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
         }).search("Search any streamer…", text -> {
             qRef[0] = text;
             main.removeCallbacks(runSearch);
-            if (text.isEmpty()) {
+            if (text.isEmpty() || groupRef[0] != null) {
                 genRef[0]++;
                 searching[0] = false;
                 foundRef[0] = new ArrayList<>();
@@ -321,14 +370,13 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
                 if (sheetRef[0] != null) sheetRef[0].refresh();
                 main.postDelayed(runSearch, 350);
             }
-        }).chips(chipLabels, chipColors, 0, idx -> {
-            filterRef[0] = idx <= 0 || idx > services.size() ? null : services.get(idx - 1);
+        }).filters(pickerFilters(services, groups, allFollowed, filterRef, groupRef, () -> {
             main.removeCallbacks(runSearch);
-            if (!qRef[0].isEmpty()) {
-                foundRef[0] = new ArrayList<>();
-                main.post(runSearch);
-            }
-        }).onClose(() -> {
+            genRef[0]++;
+            searching[0] = groupRef[0] == null && !qRef[0].isEmpty();
+            foundRef[0] = java.util.Collections.emptyList();
+            if (searching[0]) main.post(runSearch);
+        })).onClose(() -> {
             genRef[0]++;
             main.removeCallbacks(runSearch);
             pickerWait(a, null);
@@ -1425,14 +1473,34 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
             Pane p = panes.get(i);
             boolean on = i == active;
             StreamView s = p.s;
-            p.badge.setText((on && !allMuted ? "🔊  " : "🔇  ") + s.name() + "  ·  " + s.service().label
-                    + (s.video() != null ? "  ·  " + I18n.t("Past") : "")
-                    + "  ·  " + Options.qualityName(s.quality()) + (s.qualityOverride >= 0 ? " ✱" : ""));
-            p.badge.setTextColor(on ? 0xFFFFFFFF : Ui.MUTED);
-            GradientDrawable bg = Ui.rounded(on ? 0xD91E3A28 : 0xCC0D1117, Ui.dp(this, 8));
-            bg.setStroke(Ui.dp(this, 1), on ? Ui.ACCENT : 0x33FFFFFF);
-            p.badge.setBackground(bg);
-            p.badge.bringToFront();
+            boolean hasIcon = ServiceIcons.cached(s.service()) != null;
+            String sig = (on ? "1" : "0") + (allMuted ? "m" : "u") + "|" + s.name() + "|" + s.service().name()
+                    + "|" + hasIcon + "|" + (s.video() != null) + "|" + s.quality() + "|" + s.qualityOverride;
+            if (!sig.equals(p.badge.getTag())) {
+                p.badge.setTag(sig);
+                android.graphics.drawable.Drawable fav = ServiceIcons.drawable(this, s.service(), 14);
+                android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder(
+                        (on && !allMuted ? "🔊  " : "🔇  ") + s.name() + "  ");
+                if (fav != null) {
+                    int start = sb.length();
+                    sb.append("\uFFFC");
+                    int align = android.os.Build.VERSION.SDK_INT >= 29
+                            ? android.text.style.DynamicDrawableSpan.ALIGN_CENTER
+                            : android.text.style.DynamicDrawableSpan.ALIGN_BOTTOM;
+                    sb.setSpan(new android.text.style.ImageSpan(fav, align), start, sb.length(),
+                            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                } else {
+                    sb.append("·  ").append(s.service().label);
+                }
+                if (s.video() != null) sb.append("  ·  ").append(I18n.t("Past"));
+                sb.append("  ·  ").append(Options.qualityName(s.quality()));
+                if (s.qualityOverride >= 0) sb.append(" ✱");
+                p.badge.setText(sb);
+                p.badge.setTextColor(on ? 0xFFFFFFFF : Ui.MUTED);
+                GradientDrawable bg = Ui.rounded(on ? 0xD91E3A28 : 0xCC0D1117, Ui.dp(this, 8));
+                bg.setStroke(Ui.dp(this, 1), on ? Ui.ACCENT : 0x33FFFFFF);
+                p.badge.setBackground(bg);
+            }
         }
     }
 
@@ -1440,7 +1508,6 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
         if (panes.size() <= 1) return;
         styleBadges();
         hint.setVisibility(View.VISIBLE);
-        hint.bringToFront();
         liftBars();
         for (Pane p : panes) p.badge.setVisibility(View.VISIBLE);
         main.removeCallbacks(hideHud);
@@ -1553,7 +1620,7 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
         }).search("Name (optional — or type from phone)", text -> {
             saveName = text;
             if (saveSheet != null) saveSheet.refresh();
-        });
+        }).onClose(() -> saveSheet = null);
     }
 
     private void lineupsSheet() {

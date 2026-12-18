@@ -102,7 +102,7 @@ final class WebPage {
         vars.put("TODAY", J.escHtml(Stats.time(Stats.today())));
         vars.put("TW_STATE", J.escHtml(twState));
         vars.put("TW_CLASS", signed || secret ? "ok" : "warn");
-        vars.put("NAMES", names());
+        vars.put("NAMES", names(k));
         vars.put("IMPORT_OPTIONS", importOptions());
         vars.put("TWITCH", twitch(hasId, signed, secret, user));
         vars.put("TWITCH_TURBO", twitchTurbo());
@@ -132,17 +132,22 @@ final class WebPage {
         return out.toString();
     }
 
-    private static String names() {
+    private static String names(String k) {
         StringBuilder b = new StringBuilder();
-        String[][] all = {{"bitchute", "BitChute", "ChannelName, AnotherChannel"}, {"kick", "Kick", "channelname, anotherchannel"}, {"odysee", "Odysee", "@ChannelName, @AnotherChannel"}, {"rumble", "Rumble", "ChannelName, AnotherChannel"}, {"twitch", "Twitch", "channelname, anotherchannel"}, {"vaughn", "Vaughn", "channelname, anotherchannel"}, {"youtube", "YouTube", "@channelhandle, @anotherhandle"}};
         String setup = Importer.twitchSetupNeeded();
-        for (String[] n : all) {
-            if (!SettingGates.offered("add:" + n[0].toUpperCase(java.util.Locale.ROOT))) continue; // as on the TV: only services shown
-            boolean off = n[0].equals("twitch") && setup != null;
-            b.append("<label class=lbl for=n_").append(n[0]).append(">").append(n[1]).append("</label><div class=row>")
-                    .append("<input type=text id=n_").append(n[0]).append(off ? " disabled placeholder='Set up Twitch first'" : " placeholder='" + n[2] + "'")
+        for (Service svc : Service.values()) {
+            String key = svc.name();
+            String id = key.toLowerCase(java.util.Locale.ROOT);
+            String example = svc == Service.YOUTUBE ? "@channelhandle, @anotherhandle"
+                    : svc == Service.ODYSEE ? "@ChannelName, @AnotherChannel"
+                    : svc == Service.BITCHUTE || svc == Service.RUMBLE ? "ChannelName, AnotherChannel" : "channelname, anotherchannel";
+            if (!SettingGates.offered("add:" + key)) continue; // as on the TV: only services shown
+            boolean off = svc == Service.TWITCH && setup != null;
+            b.append("<label class=lbl for=n_").append(id).append("><img class=sv-ic src='").append(k).append("/favicon/").append(key)
+                    .append("' alt='' style='margin-right:6px' onerror='this.remove()'>").append(svc.label).append("</label><div class=row>")
+                    .append("<input type=text id=n_").append(id).append(off ? " disabled placeholder='Set up Twitch first'" : " placeholder='" + example + "'")
                     .append(" autocapitalize=none autocorrect=off>")
-                    .append("<button ").append(off ? "disabled" : "onclick=\"addNames('" + n[0] + "')\"").append(">Add</button></div>");
+                    .append("<button ").append(off ? "disabled" : "onclick=\"addNames('" + id + "')\"").append(">Add</button></div>");
             if (off) b.append("<p class=warn>⚠ Twitch needs setting up before you can add Twitch channels. <a href='#twitch'>Set up Twitch</a></p>");
         }
         return b.toString();
@@ -326,6 +331,8 @@ body.off #off{display:flex}body.off .dot{background:var(--bad)}
 .av{width:44px;height:44px;border-radius:50%;object-fit:cover;background:var(--card2);flex:none;display:grid;place-items:center;font-weight:800;color:var(--muted)}
 .fm{flex:1;min-width:150px}.fm b{font-size:16px;margin-right:8px;word-break:break-word}
 .sv{font-size:11px;font-weight:800;padding:2px 7px;border-radius:6px;vertical-align:2px;margin-right:4px}
+.sv-ic{width:16px;height:16px;border-radius:3px;vertical-align:-3px;object-fit:contain;margin-right:4px;flex:none}
+.chip .sv-ic{width:14px;height:14px;vertical-align:-2px;margin-right:2px}
 .tag{display:inline-block;font-size:12px;color:var(--muted);background:var(--card2);padding:2px 8px;border-radius:10px;margin:4px 4px 0 0}
 .fa{display:flex;gap:6px;flex-wrap:wrap}.fa button{margin:0;padding:8px 12px;font-size:14px}
 .gp{width:100%;border-top:1px solid var(--line);padding-top:8px}.gp .chips{margin-top:0}.gp .row{margin-top:10px}
@@ -454,8 +461,8 @@ function $(i){return document.getElementById(i)}
 function loadS(){fetch(K+'/settings',{cache:'no-store'}).then(function(r){return r.json()}).then(renderS).catch(lost)}
 function itemS(it){var id=esc(it.id),note=it.note?"<small class=snote>"+esc(it.note)+"</small>":"";
  if(it.type=='heading')return "<div class=shead>"+esc(it.label)+"</div>";
- if(it.type=='hidden'){var l=JSON.parse(it.value||'[]');return "<div class=sitem><label class=lbl>"+esc(it.label)+" ("+l.length+")</label>"+note+l.map(function(c){return "<div class=hrow><div><b>"+esc(c.name)+"</b><p class=sub>"+esc(c.service)+"</p></div><button class=ghost data-k='"+esc(c.key)+"' onclick='unhideS(this)'>Show again</button></div>"}).join('')+"</div>"}
- if(it.type=='bool')return "<label class='check sitem'><input type=checkbox data-id='"+id+"'"+(it.value=='true'?' checked':'')+" onchange='setB(this)'><span>"+esc(it.label)+note+"</span></label>";
+ if(it.type=='hidden'){var l=JSON.parse(it.value||'[]');return "<div class=sitem><label class=lbl>"+esc(it.label)+" ("+l.length+")</label>"+note+l.map(function(c){return "<div class=hrow><div><b>"+svIcon(c.service)+esc(c.name)+"</b><p class=sub>"+esc(c.service)+"</p></div><button class=ghost data-k='"+esc(c.key)+"' onclick='unhideS(this)'>Show again</button></div>"}).join('')+"</div>"}
+ if(it.type=='bool'){var ic=it.id.indexOf('svc_')==0?svIcon(it.id.slice(4)):'';return "<label class='check sitem'><input type=checkbox data-id='"+id+"'"+(it.value=='true'?' checked':'')+" onchange='setB(this)'><span><div>"+ic+esc(it.label)+"</div>"+note+"</span></label>"}
  if(it.type=='choice')return "<div class=sitem><label class=lbl>"+esc(it.label)+"</label>"+note+"<select data-id='"+id+"' onchange='setC(this)'>"+it.options.map(function(o){return "<option value='"+esc(o[0])+"'"+(o[0]==it.value?' selected':'')+">"+esc(o[1])+"</option>"}).join('')+"</select></div>";
  return "<div class=sitem><label class=lbl>"+esc(it.label)+"</label>"+note+"<textarea id='si_"+id+"' rows=3 autocomplete=off autocapitalize=none spellcheck=false placeholder='username, username'>"+esc(it.value)+"</textarea><div class=btns><button class=go data-id='"+id+"' onclick='setT(this)'>Save</button></div></div>"}
 /* A section's settings in boxes: each sub-heading (like the TV's) starts a new box under it. */
@@ -500,9 +507,12 @@ function sendSmart(){var e=$('v'),v=e.value;if(!v.trim()){say('Type or paste som
 function sendAs(a){var e=$('v'),v=e.value.trim();if(!v){say(a=='watchlater'?'Paste a video link first':'Type a search first');return}
  go(a,v,a=='watchlater'?'Saved to Watch later':'Searching on the TV');e.value=''}
 function cycleSleep(){go('sleep','','Sleep timer updated').then(poll)}
+function svIcon(s){if(!s)return '';return "<img class=sv-ic src='"+K+"/favicon/"+esc(String(s).toUpperCase())+"' alt='' style='margin-right:6px' onerror='this.remove()'>"}
+function svErr(img){var s=document.createElement('span');s.className='sv';s.style.background=img.dataset.c;s.style.color=img.dataset.t;s.textContent=img.dataset.l;img.replaceWith(s)}
 // One row per stream on the TV (each of several in multi-view, the one with the sound marked 🔊): what it is, and a link to open it here.
 function nowRow(s,several){var d=document.createElement('div'),top=document.createElement('div');top.style.cssText='display:flex;align-items:center;gap:10px;flex-wrap:wrap';
- var bg=document.createElement('span');bg.className='sv';bg.textContent=s.live?'LIVE':s.service;bg.style.background=s.live?'#e03e3e':'var(--acc)';bg.style.color=s.live?'#fff':'var(--accd)';top.appendChild(bg);
+ if(s.service){var ic=document.createElement('img');ic.className='sv-ic';ic.src=K+'/favicon/'+encodeURIComponent(String(s.service).toUpperCase());ic.alt=s.service;ic.title=s.service;ic.style.marginRight='0';ic.onerror=function(){this.remove()};top.appendChild(ic)}
+ if(s.live){var bg=document.createElement('span');bg.className='sv';bg.textContent='LIVE';bg.style.background='#e03e3e';bg.style.color='#fff';top.appendChild(bg)}
  var t=document.createElement('b');t.style.cssText='flex:1;min-width:140px';t.textContent=(several&&s.active?'🔊 ':'')+s.title;top.appendChild(t);
  var u=s.url&&/^https?:\\/\\//i.test(s.url)?s.url:'';
  if(u){var op=document.createElement('a');op.className='b ghost';op.target='_blank';op.rel='noopener';op.style.cssText='margin:0;padding:7px 12px;font-size:14px';op.textContent='Open here ↗';op.href=u;top.appendChild(op)}
@@ -540,10 +550,11 @@ function keyNewG(ev,inp){if(ev.key=='Enter'){ev.preventDefault();addNewG(kOf(inp
 function bulkDone(t){fsel={};renderF();say(t)}
 function saveBulkNewG(){var inp=$('fbnewIn'),g=(inp.value||'').trim();if(!g){say('Type a group name first');return}
  inp.value='';$('fbnew').hidden=true;editF({action:'group_add',keys:Object.keys(fsel),group:g},bulkDone)}
-function renderF(){var q=($('fq').value||'').trim().toLowerCase(),n={};
- F.follows.forEach(function(f){n[f.service]=(n[f.service]||0)+1});
- var ch=[['','All',F.follows.length]];[['KICK','Kick'],['RUMBLE','Rumble'],['TWITCH','Twitch'],['YOUTUBE','YouTube']].forEach(function(s){if(n[s[0]])ch.push([s[0],s[1],n[s[0]]])});
- $('fchips').innerHTML=ch.map(function(c){return "<button class='chip"+(fsvc==c[0]?" on":"")+"' data-s='"+c[0]+"' onclick='fsvc=this.dataset.s;renderF()'>"+c[1]+" <small>"+c[2]+"</small></button>"}).join('');
+function renderF(){var q=($('fq').value||'').trim().toLowerCase(),n=Object.create(null);
+ F.follows.forEach(function(f){if(!n[f.service])n[f.service]=[f.service,f.label,0];n[f.service][2]++});
+ var ch=[['','All',F.follows.length]];Object.keys(n).sort().forEach(function(s){ch.push(n[s])});
+ var chips=ch.map(function(c){return "<button class='chip"+(fsvc==c[0]?" on":"")+"' data-s='"+esc(c[0])+"' onclick='fsvc=this.dataset.s;renderF()'>"+svIcon(c[0])+esc(c[1])+" <small>"+c[2]+"</small></button>"}).join('');
+ var fc=$('fchips');if(fc._markup!==chips){fc.innerHTML=chips;fc._markup=chips}
  var gc=$('fgchips');
  if(F.groups.length){gc.hidden=false;gc.innerHTML="<button class='chip"+(!fgrp?" on":"")+"' onclick='setGrp(this.dataset.g)' data-g=''>Everyone</button>"
   +"<button class='chip"+(fgrp==NOGRP?" on":"")+"' onclick='setGrp(NOGRP)'>Not in a group <small>"+F.follows.filter(function(f){return !(f.groups||[]).length}).length+"</small></button>"
@@ -569,7 +580,7 @@ function rowF(f){var on=!!fsel[f.key],open=fopen==f.key,gs=f.groups||[],ch=(f.na
   +"</div><div class=row><input type=text placeholder='New group name…' onkeydown='keyNewG(event,this)'><button onclick='addNewG(kOf(this),this.previousElementSibling)'>Add</button></div></div>":"";
  return "<div class='fr"+(on?" sel":"")+"' data-k=\\""+esc(f.key)+"\\"><label class=fc><input type=checkbox"+(on?" checked":"")+" onchange='selF(kOf(this),this.checked)'></label>"
  +(f.avatar?"<img class=av src=\\""+esc(f.avatar)+"\\" alt='' referrerpolicy=no-referrer loading=lazy data-ch=\\""+esc(ch)+"\\" onerror='avErr(this)'>":"<div class=av>"+esc(ch)+"</div>")
- +"<div class=fm><b>"+esc(f.name)+"</b><span class=sv style='background:"+f.color+";color:"+f.text+"'>"+f.label+"</span>"+(f.hidden?"<span class=tag>hidden</span>":"")
+ +"<div class=fm><b>"+esc(f.name)+"</b><img class=sv-ic src='"+K+"/favicon/"+esc(f.service)+"' alt='"+esc(f.label)+"' title='"+esc(f.label)+"' data-l='"+esc(f.label)+"' data-c='"+esc(f.color)+"' data-t='"+esc(f.text)+"' onerror='svErr(this)'>"+(f.hidden?"<span class=tag>hidden</span>":"")
  +gs.map(function(g){return "<span class=tag>📁 "+esc(g)+"</span>"}).join('')+"</div>"
  +"<div class=fa><button class=ghost onclick='togOpen(this)'>Groups"+(gs.length?" ("+gs.length+")":"")+"</button>"
  +"<button class=ghost onclick=\\"editF({action:'open',keys:[kOf(this)]})\\">Open on TV</button><button class=ghost onclick=\\"editF({action:(F.follows.filter(function(f){return f.key==kOf(this)},this)[0]||{}).hidden?'unhide':'hide',keys:[kOf(this)]})\\">"+(f.hidden?"Show":"Hide")+"</button>"

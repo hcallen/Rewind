@@ -1,6 +1,8 @@
 package app.rewind;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.view.KeyEvent;
 import android.content.res.ColorStateList;
 import android.view.Gravity;
 import android.view.View;
@@ -15,7 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * The home screen's left menu: a slim rail of icons that opens out with labels (and a "Jump to"
+ * The shared left menu: a slim rail of icons that opens out with labels (and a "Jump to"
  * list of the home rows) when it has focus. It lies over the content, so opening and closing it
  * never re-lays out the rows.
  */
@@ -32,7 +34,58 @@ final class SideBar {
     private boolean open;
     private View current; // the entry focus returns to
 
-    SideBar(Activity a) {
+    private View content, lastContent;
+    private boolean secondary;
+    private final ReturnKey returnKey = new ReturnKey();
+    private ScrollView reading;
+
+    static SideBar home(Activity a, Runnable toTop, Runnable refresh) {
+        SideBar side = new SideBar(a);
+        side.entries(toTop, refresh);
+        return side;
+    }
+
+    static SideBar secondary(Activity a, Runnable refresh) {
+        SideBar side = new SideBar(a);
+        side.secondary = true;
+        side.entries(() -> a.startActivity(new Intent(a, MainActivity.class)), () -> {
+            side.returnToContent();
+            refresh.run();
+        });
+        return side;
+    }
+
+    private void entries(Runnable home, Runnable refresh) {
+        View homeRow = item(Icons.HOME, "Home", home);
+        if (!secondary) {
+            current = homeRow;
+            homeRow.setSelected(true);
+        }
+        destination(Icons.SEARCH, "Search & browse", SearchActivity.class);
+        destination(Icons.PEOPLE, "Groups", GroupsActivity.class);
+        destination(Icons.STATS, "Stats", StatsActivity.class);
+        destination(Icons.PHONE, "Phone & computer", PhoneActivity.class);
+        destination(Icons.SETTINGS, "Settings", SettingsActivity.class);
+        item(Icons.REFRESH, "Refresh", refresh);
+    }
+
+    private void destination(String icon, String label, Class<? extends Activity> screen) {
+        boolean here = screen.isInstance(a);
+        View row = item(icon, label, () -> {
+            if (here) {
+                returnToContent();
+                return;
+            }
+            a.startActivity(new Intent(a, screen));
+            if (secondary) a.finish();
+        });
+        if (here) {
+            current = row;
+            row.setSelected(true);
+        }
+    }
+
+    private SideBar(Activity a) {
         this.a = a;
         col = column(a);
         view = panel(a, col);
@@ -84,7 +137,9 @@ final class SideBar {
 
     private LinearLayout entry(String icon, String label, Runnable run) {
         LinearLayout row = entry(a, icon, label);
-        labels.add((TextView) row.getChildAt(row.getChildCount() - 1));
+        TextView text = (TextView) row.getChildAt(row.getChildCount() - 1);
+        text.setVisibility(open ? View.VISIBLE : View.GONE);
+        labels.add(text);
         row.setOnClickListener(v -> {
             current = v;
             run.run();
@@ -92,12 +147,18 @@ final class SideBar {
         row.setOnFocusChangeListener((v, has) -> {
             if (has) current = v;
             // The first entry: back to the very top, so the logo and name show again.
-            if (has && col.indexOfChild(v) == 1) view.post(() -> view.smoothScrollTo(0, 0));
+            if (has && col.indexOfChild(v) == 1) revealHeading(view);
         });
         return row;
     }
 
     // ---------------- shared with Settings' section list, so both menus look and behave alike ----------------
+    static void revealHeading(ScrollView panel) {
+        panel.post(() -> {
+            if (panel.getScrollY() != 0) panel.scrollTo(0, 0);
+        });
+    }
+
 
     /** The column a menu's entries go in, padded like Home's menu. */
     static LinearLayout column(Activity a) {
@@ -177,8 +238,8 @@ final class SideBar {
     }
 
     void move(boolean down) {
-        List<View> all = new ArrayList<>();
-        view.addFocusables((ArrayList<View>) (List<?>) all, View.FOCUS_FORWARD);
+        ArrayList<View> all = new ArrayList<>();
+        view.addFocusables(all, View.FOCUS_FORWARD);
         all.removeIf(v -> !v.isShown());
         int i = all.indexOf(a.getCurrentFocus());
         int to = nextEntry(i, all.size(), down);
@@ -188,7 +249,7 @@ final class SideBar {
     /** Opens the menu and moves focus into it. */
     void focus() {
         if (onOpen != null) onOpen.run();
-        setOpen(true);
+        if (!open) setOpen(true);
         View target = current != null && current.isShown() ? current : col.getChildAt(1);
         if (target != null) target.requestFocus();
     }
@@ -205,11 +266,98 @@ final class SideBar {
         jumpTitle.setVisibility(on && jump.getChildCount() > 0 ? View.VISIBLE : View.GONE);
         jump.setVisibility(on ? View.VISIBLE : View.GONE);
         ViewGroup.LayoutParams lp = view.getLayoutParams();
-        if (lp != null) {
-            lp.width = Ui.dp(a, on ? OPEN_DP : RAIL_DP);
+        int width = Ui.dp(a, on ? OPEN_DP : RAIL_DP);
+        if (lp != null && lp.width != width) {
+            lp.width = width;
             view.setLayoutParams(lp);
         }
         view.setElevation(on ? Ui.dp(a, 12) : 0);
+    }
+
+    /** A read-only page keeps focus on its scroll area, including when the heading has scrolled away. */
+    void readingPage(View page) {
+        reading = new ScrollView(a);
+        reading.setFocusable(true);
+        reading.setFillViewport(true);
+        reading.setVerticalScrollBarEnabled(false);
+        reading.addView(page);
+        a.setContentView(wrap(reading));
+        reading.requestFocus();
+    }
+
+    private void returnToContent() {
+        if (lastContent != null && lastContent.isShown() && lastContent.requestFocus()) return;
+        content.requestFocus();
+    }
+
+    /** Preserve cursor movement and selections inside Search before stepping into the menu. */
+    static boolean leftEnters(int selectionStart, int selectionEnd, boolean atEdge) {
+        return atEdge && selectionStart <= 0 && selectionEnd <= 0;
+    }
+
+    /** Inside a GridView, only the leftmost column steps out into the left menu. */
+    static boolean leftEntersGrid(int position, int columns) {
+        return position < 0 || position % Math.max(1, columns) == 0;
+    }
+
+    /** Back/Right moves focus once. Keep its repeats and release out of the content it just focused. */
+    static final class ReturnKey {
+        private int held;
+
+        boolean handle(int key, boolean down, boolean inMenu, Runnable leave) {
+            if (key != KeyEvent.KEYCODE_DPAD_RIGHT && key != KeyEvent.KEYCODE_BACK) return false;
+            if (held == key) {
+                if (!down) held = 0;
+                return true;
+            }
+            if (!inMenu || !down) return false;
+            held = key;
+            leave.run();
+            return true;
+        }
+    }
+
+    private final Runnable leave = this::returnToContent;
+
+    boolean secondaryKey(KeyEvent e) {
+        return secondaryKey(e, true);
+    }
+
+    /** Settings handles Left itself so it can step through the section list first. */
+    boolean secondaryKey(KeyEvent e, boolean automaticEntry) {
+        int key = e.getKeyCode();
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        View f = a.getCurrentFocus();
+        if (returnKey.handle(key, down, open, leave)) return true;
+        if (open) {
+            if (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN) {
+                if (down) move(key == KeyEvent.KEYCODE_DPAD_DOWN);
+                return true;
+            }
+            return key == KeyEvent.KEYCODE_DPAD_LEFT;
+        }
+        if (reading != null && (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN)) {
+            if (down) reading.smoothScrollBy(0, (key == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : -1) * Ui.dp(a, 220));
+            return true;
+        }
+        if (automaticEntry && down && key == KeyEvent.KEYCODE_DPAD_LEFT && f != null) {
+            if (f instanceof android.widget.GridView) {
+                android.widget.GridView gv = (android.widget.GridView) f;
+                if (leftEntersGrid(gv.getSelectedItemPosition(), gv.getNumColumns())) {
+                    if (e.getRepeatCount() == 0) focus();
+                    return true;
+                }
+                return false;
+            }
+            android.widget.EditText field = f instanceof android.widget.EditText ? (android.widget.EditText) f : null;
+            View next = f.focusSearch(View.FOCUS_LEFT);
+            if (leftEnters(field == null ? 0 : field.getSelectionStart(), field == null ? 0 : field.getSelectionEnd(),
+                    next == null || contains(next))) {
+                if (e.getRepeatCount() == 0) focus();
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Lays the menu over `content` at the left edge; content starts cleanly past the slim rail so cards never tuck underneath it. */
@@ -218,6 +366,13 @@ final class SideBar {
         FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         clp.leftMargin = Ui.dp(a, RAIL_DP);
         root.addView(content, clp);
+        if (secondary) {
+            this.content = content;
+            root.getViewTreeObserver().addOnGlobalFocusChangeListener((was, now) -> {
+                focusChanged(now);
+                if (now != null && Ui.isInside(now, content)) lastContent = now;
+            });
+        }
         root.addView(view, new FrameLayout.LayoutParams(Ui.dp(a, RAIL_DP), ViewGroup.LayoutParams.MATCH_PARENT));
         return root;
     }

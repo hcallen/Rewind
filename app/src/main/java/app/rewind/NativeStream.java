@@ -752,7 +752,7 @@ final class NativeStream extends StreamView {
             liveLagMs = behindFromPause();
             endPause();
             player.play();
-        } else if (livePausedAt >= 0 && channel.service.liveRecordings()) {
+        } else if (livePausedAt >= 0 && Replays.canRewind(channel)) {
             carryOnFromPause(channel, liveRec, this::playAtLive);
         } else playAtLive();
     }
@@ -1167,7 +1167,7 @@ final class NativeStream extends StreamView {
                 startApplied = false; // keep the watched mark
                 finish();
             }, false));
-        })).onClose(this::scheduleHide);
+        })).options(this::reopenMenu).onClose(this::scheduleHide);
     }
 
     /** A stream that's still live: its live stream takes this one's place. */

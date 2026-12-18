@@ -166,23 +166,7 @@ final class ImageLoader {
                 Bitmap bmp = null;
                 try {
                     byte[] data = Http.getImage(url, 3 * 1024 * 1024);
-                    BitmapFactory.Options o = new BitmapFactory.Options();
-                    o.inJustDecodeBounds = true;
-                    BitmapFactory.decodeByteArray(data, 0, data.length, o);
-                    int sample = 1;
-                    if (maxPx > 0) {
-                        while (o.outWidth / (sample * 2) >= maxPx && o.outHeight / (sample * 2) >= maxPx / 2) sample *= 2;
-                    }
-                    // A very wide or tall source must still fit the per-picture allocation budget.
-                    while ((long) (o.outWidth / sample) * (o.outHeight / sample) > (small ? 160_000 : 1_000_000)) sample *= 2;
-                    boolean opaque = "image/jpeg".equals(o.outMimeType); // no see-through parts: half the memory
-                    o = new BitmapFactory.Options();
-                    o.inSampleSize = sample;
-                    if (opaque) {
-                        o.inPreferredConfig = Bitmap.Config.RGB_565;
-                        o.inDither = true;
-                    }
-                    bmp = BitmapFactory.decodeByteArray(data, 0, data.length, o);
+                    bmp = decode(data, maxPx, small);
                     // Queue the texture upload before the UI thread needs the first frame.
                     if (prepare && bmp != null && !closed) bmp.prepareToDraw();
                 } catch (OutOfMemoryError exhausted) {
@@ -218,5 +202,25 @@ final class ImageLoader {
         loading.clear();
         missing.clear();
         main.removeCallbacksAndMessages(null);
+    }
+
+    static Bitmap decode(byte[] data, int maxPx, boolean small) {
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(data, 0, data.length, o);
+        int sample = 1;
+        if (maxPx > 0) {
+            while (o.outWidth / (sample * 2) >= maxPx && o.outHeight / (sample * 2) >= maxPx / 2) sample *= 2;
+        }
+        // A very wide or tall source must still fit the per-picture allocation budget.
+        while ((long) (o.outWidth / sample) * (o.outHeight / sample) > (small ? 160_000 : 1_000_000)) sample *= 2;
+        boolean opaque = "image/jpeg".equals(o.outMimeType); // no see-through parts: half the memory
+        o = new BitmapFactory.Options();
+        o.inSampleSize = sample;
+        if (opaque) {
+            o.inPreferredConfig = Bitmap.Config.RGB_565;
+            o.inDither = true;
+        }
+        return BitmapFactory.decodeByteArray(data, 0, data.length, o);
     }
 }

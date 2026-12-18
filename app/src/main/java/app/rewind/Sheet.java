@@ -29,12 +29,30 @@ final class Sheet extends FrameLayout {
         Runnable hold;
         /** Set: the row can't work right now; it shows greyed and pressing it says this instead. */
         String off;
+        /** Optional trailing service + live icons on the row. */
+        Service service;
+        boolean live;
 
         Row(String title, String value, Runnable action, boolean keepOpen) {
             this.title = title;
             this.value = value;
             this.action = action;
             this.keepOpen = keepOpen;
+        }
+
+        /** Listeners dispatch by current position, so a refreshed action needs no new view. */
+        boolean sameView(Row other) {
+            return heading == other.heading && (off == null) == (other.off == null)
+                    && (hold == null) == (other.hold == null)
+                    && service == other.service && live == other.live
+                    && java.util.Objects.equals(title, other.title)
+                    && java.util.Objects.equals(value, other.value);
+        }
+
+        Row badge(Service service, boolean live) {
+            this.service = service;
+            this.live = live;
+            return this;
         }
 
         Row hold(Runnable r) {
@@ -63,8 +81,36 @@ final class Sheet extends FrameLayout {
         void fill(List<Row> rows);
     }
 
+    /** A collapsible dropdown filter pill in a sheet's top strip (expands only while highlighted). */
+    static final class Filter {
+        final String icon, symbol;
+        final java.util.function.Supplier<String> label;
+        final java.util.function.BooleanSupplier active;
+        final Rows choices;
+        final Runnable reset;
+        final java.util.function.Supplier<Service> serviceIcon;
+
+        Filter(String icon, String symbol, java.util.function.Supplier<String> label,
+               java.util.function.BooleanSupplier active, Rows choices, Runnable reset) {
+            this(icon, symbol, label, active, choices, reset, null);
+        }
+
+        Filter(String icon, String symbol, java.util.function.Supplier<String> label,
+               java.util.function.BooleanSupplier active, Rows choices, Runnable reset,
+               java.util.function.Supplier<Service> serviceIcon) {
+            this.icon = icon;
+            this.symbol = symbol;
+            this.label = label;
+            this.active = active;
+            this.choices = choices;
+            this.reset = reset;
+            this.serviceIcon = serviceIcon;
+        }
+    }
+
     private final Activity a;
     private final Rows source;
+    private final List<Filter> filterList = new ArrayList<>();
     private final LinearLayout list;
     private final ScrollView scroll;
     private final LinearLayout panel;
@@ -82,6 +128,31 @@ final class Sheet extends FrameLayout {
     private Runnable onClose;
     /** Back (and ◀) runs this instead of only closing: a sub-menu goes back to its menu. */
     private Runnable onBack;
+    private java.util.function.Consumer<String> returnToRow;
+
+    /** Only options menus inherit a return path. Standalone pickers still close on Back. */
+    Sheet options(java.util.function.Consumer<String> reopen) {
+        returnToRow = reopen;
+        return this;
+    }
+
+    Sheet options() {
+        return options(title -> {
+            attach();
+            refill(focus, true, false);
+            if (getParent() != null && !rows.isEmpty()) setFocus(returnIndex(rows, title, focus));
+        });
+    }
+
+    static int returnIndex(List<Row> rows, String title, int fallback) {
+        for (int i = 0; i < rows.size(); i++) if (rows.get(i).title.equals(title)) return i;
+        return fallback;
+    }
+
+    static Runnable parentAction(java.util.function.Consumer<String> parent, String title, Runnable explicit) {
+        if (explicit != null || parent == null) return explicit;
+        return () -> parent.accept(title);
+    }
     private final TextView hint;
     private boolean customHint;
     /** Text to read under the rows; ▼ from the last row scrolls it. */
@@ -97,7 +168,7 @@ final class Sheet extends FrameLayout {
 
         panel = new LinearLayout(a);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(panelBg(0xF2121619));
+        panel.setBackground(panelBg(a, 0xF2121619));
         panel.setPadding(Ui.dp(a, 20), Ui.dp(a, 22), Ui.dp(a, 20), Ui.dp(a, 20));
         TextView t = Ui.text(a, title, 20, Ui.TEXT, true);
         t.setSingleLine(true);
@@ -121,10 +192,15 @@ final class Sheet extends FrameLayout {
     }
 
     /** The panel: its fill, with a faint accent edge. */
-    private GradientDrawable panelBg(int fill) {
+    private static GradientDrawable panelBg(Activity a, int fill) {
         GradientDrawable bg = Ui.rounded(fill, Ui.dp(a, 12));
         bg.setStroke(Ui.dp(a, 1), 0x445EE37A);
         return bg;
+    }
+
+    private void attach() {
+        ViewGroup content = a.findViewById(android.R.id.content);
+        content.addView(this, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 
     static Sheet show(Activity a, String title, Rows rows) {
@@ -133,8 +209,7 @@ final class Sheet extends FrameLayout {
         close(a);
         Sheet s = new Sheet(a, title, rows);
         s.from = from;
-        ViewGroup content = a.findViewById(android.R.id.content);
-        content.addView(s, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        s.attach();
         s.refill(0, false, true);
         // Defer empty auto-dismiss so chained .search() / .chips() attach first.
         s.post(() -> {
@@ -168,8 +243,7 @@ final class Sheet extends FrameLayout {
         s.panel.addView(keys);
         s.panel.setLayoutParams(new LayoutParams(Ui.dp(a, 340), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
         s.setOnClickListener(v -> s.back());
-        ViewGroup content = a.findViewById(android.R.id.content);
-        content.addView(s, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        s.attach();
     }
 
     /** Only something to look at: OK and Back both go back. */
@@ -198,7 +272,7 @@ final class Sheet extends FrameLayout {
         ViewGroup.LayoutParams pp = panel.getLayoutParams();
         pp.width = Ui.dp(a, 480);
         panel.setLayoutParams(pp);
-        panel.setBackground(panelBg(0xFF121619)); // solid: nothing shows through the text
+        panel.setBackground(panelBg(a, 0xFF121619)); // solid: nothing shows through the text
         scroll.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView h = Ui.text(a, heading, 16, Ui.ACCENT, true);
         h.setPadding(Ui.dp(a, 4), Ui.dp(a, 10), 0, Ui.dp(a, 8));
@@ -238,7 +312,7 @@ final class Sheet extends FrameLayout {
         return this;
     }
 
-    /** Back: to the menu this came from, if any, else closed. */
+    /** Back: returns to the previous menu or closes. */
     private void back() {
         dismiss();
         if (onBack != null) onBack.run();
@@ -322,10 +396,159 @@ final class Sheet extends FrameLayout {
         return this;
     }
 
+    /** Adds collapsible icon filter pills (like Search & browse) with inline dropdown selection. */
+    Sheet filters(List<Filter> filters) {
+        if (filters == null || filters.isEmpty()) return this;
+        filterList.clear();
+        filterList.addAll(filters);
+        chipViews.clear();
+        chipColors.clear();
+        chipSelected = 0;
+        chipFocus = 0;
+        chipBar = new android.widget.HorizontalScrollView(a);
+        chipBar.setHorizontalScrollBarEnabled(false);
+        chipBar.setFocusable(false);
+        chipBar.setClipToPadding(false);
+        chipRow = new LinearLayout(a);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        chipRow.setGravity(Gravity.CENTER_VERTICAL);
+        for (int i = 0; i < filterList.size(); i++) {
+            final int idx = i;
+            Filter f = filterList.get(i);
+            TextView tv = GroupBar.iconPill(a, f.icon);
+            tv.setMaxWidth(Ui.dp(a, 240));
+            tv.setEllipsize(TextUtils.TruncateAt.END);
+            tv.setOnClickListener(v -> selectChip(idx));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.rightMargin = Ui.dp(a, 6);
+            chipRow.addView(tv, clp);
+            chipViews.add(tv);
+            chipColors.add(Ui.ACCENT);
+        }
+        clearChip = chipViews.size();
+        TextView clr = GroupBar.iconPill(a, Icons.CLEAR);
+        CompactChip.action(clr, I18n.t("Clear"), false);
+        clr.setOnClickListener(v -> selectChip(clearChip));
+        chipRow.addView(clr, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        chipViews.add(clr);
+        chipColors.add(Ui.ACCENT);
+        chipBar.addView(chipRow);
+        syncFilters();
+        clearShown();
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = Ui.dp(a, 10);
+        int pos = search != null ? 3 : 2;
+        panel.addView(chipBar, pos, lp);
+        return this;
+    }
+
+    private void syncFilters() {
+        for (int i = 0; i < filterList.size() && i < chipViews.size(); i++) {
+            Filter f = filterList.get(i);
+            TextView tv = chipViews.get(i);
+            boolean active = f.active.getAsBoolean();
+            String label = f.label.get();
+            if (f.icon != null) {
+                CompactChip.action(tv, label, active);
+                if (f.serviceIcon != null) ServiceIcons.applyFilterIcon(tv, f.serviceIcon.get(), 16);
+            } else {
+                CompactChip.active(tv, active);
+                CompactChip.symbol(tv, label, f.symbol);
+            }
+        }
+    }
+
+    private boolean anyFilterActive() {
+        for (Filter f : filterList) if (f.active.getAsBoolean()) return true;
+        return false;
+    }
+
+    private void openPicker(int idx) {
+        if (idx < 0 || idx >= filterList.size()) return;
+        dropdown(a, chipViews.get(idx), filterList.get(idx).choices, () -> {
+            if (getParent() == null) return;
+            syncFilters();
+            clearShown();
+            refill(0, false, true);
+            if (rows.isEmpty()) focusChip(idx);
+        });
+    }
+
+    static void dropdown(Activity a, View anchor, Rows source) {
+        dropdown(a, anchor, source, null);
+    }
+
+    static int dropdownLeft(int left, int width, int screenWidth) {
+        return Math.max(0, Math.min(left, screenWidth - width));
+    }
+
+    private static void dropdown(Activity a, View anchor, Rows source, Runnable changed) {
+        // A quick Right, OK can arrive before the newly focused chip expands.
+        if (anchor.getRootView().isLayoutRequested()) {
+            androidx.core.view.OneShotPreDrawListener.add(anchor, () -> {
+                if (anchor.hasFocus()) showDropdown(a, anchor, source, changed);
+            });
+        } else showDropdown(a, anchor, source, changed);
+    }
+
+    private static void showDropdown(Activity a, View anchor, Rows source, Runnable changed) {
+        List<Row> choices = new ArrayList<>();
+        source.fill(choices);
+        if (choices.isEmpty() || !anchor.isAttachedToWindow()) return;
+        ScrollView scroll = new ScrollView(a);
+        LinearLayout options = new LinearLayout(a);
+        options.setOrientation(LinearLayout.VERTICAL);
+        int gap = Ui.dp(a, 4);
+        options.setPadding(gap, gap, gap, gap);
+        scroll.addView(options);
+        View root = anchor.getRootView();
+        int[] pos = new int[2];
+        anchor.getLocationInWindow(pos);
+        int width = Math.min(root.getWidth(), Math.max(anchor.getWidth(), Ui.dp(a, 260)));
+        int top = pos[1] + anchor.getHeight() + gap;
+        int room = root.getHeight() - top;
+        // A partially visible Home row can leave too little space for one choice.
+        boolean above = room < Ui.dp(a, 70) && pos[1] > room;
+        int limit = Math.min(Ui.dp(a, 320), above ? pos[1] - gap : room);
+        android.widget.PopupWindow popup = new android.widget.PopupWindow(scroll, width, limit, true);
+        popup.setBackgroundDrawable(panelBg(a, 0xFF121619));
+        popup.setOutsideTouchable(true);
+        popup.setElevation(Ui.dp(a, 8));
+        popup.setAnimationStyle(0);
+        int selected = 0;
+        for (Row r : choices) {
+            boolean current = r.title.startsWith("✓");
+            if (current) selected = options.getChildCount();
+            View item = option(a, r);
+            item.setOnClickListener(v -> {
+                popup.dismiss();
+                r.action.run();
+                if (!current && changed != null) changed.run();
+            });
+            item.setOnKeyListener((v, key, event) -> {
+                if (key != KeyEvent.KEYCODE_DPAD_LEFT) return false;
+                if (event.getAction() == KeyEvent.ACTION_UP) popup.dismiss();
+                return true;
+            });
+            options.addView(item);
+        }
+        scroll.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST));
+        int height = scroll.getMeasuredHeight();
+        popup.setHeight(height);
+        popup.showAtLocation(root, Gravity.TOP | Gravity.LEFT, dropdownLeft(pos[0], width, root.getWidth()),
+                above ? pos[1] - gap - height : top);
+        options.getChildAt(selected).requestFocus();
+    }
+
     private void selectChip(int idx) {
         if (idx < 0 || idx >= chipViews.size()) return;
         if (idx == clearChip) {
             clear();
+            return;
+        }
+        if (!filterList.isEmpty()) {
+            openPicker(idx);
             return;
         }
         chipSelected = idx;
@@ -336,19 +559,30 @@ final class Sheet extends FrameLayout {
         if (getParent() != null) refresh();
     }
 
-    /** Clear shows only while there's a search term or a filter other than the first. */
+    /** Clear shows only while there's a search term or an active filter. */
     private void clearShown() {
         if (clearChip < 0) return;
-        chipViews.get(clearChip).setVisibility(clearable(chipSelected, search == null ? "" : search.getText()) ? VISIBLE : GONE);
+        boolean show = !filterList.isEmpty()
+                ? clearable(anyFilterActive(), search == null ? "" : search.getText())
+                : clearable(chipSelected, search == null ? "" : search.getText());
+        chipViews.get(clearChip).setVisibility(show ? VISIBLE : GONE);
+    }
+
+    static boolean clearable(boolean filtered, CharSequence text) {
+        return filtered || text.toString().trim().length() > 0;
     }
 
     static boolean clearable(int chip, CharSequence text) {
-        return chip != 0 || text.toString().trim().length() > 0;
+        return clearable(chip != 0, text);
     }
 
-    /** Empties the search box and goes back to the first filter (all), then waits in the box for a new search. */
+    /** Empties the search box and resets every filter, then waits in the box for a new search. */
     private void clear() {
         if (search != null) search.setText("");
+        if (!filterList.isEmpty()) {
+            for (Filter f : filterList) if (f.active.getAsBoolean()) f.reset.run();
+            syncFilters();
+        }
         if (chipSelected != 0) {
             chipSelected = 0;
             styleChips();
@@ -358,6 +592,14 @@ final class Sheet extends FrameLayout {
         clearShown();
         if (getParent() != null) refresh();
         if (search != null) search.requestFocus();
+    }
+
+    private int defaultChip() {
+        if (!filterList.isEmpty()) {
+            for (int i = 0; i < filterList.size(); i++) if (filterList.get(i).active.getAsBoolean()) return i;
+            return 0;
+        }
+        return chipSelected;
     }
 
     /** The chip after this one that is shown (-1: none). */
@@ -428,7 +670,13 @@ final class Sheet extends FrameLayout {
         if (getParent() == null) return;
         boolean hadFocus = hasFocus();
         ((ViewGroup) getParent()).removeView(this);
-        if (hadFocus && from != null && from.isAttachedToWindow() && from.isShown()) from.requestFocus();
+        if (hadFocus) {
+            if (from != null && from.isAttachedToWindow() && from.isShown()) from.requestFocus();
+            else {
+                View content = a.findViewById(android.R.id.content);
+                if (content != null) content.requestFocus();
+            }
+        }
         if (onClose != null) onClose.run();
     }
 
@@ -439,8 +687,22 @@ final class Sheet extends FrameLayout {
     private void refill(int focusIndex, boolean allowDismiss, boolean moveFocus) {
         rows.clear();
         source.fill(rows);
-        list.removeAllViews();
-        for (Row r : rows) list.addView(rowView(r), rowParams());
+        for (int i = 0; i < rows.size(); i++) {
+            Row r = rows.get(i);
+            View old = list.getChildAt(i);
+            if (old != null) {
+                if (r.sameView((Row) old.getTag())) {
+                    old.setTag(r);
+                    continue;
+                }
+                list.removeViewAt(i);
+            }
+            View view = rowView(r);
+            view.setTag(r);
+            list.addView(view, i, rowParams());
+        }
+        int extra = list.getChildCount() - rows.size();
+        if (extra > 0) list.removeViews(rows.size(), extra);
         if (rows.isEmpty()) {
             if (allowDismiss && search == null && chipViews.isEmpty()) dismiss();
             else if (moveFocus && !chipViews.isEmpty()) focusChip(chipSelected);
@@ -465,6 +727,16 @@ final class Sheet extends FrameLayout {
             h.setFocusable(false);
             return h;
         }
+        LinearLayout row = option(a, r);
+        row.setOnClickListener(v -> choose(list.indexOfChild(v)));
+        if (r.hold != null) row.setOnLongClickListener(v -> {
+            hold(list.indexOfChild(v));
+            return true;
+        });
+        return row;
+    }
+
+    private static LinearLayout option(Activity a, Row r) {
         LinearLayout row = new LinearLayout(a);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setPadding(Ui.dp(a, 14), Ui.dp(a, 11), Ui.dp(a, 14), Ui.dp(a, 11));
@@ -474,7 +746,24 @@ final class Sheet extends FrameLayout {
         t.setText(iconSlot(colorIcon(I18n.t(r.title))));
         t.setSingleLine(true);
         t.setEllipsize(TextUtils.TruncateAt.END);
-        row.addView(t);
+        if (r.service != null) {
+            LinearLayout top = new LinearLayout(a);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            top.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            if (r.live) {
+                View dot = Ui.liveIcon(a);
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Ui.dp(a, 14), Ui.dp(a, 14));
+                dlp.leftMargin = Ui.dp(a, 8);
+                top.addView(dot, dlp);
+            }
+            View svc = Ui.serviceIcon(a, r.service);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(Ui.dp(a, 20), Ui.dp(a, 20));
+            slp.leftMargin = Ui.dp(a, 6);
+            top.addView(svc, slp);
+            row.addView(top);
+        } else {
+            row.addView(t);
+        }
         if (r.value != null && !r.value.isEmpty()) {
             TextView v = Ui.text(a, r.value, 12, Ui.ACCENT, true);
             v.setMaxLines(2);
@@ -482,11 +771,6 @@ final class Sheet extends FrameLayout {
             row.addView(v);
         }
         if (r.off != null) for (int i = 0; i < row.getChildCount(); i++) row.getChildAt(i).setAlpha(0.4f);
-        row.setOnClickListener(v -> choose(rows.indexOf(r)));
-        if (r.hold != null) row.setOnLongClickListener(v -> {
-            hold(rows.indexOf(r));
-            return true;
-        });
         return row;
     }
 
@@ -532,15 +816,24 @@ final class Sheet extends FrameLayout {
             r.action.run();
             if (getParent() != null) refill(i);
         } else {
-            dismiss();
-            r.action.run();
+            openFrom(r, r.action);
         }
     }
 
     private void hold(int i) {
         if (i < 0 || i >= rows.size() || rows.get(i).hold == null) return;
+        Row r = rows.get(i);
+        openFrom(r, r.hold);
+    }
+
+    private void openFrom(Row row, Runnable action) {
         dismiss();
-        rows.get(i).hold.run();
+        action.run();
+        if (returnToRow == null) return;
+        Sheet child = current(a);
+        if (child == null || child == this || child.popup || child.returnToRow != null) return;
+        Runnable back = parentAction(returnToRow, row.title, child.onBack);
+        if (back != child.onBack) child.options().onBack(back);
     }
 
     /** Call first from Activity.dispatchKeyEvent; true when the panel used the key. */
@@ -563,7 +856,7 @@ final class Sheet extends FrameLayout {
             // Typing in the search box: Down goes to chips or results; Back closes; the rest is the box's.
             if (k == KeyEvent.KEYCODE_DPAD_DOWN) {
                 if (down) {
-                    if (!s.chipViews.isEmpty()) s.focusChip(s.chipSelected);
+                    if (!s.chipViews.isEmpty()) s.focusChip(s.defaultChip());
                     else if (!s.rows.isEmpty()) s.setFocus(0);
                 }
                 return true;
@@ -613,7 +906,7 @@ final class Sheet extends FrameLayout {
         }
         if (k == KeyEvent.KEYCODE_DPAD_UP && s.focus == 0 && (!s.chipViews.isEmpty() || s.search != null)) {
             if (down) {
-                if (!s.chipViews.isEmpty()) s.focusChip(s.chipSelected);
+                if (!s.chipViews.isEmpty()) s.focusChip(s.defaultChip());
                 else s.search.requestFocus();
             }
             return true;

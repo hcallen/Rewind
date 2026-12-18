@@ -31,6 +31,7 @@ public class ChannelActivity extends Activity {
 
     private Channel channel;
     private List<Video> videos;
+    private Boolean liveSaved;
     private LinearLayout header;
     private GridLayout grid;
     private TextView status;
@@ -128,6 +129,9 @@ public class ChannelActivity extends Activity {
             } catch (Exception e) {
                 err = e;
             }
+            Video recording = liveVideo(v);
+            Boolean saved = recording == null ? null : recording.service == Service.KICK
+                    ? c.hasPastStreams : Replays.saved(recording);
             final Channel ch = c;
             final List<Video> vs = v;
             final Exception error = err;
@@ -144,6 +148,7 @@ public class ChannelActivity extends Activity {
                 store.refreshFollowed(ch);
                 store.updateFrom(vs);
                 videos = vs;
+                liveSaved = saved;
                 fillHeader();
                 if (headerFocused) header.findViewWithTag("primary").requestFocus();
                 if (vs == null) {
@@ -161,7 +166,7 @@ public class ChannelActivity extends Activity {
         status.setVisibility(View.VISIBLE);
     }
 
-    private void fillHeader() {
+    void fillHeader() {
         View curFocus = getCurrentFocus();
         Object restoreTag = curFocus != null && Ui.isInside(curFocus, header) ? curFocus.getTag() : null;
         header.removeAllViews();
@@ -177,7 +182,7 @@ public class ChannelActivity extends Activity {
         nm.setSingleLine(true);
         nm.setEllipsize(TextUtils.TruncateAt.END);
         nameRow.addView(nm);
-        nameRow.addView(Ui.serviceChip(this, c.service, 12), Ui.gap(this));
+        nameRow.addView(Ui.serviceLabel(this, c.service, 13), Ui.gap(this));
         info.addView(nameRow);
         String line = c.live ? Ui.join("LIVE", c.liveCategory, c.viewers > 0 ? I18n.f("%s watching", Ui.count(c.viewers)) : null, Ui.liveFor(c))
                 : Ui.join(c.followers > 0 ? I18n.f("%s followers", Ui.count(c.followers)) : null, videos != null ? "Offline" : null);
@@ -203,12 +208,21 @@ public class ChannelActivity extends Activity {
             primarySet = true;
             watch.setOnClickListener(v -> Ui.openLive(this, c, store));
             actions.addView(watch);
-            Video rec = liveVideo();
+            Video rec = liveVideo(videos);
             if (rec != null) {
+                Replays.fillStartedAt(rec);
                 Store.Progress p = store.get(rec);
-                TextView start = Ui.button(this, p != null && p.resumable() ? I18n.f("Resume at %s", Ui.clock(p.positionMs)) : "From the start");
-                start.setOnClickListener(v -> Ui.openFromStart(this, rec, store));
-                actions.addView(start, Ui.gap(this));
+                long now = System.currentTimeMillis();
+                boolean canResume = p != null && p.resumable() && Replays.canPlay(rec, liveSaved, p.positionMs, now);
+                boolean canStart = Replays.canPlay(rec, liveSaved, 0, now);
+                if (canResume || canStart) {
+                    TextView start = Ui.button(this, canResume ? I18n.f("Resume at %s", Ui.clock(p.positionMs)) : "From the start");
+                    start.setOnClickListener(v -> {
+                        if (canResume && canStart) Ui.openFromStart(this, rec, store);
+                        else Ui.startVideo(this, rec, canResume ? p.positionMs : 0);
+                    });
+                    actions.addView(start, Ui.gap(this));
+                }
             }
         }
         TextView follow = Ui.followButton(this, store, c, this::fillHeader);
@@ -251,7 +265,7 @@ public class ChannelActivity extends Activity {
         return super.dispatchKeyEvent(e);
     }
 
-    private Video liveVideo() {
+    private static Video liveVideo(List<Video> videos) {
         if (videos != null) for (Video v : videos) if (v.live) return v;
         return null;
     }

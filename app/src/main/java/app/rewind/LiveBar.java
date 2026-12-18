@@ -90,7 +90,7 @@ final class LiveBar extends LinearLayout {
         nm.setSingleLine(true);
         nm.setEllipsize(TextUtils.TruncateAt.END);
         name.addView(nm);
-        name.addView(Ui.serviceChip(a, c.service, 11), Ui.gap(a));
+        name.addView(ServiceIcons.badge(a, c.service, 22, false), Ui.gap(a));
         info.addView(name);
         if (!c.liveTitle.isEmpty()) {
             TextView t = Ui.rawText(a, c.liveTitle, 15, Ui.TEXT, false);

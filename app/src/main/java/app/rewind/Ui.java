@@ -315,7 +315,7 @@ final class Ui {
 
     static LinearLayout liveCard(Context c, int width, ImageLoader images, Channel ch, Store store) {
         return streamCard(c, width, images, ch.service, ch.thumbUrl(), ch.liveTitle, J.first(ch.name, ch.login),
-                liveDetails(ch), true, 0, 0, store.liveProgressFor(ch) != null);
+                liveDetails(ch), true, 0, 0, Replays.canContinue(ch, store.liveProgressFor(ch)));
     }
 
     /** The line under a live stream's title. */
@@ -323,15 +323,30 @@ final class Ui {
         return join(ch.viewers > 0 ? I18n.f("%s watching", count(ch.viewers)) : null, liveFor(ch), ch.liveCategory);
     }
 
+    /** Tile progress bar fraction: omitted on live streams that cannot be continued. */
+    static float tileProgress(Video v, Store.Progress p, Boolean saved, long now) {
+        return p == null || (v != null && v.live && !Replays.canContinue(v, p, saved, now)) ? 0f : p.fraction();
+    }
+
+    static float tileProgress(Video v, Store.Progress p) {
+        if (p == null) return 0f;
+        if (v != null && v.live && !Replays.canContinue(v, p)) return 0f;
+        return p.fraction();
+    }
+
+    static boolean tileStarted(Video v, Store.Progress p) {
+        return started(p) && (v == null || !v.live || Replays.canContinue(v, p));
+    }
+
     static LinearLayout videoCard(Context c, int width, ImageLoader images, Video v, Store.Progress p) {
         return streamCard(c, width, images, v.service, v.thumb, v.title, J.first(v.channelName, v.channelLogin),
-                videoSubtitle(c, v, p), v.live, v.durationMs, p == null ? 0 : p.fraction(), started(p));
+                videoSubtitle(c, v, p), v.live, v.durationMs, tileProgress(v, p), tileStarted(v, p));
     }
 
     static LinearLayout resumeCard(Context c, ImageLoader images, Store.Progress p, String details) {
         Video v = p.video;
         return streamCard(c, WIDE_W, images, v.service, v.thumb, v.title, J.first(v.channelName, v.channelLogin),
-                details, p.live, p.durationMs, p.fraction(), started(p));
+                details, p.live, p.durationMs, tileProgress(v, p), tileStarted(v, p));
     }
 
     /** 16:9 card: picture, optional badge, optional progress bar, a title and a line under it (each scrolls while focused if too long). */
@@ -396,12 +411,12 @@ final class Ui {
         return card;
     }
 
-    /** Round channel card with the service's badge under the picture. */
+    /** Round channel card with the service's favicon badge under the picture. */
     static LinearLayout channelCard(Context c, ImageLoader images, Service s, String name, String avatar, boolean live, String status) {
         LinearLayout card = channelCard(c, images, name, avatar, live, status);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(c, 6);
-        card.addView(serviceChip(c, s, 9), 1, lp);
+        card.addView(ServiceIcons.badge(c, s, 20, false), 1, lp);
         return card;
     }
 
@@ -530,21 +545,41 @@ final class Ui {
 
     // ---------------- service badges ----------------
 
-    static TextView serviceChip(Context c, Service s, float sp) {
-        TextView t = text(c, s.label, sp, s.textColor, true);
-        t.setBackground(rounded(s.color, dp(c, 4)));
-        t.setPadding(dp(c, 6), dp(c, 1), dp(c, 6), dp(c, 1));
-        return t;
+    /** Compact square website favicon badge (with monogram fallback until loaded). */
+    static View serviceIcon(Context c, Service s) {
+        return ServiceIcons.badge(c, s, 20, false);
     }
 
-    /** Puts the service's badge in the top-left corner of a card's picture. */
+    /** Website favicon paired with the service's name (for headers and setup rows). */
+    static LinearLayout serviceLabel(Context c, Service s, float sp) {
+        LinearLayout row = new LinearLayout(c);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(ServiceIcons.badge(c, s, 18, false));
+        TextView t = rawText(c, s.label, sp, TEXT, true);
+        t.setSingleLine(true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(c, 6);
+        row.addView(t, lp);
+        return row;
+    }
+
+    /** Compact red broadcast icon indicating a channel is live right now. */
+    static ImageView liveIcon(Context c) {
+        ImageView iv = new ImageView(c);
+        iv.setImageDrawable(Icons.drawable(c, Icons.LIVE, 14));
+        iv.setImageTintList(android.content.res.ColorStateList.valueOf(LIVE));
+        iv.setContentDescription(I18n.t("LIVE"));
+        return iv;
+    }
+
+    /** Puts the service's favicon badge in the top-left corner of a card's picture. */
     static <T extends View> T tag(T card, Service s) {
         if (!(card instanceof ViewGroup) || ((ViewGroup) card).getChildCount() == 0) return card;
         View first = ((ViewGroup) card).getChildAt(0);
         if (!(first instanceof FrameLayout)) return card;
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
         lp.setMargins(dp(card.getContext(), 4), dp(card.getContext(), 4), 0, 0);
-        ((FrameLayout) first).addView(serviceChip(card.getContext(), s, 9), lp);
+        ((FrameLayout) first).addView(ServiceIcons.badge(card.getContext(), s, 24, true), lp);
         return card;
     }
 
@@ -570,7 +605,7 @@ final class Ui {
     /** Opens a video; if there is a saved position, asks whether to resume. */
     static void openVideo(Activity a, Video v, Store store) {
         Store.Progress p = store.get(v);
-        if (v.live && v.startedAt > 0 && !v.liveChecked) {
+        if (v.live && !v.liveChecked) {
             // Saved as live: check it still is (it may have ended since), then open it. One check at a time:
             // OK pressed again while it runs starts no second one, which would open the stream twice.
             Object mine = CHECKING.ask(a, v.key());
@@ -614,10 +649,10 @@ final class Ui {
             }, "live-check").start();
             return;
         }
-        if (v.live && v.startedAt > 0) {
+        if (v.live) {
             // Still live: join where the stream is now; once you've started it, your place and the start are offered too.
             v.liveChecked = false;
-            if (p != null && p.positionMs > 0) liveChoices(a, v.title, () -> startVideoAtLive(a, v), v, p);
+            if (p != null && p.resumable()) liveChoices(a, v.title, () -> startVideoAtLive(a, v), v, p);
             else startVideoAtLive(a, v);
             return;
         }
@@ -646,13 +681,21 @@ final class Ui {
         else startVideo(a, v, startMs);
     }
 
+    /** Live videos without a known start time or rewind window open directly as a live stream. */
+    static boolean openAsLiveChannel(Video v, Boolean knownDvr) {
+        return v.service == Service.KICK || v.service == Service.TWITCH
+                || v.startedAt <= 0
+                || (v.service == Service.YOUTUBE && Boolean.FALSE.equals(knownDvr));
+    }
+
     /** A stream that's still live, from its newest point (the player's options can go back to the start). */
     static void startVideoAtLive(Activity a, Video v) {
-        if (v.service == Service.KICK || v.service == Service.TWITCH) {
-            // Kick's recording is a snapshot that ends short of live, and Twitch's plays its chat replay, not live
-            // chat: the live stream itself is "now" (with live chat).
+        if (openAsLiveChannel(v, v.service == Service.YOUTUBE ? YouTubeWeb.knownDvr(v.id) : null)) {
+            // Kick's recording is a snapshot that ends short of live, Twitch's plays its chat replay,
+            // and a YouTube live stream without a start time or DVR opens straight as a live stream.
             Channel c = channelOf(v);
             c.live = true;
+            if (v.service == Service.YOUTUBE) c.liveVideoId = v.id;
             openLive(a, c);
             return;
         }
@@ -685,8 +728,10 @@ final class Ui {
             openLive(a, c);
             return;
         }
+        if (c.service == Service.KICK) Replays.rememberKick(J.first(c.login, c.id), c.hasPastStreams);
         Video v = p.video;
         v.live = true;
+        if (v.startedAt <= 0 && c.liveStartedAt > 0) v.startedAt = c.liveStartedAt;
         liveChoices(a, J.first(c.liveTitle, v.title, c.name), () -> openLive(a, c), v, p);
     }
 
@@ -700,34 +745,51 @@ final class Ui {
         return new Sheet.Row(v.live ? "⏮  Watch from the start" : "⏮  Start from the beginning", null, () -> startVideo(a, v, 0, start), false);
     }
 
-    /** Watch live, Resume where you left off, or Watch from the start, for a live stream you've started. */
-    private static void liveChoices(Activity a, String title, Runnable live, Video v, Store.Progress p) {
-        boolean[] off = new boolean[2]; // your place, the start: there's no replay to watch them in
-        Sheet s = Sheet.show(a, title.isEmpty() ? "Live stream" : title, rows -> {
-            rows.add(new Sheet.Row("🔴  Watch live", "Where the stream is now", live, false));
-            rows.add(replayRow(resumeRow(a, v, p, null), off[0]));
-            rows.add(replayRow(startOverRow(a, v, null), off[1]));
-        });
-        checkReplay(s, v, p, off);
-    }
-
     private static Sheet.Row replayRow(Sheet.Row r, boolean off) {
         return off ? r.off(Replays.NOT_AVAILABLE) : r;
     }
 
-    /** Looks up whether a live stream's replay can be watched (your place, the start), then greys out what can't. */
-    private static void checkReplay(Sheet s, Video v, Store.Progress p, boolean[] off) {
-        if (s == null || !v.live) return;
-        Workers.run(() -> {
-            Boolean saved = Replays.saved(v.service, J.first(v.channelLogin, v.channelId), v.id);
+    /** Watch live, Resume where you left off, or Watch from the start, for a live stream you've started. */
+    private static void liveChoices(Activity a, String title, Runnable live, Video v, Store.Progress p) {
+        withReplay(a, v, saved -> {
             long now = System.currentTimeMillis();
-            boolean place = p != null && !Replays.reachable(v.service, saved, v.startedAt, p.positionMs, now);
-            boolean start = !Replays.reachable(v.service, saved, v.startedAt, 0, now);
-            if (!place && !start) return;
+            Sheet.show(a, title.isEmpty() ? "Live stream" : title, rows -> replayRows(rows, a, v, p, saved, now, live));
+        });
+    }
+
+    /** The same choices for a live tile and a video's long-press menu: unavailable live options stay shown greyed out. */
+    static void replayRows(java.util.List<Sheet.Row> rows, Activity a, Video v, Store.Progress p, Boolean saved, long now, Runnable live) {
+        if (v.live) rows.add(new Sheet.Row("🔴  Watch live", "Where the stream is now", live, false));
+        if (p != null && p.resumable()) rows.add(replayRow(resumeRow(a, v, p, null), !Replays.canPlay(v, saved, p.positionMs, now)));
+        rows.add(replayRow(startOverRow(a, v, null), !Replays.canPlay(v, saved, 0, now)));
+    }
+
+    /** Decide before showing any replay actions, including for a live video without a start time. */
+    private static void withReplay(Activity a, Video v, java.util.function.Consumer<Boolean> show) {
+        if (!v.live) {
+            show.accept(null);
+            return;
+        }
+        Boolean cached = Replays.knownSaved(v);
+        if (cached != null) {
+            Replays.fillStartedAt(v);
+            show.accept(cached);
+            return;
+        }
+        if (v.service != Service.KICK && v.service != Service.YOUTUBE) {
+            show.accept(null);
+            return;
+        }
+        Object ticket = CHECKING.ask(a, v.key());
+        if (ticket == null) return;
+        ProgressPill pill = ProgressPill.of(a);
+        String key = ProgressPill.key("replay", ticket);
+        pill.begin(key, I18n.t("Checking the stream…"));
+        Workers.run(() -> {
+            Boolean saved = Replays.saved(v);
             App.MAIN.post(() -> {
-                off[0] = place;
-                off[1] = start;
-                s.refresh();
+                pill.end(key);
+                if (CHECKING.answered(a, ticket) && !a.isFinishing() && !a.isDestroyed() && a.hasWindowFocus()) show.accept(saved);
             });
         });
     }
@@ -811,13 +873,9 @@ final class Ui {
 
     /** Hold OK on a video: start over, watch later, mark watched, forget position, open channel. */
     static void videoOptions(Activity a, Video v, Store store, Runnable changed) {
-        boolean[] off = new boolean[2]; // a live stream's place and start, when there's no replay to watch them in
-        Store.Progress saved = store.get(v);
-        Sheet s = Sheet.show(a, v.title.isEmpty() ? "Video" : v.title, rows -> {
+        withReplay(a, v, saved -> Sheet.show(a, v.title.isEmpty() ? "Video" : v.title, rows -> {
             Store.Progress p = store.get(v);
-            if (v.live && v.startedAt > 0) rows.add(new Sheet.Row("🔴  Watch live", "Where the stream is now", () -> startVideoAtLive(a, v), false));
-            if (p != null && p.resumable()) rows.add(replayRow(resumeRow(a, v, p, null), off[0]));
-            rows.add(replayRow(startOverRow(a, v, null), off[1]));
+            replayRows(rows, a, v, p, saved, System.currentTimeMillis(), () -> startVideoAtLive(a, v));
             boolean queued = store.inWatchLater(v);
             if (!v.live) rows.add(new Sheet.Row(queued ? "✓  Remove from Watch later" : "🕒  Add to Watch later",
                     queued ? "In your Watch later row on home" : "Save to Watch later on home", () -> {
@@ -833,10 +891,11 @@ final class Ui {
                 store.clear(v);
                 changed.run();
             }, false));
-            rows.add(new Sheet.Row("👤  " + v.channelName, "Open the channel", () -> ChannelActivity.open(a, channelOf(v)), false));
-            rows.add(hideRow(a, store, channelOf(v), changed));
-        });
-        if (v.live && v.startedAt > 0) checkReplay(s, v, saved, off);
+            Channel c = channelOf(v);
+            rows.add(new Sheet.Row("👤  " + v.channelName, "Open the channel", () -> ChannelActivity.open(a, c), false));
+            addGroupsRow(rows, a, store, c);
+            rows.add(hideRow(a, store, c, changed));
+        }).options());
     }
 
     /**
@@ -848,12 +907,7 @@ final class Ui {
             if (c.live) rows.add(new Sheet.Row("▶  Watch live", null, () -> openLive(a, c, store), false));
             if (c.live) rows.add(new Sheet.Row("➕  Multi-view", "Watch with other live streams", () -> MultiView.open(a, c), false));
             rows.add(new Sheet.Row("👤  Open channel", "Past streams and info", () -> ChannelActivity.open(a, c), false));
-            boolean fol = store.isFollowed(c);
-            if (fol) {
-                java.util.List<String> gs = store.groupsOf(c);
-                rows.add(new Sheet.Row("📁  Groups", gs.isEmpty() ? "Add to a home row" : join(gs.toArray(new String[0])),
-                        () -> groupSheet(a, store, c, changed), false));
-            }
+            boolean fol = addGroupsRow(rows, a, store, c);
             rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
                 if (fol) store.unfollow(c);
                 else store.follow(c);
@@ -861,7 +915,7 @@ final class Ui {
             }, false));
             rows.add(hideRow(a, store, c, changed));
             java.util.Collections.addAll(rows, extra);
-        });
+        }).options();
     }
 
     /**
@@ -959,15 +1013,24 @@ final class Ui {
      * applies it and goes {@code back} (to the options menu), as Back does.
      */
     static void choiceSheet(Activity a, String title, String[] labels, int current, java.util.function.IntConsumer pick, Runnable back) {
-        Sheet.show(a, title, rows -> {
+        choiceSheet(a, null, title, labels, current, pick, back);
+    }
+
+    private static void choiceSheet(Activity a, View anchor, String title, String[] labels, int current,
+                                    java.util.function.IntConsumer pick, Runnable back) {
+        int[] selected = {current};
+        Sheet.Rows options = rows -> {
             for (int i = 0; i < labels.length; i++) {
                 final int k = i;
-                rows.add(new Sheet.Row((i == current ? "✓  " : "     ") + I18n.t(labels[i]), null, () -> {
+                rows.add(new Sheet.Row((i == selected[0] ? "✓  " : "     ") + I18n.t(labels[i]), null, () -> {
+                    selected[0] = k;
                     pick.accept(k);
-                    back.run();
+                    if (back != null) back.run();
                 }, false));
             }
-        }).onBack(back).focusRow("✓");
+        };
+        if (anchor == null) Sheet.show(a, title, options).onBack(back).focusRow("✓");
+        else Sheet.dropdown(a, anchor, options);
     }
 
     /** Follow / Following button. */
@@ -986,35 +1049,93 @@ final class Ui {
 
 
 
+    /** Also return the follow state for the adjacent Follow row. */
+    static boolean addGroupsRow(java.util.List<Sheet.Row> rows, Activity a, Store store, Channel c) {
+        if (c == null || c.id == null || c.id.isEmpty()) return false;
+        boolean followed = store.isFollowed(c);
+        java.util.List<String> groups = store.groupsOf(c);
+        String note = !followed ? "Adding to a group also follows the channel"
+                : groups.isEmpty() ? "Add to a home row" : join(groups.toArray(new String[0]));
+        rows.add(new Sheet.Row("📁  Groups", note, () -> groupSheet(a, store, c, new Runnable() {
+            boolean wasFollowed = followed;
+
+            public void run() {
+                if (a instanceof MainActivity) {
+                    boolean added = !wasFollowed && store.isFollowed(c);
+                    ((MainActivity) a).onGroupChange(added);
+                    wasFollowed |= added;
+                } else if (a instanceof ChannelActivity) ((ChannelActivity) a).fillHeader();
+            }
+        }), false));
+        return followed;
+    }
+
+    static Sheet.Row membershipRow(Store store, Channel c, Store.Group g, Integer count, Runnable onChange) {
+        boolean in = g.keys.contains(LiveState.key(c));
+        return new Sheet.Row((in ? "☑  " : "☐  ") + (count == null ? c.name : g.name),
+                count == null ? null : I18n.channels(count), () -> {
+            if (store.setInGroup(g.name, c, !in) && onChange != null) onChange.run();
+        }, true);
+    }
+
+    /** Pick an existing group or open a newly created one. */
+    static void pickGroup(Activity a, View anchor, Store store, Store.Group current, java.util.function.Consumer<String> chosen) {
+        Runnable create = () -> groupSheet(a, store, null, null, chosen);
+        if (current == null) create.run();
+        else Sheet.dropdown(a, anchor, rows -> {
+            groupChoices(rows, store.groups(), shownFollowed(store), current, g -> chosen.accept(g.name));
+            rows.add(new Sheet.Row("＋  " + I18n.t("New group"), null, create, false));
+        });
+    }
+
+    static void groupChoices(java.util.List<Sheet.Row> rows, java.util.List<Store.Group> groups,
+                             java.util.List<Store.Followed> followed, Store.Group current,
+                             java.util.function.Consumer<Store.Group> choose) {
+        for (Store.Group g : groups) {
+            boolean active = current != null && current.name.equalsIgnoreCase(g.name);
+            rows.add(new Sheet.Row((active ? "✓  " : "     ") + g.name,
+                    I18n.channels(Store.countIn(g, followed)), () -> {
+                        if (!active) choose.accept(g);
+                    }, false));
+        }
+    }
+
     /** Assign a channel to follow groups, create new groups, or delete empty/old ones. */
     static void groupSheet(Activity a, Store store, Channel c, Runnable onChange) {
+        groupSheet(a, store, c, onChange, null);
+    }
+
+    private static void groupSheet(Activity a, Store store, Channel c, Runnable onChange,
+                                   java.util.function.Consumer<String> chosen) {
         final String[] typed = {""};
         final Sheet[] ref = {null};
-        ref[0] = Sheet.show(a, I18n.f("Groups · %s", c.name), rows -> {
+        ref[0] = Sheet.show(a, c == null ? "Groups" : I18n.f("Groups · %s", c.name), rows -> {
             String q = typed[0].trim();
             java.util.List<Store.Group> all = store.groups();
-            java.util.List<Store.Followed> followed = store.allFollowed();
+            java.util.List<Store.Followed> followed = shownFollowed(store);
             boolean exists = false;
             for (Store.Group g : all) if (g.name.equalsIgnoreCase(q)) exists = true;
             if (!q.isEmpty() && !exists) {
-                rows.add(new Sheet.Row(I18n.f("➕  Create \"%s\"", q), I18n.f("Adds %s to a new home row", c.name), () -> {
+                rows.add(new Sheet.Row(I18n.f("➕  Create \"%s\"", q), c == null ? null : I18n.f("Adds %s to a new home row", c.name), () -> {
                     store.addGroup(q);
-                    store.toggleGroup(q, c);
+                    if (c != null) store.setInGroup(q, c, true);
+                    else if (chosen != null) chosen.accept(q);
                     typed[0] = "";
                     if (onChange != null) onChange.run();
                 }, false));
             }
             for (Store.Group g : all) {
-                boolean in = store.inGroup(g.name, c);
-                rows.add(new Sheet.Row((in ? "☑  " : "☐  ") + g.name, I18n.channels(Store.countIn(g, followed)), () -> {
-                    store.toggleGroup(g.name, c);
-                    if (onChange != null) onChange.run();
-                }, true));
+                int count = Store.countIn(g, followed);
+                if (c != null) rows.add(membershipRow(store, c, g, count, onChange));
+                else rows.add(new Sheet.Row(g.name, I18n.channels(count), () -> {
+                    if (chosen != null) chosen.accept(g.name);
+                }, false));
             }
             if (all.isEmpty() && q.isEmpty()) {
                 rows.add(new Sheet.Row("📁  No groups yet", "Type a name above (or from your phone) to create one", () -> {}, true));
             }
-            if (!all.isEmpty()) {
+            if (c != null && !all.isEmpty()) {
+                rows.add(new Sheet.Row("Sort a group", null, () -> sortGroupSheet(a, store, onChange), false));
                 rows.add(new Sheet.Row("🗑  Delete a group", null, () -> deleteGroupSheet(a, store, onChange), false));
             }
         }).search("New group name (or type from phone)", text -> {
@@ -1023,14 +1144,204 @@ final class Ui {
         });
     }
 
+    private static void sortGroupSheet(Activity a, Store store, Runnable onChange) {
+        Sheet.show(a, "Sort a group", rows -> {
+            for (Store.Group g : store.groups()) {
+                rows.add(new Sheet.Row(g.name, GroupSort.label(g.sort), () -> sortGroup(a, store, g, onChange), false));
+            }
+        });
+    }
+
+    /** Shared Services dropdown sheet for Home, Search & browse, and Groups. */
+    static void serviceSheet(Activity a, View anchor, java.util.List<Service> services, Service current,
+                             java.util.function.Consumer<Service> onPick) {
+        serviceSheet(a, anchor, services, null, -1, current, onPick);
+    }
+
+    static void serviceSheet(Activity a, View anchor, java.util.List<Service> services, java.util.Map<Service, Integer> counts,
+                             int allTotal, Service current, java.util.function.Consumer<Service> onPick) {
+        Sheet.dropdown(a, anchor, rows -> serviceFilterRows(rows, services, counts, allTotal, current, onPick));
+    }
+
+    /** Shared service choice rows for standalone dropdown sheets and inline Sheet filter pickers. */
+    static void serviceFilterRows(java.util.List<Sheet.Row> rows, java.util.List<Service> services,
+                                  java.util.Map<Service, Integer> counts, int allTotal, Service current,
+                                  java.util.function.Consumer<Service> onPick) {
+        String allLabel = I18n.t("All services") + (allTotal >= 0 ? " (" + allTotal + ")" : "");
+        rows.add(new Sheet.Row((current == null ? "✓  " : "     ") + allLabel, null, () -> {
+            if (current != null) onPick.accept(null);
+        }, false));
+        for (Service s : services) {
+            Integer n = counts == null ? null : counts.get(s);
+            String label = s.label + (counts != null ? " (" + (n == null ? 0 : n) + ")" : "");
+            rows.add(new Sheet.Row((current == s ? "✓  " : "     ") + label, null, () -> {
+                if (current != s) onPick.accept(s);
+            }, false).badge(s, false));
+        }
+    }
+
+    /** Collapsible service dropdown filter pill for Sheet pickers. */
+    static Sheet.Filter serviceFilter(java.util.List<Service> services, Service[] selected, Runnable onChanged) {
+        return new Sheet.Filter(Icons.TV, null,
+                () -> (selected[0] == null ? I18n.t("All services") : selected[0].label) + " ▾",
+                () -> selected[0] != null,
+                rows -> serviceFilterRows(rows, services, null, -1, selected[0], s -> {
+                    selected[0] = s;
+                    onChanged.run();
+                }),
+                () -> {
+                    selected[0] = null;
+                    onChanged.run();
+                },
+                () -> selected[0]);
+    }
+
+    static void sortGroup(Activity a, Store store, Store.Group g, Runnable onChange) {
+        sortGroup(a, null, store, g, onChange);
+    }
+
+    static void sortGroup(Activity a, View anchor, Store store, Store.Group g, Runnable onChange) {
+        String[] labels = new String[GroupSort.ALL.size()];
+        for (int i = 0; i < labels.length; i++) labels[i] = GroupSort.label(GroupSort.ALL.get(i));
+        choiceSheet(a, anchor, g.name, labels, GroupSort.ALL.indexOf(g.sort), i -> {
+            String sort = GroupSort.ALL.get(i);
+            if (store.setGroupSort(g.name, sort) && onChange != null) onChange.run();
+            if (GroupSort.OWN.equals(sort)) reorderGroup(a, store, g.name, onChange);
+        }, null);
+    }
+
+    static java.util.List<Store.Followed> shownFollowed(Store store) {
+        java.util.List<Store.Followed> follows = store.allFollowed();
+        follows.removeIf(f -> !Provider.shown(f.service));
+        return follows;
+    }
+
+    /** Followed channels resolved with live state and sorted alphabetically by name. */
+    static java.util.List<Channel> followedAlphabetical(java.util.List<Store.Followed> follows,
+                                                        java.util.Map<String, Channel> live) {
+        java.util.List<Channel> out = new java.util.ArrayList<>(follows.size());
+        for (Store.Followed f : follows) {
+            Channel l = live == null ? null : live.get(LiveState.key(f));
+            out.add(l != null ? l : f.channel());
+        }
+        out.sort((a, b) -> {
+            int cmp = a.name.compareToIgnoreCase(b.name);
+            return cmp != 0 ? cmp : a.service.label.compareToIgnoreCase(b.service.label);
+        });
+        return out;
+    }
+
+    private static Store.Group currentGroup(Store store, String name) {
+        for (Store.Group g : store.groups()) if (g.name.equalsIgnoreCase(name)) return g;
+        return null;
+    }
+
+    /** Alphabetical picker of all followed streams to add/remove from a group, with service & live icons. */
+    static void groupMembers(Activity a, Store store, String name, Runnable onChange) {
+        java.util.List<Channel> all = followedAlphabetical(shownFollowed(store), LiveState.read().live);
+        java.util.List<Service> present = new java.util.ArrayList<>();
+        for (Channel ch : all) if (!present.contains(ch.service)) present.add(ch.service);
+        present.sort((x, y) -> x.label.compareToIgnoreCase(y.label));
+        final String[] query = {""};
+        final Service[] svcFilter = {null};
+        final Sheet[] ref = {null};
+        ref[0] = Sheet.show(a, "Add stream", rows -> {
+            Store.Group group = currentGroup(store, name);
+            if (group == null) return;
+            String q = query[0].trim().toLowerCase(java.util.Locale.ROOT);
+            for (Channel ch : all) {
+                if (svcFilter[0] != null && ch.service != svcFilter[0]) continue;
+                if (!q.isEmpty() && !ch.name.toLowerCase(java.util.Locale.ROOT).contains(q)
+                        && !ch.login.toLowerCase(java.util.Locale.ROOT).contains(q)) continue;
+                rows.add(membershipRow(store, ch, group, null, onChange).badge(ch.service, ch.live));
+            }
+            if (rows.isEmpty()) {
+                rows.add(new Sheet.Row(all.isEmpty() ? "Follow channels to see them here" : "No channels found", null, () -> {}, true));
+            }
+        }).search("Search any streamer…", text -> {
+            query[0] = text;
+            if (ref[0] != null) ref[0].refresh();
+        });
+        if (present.size() > 1) {
+            ref[0].filters(java.util.Collections.singletonList(serviceFilter(present, svcFilter, () -> {})));
+        }
+    }
+
+    private static void reorderGroup(Activity a, Store store, String name, Runnable onChange) {
+        java.util.Map<String, Channel> followed = new java.util.HashMap<>();
+        for (Store.Followed f : shownFollowed(store)) followed.put(LiveState.key(f), f.channel());
+        Store.Group group = currentGroup(store, name);
+        if (group == null) return;
+        java.util.List<Channel> members = GroupsActivity.members(group, followed);
+        if (members.size() < 2) return;
+        int[] picked = {-1};
+        Sheet.show(a, GroupSort.label(GroupSort.OWN), rows -> {
+            for (Channel c : members) {
+                int index = rows.size();
+                rows.add(new Sheet.Row((picked[0] == index ? "↕  " : "") + c.name, null, () -> {
+                    int from = picked[0];
+                    if (from < 0) {
+                        picked[0] = index;
+                        return;
+                    }
+                    picked[0] = -1;
+                    if (from != index && store.moveGroupMember(name, members.get(from), c)) {
+                        Store.moveItem(members, from, index);
+                        if (onChange != null) onChange.run();
+                    }
+                }, true).badge(c.service, false));
+            }
+        }).hint("OK  pick  ·  ▲▼  choose position  ·  OK  place");
+    }
+
+    static void editGroup(Activity a, Store store, Store.Group selected, Runnable onChange) {
+        // The action strip can be reused across membership changes.
+        Store.Group g = currentGroup(store, selected.name);
+        if (g == null) return;
+        Sheet.show(a, g.name, rows -> {
+            java.util.List<Store.Followed> follows = shownFollowed(store);
+            int count = Store.countIn(g, follows);
+            if (!follows.isEmpty()) rows.add(new Sheet.Row("Add stream", I18n.channels(count),
+                    () -> groupMembers(a, store, g.name, onChange), false));
+            if (count > 1 && GroupSort.OWN.equals(g.sort)) {
+                rows.add(new Sheet.Row(GroupSort.label(g.sort), null, () -> reorderGroup(a, store, g.name, onChange), false));
+            }
+            if (a instanceof MainActivity) {
+                rows.add(new Sheet.Row("Sort a group", GroupSort.label(g.sort), () -> sortGroup(a, store, g, onChange), false));
+            }
+            rows.add(new Sheet.Row("Rename", null, () -> {
+                String[] name = {g.name};
+                Sheet sheet = Sheet.show(a, "Rename", choices -> choices.add(new Sheet.Row("Save", null, () -> {
+                    String trimmed = name[0].trim();
+                    if (trimmed.isEmpty() || g.name.equals(trimmed)) return;
+                    if (!store.renameGroup(g.name, trimmed)) notice(a, I18n.t("A group with this name already exists"));
+                    else {
+                        g.name = trimmed;
+                        if (onChange != null) onChange.run();
+                    }
+                }, false))).search("New group name (or type from phone)", text -> name[0] = text);
+                sheet.searchBox().setText(g.name);
+                sheet.searchBox().selectAll();
+                sheet.focusSearch();
+            }, false));
+            rows.add(deleteGroupRow(a, store, g, "Delete", null, onChange));
+        });
+    }
+
+    private static Sheet.Row deleteGroupRow(Activity a, Store store, Store.Group g, String title, String note, Runnable onChange) {
+        return new Sheet.Row(title, note, () -> Sheet.show(a, I18n.f("Delete the group “%s”?", g.name), choices -> {
+            choices.add(new Sheet.Row("Cancel", null, () -> {}, false));
+            choices.add(new Sheet.Row("🗑  Delete", null, () -> {
+                if (store.deleteGroup(g.name) && onChange != null) onChange.run();
+            }, false));
+        }), false);
+    }
+
     private static void deleteGroupSheet(Activity a, Store store, Runnable onChange) {
         Sheet.show(a, "Delete group", rows -> {
             java.util.List<Store.Followed> followed = store.allFollowed();
             for (Store.Group g : store.groups()) {
-                rows.add(new Sheet.Row("🗑  " + g.name, I18n.channels(Store.countIn(g, followed)), () -> {
-                    store.deleteGroup(g.name);
-                    if (onChange != null) onChange.run();
-                }, true));
+                rows.add(deleteGroupRow(a, store, g, "🗑  " + g.name, I18n.channels(Store.countIn(g, followed)), onChange));
             }
         });
     }

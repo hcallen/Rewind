@@ -104,12 +104,12 @@ final class LiveEnd {
             if (raid != null) {
                 String why = I18n.f("%s sent their viewers here", ended.name);
                 rows.add(new Sheet.Row("➜  " + I18n.f("Follow the raid to %s", raid.name),
-                        raid == auto ? why + " · " + countdown : why, () -> go.accept(raid), true));
+                        raid == auto ? why + " · " + countdown : why, () -> go.accept(raid), true).badge(raid.service, true));
             }
             for (Channel c : mine) {
-                String about = c.liveCategory.isEmpty() ? I18n.t(c.service.label) : c.liveCategory + " · " + I18n.t(c.service.label);
-                if (c.viewers > 0) about += " · " + I18n.f("%s watching", Ui.count(c.viewers));
-                rows.add(new Sheet.Row("▶  " + c.name, c == auto ? about + " · " + countdown : about, () -> go.accept(c), true));
+                String about = Ui.join(c.liveCategory, c.viewers > 0 ? I18n.f("%s watching", Ui.count(c.viewers)) : null);
+                String note = c == auto ? (about.isEmpty() ? countdown : about + " · " + countdown) : (about.isEmpty() ? null : about);
+                rows.add(new Sheet.Row("▶  " + c.name, note, () -> go.accept(c), true).badge(c.service, true));
             }
             rows.add(new Sheet.Row("✕  " + I18n.t("Stay here"), null, () -> done[0] = true, false));
         }).onClose(() -> {

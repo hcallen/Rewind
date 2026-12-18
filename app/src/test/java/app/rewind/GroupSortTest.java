@@ -1,0 +1,115 @@
+package app.rewind;
+
+import org.junit.Test;
+
+import java.util.Arrays;
+import java.util.List;
+
+import static org.junit.Assert.*;
+
+public class GroupSortTest {
+    @Test public void existingManualSortUsesCustomLabel() {
+        assertEquals("Custom", GroupSort.label("own"));
+    }
+
+    @Test public void sortSurvivesReloadOnlyForChosenGroupAndNoOpsNeverWrite() {
+        FakePrefs.App app = new FakePrefs.App();
+        Store store = FakePrefs.store(app);
+        store.addGroup("Music");
+        store.addGroup("Chess");
+        assertTrue(store.setGroupSort("music", "az"));
+        FakePrefs file = app.file("follows");
+        int writes = file.writes;
+        assertFalse(store.setGroupSort("Music", "az"));
+        assertFalse(store.setGroupSort("Music", "unknown"));
+        assertFalse(store.setGroupSort("Missing", "often"));
+        assertEquals(writes, file.writes);
+        List<Store.Group> groups = new Store(app).groups();
+        assertEquals("az", groups.get(0).sort);
+        assertEquals("default", groups.get(1).sort);
+        assertTrue(store.setGroupSort("Music", "default"));
+        assertFalse(file.getString("groups", "").contains("sort"));
+    }
+
+    @Test public void changingChannelsStartsAnotherVisitWithinOneSession() {
+        android.content.Context before = Provider.app;
+        FakePrefs.App app = new FakePrefs.App();
+        Provider.app = app;
+        try {
+            Stats.WatchClock clock = new Stats.WatchClock();
+            Channel a = channel("a"), b = channel("b");
+            for (Channel c : Arrays.asList(a, a, b, a)) clock.credit(Stats.Item.of(c, "live"), 5000);
+            Stats.flush();
+            assertEquals(2, Stats.timesWatched(a));
+            assertEquals(1, Stats.timesWatched(b));
+            assertEquals(15000, Stats.channel(a));
+            assertEquals(1, app.file("stats").getInt("sessions", 0));
+        } finally {
+            Stats.clearPending();
+            Provider.app = before;
+        }
+    }
+
+    private Channel channel(String name) {
+        Channel c = new Channel();
+        c.id = c.name = name;
+        return c;
+    }
+
+    @Test public void visitsBreakTiesByDurationThenNameAndDurationIgnoresVisits() {
+        android.content.Context before = Provider.app;
+        FakePrefs.App app = new FakePrefs.App();
+        Provider.app = app;
+        try {
+            Channel a = channel("alpha"), b = channel("Bravo"), c = channel("Charlie"), d = channel("Delta");
+            app.file("stats").edit().putLong("visits:KICK:Delta", 3).putLong("visits:KICK:Bravo", 3)
+                    .putLong("ch:KICK:Delta", 120000).putLong("ch:KICK:Bravo", 30000)
+                    .putLong("ch:KICK:alpha", 150000).putLong("ch:KICK:Charlie", 150000).apply();
+            List<Channel> list = Arrays.asList(c, d, b, a);
+            GroupSort.sort(list, "own", java.util.Collections.emptyMap());
+            assertEquals(Arrays.asList(c, d, b, a), list);
+            GroupSort.sort(list, "often", java.util.Collections.emptyMap());
+            assertEquals(Arrays.asList(d, b, a, c), list);
+            GroupSort.sort(list, "longest", java.util.Collections.emptyMap());
+            assertEquals(Arrays.asList(a, c, d, b), list);
+            GroupSort.sort(list, "az", java.util.Collections.emptyMap());
+            assertEquals(Arrays.asList(a, b, c, d), list);
+        } finally {
+            Provider.app = before;
+        }
+    }
+
+    @Test public void liveSortsUseBroadcastTimesAndPutUnknownStartsAfterKnownOnes() {
+        Channel old = channel("old"), fresh = channel("new"), unknown = channel("absent");
+        Channel off = channel("offline"), past = channel("previous");
+        old.live = fresh.live = unknown.live = true;
+        old.liveStartedAt = 100;
+        fresh.liveStartedAt = 200;
+        old.viewers = 20;
+        unknown.viewers = 50;
+        Video v = new Video();
+        v.startedAt = 300;
+        java.util.Map<String,List<Video>> videos = java.util.Collections.singletonMap(
+                LiveState.key(past), java.util.Collections.singletonList(v));
+        List<Channel> list = Arrays.asList(off, old, unknown, fresh, past);
+        GroupSort.sort(list, "recent", videos);
+        assertEquals(Arrays.asList(fresh, old, unknown, past, off), list);
+        GroupSort.sort(list, "duration", videos);
+        assertEquals(Arrays.asList(old, fresh, unknown, off, past), list);
+        GroupSort.sort(list, "viewers", videos);
+        assertEquals(Arrays.asList(unknown, old, fresh, off, past), list);
+    }
+
+    @Test public void onlyMissingBroadcastTimesNeedAWatchPage() {
+        Channel c = channel("piano");
+        c.service = Service.YOUTUBE;
+        c.liveVideoId = "broadcast";
+        assertFalse(GroupSort.needsStart(c, "duration"));
+        c.live = true;
+        assertTrue(GroupSort.needsStart(c, "duration"));
+        assertTrue(GroupSort.needsStart(c, "recent"));
+        assertFalse(GroupSort.needsStart(c, "viewers"));
+        c.liveStartedAt = 100;
+        assertFalse(GroupSort.needsStart(c, "recent"));
+    }
+}

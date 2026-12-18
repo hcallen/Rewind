@@ -1,0 +1,94 @@
+package app.rewind;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import org.junit.Test;
+
+/** Website favicon discovery, fallback coverage across all 7 services, and app-wide badge wiring. */
+public class ServiceIconsTest {
+    @Test public void faviconLoadsRespectRetryWindowAndPixelBudget() throws Exception {
+        String src = Sources.main("ServiceIcons");
+        assertTrue(src.contains("ImageLoader.deferRetry("));
+        assertTrue(src.contains("ImageLoader.decode(data, 128, true)"));
+        assertFalse(src.contains("!target.isAttachedToWindow()"));
+        assertFalse(src.contains("!p.isAttachedToWindow()"));
+    }
+
+    @Test
+    public void discoversSharpestPngIconAndSkipsSvgOrData() {
+        String html = "<html><head>"
+                + "<link rel=\"shortcut icon\" href=\"/favicon.ico\">"
+                + "<link rel=\"icon\" type=\"image/svg+xml\" href=\"/logo.svg\">"
+                + "<link rel=\"icon\" href=\"data:image/png;base64,AAAA\">"
+                + "<link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"/icons/fav-32.png\">"
+                + "<link rel=\"apple-touch-icon\" sizes=\"144x144\" href=\"/icons/touch-144.png\">"
+                + "<link rel=\"icon\" type=\"image/png\" sizes=\"512x512\" href=\"/icons/huge-512.png\">"
+                + "</head></html>";
+        assertEquals("https://example.com/icons/touch-144.png",
+                ServiceIcons.discoverIconUrl(html, "https://example.com/watch"));
+    }
+
+    @Test
+    public void discoversRelativeAndSingleQuotedIconLinks() {
+        String html = "<head><link rel='icon' href='assets/site.png' sizes='64x64'></head>";
+        assertEquals("https://site.test/sub/assets/site.png",
+                ServiceIcons.discoverIconUrl(html, "https://site.test/sub/page"));
+    }
+
+    @Test
+    public void ignoresNonIconLinksAndEmptyHtml() {
+        String html = "<head><link rel=\"stylesheet\" href=\"/app.css\"><link rel=\"icon\" href=\"/vec.svg\"></head>";
+        assertNull(ServiceIcons.discoverIconUrl(html, "https://example.com/"));
+        assertNull(ServiceIcons.discoverIconUrl("", "https://example.com/"));
+        assertNull(ServiceIcons.discoverIconUrl(null, "https://example.com/"));
+    }
+
+    @Test
+    public void everyServiceHasAWebsiteFaviconUrl() {
+        for (Service s : Service.values()) {
+            String url = SiteLinks.favicon(s);
+            assertNotNull(s.name(), url);
+            assertTrue(s.name() + " favicon must be https", url.startsWith("https://"));
+        }
+        // Services whose static fallback is .ico discover their sharper PNG from their homepage.
+        assertNotNull(ServiceIcons.discoveryPage(Service.YOUTUBE));
+        assertNotNull(ServiceIcons.discoveryPage(Service.TWITCH));
+        assertNotNull(ServiceIcons.discoveryPage(Service.KICK));
+        // Services with direct high-res PNG URLs skip homepage scraping.
+        assertNull(ServiceIcons.discoveryPage(Service.RUMBLE));
+        assertNull(ServiceIcons.discoveryPage(Service.BITCHUTE));
+        assertNull(ServiceIcons.discoveryPage(Service.ODYSEE));
+        assertNull(ServiceIcons.discoveryPage(Service.VAUGHN));
+    }
+
+    @Test
+    public void appWideServiceBadgesUseFavicons() throws Exception {
+
+        String ui = DriftTest.src("Ui.java");
+        assertFalse("text serviceChip should be retired in favor of website favicons", ui.contains("serviceChip("));
+        assertTrue(ui.contains("ServiceIcons.badge(card.getContext(), s, 24, true)"));
+        assertTrue(ui.contains("ServiceIcons.badge(c, s, 20, false)"));
+        assertTrue(DriftTest.src("MainActivity.java").contains("ServiceIcons.applyFilterIcon(pill, selected, 16)"));
+        assertTrue(DriftTest.src("SearchActivity.java").contains("ServiceIcons.applyFilterIcon(serviceBtn, filter, 16)"));
+        assertTrue(DriftTest.src("GroupsActivity.java").contains("ServiceIcons.applyFilterIcon(svc, serviceFilter, 16)"));
+        assertTrue(DriftTest.src("Sheet.java").contains("ServiceIcons.applyFilterIcon(tv, f.serviceIcon.get(), 16)"));
+        assertTrue(DriftTest.src("PhoneLink.java").contains("route.startsWith(\"/favicon/\")"));
+    }
+
+    @Test public void startupOnlyPreloadsVisibleServices() throws Exception {
+        assertTrue(Sources.main("Provider").contains("ServiceIcons.preloadShown()"));
+        assertTrue(Sources.method(Sources.main("ServiceIcons"), "static void preloadShown()")
+                .contains("Provider.shown(s) && cached(s) == null"));
+    }
+
+    @Test public void phoneFilterUsesFollowServiceLabelsAndSharedIcon() {
+        String filter = WebPage.PAGE.substring(WebPage.PAGE.indexOf("function renderF()"), WebPage.PAGE.indexOf("var gc=$('fgchips')"));
+        assertTrue(filter.contains("f.label"));
+        assertTrue(filter.contains("svIcon(c[0])"));
+        assertFalse(filter.contains("/favicon/"));
+    }
+}

@@ -87,6 +87,7 @@ abstract class Provider {
         all.put(Service.RUMBLE, new RumbleProvider());
         all.put(Service.ODYSEE, new OdyseeProvider());
         all.put(Service.VAUGHN, new VaughnProvider());
+        ServiceIcons.preloadShown();
     }
 
     static Provider of(Service s) {

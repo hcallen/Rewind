@@ -82,14 +82,38 @@ public class MenusMatchTest {
         assertFalse(style.contains("rounded(") || style.contains("Drawable") || style.contains("setTextColor"));
     }
 
+    @Test public void dropdownWaitsForPillLayoutBeforeReadingPosition() throws Exception {
+        String sheet = Sources.main("Sheet");
+        String open = method(sheet, "private static void dropdown(");
+        assertTrue(open.contains("isLayoutRequested()"));
+        assertTrue(open.contains("OneShotPreDrawListener.add(anchor"));
+        assertTrue(method(sheet, "private static void showDropdown(").contains("anchor.getLocationInWindow(pos)"));
+    }
+
+    @Test public void groupFilterCancelsPendingRemoteSearchBeforeRefilling() throws Exception {
+        String picker = Sources.main("MultiView").split("filters\\(pickerFilters")[1].split("onClose")[0];
+        assertTrue(picker.contains("genRef[0]++"));
+        assertTrue(picker.contains("groupRef[0] == null"));
+    }
+
+    @Test public void unchangedPlayerBadgesSkipLayerMovesAndDrawableCreation() throws Exception {
+        String style = method(Sources.main("MultiView"), "private void styleBadges()");
+        assertFalse(style.contains("bringToFront"));
+        int guard = style.indexOf("if (!sig.equals");
+        assertTrue(guard >= 0 && style.indexOf("ServiceIcons.drawable") > guard);
+    }
+
     @Test public void rowsChipsAndTitlesShareOneStyle() throws Exception {
         String settings = Sources.main("SettingsActivity"), sheet = Sources.main("Sheet");
         assertTrue(method(settings, "private View row(").contains("Ui.rowBg(this)"));
-        assertTrue(method(sheet, "private View rowView(").contains("Ui.rowBg(a)"));
-        assertTrue(method(Sources.main("MainActivity"), "private TextView serviceFilterPill(").contains("Ui.chip(tv, color, active, false)"));
+        assertTrue(method(sheet, "private View rowView(").contains("option(a, r)"));
+        assertTrue(method(sheet, "private static void showDropdown(").contains("option(a, r)"));
+        assertTrue(method(sheet, "private static LinearLayout option(").contains("Ui.rowBg(a)"));
+        assertTrue(method(Sources.main("GroupBar"), "static TextView serviceFilterPill(").contains("Ui.chip(tv, color, active, false)"));
+        assertTrue(method(Sources.main("GroupBar"), "static TextView iconPill(").contains("Ui.chip(tv, Ui.ACCENT, false, false)"));
         assertTrue(method(sheet, "private void styleChips()").contains("Ui.chip("));
-        assertTrue(method(Sources.main("SearchActivity"), "private TextView chip(").contains("Ui.chip(b, accent, active, tintIdle)"));
-        for (String screen : new String[]{"StatsActivity", "PhoneActivity", "CodeLogin", "SettingsActivity"})
+        assertTrue(method(Sources.main("CompactChip"), "static void active(").contains("Ui.chip(chip, Ui.ACCENT, active, false)"));
+        for (String screen : new String[]{"StatsActivity", "PhoneActivity", "CodeLogin", "SettingsActivity", "GroupsActivity"})
             assertTrue(screen + " uses the shared title", Sources.main(screen).contains("Ui.title(this, "));
         for (String f : new String[]{"SettingsActivity", "Sheet", "MainActivity", "SearchActivity", "SideBar"})
             assertFalse(f + " builds no focus drawables of its own", Sources.main(f).contains("new StateListDrawable()")

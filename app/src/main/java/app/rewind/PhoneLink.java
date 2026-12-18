@@ -323,11 +323,7 @@ final class PhoneLink {
                 return;
             }
             case "/icon.png": {
-                byte[] png = WebPage.icon();
-                out.write(("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: " + png.length
-                        + "\r\nCache-Control: max-age=86400\r\n" + PhoneGuard.HEADERS + "Connection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
-                out.write(png);
-                out.flush();
+                sendPng(out, WebPage.icon());
                 return;
             }
             case "/follows":
@@ -358,6 +354,13 @@ final class PhoneLink {
                 return;
             }
             default:
+        }
+        if (!post && route.startsWith("/favicon/")) {
+            Service svc = Service.tryOf(route.substring(9).toUpperCase(java.util.Locale.ROOT));
+            byte[] png = svc == null ? null : ServiceIcons.pngBytes(svc);
+            if (png == null || png.length == 0) send(out, "404 Not Found", "text/plain", "Not found");
+            else sendPng(out, png);
+            return;
         }
         if (!post) {
             send(out, "404 Not Found", "text/plain", "Not found");
@@ -492,6 +495,13 @@ final class PhoneLink {
                 reply = "Not found";
         }
         send(out, status, "text/plain; charset=utf-8", reply);
+    }
+
+    private static void sendPng(OutputStream out, byte[] png) throws Exception {
+        out.write(("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: " + png.length
+                + "\r\nCache-Control: max-age=86400\r\n" + PhoneGuard.HEADERS + "Connection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        out.write(png);
+        out.flush();
     }
 
     /** A remote button from the page, pressed in the Rewind screen that's showing. */

@@ -77,6 +77,13 @@ final class Stats {
     static final class WatchClock {
         long last;
         boolean playing;
+        private String lastChannel;
+
+        void credit(Item item, long ms) {
+            add(item, ms, lastChannel == null, !item.channelKey.equals(lastChannel));
+            lastChannel = item.channelKey;
+        }
+
 
         long update(long now, boolean active) {
             long elapsed = playing ? now - last : 0;
@@ -92,7 +99,7 @@ final class Stats {
         private final Source source;
         private final Handler main = new Handler(Looper.getMainLooper());
         private final WatchClock clock = new WatchClock();
-        private boolean counted, running;
+        private boolean running;
         private final Runnable tick = new Runnable() {
             @Override public void run() {
                 if (!running) return;
@@ -128,11 +135,7 @@ final class Stats {
             if (d > 0) {
                 Item it = source.item();
                 if (it != null && it.service != null) {
-                    if (!counted) {
-                        counted = true;
-                        addSession();
-                    }
-                    add(it, d);
+                    clock.credit(it, d);
                 }
             }
         }
@@ -214,11 +217,9 @@ final class Stats {
         return new String[][]{dates, labels};
     }
 
-    private static synchronized void addSession() {
-        pendingSessions++;
-    }
-
-    private static synchronized void add(Item it, long ms) {
+    private static synchronized void add(Item it, long ms, boolean first, boolean switched) {
+        if (first) pendingSessions++;
+        if (switched && !it.channelKey.isEmpty()) bump("visits:" + it.channelKey, 1);
         long now = System.currentTimeMillis();
         bump("day:" + day(now), ms);
         bump("svc:" + it.service.name(), ms);
@@ -290,6 +291,10 @@ final class Stats {
         long sum = 0;
         for (long t : Days.last(n)) sum += get(prefix + day(t));
         return sum;
+    }
+
+    static long timesWatched(Channel c) {
+        return get("visits:" + c.key());
     }
 
     static long channel(Channel c) {
@@ -782,7 +787,6 @@ final class Stats {
     /** Everything the stats show after their title, in order. */
     static List<Block> blocks() {
         flush();
-        sampleData();
         List<Block> out = new ArrayList<>();
         long total = get("total");
         Block watch = new Block(Block.TILES, "").tile("Today", time(today()), null).tile("Last 7 days", time(lastDays(7)), null)
@@ -863,6 +867,7 @@ final class Stats {
 
     /** The Stats tab of the phone & computer page: the same sections as the Stats screen on the TV ({@link #blocks}). */
     static String pageHtml() {
+        sampleData();
         StringBuilder b = new StringBuilder();
         b.append("<div class=grp>").append(J.escHtml(I18n.t("Watch time"))).append("</div><div class=card>");
         int before = -1;

@@ -58,6 +58,7 @@ public class SettingsActivity extends Activity {
     /** Short reads of what's on the TV (saved stats, cache size) and TV sync; anything that waits on a service goes to {@link Workers}. */
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private Store store;
+    private SideBar side;
     private LinearLayout nav, pane;
     private ScrollView paneScroll, navScroll;
     private String section = LANGUAGE;
@@ -113,7 +114,8 @@ public class SettingsActivity extends Activity {
         plp.leftMargin = Ui.dp(this, 36);
         plp.rightMargin = Ui.dp(this, 40);
         root.addView(paneScroll, plp);
-        setContentView(root);
+        side = SideBar.secondary(this, this::build);
+        setContentView(side.wrap(root));
 
         for (String[] sec : SECTIONS) nav.addView(navItem(sec[0], sec[1], sec[2]));
     }
@@ -160,12 +162,12 @@ public class SettingsActivity extends Activity {
         t.setTag(id);
         t.setOnFocusChangeListener((v, has) -> {
             // The first section: back to the very top, so the heading shows again (as on Home's menu).
-            if (has && nav.indexOfChild(v) == 0) navScroll.post(() -> navScroll.smoothScrollTo(0, 0));
+            if (has && nav.indexOfChild(v) == 0) SideBar.revealHeading(navScroll);
             if (building) return;
-            if (has && !inNav) {
+            if (has && !inNav && !side.isOpen()) {
                 // Focus fell onto the left list when a Sheet closed or a row rebuilt: stay in this section's right pane.
                 main.post(() -> {
-                    if (!inNav && !Sheet.isOpen(this)) focusPane();
+                    if (!inNav && !side.isOpen() && !Sheet.isOpen(this)) focusPane();
                 });
                 return;
             }
@@ -460,9 +462,9 @@ public class SettingsActivity extends Activity {
         return TEXT.get(id)[1];
     }
 
-    private void toggle(String label, String note, boolean value, Setter setter) {
+    private View toggle(String label, String note, boolean value, Setter setter) {
         final int my = idx;
-        row(label, note, value ? "On ›" : "Off ›", () -> {
+        return row(label, note, value ? "On ›" : "Off ›", () -> {
             setter.set(!value);
             rebuild(my);
         });
@@ -556,7 +558,7 @@ public class SettingsActivity extends Activity {
         for (Service s : Service.values()) {
             boolean shown = Provider.shown(s);
             String note = shown ? (Provider.of(s).ready() ? "Shown" : I18n.t("Shown") + " · " + I18n.t(Provider.of(s).notReadyReason())) : "Hidden";
-            toggle(s.label, note, shown, on -> {
+            LinearLayout r = (LinearLayout) toggle(s.label, note, shown, on -> {
                 if (!on) {
                     int count = 0;
                     for (Service x : Service.values()) if (Provider.shown(x)) count++;
@@ -567,6 +569,9 @@ public class SettingsActivity extends Activity {
                 }
                 Provider.setShown(s, on);
             });
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Ui.dp(this, 22), Ui.dp(this, 22));
+            ilp.rightMargin = Ui.dp(this, 12);
+            r.addView(ServiceIcons.badge(this, s, 22, false), 0, ilp);
         }
     }
 
@@ -663,7 +668,7 @@ public class SettingsActivity extends Activity {
                     rows.add(new Sheet.Row("👁  " + f.name, I18n.f("%s · show again", f.service.label), () -> {
                         store.setHidden(f.channel(), false);
                         rebuild(hiddenIdx);
-                    }, false));
+                    }, false).badge(f.service, false));
                 }
             });
         });
@@ -847,8 +852,8 @@ public class SettingsActivity extends Activity {
         LinearLayout r = new LinearLayout(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
-        View chip = Ui.serviceChip(this, s, 14);
-        r.addView(chip, new LinearLayout.LayoutParams(Ui.dp(this, 90), ViewGroup.LayoutParams.WRAP_CONTENT));
+        View chip = Ui.serviceLabel(this, s, 14);
+        r.addView(chip, new LinearLayout.LayoutParams(Ui.dp(this, 116), ViewGroup.LayoutParams.WRAP_CONTENT));
         String setup = s == Service.TWITCH ? Importer.twitchSetupNeeded() : null;
         EditText field = textBox("add:" + s.name(), setup != null ? (Keys.get(Keys.TWITCH_CLIENT_ID).isEmpty() ? "Add your Twitch client ID first" : "Sign in to Twitch first")
                 : s == Service.YOUTUBE || s == Service.ODYSEE ? "@handle, @handle" : s == Service.RUMBLE || s == Service.BITCHUTE ? "ChannelName, ChannelName" : "username, username", "");
@@ -1140,7 +1145,7 @@ public class SettingsActivity extends Activity {
 
     private void moveRow(List<String> order, int from, int to, int firstIdx) {
         List<String> o = new ArrayList<>(order);
-        o.add(to, o.remove(from));
+        Store.moveItem(o, from, to);
         store.setHomeRows(o);
         rebuild(firstIdx + to);
     }
@@ -1150,6 +1155,7 @@ public class SettingsActivity extends Activity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         if (Sheet.key(this, e)) return true;
+        if (side.secondaryKey(e, false)) return true;
         int k = e.getKeyCode();
         boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
         if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN) {
@@ -1172,7 +1178,10 @@ public class SettingsActivity extends Activity {
                 if (down) focusPane();
                 return true;
             }
-            if (k == KeyEvent.KEYCODE_DPAD_LEFT) return true;
+            if (k == KeyEvent.KEYCODE_DPAD_LEFT) {
+                if (down && e.getRepeatCount() == 0) side.focus();
+                return true;
+            }
         } else if (f != null && Ui.isInside(f, pane)) {
             boolean atStart = !(f instanceof EditText) || ((EditText) f).getSelectionStart() == 0;
             if (k == KeyEvent.KEYCODE_DPAD_LEFT && atStart) {

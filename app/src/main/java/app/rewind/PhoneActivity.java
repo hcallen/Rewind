@@ -12,6 +12,8 @@ import android.widget.TextView;
 
 /** The QR code for Rewind's phone page, and what it can do. */
 public class PhoneActivity extends Activity {
+    private SideBar side;
+
     static void open(Context c) {
         c.startActivity(new Intent(c, PhoneActivity.class));
     }
@@ -64,6 +66,15 @@ public class PhoneActivity extends Activity {
         note.setPadding(0, Ui.dp(this, 14), 0, 0);
         right.addView(note);
         row.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        setContentView(row);
+        side = SideBar.secondary(this, () -> {
+            PhoneLink.startGlobal();
+            if (!java.util.Objects.equals(url, PhoneLink.url())) recreate();
+        });
+        side.readingPage(row);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+        return Sheet.key(this, e) || side.secondaryKey(e) || super.dispatchKeyEvent(e);
     }
 }

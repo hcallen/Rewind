@@ -36,6 +36,102 @@ public class StoreTest {
         store = FakePrefs.store(app);
     }
 
+    @Test public void customOrderMovesToDestinationBothWaysAndRejectsStaleMembers() {
+        Channel a = Ui.channelOf(video("1", false)), b = Ui.channelOf(video("2", false)), c = Ui.channelOf(video("3", false));
+        store.addGroup("Music");
+        for (Channel channel : Arrays.asList(a, b, c)) store.setInGroup("Music", channel, true);
+        assertFalse(store.moveGroupMember("Music", a, c));
+        store.setGroupSort("Music", GroupSort.OWN);
+        assertTrue(store.moveGroupMember("Music", a, c));
+        assertEquals(Arrays.asList(LiveState.key(b), LiveState.key(c), LiveState.key(a)), store.groups().get(0).keys);
+        assertTrue(store.moveGroupMember("music", a, b));
+        assertFalse(store.moveGroupMember("Music", a, a));
+        store.setInGroup("Music", b, false);
+        assertFalse(store.moveGroupMember("Music", a, b));
+        assertEquals(Arrays.asList(LiveState.key(a), LiveState.key(c)), store.groups().get(0).keys);
+    }
+
+    @Test public void groupEditorListsChannelsAndTogglesOnlyTheChosenGroup() {
+        Channel c = Ui.channelOf(video("42", false));
+        c.name = "Piano";
+        store.follow(c);
+        store.addGroup("Music");
+        store.addGroup("Live");
+        Sheet.Row row = Ui.membershipRow(store, c, store.groups().get(1), null, null);
+        assertEquals("☐  Piano", row.title);
+        row.action.run();
+        assertEquals(Arrays.asList("Live"), store.groupsOf(c));
+        row = Ui.membershipRow(store, c, store.groups().get(1), null, null);
+        assertEquals("☑  Piano", row.title);
+        row.action.run();
+        assertTrue(store.groupsOf(c).isEmpty());
+        assertTrue(store.isFollowed(c));
+    }
+
+    @Test
+    public void streamPopupAddsAndRemovesChannelOnceEvenIfTappedAgain() {
+        Channel c = Ui.channelOf(video("42", false));
+        List<Sheet.Row> rows = new ArrayList<>();
+        Ui.addGroupsRow(rows, null, store, new Channel());
+        assertTrue(rows.isEmpty());
+        Ui.addGroupsRow(rows, null, store, c);
+        assertEquals("📁  Groups", rows.get(0).title);
+        store.addGroup("Music");
+        int[] changes = {0};
+        Runnable update = () -> changes[0]++;
+        Sheet.Row add = Ui.membershipRow(store, c, store.groups().get(0), 0, update);
+        assertEquals("☐  Music", add.title);
+        add.action.run();
+        add.action.run();
+        assertEquals(1, changes[0]);
+        assertTrue(store.isFollowed(c));
+        assertEquals(Arrays.asList("Music"), store.groupsOf(c));
+        Sheet.Row remove = Ui.membershipRow(store, c, store.groups().get(0), 1, update);
+        assertEquals("☑  Music", remove.title);
+        remove.action.run();
+        assertEquals(2, changes[0]);
+        assertTrue(store.groupsOf(c).isEmpty());
+        assertTrue(store.isFollowed(c));
+    }
+
+    @Test
+    public void groupEditsKeepOrderMembersAndFilterAndRejectConflicts() {
+        store.addGroup("Music");
+        store.addGroup("Dance");
+        Channel c = Ui.channelOf(video("42", true));
+        store.setInGroup("Music", c, true);
+        store.setGroupSort("Music", GroupSort.A_TO_Z);
+        store.setHomeFilter("group_music", Service.TWITCH);
+        assertFalse(store.renameGroup("Music", "  "));
+        assertFalse(store.renameGroup("Music", "Music"));
+        assertFalse(store.renameGroup("Music", " dance "));
+        assertTrue(store.renameGroup("Music", " MUSIC "));
+        assertTrue(store.renameGroup("MUSIC", " Jazz "));
+        assertEquals("Jazz", store.groups().get(0).name);
+        assertEquals(GroupSort.A_TO_Z, store.groups().get(0).sort);
+        assertEquals(Arrays.asList("Jazz"), store.groupsOf(c));
+        assertNull(store.homeFilter("group_music"));
+        assertEquals(Service.TWITCH, store.homeFilter("group_jazz"));
+        assertTrue(store.deleteGroup("Jazz"));
+        assertFalse(store.deleteGroup("Jazz"));
+        assertNull(store.homeFilter("group_jazz"));
+        assertTrue(store.isFollowed(c));
+        assertEquals("Dance", store.groups().get(0).name);
+    }
+
+    @Test
+    public void youtubeLiveProgressBelongsToTheCurrentBroadcastWithoutATimestamp() {
+        Video v = video("7", true);
+        v.service = Service.YOUTUBE;
+        store.save(v, 600_000L, 3_600_000L);
+        Channel c = liveChannel("7", 0);
+        c.service = Service.YOUTUBE;
+        c.liveVideoId = "8";
+        assertNull(store.liveProgressFor(c));
+        c.liveVideoId = "7";
+        assertEquals(600_000L, store.liveProgressFor(c).positionMs);
+    }
+
     private static Video video(String id, boolean live) {
         Video v = new Video();
         v.service = Service.TWITCH;

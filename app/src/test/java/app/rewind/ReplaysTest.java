@@ -9,11 +9,22 @@ import org.junit.Test;
 
 /**
  * Streams that don't save replays (Kick recordings off, YouTube rewinding off, or further back than YouTube keeps):
- * your place and the start are greyed out and say "Replay not available"; watching live still works.
+ * only reachable positions are offered. Watching live still works.
  */
 public class ReplaysTest {
     private static final long H = 3_600_000L;
     private static final long NOW = 1_800_000_000_000L;
+
+    @Test public void kickRecordingUsesSingleMetadataLookupAndCacheWriter() throws Exception {
+        String replay = Sources.main("Replays");
+        String recording = Sources.method(replay, "    static Video recording(");
+        assertTrue("Provider resolves the recording and channel together when the numeric id is missing",
+                recording.contains("c.numericId != 0"));
+        String check = Sources.method(replay, "    static Boolean saved(Service");
+        assertFalse("Channel lookup already records the policy", check.contains("rememberKick("));
+        String channel = Sources.method(Sources.main("KickProvider"), "    Channel channel(");
+        assertTrue("Only cache a second alias when it differs", channel.contains("!c.login.equalsIgnoreCase(slug)"));
+    }
 
     @Test
     public void notSavedMeansNoReplay() {
@@ -47,15 +58,137 @@ public class ReplaysTest {
         assertNull(YouTubeWeb.dvrIn("{\"isLiveContent\":true}")); // a page that doesn't say
     }
 
-    /** Greyed out where you choose your place or the start; watching live untouched; the same message everywhere. */
     @Test
-    public void choicesGreyOutAndSaySo() throws Exception {
+    public void liveMenusGreyOutUnreachableOptionsAndKeepPastPlayback() {
+        Video v = new Video();
+        v.live = true;
+        v.service = Service.YOUTUBE;
+        Store.Progress p = new Store.Progress();
+        p.positionMs = 3 * H;
+        p.durationMs = 4 * H;
+        java.util.List<Sheet.Row> rows = new java.util.ArrayList<>();
+        boolean[] watched = {false};
+        Runnable live = () -> watched[0] = true;
+        // DVR off even when the channel listing omitted the start time: popup stays with unavailable options greyed out.
+        Ui.replayRows(rows, null, v, p, false, NOW, live);
+        assertEquals(3, rows.size());
+        assertNull(rows.get(0).off);
+        rows.get(0).action.run();
+        assertTrue(watched[0]);
+        assertEquals("▶  Resume", rows.get(1).title);
+        assertEquals(Replays.NOT_AVAILABLE, rows.get(1).off);
+        assertEquals("⏮  Watch from the start", rows.get(2).title);
+        assertEquals(Replays.NOT_AVAILABLE, rows.get(2).off);
+        rows.clear();
+        // 14 h YouTube live stream with DVR on: Resume (3 h in) enabled, Start (0) greyed out.
+        v.startedAt = NOW - 14 * H;
+        Ui.replayRows(rows, null, v, p, true, NOW, live);
+        assertEquals(3, rows.size());
+        assertNull(rows.get(0).off);
+        assertEquals("▶  Resume", rows.get(1).title);
+        assertNull(rows.get(1).off);
+        assertEquals("⏮  Watch from the start", rows.get(2).title);
+        assertEquals(Replays.NOT_AVAILABLE, rows.get(2).off);
+        rows.clear();
+        // Kick VOD off: Watch live enabled, Resume and Watch from the start greyed out.
+        v.service = Service.KICK;
+        Ui.replayRows(rows, null, v, p, false, NOW, live);
+        assertEquals(3, rows.size());
+        assertNull(rows.get(0).off);
+        assertEquals(Replays.NOT_AVAILABLE, rows.get(1).off);
+        assertEquals(Replays.NOT_AVAILABLE, rows.get(2).off);
+        rows.clear();
+        // Past recording: both enabled regardless of live replay flag.
+        v.live = false;
+        Ui.replayRows(rows, null, v, p, false, NOW, live);
+        assertEquals(2, rows.size());
+        assertEquals("▶  Resume", rows.get(0).title);
+        assertNull(rows.get(0).off);
+        assertEquals("⏮  Start from the beginning", rows.get(1).title);
+        assertNull(rows.get(1).off);
+    }
+
+    @Test
+    public void nonContinuableLiveStreamsHideTileProgressBarAndBadge() {
+        Video v = new Video();
+        v.service = Service.YOUTUBE;
+        v.live = true;
+        v.startedAt = NOW - 14 * H;
+        Store.Progress p = new Store.Progress();
+        p.live = true;
+        p.positionMs = H; // 13 h behind live -> outside 12 h window
+        p.durationMs = 14 * H;
+        // DVR off -> no progress bar
+        assertEquals(0f, Ui.tileProgress(v, p, false, NOW), 0f);
+        // DVR on, spot > 12 h behind -> no progress bar
+        assertEquals(0f, Ui.tileProgress(v, p, true, NOW), 0f);
+        // DVR on, spot 3 h in (11 h behind) -> shows progress bar
+        p.positionMs = 3 * H;
+        assertTrue(Ui.tileProgress(v, p, true, NOW) > 0f);
+        // Service without live recordings (Odysee) -> no progress bar or badge
+        v.service = Service.ODYSEE;
+        assertEquals(0f, Ui.tileProgress(v, p), 0f);
+        assertFalse(Ui.tileStarted(v, p));
+        // Past stream keeps its progress bar and badge
+        v.live = false;
+        p.live = false;
+        assertTrue(Ui.tileProgress(v, p) > 0f);
+        assertTrue(Ui.tileStarted(v, p));
+    }
+
+    @Test
+    public void nonRewindableLiveChannelsCannotRewindAndMissingStartOpensAsLive() {
+        Channel kick = new Channel();
+        kick.service = Service.KICK;
+        kick.live = true;
+        kick.hasPastStreams = false;
+        assertFalse(Replays.canRewind(kick));
+        kick.hasPastStreams = true;
+        assertTrue(Replays.canRewind(kick));
+        kick.live = false;
+        assertFalse(Replays.canRewind(kick));
+        Channel odysee = new Channel();
+        odysee.service = Service.ODYSEE;
+        odysee.live = true;
+        assertFalse(Replays.canRewind(odysee));
+
+        Video yt = new Video();
+        yt.service = Service.YOUTUBE;
+        yt.live = true;
+        yt.startedAt = 0;
+        assertTrue(Ui.openAsLiveChannel(yt, true));
+        yt.startedAt = NOW - 2 * H;
+        assertTrue(Ui.openAsLiveChannel(yt, false));
+        assertFalse(Ui.openAsLiveChannel(yt, true));
+        assertFalse(Ui.openAsLiveChannel(yt, null));
+
+        // 14 h YouTube live stream with DVR on: start (0) is outside the 12 h window, 3 h in is reachable.
+        yt.startedAt = NOW - 14 * H;
+        assertFalse(Replays.canPlay(yt, true, 0, NOW));
+        assertTrue(Replays.canPlay(yt, true, 3 * H, NOW));
+
+        // YouTube live options wait for a confirmed DVR recording before offering "Watch from the start".
+        Channel ytCh = new Channel();
+        ytCh.service = Service.YOUTUBE;
+        ytCh.live = true;
+        ytCh.liveVideoId = "testLiveId";
+        assertFalse(Replays.canStart(ytCh, null));
+        Video ytRec = new Video();
+        ytRec.service = Service.YOUTUBE;
+        ytRec.id = "testLiveId";
+        ytRec.live = true;
+        ytRec.startedAt = System.currentTimeMillis() - H;
+        assertTrue(Replays.canStart(ytCh, ytRec));
+    }
+
+    @Test
+    public void bothMenusCheckBeforeOfferingActions() throws Exception {
         String ui = DriftTest.src("Ui.java");
-        assertTrue(ui.contains("rows.add(new Sheet.Row(\"🔴  Watch live\", \"Where the stream is now\", live, false));"));
-        assertTrue(ui.contains("rows.add(replayRow(resumeRow(a, v, p, null), off[0]));"));
-        assertTrue(ui.contains("rows.add(replayRow(startOverRow(a, v, null), off[1]));"));
-        assertTrue(ui.contains("if (p != null && p.resumable()) rows.add(replayRow(resumeRow(a, v, p, null), off[0]));")); // a card's options too
-        assertEquals(2, ui.split("checkReplay\\(s, v, ", -1).length - 1);
+        for (String method : new String[]{"    static void videoOptions(", "    private static void liveChoices("}) {
+            String code = Sources.method(ui, method);
+            assertTrue(code.contains("withReplay("));
+            assertTrue(code.indexOf("withReplay(") < code.indexOf("replayRows("));
+        }
         assertTrue(ui.contains("final Video v = Replays.recording(c, 0);"));
         assertTrue(DriftTest.src("LiveScrub.java").contains("final Video v = Replays.recording(ch, at);"));
         String sheet = DriftTest.src("Sheet.java");

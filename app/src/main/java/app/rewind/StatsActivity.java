@@ -6,41 +6,37 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 /** How much you've watched: totals, streaks, the last two weeks, services, channels, categories, hours. */
 public class StatsActivity extends Activity {
     private LinearLayout col;
-    private ScrollView scroll;
-    /** Holds focus while reading (the charts have nothing to focus). */
-    private View reading;
+    private SideBar side;
+    private String shownDay;
+    private long watched, bytes;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         Provider.init(this);
         Ui.fullScreenBg(this);
-        scroll = new ScrollView(this);
-        scroll.setVerticalScrollBarEnabled(false);
         col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(Ui.dp(this, 48), Ui.dp(this, 24), Ui.dp(this, 48), Ui.dp(this, 40));
-        scroll.addView(col);
-        setContentView(scroll);
+        side = SideBar.secondary(this, this::build);
+        side.readingPage(col);
         build();
     }
 
     private void build() {
+        Stats.sampleData();
+        String today = Stats.day(System.currentTimeMillis());
+        if (today.equals(shownDay) && watched == Stats.get("total") && bytes == Stats.get("net:total")) return;
         col.removeAllViews();
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
         head.addView(Ui.title(this, "Your stats"), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         col.addView(head); // resetting is in Settings → History & storage
-        reading = new View(this);
-        reading.setFocusable(true);
-        col.addView(reading, new LinearLayout.LayoutParams(1, 1));
-
         // The same pieces, in the same order, as the Stats tab of the phone & computer page.
         boolean first = true;
         for (Stats.Block k : Stats.blocks()) {
@@ -65,8 +61,9 @@ public class StatsActivity extends Activity {
             }
             first = false;
         }
-        reading.requestFocus();
-        scroll.post(() -> scroll.scrollTo(0, 0));
+        shownDay = today;
+        watched = Stats.get("total");
+        bytes = Stats.get("net:total");
     }
 
     private void heading(String t) {
@@ -174,23 +171,6 @@ public class StatsActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(android.view.KeyEvent e) {
-        if (Sheet.key(this, e)) return true;
-        int k = e.getKeyCode();
-        if (e.getAction() == android.view.KeyEvent.ACTION_DOWN && (k == android.view.KeyEvent.KEYCODE_DPAD_DOWN || k == android.view.KeyEvent.KEYCODE_DPAD_UP)) {
-            // Mostly charts with nothing to focus: scroll the page when focus has nowhere to go.
-            View f = getCurrentFocus();
-            View next = f == null ? null : f.focusSearch(k == android.view.KeyEvent.KEYCODE_DPAD_DOWN ? View.FOCUS_DOWN : View.FOCUS_UP);
-            if (next == null || !scroll.getGlobalVisibleRect(new android.graphics.Rect()) || !isShown(next)) {
-                scroll.smoothScrollBy(0, (k == android.view.KeyEvent.KEYCODE_DPAD_DOWN ? 1 : -1) * Ui.dp(this, 220));
-                return true;
-            }
-        }
-        return super.dispatchKeyEvent(e);
-    }
-
-    /** Is the view (to receive focus) on screen? Otherwise scroll first. */
-    private boolean isShown(View v) {
-        android.graphics.Rect r = new android.graphics.Rect();
-        return v.getGlobalVisibleRect(r) && r.height() >= v.getHeight() / 2;
+        return Sheet.key(this, e) || side.secondaryKey(e) || super.dispatchKeyEvent(e);
     }
 }

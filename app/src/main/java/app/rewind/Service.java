@@ -41,6 +41,19 @@ enum Service {
         return this == KICK || this == RUMBLE || this == TWITCH || this == YOUTUBE;
     }
 
+    /** Short glyph shown inside the compact colored service icon badge. */
+    String iconGlyph() {
+        switch (this) {
+            case YOUTUBE: return "▶";
+            case KICK: return "K";
+            case TWITCH: return "T";
+            case RUMBLE: return "R";
+            case ODYSEE: return "O";
+            case VAUGHN: return "V";
+            default: return "B";
+        }
+    }
+
     static Service of(String name) {
         Service s = tryOf(name);
         return s != null ? s : KICK;

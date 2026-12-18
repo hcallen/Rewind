@@ -53,7 +53,7 @@ public class MultiBadgeTest {
         assertFalse(MultiView.atBottom(new int[]{0, 270, 720, 405}, screen)); // side by side, letterboxed in the middle
         assertFalse(MultiView.atBottom(new int[]{0, 540, 1440, 540}, 0)); // not laid out yet
         String mv = DriftTest.src("MultiView.java");
-        assertTrue(mv.contains("hint.bringToFront();\n        liftBars();")); // shown
+        assertTrue(mv.contains("hint.setVisibility(View.VISIBLE);\n        liftBars();")); // shown
         assertTrue(mv.contains("p.badge.setVisibility(View.GONE);\n        liftBars();")); // gone
         assertTrue(mv.contains("liftBars(); // the panes' sizes are known now\n        placePanels(r);")); // and at every layout
         assertTrue(DriftTest.src("StreamHealth.java").contains("bars = Math.max(bars, reach(bar));")); // panels clear the lifted bar

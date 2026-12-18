@@ -106,12 +106,13 @@ final class YouTubeProvider extends Provider {
     Video liveRecording(Channel c) throws IOException {
         Channel fresh = c.liveVideoId.isEmpty() ? channel(c.id) : c;
         if (!fresh.live || fresh.liveVideoId.isEmpty()) return null;
+        if (!Boolean.TRUE.equals(YouTubeWeb.liveDvr(fresh.liveVideoId))) return null;
         Video v = new Video();
         v.service = Service.YOUTUBE;
         v.id = fresh.liveVideoId;
         v.title = fresh.liveTitle;
         v.live = true;
-        v.startedAt = fresh.liveStartedAt > 0 ? fresh.liveStartedAt : YouTubeWeb.liveStartedAt(fresh.liveVideoId);
+        v.startedAt = fresh.liveStartedAt > 0 ? fresh.liveStartedAt : YouTubeWeb.knownStartedAt(fresh.liveVideoId);
         v.durationMs = v.startedAt > 0 ? System.currentTimeMillis() - v.startedAt : 0;
         v.thumb = fresh.liveThumb;
         return v.by(fresh);

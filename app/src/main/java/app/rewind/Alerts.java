@@ -100,7 +100,7 @@ final class Alerts {
         box.setPadding(p, p, p, p);
         LinearLayout top = new LinearLayout(ctx);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(Ui.serviceChip(ctx, c.service, 12));
+        top.addView(ServiceIcons.badge(ctx, c.service, 22, false));
         TextView name = Ui.text(ctx, "  🔴 " + I18n.f("%s is live", c.name), 16, Ui.TEXT, true);
         top.addView(name);
         box.addView(top);

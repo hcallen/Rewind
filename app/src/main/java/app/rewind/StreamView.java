@@ -393,9 +393,9 @@ abstract class StreamView {
             moreLiveRows(rows);
             rows.add(audioOnlyRow(this::audioOnlyOn));
             if (!several() && channel.live && behindFromPause() > 8000) rows.add(new Sheet.Row("🔴  Jump to live", "The stream is still live: go to where it is now", this::playAtLive, false));
-            if (channel.live && channel.service.liveRecordings()) rows.add(new Sheet.Row("⏮  Watch from the start", "The stream so far, saved as you go", this::watchFromStart, false));
+            if (Replays.canStart(channel, liveRec)) rows.add(new Sheet.Row("⏮  Watch from the start", "The stream so far, saved as you go", this::watchFromStart, false));
             if (channel.live && channel.service.liveChat()) rows.add(chatMenu.row(true));
-            boolean fol = store.isFollowed(channel);
+            boolean fol = Ui.addGroupsRow(rows, a, store, channel);
             rows.add(new Sheet.Row(fol ? "★  Unfollow" : "☆  Follow", null, () -> {
                 Channel c = channel();
                 if (store.isFollowed(c)) store.unfollow(c);
@@ -406,7 +406,7 @@ abstract class StreamView {
             rows.add(phoneRow(null));
             rows.add(health().row(a, backTo(true, "📊")));
             if (!several()) rows.add(sleepRow(a, backTo(true, "🌙")));
-        }));
+        })).options(this::reopenMenu);
     }
 
     /** Rows only this player's live streams have (YouTube's closed captions). */
@@ -528,6 +528,8 @@ abstract class StreamView {
     final void saveLive() {
         if (handedOff || !leads()) return;
         if (video() != null || liveRec == null || livePlayStartMs == 0) return;
+        Channel ch = channel();
+        if (ch != null && !Replays.canRewind(ch)) return;
         if (android.os.SystemClock.uptimeMillis() - livePlayStartMs < 5_000) return;
         long dur, pos;
         long[] own = playerLiveSpot(liveRec.startedAt > 0);
@@ -667,7 +669,7 @@ abstract class StreamView {
     /** It has a timeline to move through: a past stream, a recording, or a live stream that can be rewound. */
     final boolean canSeek() {
         Channel c = channel();
-        return video() != null || (c != null && c.live && c.service.liveRecordings() && c.liveStartedAt > 0);
+        return video() != null || (Replays.canRewind(c) && c.liveStartedAt > 0);
     }
 
     /** Goes to where the stream is now, for a live stream that's behind; null when it's at live or not live. */
@@ -1163,7 +1165,9 @@ abstract class StreamView {
             "⏮", // Watch from the start / Start from the beginning
             "📑", // Bookmarks
             "🎬", "🔥", "🔁", "⏳", // Clips, Hype moments, Most replayed (and while they load)
-            "☆", "★", // Follow / Unfollow
+            "☆", // Follow
+            "📁", // Groups
+            "★", // Unfollow
             "🎞", // Past streams
             "👤", // The channel
             "🎧", // Audio only
@@ -1185,6 +1189,7 @@ abstract class StreamView {
         host.topRows(this, rows);
         List<Sheet.Row> mine = new java.util.ArrayList<>();
         own.accept(mine);
+        if (!menuLive && video() != null) Ui.addGroupsRow(mine, a, store, Ui.channelOf(video()));
         mostUsedFirst(mine);
         rows.addAll(mine);
         host.bottomRows(this, rows);
@@ -1206,6 +1211,8 @@ abstract class StreamView {
             if (!closed.getAsBoolean()) hold.run();
         };
         g.off = r.off;
+        g.service = r.service;
+        g.live = r.live;
         return g;
     }
 

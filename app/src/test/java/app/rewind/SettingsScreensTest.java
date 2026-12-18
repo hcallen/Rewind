@@ -137,6 +137,15 @@ public class SettingsScreensTest {
         assertTrue(Sources.method(stats, "    static String pageHtml() {").contains("blocks()"));
     }
 
+    @Test public void statsRefreshSamplesBeforeCheckingIfRedrawIsNeeded() throws Exception {
+        String tv = Sources.method(Sources.main("StatsActivity"), "private void build() {");
+        int sample = tv.indexOf("Stats.sampleData()");
+        assertTrue(sample >= 0 && sample < tv.indexOf("Stats.get(\"net:total\")"));
+        String stats = Sources.main("Stats");
+        assertFalse(Sources.method(stats, "static List<Block> blocks()").contains("sampleData()"));
+        assertTrue(Sources.method(stats, "static String pageHtml()").contains("sampleData()"));
+    }
+
     // ---------------- stats ----------------
 
     /** A total kept under a name that isn't a service (one since removed) used to be drawn as a Kick bar on the TV. */

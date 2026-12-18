@@ -121,7 +121,8 @@ public class DriftTest {
         assertEquals(1, count(ui, "\"⏮  Start from the beginning\""));
         assertFalse(ui.contains("Play from the beginning"));
         // Resume always comes first.
-        String video = ui.substring(ui.indexOf("static void videoOptions("));
+        String video = Sources.method(ui, "    static void replayRows(");
+        assertTrue(video.contains("resumeRow("));
         assertTrue(video.indexOf("resumeRow(") < video.indexOf("startOverRow("));
     }
 

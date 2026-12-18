@@ -49,7 +49,7 @@ final class SeekBar extends LinearLayout {
 
         top = new LinearLayout(c);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(Ui.serviceChip(c, v.service, 11));
+        top.addView(ServiceIcons.badge(c, v.service, 22, false));
         state = Ui.text(c, "", 14, Ui.ACCENT, true);
         state.setPadding(Ui.dp(c, 10), 0, 0, 0);
         top.addView(state);

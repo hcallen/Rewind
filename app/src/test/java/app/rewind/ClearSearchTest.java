@@ -1,5 +1,6 @@
 package app.rewind;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -25,22 +26,92 @@ public class ClearSearchTest {
         assertTrue(at > 0);
         String body = s.substring(at, s.indexOf("\n    }\n", at));
         for (String step : new String[]{"field.setText(\"\")", "followingOnly = false", "store.setCategoryFollowingOnly(false)",
-                "selectedCat = null", "setFilter(null, false)"})
+                "selectedCat = null", "setFilter(null)"})
             assertTrue(step, body.contains(step));
-        assertTrue(s.contains("Ui.button(this, \"Clear\", Icons.CLEAR)"));
+        assertTrue(s.contains("clearBtn = button(Icons.CLEAR)"));
         // The search box shows when it has focus (it had no outline), drawn like every other text box.
         assertTrue(s.contains("field.setBackground(Ui.fieldBg(this, Ui.CARD, 2))"));
         for (String f : new String[]{"SettingsActivity.java", "Sheet.java", "SearchActivity.java"})
             assertTrue(f, !DriftTest.src(f).contains("bg.addState(new int[]{android.R.attr.state_focused}, f);"));
     }
 
-    /** A menu with a search box: Clear shows with a search term or a filter other than the first (all); not for spaces alone. */
+    @Test public void categoryPillHidesForTypedQueriesAndUnavailableCategories() {
+        java.util.List<String> none = java.util.Collections.emptyList();
+        java.util.List<String> music = java.util.Collections.singletonList("Music");
+        assertFalse(SearchActivity.categoryVisible("", none, null));
+        assertTrue(SearchActivity.categoryVisible("", none, "Music"));
+        assertTrue(SearchActivity.categoryVisible("", music, null));
+        assertFalse(SearchActivity.categoryVisible("jazz", music, "Music"));
+    }
+
+    @Test public void steppingUpFromResultsFocusesFirstVisibleActiveFilterOrSearch() {
+        assertEquals(-1, SearchActivity.topTargetIndex(
+                new boolean[]{true, true, true, true}, new boolean[]{false, false, false, false}));
+        assertEquals(2, SearchActivity.topTargetIndex(
+                new boolean[]{false, true, true, true}, new boolean[]{true, false, true, true}));
+        assertEquals(0, SearchActivity.topTargetIndex(
+                new boolean[]{true, true}, new boolean[]{true, true}));
+    }
+
+    @Test public void randomPillIsAlwaysLastOnSearchAndGroups() throws Exception {
+        String search = DriftTest.src("SearchActivity.java");
+        int randomAt = search.indexOf("randomBtn = button(");
+        assertTrue(randomAt > 0);
+        for (String earlier : new String[]{"serviceBtn = button(", "categoryBtn = button(", "followBtn = button(",
+                "langBtn = button(", "clearBtn = button(", "recentBtn = button(", "TextView refresh = button("}) {
+            int at = search.indexOf(earlier);
+            assertTrue(earlier, at > 0 && at < randomAt);
+        }
+        String bar = DriftTest.src("GroupBar.java");
+        int groupRandom = bar.indexOf("\"🎲\"");
+        assertTrue(groupRandom > bar.indexOf("\"⇅\""));
+        assertTrue(groupRandom > bar.indexOf("\"✎\""));
+        assertTrue(groupRandom > bar.indexOf("\"▦\""));
+    }
+
+    /** A menu with a search box: Clear shows with a search term or an active filter; not for spaces alone. */
     @Test
     public void menuClearShowsOnlyWithSomethingToClear() {
         assertFalse(Sheet.clearable(0, ""));
         assertFalse(Sheet.clearable(0, "   "));
         assertTrue(Sheet.clearable(0, "xqc"));
         assertTrue(Sheet.clearable(2, ""));
+        assertFalse(Sheet.clearable(false, ""));
+        assertTrue(Sheet.clearable(true, ""));
+    }
+
+    /** Player Add stream / Change stream group filter matches only channels and past streams in the selected group. */
+    @Test
+    public void playerPickerGroupFilterMatchesGroupMembersOnly() {
+        Channel inCh = new Channel(), outCh = new Channel();
+        inCh.service = Service.YOUTUBE; inCh.id = "uc1"; inCh.name = "Lofi";
+        outCh.service = Service.KICK; outCh.id = "k9"; outCh.name = "Other";
+        Store.Group g = new Store.Group();
+        g.name = "Relax";
+        g.keys = new java.util.ArrayList<>(java.util.Collections.singletonList(LiveState.key(inCh)));
+        assertTrue(MultiView.inGroup(null, inCh));
+        assertTrue(MultiView.inGroup(null, outCh));
+        assertTrue(MultiView.inGroup(g, inCh));
+        assertFalse(MultiView.inGroup(g, outCh));
+        Video inVid = new Video(), outVid = new Video();
+        inVid.service = Service.YOUTUBE; inVid.channelId = "uc1"; inVid.channelLogin = "uc1";
+        outVid.service = Service.KICK; outVid.channelId = "k9"; outVid.channelLogin = "k9";
+        assertTrue(MultiView.inGroup(g, inVid));
+        assertFalse(MultiView.inGroup(g, outVid));
+    }
+
+    /** Every filter bar across Home, Groups, Search, and Sheet menus uses collapsible icon pills. */
+    @Test
+    public void allFilterBarsUseCollapsiblePills() throws Exception {
+        String main = DriftTest.src("MainActivity.java");
+        assertTrue(main.contains("GroupBar.iconPill(this, Icons.TV)"));
+        assertFalse(main.contains("GroupBar.serviceFilterPill("));
+        String mv = DriftTest.src("MultiView.java");
+        assertTrue(mv.contains(".filters(pickerFilters("));
+        assertFalse(mv.contains(".chips("));
+        String ui = DriftTest.src("Ui.java");
+        assertTrue(ui.contains(".filters("));
+        assertFalse(ui.contains(".chips("));
     }
 
     /** The menu's Clear empties the box and goes back to the first filter, telling the menu's owner so its list follows. */

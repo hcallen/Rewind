@@ -33,6 +33,15 @@ public class MenuOrderTest {
                 "🔤  Closed captions", "🌙  Sleep timer", "📱  Open on your phone", "📊  Stream health", "✓  Mark as watched and close"), titles(rows));
     }
 
+    @Test
+    public void unfollowImmediatelyFollowsGroupsInPlayerOptions() {
+        List<Sheet.Row> rows = new ArrayList<>();
+        for (String title : Arrays.asList("★  Unfollow", "🎞  Past streams", "📁  Groups", "💬  Chat"))
+            rows.add(new Sheet.Row(title, null, null, false));
+        StreamView.mostUsedFirst(rows);
+        assertEquals(Arrays.asList("💬  Chat", "📁  Groups", "★  Unfollow", "🎞  Past streams"), titles(rows));
+    }
+
     /** A live stream's rows, added in the players' old order, come out most used first; a row the order doesn't name goes last. */
     @Test
     public void liveRowsMostUsedFirst() {

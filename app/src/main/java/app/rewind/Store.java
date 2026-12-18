@@ -880,7 +880,10 @@ final class Store {
             boolean same = (!cid.isEmpty() && cid.equalsIgnoreCase(c.id)) || (!login.isEmpty() && login.equalsIgnoreCase(J.first(c.login, c.id)));
             if (!same) continue;
             long started = o.optLong("started");
-            boolean sameStream = started > 0 && c.liveStartedAt > 0 && Math.abs(started - c.liveStartedAt) <= 15 * 60_000L;
+            // A YouTube channel can carry several live videos, often without a start time on its listing.
+            boolean byId = c.service == Service.YOUTUBE && !c.liveVideoId.isEmpty();
+            if (byId && !e.key.equals(prefix + c.liveVideoId)) continue;
+            boolean sameStream = byId || started > 0 && c.liveStartedAt > 0 && Math.abs(started - c.liveStartedAt) <= 15 * 60_000L;
             // Another, earlier stream of this channel isn't the one on now.
             if (started > 0 && c.liveStartedAt > 0 && !sameStream) continue;
             Progress p = parse(o);
@@ -1453,6 +1456,7 @@ final class Store {
     // ---------------- follow groups ----------------
 
     static final class Group {
+        String sort = GroupSort.DEFAULT;
         String name = "";
         List<String> keys = new ArrayList<>();
     }
@@ -1465,6 +1469,8 @@ final class Store {
                 JSONObject o = a.getJSONObject(i);
                 Group g = new Group();
                 g.name = o.optString("name", "");
+                String sort = o.optString("sort");
+                if (GroupSort.ALL.contains(sort)) g.sort = sort;
                 JSONArray ks = o.optJSONArray("keys");
                 if (ks != null) for (int j = 0; j < ks.length(); j++) {
                     String k = ks.optString(j, "").toLowerCase(java.util.Locale.ROOT);
@@ -1497,57 +1503,97 @@ final class Store {
         }
     }
 
-    void deleteGroup(String name) {
+    boolean setGroupSort(String name, String sort) {
+        if (!GroupSort.ALL.contains(sort)) return false;
+        return updateGroup(name, g -> {
+            if (g.sort.equals(sort)) return false;
+            g.sort = sort;
+            return true;
+        });
+    }
+
+    static <T> void moveItem(List<T> items, int from, int to) {
+        items.add(to, items.remove(from));
+    }
+
+    boolean moveGroupMember(String name, Channel source, Channel destination) {
+        return updateGroup(name, g -> {
+            if (!GroupSort.OWN.equals(g.sort)) return false;
+            int from = g.keys.indexOf(LiveState.key(source)), to = g.keys.indexOf(LiveState.key(destination));
+            if (from < 0 || to < 0 || from == to) return false;
+            moveItem(g.keys, from, to);
+            return true;
+        });
+    }
+
+    private boolean updateGroup(String name, java.util.function.Predicate<Group> edit) {
         synchronized (WRITE_LOCK) {
             List<Group> all = groups();
-            all.removeIf(g -> g.name.equalsIgnoreCase(name));
-            writeGroups(all);
+            for (Group g : all) {
+                if (!g.name.equalsIgnoreCase(name)) continue;
+                if (!edit.test(g)) return false;
+                writeGroups(all);
+                return true;
+            }
+            return false;
         }
     }
 
-    boolean inGroup(String groupName, Channel c) {
-        String k = c.key().toLowerCase(java.util.Locale.ROOT);
-        for (Group g : groups()) if (g.name.equalsIgnoreCase(groupName)) return g.keys.contains(k);
-        return false;
+    static String groupFilterKey(String name) {
+        return "group_" + name.toLowerCase(java.util.Locale.ROOT);
     }
 
-    boolean toggleGroup(String groupName, Channel c) {
+    boolean renameGroup(String name, String to) {
+        String next = to.trim();
+        if (next.isEmpty()) return false;
         synchronized (WRITE_LOCK) {
-            String k = c.key().toLowerCase(java.util.Locale.ROOT);
             List<Group> all = groups();
-            boolean added = false;
+            Group target = null;
             for (Group g : all) {
-                if (!g.name.equalsIgnoreCase(groupName)) continue;
-                if (g.keys.contains(k)) g.keys.remove(k);
-                else {
-                    g.keys.add(k);
-                    added = true;
-                }
-                break;
+                if (g.name.equalsIgnoreCase(name)) target = g;
+                else if (g.name.equalsIgnoreCase(next)) return false;
             }
+            if (target == null || target.name.equals(next)) return false;
+            moveGroupFilter(target.name, next);
+            target.name = next;
             writeGroups(all);
-            if (added && !isFollowed(c)) follow(c);
-            return added;
+            return true;
         }
     }
 
-    void setInGroup(String groupName, Channel c, boolean in) {
+    private void moveGroupFilter(String name, String to) {
+        String key = "filter_" + groupFilterKey(name);
+        if (name.equalsIgnoreCase(to) || !settings.contains(key)) return;
+        SharedPreferences.Editor e = settings.edit().remove(key);
+        if (to != null) e.putString("filter_" + groupFilterKey(to), settings.getString(key, ""));
+        e.apply();
+    }
+
+    boolean deleteGroup(String name) {
+        synchronized (WRITE_LOCK) {
+            List<Group> all = groups();
+            if (!all.removeIf(g -> g.name.equalsIgnoreCase(name))) return false;
+            moveGroupFilter(name, null);
+            writeGroups(all);
+            return true;
+        }
+    }
+
+    boolean setInGroup(String groupName, Channel c, boolean in) {
         synchronized (WRITE_LOCK) {
             String k = c.key().toLowerCase(java.util.Locale.ROOT);
             List<Group> all = groups();
-            boolean changed = false;
             for (Group g : all) {
                 if (!g.name.equalsIgnoreCase(groupName)) continue;
-                if (in && !g.keys.contains(k)) {
-                    g.keys.add(k);
-                    changed = true;
-                } else if (!in && g.keys.remove(k)) {
-                    changed = true;
+                boolean changed = in ? !g.keys.contains(k) && g.keys.add(k) : g.keys.remove(k);
+                if (changed) writeGroups(all);
+                if (in && !isFollowed(c)) {
+                    follow(c);
+                    return true;
                 }
-                break;
+                return changed;
             }
-            if (changed) writeGroups(all);
-            if (in && !isFollowed(c)) follow(c);
+            return false;
         }
     }
 
@@ -1564,6 +1610,7 @@ final class Store {
             for (Group g : list) {
                 JSONObject o = new JSONObject();
                 o.put("name", g.name);
+                if (!GroupSort.DEFAULT.equals(g.sort)) o.put("sort", g.sort);
                 JSONArray ks = new JSONArray();
                 for (String k : g.keys) ks.put(k);
                 o.put("keys", ks);

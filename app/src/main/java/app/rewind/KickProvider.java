@@ -151,6 +151,8 @@ final class KickProvider extends Provider {
         Channel c = basics(o);
         c.followers = J.parseLong(o.opt("followers_count"));
         c.hasPastStreams = o.optBoolean("vod_enabled", true);
+        Replays.rememberKick(slug, c.hasPastStreams);
+        if (!c.login.equalsIgnoreCase(slug)) Replays.rememberKick(c.login, c.hasPastStreams);
         JSONObject u = o.optJSONObject("user");
         if (u != null) c.bio = J.str(u, "bio");
         JSONObject ls = o.optJSONObject("livestream");
@@ -205,10 +207,17 @@ final class KickProvider extends Provider {
 
     @Override
     Video liveRecording(Channel ch) throws IOException {
+        if (!ch.hasPastStreams) return null;
         JSONObject o = Http.getJsonObject("https://web.kick.com/api/v1/channels/" + Http.enc(ch.id) + "/livestream");
         JSONObject data = o.optJSONObject("data");
         JSONObject ls = data == null ? null : data.optJSONObject("livestream");
         if (ls == null || J.str(ls, "id").isEmpty()) return null;
+        long numeric = ch.numericId;
+        if (numeric == 0) {
+            Channel fresh = channel(ch.id);
+            if (!fresh.hasPastStreams) return null;
+            numeric = fresh.numericId;
+        }
         Video v = new Video();
         v.service = Service.KICK;
         v.id = J.str(ls, "id");
@@ -219,8 +228,6 @@ final class KickProvider extends Provider {
         if (cat != null) v.category = J.str(cat, "name");
         JSONObject th = ls.optJSONObject("thumbnail");
         if (th != null) v.thumb = J.str(th, "src");
-        long numeric = ch.numericId;
-        if (numeric == 0) numeric = channel(ch.id).numericId;
         fill(v, ch, numeric);
         v.live = true;
         return v;

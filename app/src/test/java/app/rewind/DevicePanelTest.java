@@ -151,14 +151,14 @@ public class DevicePanelTest {
         assertEquals("\u0001round:" + url + "\u0002  Kick", StreamHealth.who("Moon Lofi", url, Service.KICK, "")); // no site icon: its name
         assertEquals("Moon Lofi  \u0001" + site + "\u0002", StreamHealth.who("Moon Lofi", "", Service.KICK, site)); // no picture (yet): the name
         assertEquals("Moon Lofi · Kick", StreamHealth.who("Moon Lofi", "", Service.KICK, ""));
-        // each service's own site icon (Vaughn's site doesn't hand it out: its name instead)
+        // each service's own site icon
         assertEquals("https://kick.com/favicon.ico", SiteLinks.favicon(Service.KICK));
         assertEquals("https://www.twitch.tv/favicon.ico", SiteLinks.favicon(Service.TWITCH));
         assertEquals("https://www.youtube.com/favicon.ico", SiteLinks.favicon(Service.YOUTUBE));
-        assertEquals("https://rumble.com/favicon.ico", SiteLinks.favicon(Service.RUMBLE));
+        assertEquals("https://rumble.com/i/favicon-v4.png", SiteLinks.favicon(Service.RUMBLE));
         assertEquals("https://odysee.com/public/favicon_128.png", SiteLinks.favicon(Service.ODYSEE));
         assertEquals("https://www.bitchute.com/static/icons/favicon-96x96.png", SiteLinks.favicon(Service.BITCHUTE));
-        assertEquals("", SiteLinks.favicon(Service.VAUGHN));
+        assertEquals("https://cdn.vaughnsoft.net/img/vl_favicon_128.png", SiteLinks.favicon(Service.VAUGHN));
         String sv = DriftTest.src("StreamView.java");
         assertTrue(sv.contains("return StreamHealth.who(name(), picture(), service(), loaded(SiteLinks.favicon(service())));"));
         assertTrue(sv.contains("if (host.count() <= 1) return \"\";")); // one stream: no name line

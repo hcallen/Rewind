@@ -2191,7 +2191,7 @@ final class WebStream extends StreamView {
                 positionTrusted = false; // keep the watched mark
                 finish();
             }, false));
-        })).onClose(this::scheduleHide);
+        })).options(this::reopenMenu).onClose(this::scheduleHide);
     }
 
     // ---------------- a page that waits for a click ----------------

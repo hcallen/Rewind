@@ -6,14 +6,14 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 
 | | |
 |---|---|
-| ![Watch together in Live now and the Relax follow group](docs/screenshots/home.jpg) | ![Options over two streams, in sections: Streams (add, change, full screen, remove), then This stream](docs/screenshots/multiview-options.jpg) |
-| **Home:** Live now and your follow groups, each with **Watch together** | **Multi-view options (`Hold OK` / `Menu`):** grouped into Streams, This stream and All streams |
+| ![Live now and the Relax group with Multi-view selected](docs/screenshots/home.jpg) | ![Options over two streams, in sections: Streams (add, change, full screen, remove), then This stream](docs/screenshots/multiview-options.jpg) |
+| **Home:** Live now and your follow groups with **Multi-view** | **Multi-view options (`Hold OK` / `Menu`):** grouped into Streams, This stream and All streams |
 | ![Multi-view grid: four live streams at once](docs/screenshots/multiview.jpg) | ![Multi-view focus layout: one large stream with three beside it](docs/screenshots/multiview-focus.jpg) |
 | **Multi-view:** up to four streams at once; steer the sound with `◀ ▲ ▼ ▶` | **Focus layout:** one large stream with the rest beside it |
 | ![Adding a stream right over a full-screen live stream: followed live channels first, search and service filters](docs/screenshots/add-stream.jpg) | ![Live stream options: add stream, change stream, quality, closed captions, audio only and watch from the start](docs/screenshots/live-options.jpg) |
 | **Add stream:** followed live channels first, or search any streamer | **Live options:** add or change a stream, quality, captions, audio only and watch from the start |
-| ![Search: chess channels from BitChute, Kick, Odysee, Rumble, Twitch, Vaughn and YouTube in one list](docs/screenshots/search.jpg) | ![A channel page: live now, follow, groups and hide, and past streams](docs/screenshots/channel.jpg) |
-| **Search:** channels from every service in one list | **Channel page:** live now, follow, groups and past streams |
+| ![Search with the service dropdown open above live music and space streams](docs/screenshots/search.jpg) | ![A channel page: live now, follow, groups and hide, and past streams](docs/screenshots/channel.jpg) |
+| **Search:** filter by service or show only channels you follow | **Channel page:** live now, follow, groups and past streams |
 | ![Live streams settings with When a live stream ends selected](docs/screenshots/live-streams.jpg) | ![The phone & computer page: type or send links, Watch later and a remote D-pad, with the TV's settings sections in the menu](docs/screenshots/web.jpg) |
 | **Live streams** lets you choose what happens when a stream ends. | **Companion page:** send links, Watch later, a remote and the sleep timer |
 | ![Chat settings: chat stats, their history and which stats to show](docs/screenshots/settings.jpg) | ![Your stats: watch time, sessions, streaks and the last two weeks by service](docs/screenshots/stats.jpg) |
@@ -49,7 +49,12 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 ### Finding things
 - **Home screen:** Live now, past streams, follow groups and line-ups, in any order.
 - **Search:** channels on all seven services, and live streams by category or language.
-- **Follow groups:** sort channels into your own lists.
+- **Service icons:** spot each channel’s service on the TV and companion page.
+- **Groups:** create and edit groups from the left menu. Hold OK on a stream to add or remove its channel.
+- **Group controls:** sort by live start time, viewers, watch history, name or a custom order. Pick a random stream or watch two to four live channels together.
+- **Filters:** highlight an icon to see its label, then press OK to open the choices below it.
+- **Custom group order:** choose **Sort → Custom**. Press OK to pick up a channel, move it with ↑ or ↓, then press OK to place it.
+- **Settings:** press Left from the section list to open the main menu.
 - **Hide channels:** hold OK on a tile.
 
 ### Chat
@@ -69,7 +74,7 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 
 ### Made for a remote
 - **Key hints:** what each button does, on screen.
-- **Hold OK** for options, on a tile or while you watch.
+- **Hold OK** for options, on a tile or while you watch. Press **Back** to return one menu level. Back from the main options closes the pop-up.
 - **Clear pause:** a large pause symbol; live streams carry on from where you paused.
 - **Quick and steady:** live channels preloaded for fast switching, and frozen streams retried.
 - **Low memory mode:** lighter on older TVs and sticks.
