@@ -102,7 +102,7 @@ public class ProviderCheckTest {
         List<String> rest = ids("c", 40);
         Set<String> read = new HashSet<>();
         for (int check = 0; check < 3; check++) {
-            List<String> picked = yt.pick(new ArrayList<>(), rest);
+            List<String> picked = yt.pick(new ArrayList<>(), rest, new ArrayList<>());
             assertEquals(15, picked.size());
             assertEquals(15, new HashSet<>(picked).size());
             read.addAll(picked);
@@ -117,13 +117,13 @@ public class ProviderCheckTest {
         List<String> live = Arrays.asList("live1", "live2"), rest = ids("c", 30);
         Set<String> read = new HashSet<>();
         for (int check = 0; check < 3; check++) {
-            List<String> picked = yt.pick(live, rest);
+            List<String> picked = yt.pick(live, rest, new ArrayList<>());
             assertEquals(15, picked.size());
             assertEquals(live, picked.subList(0, 2));
             read.addAll(picked.subList(2, 15));
         }
         assertEquals(new HashSet<>(rest), read); // 13 a check: all 30 within three
-        assertEquals(Arrays.asList("live1", "c0", "c1"), new YouTubeProvider().pick(Arrays.asList("live1"), ids("c", 2))); // few enough: all of them
+        assertEquals(Arrays.asList("live1", "c0", "c1"), new YouTubeProvider().pick(Arrays.asList("live1"), ids("c", 2), new ArrayList<>())); // few enough: all of them
     }
 
     /** More live channels than a check reads: they take turns too, and the others wait. */
@@ -133,7 +133,7 @@ public class ProviderCheckTest {
         List<String> live = ids("live", 20);
         Set<String> read = new HashSet<>();
         for (int check = 0; check < 2; check++) {
-            List<String> picked = yt.pick(live, ids("c", 5));
+            List<String> picked = yt.pick(live, ids("c", 5), new ArrayList<>());
             assertEquals(15, picked.size());
             read.addAll(picked);
         }
@@ -148,6 +148,7 @@ public class ProviderCheckTest {
     @Test(timeout = 60_000)
     public void youTubeCheckTakesTurnsAndLeavesOutWhatItCouldNotLoad() throws Exception {
         YouTubeProvider yt = new YouTubeProvider();
+        yt.savedLive = ArrayList::new;
         long now = System.currentTimeMillis();
         AtomicInteger pagesRead = new AtomicInteger();
         yt.web = new YouTubeProvider.Web() {
@@ -202,6 +203,149 @@ public class ProviderCheckTest {
             }
             assertEquals(live, liveNow);
         }
+    }
+
+    /** Quiet channels (nothing new in their feed) get only what the live ones and those with something new leave, in turn. */
+    @Test
+    public void quietChannelsShareWhatIsLeft() {
+        YouTubeProvider yt = new YouTubeProvider();
+        List<String> expected = new ArrayList<>(Arrays.asList("live1"));
+        expected.addAll(ids("c", 10));
+        expected.addAll(Arrays.asList("q0", "q1", "q2", "q3"));
+        assertEquals(expected, yt.pick(Arrays.asList("live1"), ids("c", 10), ids("q", 8)));
+        assertEquals(Arrays.asList("q4", "q5", "q6", "q7"), yt.pick(Arrays.asList("live1"), ids("c", 10), ids("q", 8)).subList(11, 15));
+        assertTrue(yt.pick(ids("live", 15), new ArrayList<>(), ids("q", 8)).stream().noneMatch(id -> id.startsWith("q"))); // nothing left
+    }
+
+    /**
+     * A stand-in for YouTube with channels like the real ones: "radio" is live with a stream it began eleven days ago
+     * (a 24/7 radio, like @chillhopmusic), and its newest upload is three days and four hours old; "lofi" uploaded an
+     * hour ago and is live; "q0"… have had nothing new for ten days and are offline.
+     */
+    private static final class FakeYouTube implements YouTubeProvider.Web {
+        final long now;
+        final Set<String> live = new HashSet<>(Arrays.asList("radio", "lofi"));
+        final List<String> pagesRead = java.util.Collections.synchronizedList(new ArrayList<>());
+
+        FakeYouTube(long now) {
+            this.now = now;
+        }
+
+        @Override
+        public long newestInFeed(String id) {
+            if (id.equals("lofi")) return now - 3_600_000L;
+            if (id.equals("radio")) return now - 3 * 86_400_000L - 4 * 3_600_000L;
+            return now - 10 * 86_400_000L;
+        }
+
+        @Override
+        public YouTubeWeb.Page channel(String id, String tab) {
+            pagesRead.add(id);
+            YouTubeWeb.Page p = new YouTubeWeb.Page();
+            p.channel = ProviderCheckTest.channel(id);
+            p.channel.service = Service.YOUTUBE;
+            p.channel.name = "Name of " + id;
+            p.channel.live = live.contains(id);
+            if (p.channel.live) {
+                p.channel.liveVideoId = "vid-" + id;
+                p.channel.liveTitle = "Essentials Radio - chill beats to enjoy Winter to ❄️";
+                p.channel.viewers = 527;
+            }
+            p.videos.add(new Video());
+            return p;
+        }
+    }
+
+    private static List<Store.Followed> youTubeFollows(String... ids) {
+        List<Store.Followed> out = new ArrayList<>();
+        for (String id : ids) {
+            Store.Followed f = follow(id);
+            f.service = Service.YOUTUBE;
+            out.add(f);
+        }
+        return out;
+    }
+
+    private static Map<String, Channel> byId(List<Channel> got) {
+        Map<String, Channel> out = new HashMap<>();
+        for (Channel c : got) out.put(c.id, c);
+        return out;
+    }
+
+    /**
+     * A channel live for days with nothing new in its feed (a 24/7 radio) is live in the follow list's check, the
+     * same as on its channel page, which reads the same page: the check doesn't call it offline unread.
+     */
+    @Test(timeout = 30_000)
+    public void aStreamBegunLongAgoIsLiveInTheCheckAsOnItsPage() throws Exception {
+        YouTubeProvider yt = new YouTubeProvider();
+        yt.savedLive = ArrayList::new;
+        long now = System.currentTimeMillis();
+        yt.clock = () -> now;
+        FakeYouTube web = new FakeYouTube(now);
+        yt.web = web;
+        Map<String, Channel> got = byId(yt.refresh(youTubeFollows("lofi", "radio", "q0")));
+        assertEquals(3, got.size());
+        assertTrue(got.get("lofi").live);
+        assertTrue("a stream begun eleven days ago", got.get("radio").live);
+        assertEquals("vid-radio", got.get("radio").liveVideoId);
+        assertEquals("Essentials Radio - chill beats to enjoy Winter to ❄️", got.get("radio").liveTitle);
+        assertEquals(527, got.get("radio").viewers);
+        assertFalse(got.get("q0").live);
+        Channel page = yt.channel("radio"); // what the channel page shows
+        assertEquals(page.live, got.get("radio").live);
+        assertEquals(page.liveVideoId, got.get("radio").liveVideoId);
+    }
+
+    /**
+     * Quiet channels' pages are read at most once every half hour (with what's left of a check), not every check:
+     * 40 quiet offline channels take three checks to read, then none is read until half an hour after its last read.
+     */
+    @Test(timeout = 30_000)
+    public void quietChannelsAreReadOnceEveryHalfHour() throws Exception {
+        YouTubeProvider yt = new YouTubeProvider();
+        yt.savedLive = ArrayList::new;
+        long start = System.currentTimeMillis();
+        long[] now = {start};
+        yt.clock = () -> now[0];
+        FakeYouTube web = new FakeYouTube(start);
+        yt.web = web;
+        List<Store.Followed> follows = youTubeFollows(ids("q", 40).toArray(new String[0]));
+        Set<String> read = new HashSet<>();
+        for (int check = 0; check < 3; check++) {
+            web.pagesRead.clear();
+            assertEquals(40, yt.refresh(follows).size()); // every one answered: offline
+            assertTrue(web.pagesRead.size() <= YouTubeProvider.PAGES);
+            read.addAll(web.pagesRead);
+            now[0] += 5 * 60_000L; // the next check, five minutes on
+        }
+        assertEquals(new HashSet<>(ids("q", 40)), read);
+        web.pagesRead.clear();
+        assertEquals(40, yt.refresh(follows).size()); // 15 minutes after the first reads: nothing due
+        assertTrue(web.pagesRead.isEmpty());
+        now[0] = start + YouTubeProvider.QUIET_MS; // half an hour after the first reads: those are due again
+        assertEquals(40, yt.refresh(follows).size());
+        assertEquals(new HashSet<>(ids("q", 15)), new HashSet<>(web.pagesRead));
+    }
+
+    /**
+     * After a restart, a channel live at the last saved check is read first (as live last time), even when there are
+     * more quiet channels than a check reads; without that it would be called offline until its turn.
+     */
+    @Test(timeout = 30_000)
+    public void liveAtTheSavedCheckIsReadFirstAfterARestart() throws Exception {
+        YouTubeProvider yt = new YouTubeProvider();
+        yt.savedLive = () -> Arrays.asList("radio");
+        long now = System.currentTimeMillis();
+        yt.clock = () -> now;
+        FakeYouTube web = new FakeYouTube(now);
+        yt.web = web;
+        List<String> ids = ids("q", 20);
+        ids.add("radio"); // last in the list: past the first check's quiet turn
+        Map<String, Channel> got = byId(yt.refresh(youTubeFollows(ids.toArray(new String[0]))));
+        assertTrue(got.get("radio").live);
+        assertTrue(web.pagesRead.contains("radio"));
+        assertTrue(web.pagesRead.size() <= YouTubeProvider.PAGES);
     }
 
     @Test

@@ -5,11 +5,11 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class GroupCardsTest {
-    @Test public void downFromGroupControlsGoesToGridBeforeAndroidFocusSearch() throws Exception {
+    @Test public void downFromGroupControlsGoesToListBeforeAndroidFocusSearch() throws Exception {
         String keys = Sources.method(Sources.main("GroupsActivity"), "public boolean dispatchKeyEvent(");
         int route = keys.indexOf("KeyEvent.KEYCODE_DPAD_DOWN && bar.hasFocus()");
         assertTrue(route > keys.indexOf("side.secondaryKey(event)"));
-        int target = keys.indexOf("grid.requestFocus(View.FOCUS_DOWN)", route);
+        int target = keys.indexOf("list.requestFocus(View.FOCUS_DOWN)", route);
         assertTrue(target > route);
         int consumed = keys.indexOf("return true;", target);
         assertTrue(consumed > target && consumed < keys.indexOf("KeyEvent.KEYCODE_MENU"));
@@ -43,7 +43,7 @@ public class GroupCardsTest {
     @Test public void groupsScreenUsesTheHighlightAndPillHelpers() throws Exception {
         String src = Sources.main("GroupsActivity");
         assertTrue(src.contains("int moved = movedTo(highlighted, channels);"));
-        assertTrue(src.contains("else if (moved >= 0 && moved != pos) grid.setSelection(moved);"));
+        assertTrue(src.contains("else if (moved >= 0 && moved != pos) selectInPlace(moved, 0);"));
         assertTrue(src.contains("barFocusAfterRebuild(focus, index, focusedName, names)"));
     }
 
@@ -66,7 +66,7 @@ public class GroupCardsTest {
         assertEquals(Collections.singletonList(c), MainActivity.dueGroupMembers(members, retry, 61000));
     }
 
-    @Test public void gridOnlyRebindsForChangedOrderOrMembership() {
+    @Test public void listOnlyRebindsForChangedOrderOrMembership() {
         Channel first = new Channel(), second = new Channel();
         List<Channel> shown = new ArrayList<>(Arrays.asList(first, second));
         assertFalse(GroupsActivity.updateChannels(shown, Arrays.asList(first, second)));

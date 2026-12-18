@@ -96,9 +96,7 @@ final class Badges {
     /** The drawn picture for a name's initial in a colour; null without a name. */
     static String initial(String name, int color) {
         if (name == null || name.trim().isEmpty()) return null;
-        String t = name.trim();
-        String letter = new String(Character.toChars(Character.toUpperCase(t.codePointAt(0))));
-        return drawnText(letter, color);
+        return drawnText(Ui.initialOf(name), color);
     }
 
     /** The drawn picture for a few letters (one to three) on a circle in a colour. */

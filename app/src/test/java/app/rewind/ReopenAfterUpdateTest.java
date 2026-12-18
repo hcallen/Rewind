@@ -58,4 +58,26 @@ public class ReopenAfterUpdateTest {
                 && up.indexOf("ReopenAfterUpdate.updating(") < up.indexOf("session.commit("));
         assertTrue("unmarked when it fails or is cancelled", up.contains("ReopenAfterUpdate.notUpdating("));
     }
+
+    @Test public void asksToBeAllowedOnlyOnTvsThatBlockItAndHaveTheScreen() {
+        String tvSettings = "com.android.tv.settings.device.apps.specialaccess.SystemAlertActivity";
+        assertTrue("TiVo, Android 12, not allowed: offered", ReopenAfterUpdate.offerAllow(31, false, tvSettings));
+        assertTrue("not looked up yet: worth looking up", ReopenAfterUpdate.offerAllow(34, false, null));
+        assertFalse("allowed already (Fire TV, Google TV)", ReopenAfterUpdate.offerAllow(34, true, tvSettings));
+        assertFalse("Android 9 and earlier open it anyway", ReopenAfterUpdate.offerAllow(28, false, tvSettings));
+        assertFalse("no screen for it", ReopenAfterUpdate.offerAllow(31, false, ""));
+        assertFalse("Fire OS only has a stand-in", ReopenAfterUpdate.offerAllow(30, false,
+                "com.amazon.tv.settings.v2.compliance.CTSDummyIntentHandler"));
+    }
+
+    @Test public void aboutAndUpdatesShowsTheRowOnlyWhenItCanWorkAndSettingsCanFindTheScreen() throws Exception {
+        String about = Sources.method(Sources.main("SettingsActivity"), "private void about(");
+        assertTrue(about.contains("Intent allow = ReopenAfterUpdate.allowScreen(this);"));
+        assertTrue(about.contains("if (allow != null) link(\"Open again after updates\""));
+        String manifest = Sources.manifest();
+        int queries = manifest.indexOf("<queries>");
+        assertTrue("Android 11+ only finds the screen when it's declared",
+                queries > 0 && manifest.indexOf("android.settings.action.MANAGE_OVERLAY_PERMISSION", queries) > queries);
+        assertTrue(manifest.contains("android.permission.SYSTEM_ALERT_WINDOW"));
+    }
 }

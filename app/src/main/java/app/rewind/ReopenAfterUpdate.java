@@ -80,6 +80,29 @@ public final class ReopenAfterUpdate extends BroadcastReceiver {
         }
     }
 
+    /**
+     * The TV's screen that lets Rewind open by itself again after an update ("Display over other apps": Android 10 and
+     * later block an app opening from the background without it), or null where it's allowed already, isn't needed or
+     * the TV has no such screen (Fire TV allows it already and only has a stand-in).
+     */
+    static Intent allowScreen(Context c) {
+        boolean allowed = android.provider.Settings.canDrawOverlays(c);
+        if (!offerAllow(Build.VERSION.SDK_INT, allowed, null)) return null; // most TVs: nothing to look up
+        Intent i = new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                android.net.Uri.parse("package:" + c.getPackageName()));
+        android.content.pm.ResolveInfo r = c.getPackageManager().resolveActivity(i, 0);
+        return offerAllow(Build.VERSION.SDK_INT, false, r == null || r.activityInfo == null ? "" : r.activityInfo.name) ? i : null;
+    }
+
+    /**
+     * Whether to offer that screen: Android 10 or later, not yet allowed, and ({@code handler}: the activity that would
+     * open, "" for none, null when not looked up yet) a real screen rather than none or a stand-in.
+     */
+    static boolean offerAllow(int sdk, boolean allowed, String handler) {
+        if (sdk < 29 || allowed) return false;
+        return handler == null || !handler.isEmpty() && !handler.contains("Dummy");
+    }
+
     /** Rewind's own update is on its way (About & updates): reopen after it even though the installer's screen is in front. */
     static void updating(File dir) {
         try {

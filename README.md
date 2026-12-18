@@ -50,10 +50,10 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 - **Home screen:** Live now, past streams, follow groups and line-ups, in any order.
 - **Search:** channels on all seven services, and live streams by category or language.
 - **Service icons:** spot each channel’s service on the TV and companion page.
-- **Groups:** create and edit groups from the left menu. Hold OK on a stream to add or remove its channel.
+- **Groups:** create and edit groups from the left menu. Each group's channels are listed in order, with a preview of the highlighted one. Hold OK on a stream to add or remove its channel.
 - **Group controls:** sort by live start time, viewers, watch history, name or a custom order. Pick a random stream or watch two to four live channels together.
 - **Filters:** highlight an icon to see its label, then press OK to open the choices below it.
-- **Custom group order:** choose **Sort → Custom**, then **Edit → Order**. Press OK to pick up a channel, move it with ↑ or ↓, then press OK to place it.
+- **Custom group order:** with **Sort → Custom**, hold OK on a channel in Groups and choose **Move up or down**. Move it with ↑ or ↓, then press OK to leave it there.
 - **Settings:** press Left from the section list to open the main menu.
 - **Hide channels:** hold OK on a tile.
 
@@ -132,6 +132,7 @@ Send `Rewind.apk` with **Send Files to TV** (installed on both phone and TV), th
 
 - **On the TV:** Settings ▶︎ About & updates ▶︎ **Check for updates**, then **Install now**. The first time, allow Rewind to install apps when the TV asks.
 - **Automatic checks:** Rewind looks for a new version once a day when it opens and offers to install it. Turn this off in **About & updates**.
+- **Open again after updates:** on TVs that need it, allow Rewind in **About & updates ▶︎ Open again after updates** so it comes back by itself after it updates.
 - **From a phone or computer:** **About & updates ▶︎ Check on the TV** on the companion page.
 - **Nothing is lost:** your follows, watch positions, settings and keys stay.
 

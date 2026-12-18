@@ -746,8 +746,7 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
         store = new Store(this);
         root = new FrameLayout(this);
         root.setBackgroundColor(0xFF000000);
-        openedTogether = getIntent().hasExtra(EXTRA_CHANNELS);
-        hint = Ui.keys(this, openedTogether ? HINT_LEAVE : HINT_KEEP, 13, 0xFFD0D7DE, false);
+        hint = Ui.keys(this, HINT_LEAVE, 13, 0xFFD0D7DE, false);
         hint.setGravity(Gravity.CENTER);
         hint.setPadding(Ui.dp(this, 24), Ui.dp(this, 16), Ui.dp(this, 24), Ui.dp(this, 16));
         hint.setBackground(Ui.bottomShade());
@@ -789,8 +788,6 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
     }
 
     /** Opened as a multi-view (Watch together, a line-up): Back leaves it. Streams added to one stream: Back keeps one. */
-    private boolean openedTogether;
-    private static final String HINT_KEEP = "◀ ▲ ▼ ▶  pick stream      OK  pause      Hold OK  options      BACK  keep this one";
     private static final String HINT_LEAVE = "◀ ▲ ▼ ▶  pick stream      OK  pause      Hold OK  options      BACK  leave";
 
     // ---------------- panes ----------------
@@ -952,8 +949,6 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
 
     /** Keeps one stream, full screen. */
     private void keepOnly(Pane keep) {
-        openedTogether = false;
-        hint.setText(KeyHints.of(HINT_KEEP));
         leaving(null);
         for (Pane p : new ArrayList<>(panes)) {
             if (p == keep) continue;
@@ -1007,9 +1002,7 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
 
     @Override
     public void back(StreamView s) {
-        Pane p = paneOf(s);
-        if (p != null && panes.size() > 1 && !openedTogether) keepOnly(p);
-        else finish();
+        finish(); // back to the screen the player was opened from, with every stream: none is kept or closed alone
     }
 
     @Override

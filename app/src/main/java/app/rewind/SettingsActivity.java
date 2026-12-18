@@ -1115,6 +1115,15 @@ public class SettingsActivity extends Activity {
         link("Check for updates", "Looks for a newer Rewind on GitHub; your follows, settings and keys stay when it updates",
                 () -> Updater.checkAndOffer(this)); // the same check as from the phone page
         toggle(label("autoUpdate"), note("autoUpdate"), Updater.autoCheck(), Updater::setAutoCheck);
+        // Only on a TV that blocks it until allowed; gone once allowed (this section is built again on return).
+        Intent allow = ReopenAfterUpdate.allowScreen(this);
+        if (allow != null) link("Open again after updates", "Allow Rewind here, so it comes back by itself after it updates", () -> {
+            try {
+                startActivity(allow);
+            } catch (RuntimeException e) {
+                Ui.notice(this, I18n.t("The TV's settings didn't open"));
+            }
+        });
         link("Startup diagnostics", null, () -> diagnostics("Startup diagnostics", Diagnostics.startup()));
         group("Privacy");
         // Short points, one per line (each translated on its own); the phone & computer page shows the same.

@@ -36,7 +36,7 @@ public class StoreTest {
         store = FakePrefs.store(app);
     }
 
-    @Test public void returningToCustomKeepsTheSavedOrderAndLeavesEditingToEdit() throws Exception {
+    @Test public void returningToCustomKeepsTheSavedOrderAndMovingIsOnlyOnTheGroupsScreen() throws Exception {
         Channel a = Ui.channelOf(video("1", false)), b = Ui.channelOf(video("2", false));
         store.addGroup("Music");
         for (Channel c : Arrays.asList(a, b)) store.setInGroup("Music", c, true);
@@ -48,8 +48,11 @@ public class StoreTest {
         String ui = Sources.main("Ui");
         String sort = Sources.method(ui, "static void sortGroup(Activity a, View anchor");
         assertTrue(sort.contains("store.setGroupSort("));
-        assertFalse(sort.contains("reorderGroup("));
-        assertTrue(Sources.method(ui, "static void editGroup(").contains("reorderGroup("));
+        assertFalse(sort.contains("reorder"));
+        String edit = Sources.method(ui, "static void editGroup(");
+        assertFalse(edit.contains("\"Order\"") || edit.contains("reorder") || edit.contains("Move"));
+        assertTrue(Sources.method(Sources.main("GroupsActivity"), "private void channelMenu(")
+                .contains("moveRow(group == null ? null : group.sort, channels.size(), () -> startMove(c))"));
     }
 
     @Test public void customOrderMovesToDestinationBothWaysAndRejectsStaleMembers() {

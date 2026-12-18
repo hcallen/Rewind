@@ -184,7 +184,7 @@ public class ChannelActivity extends Activity {
         nameRow.addView(nm);
         nameRow.addView(Ui.serviceLabel(this, c.service, 13), Ui.gap(this));
         info.addView(nameRow);
-        String line = c.live ? Ui.join("LIVE", c.liveCategory, c.viewers > 0 ? I18n.f("%s watching", Ui.count(c.viewers)) : null, Ui.liveFor(c))
+        String line = c.live ? Ui.liveLine(c)
                 : Ui.join(c.followers > 0 ? I18n.f("%s followers", Ui.count(c.followers)) : null, videos != null ? "Offline" : null);
         info.addView(Ui.text(this, line, 15, c.live ? Ui.LIVE : Ui.MUTED, c.live));
         long watched = Stats.channel(c);

@@ -8,15 +8,15 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 public class GroupSortTest {
-    @Test public void editOffersOrderOnlyForCustomGroupsWithMovableMembers() {
+    @Test public void holdOkOffersMoveOnlyForCustomGroupsWithMovableMembers() {
         for (String sort : GroupSort.ALL) {
-            if (!"own".equals(sort)) assertNull(sort, Ui.orderRow(sort, 3, null));
+            if (!"own".equals(sort)) assertNull(sort, GroupsActivity.moveRow(sort, 3, null));
         }
-        assertNull(Ui.orderRow("own", 1, null));
-        assertNull(Ui.orderRow("own", 0, null));
+        assertNull(GroupsActivity.moveRow("own", 1, null));
+        assertNull(GroupsActivity.moveRow("own", 0, null));
         int[] edits = {0};
-        Sheet.Row row = Ui.orderRow("own", 2, () -> edits[0]++);
-        assertEquals("Order", row.title);
+        Sheet.Row row = GroupsActivity.moveRow("own", 2, () -> edits[0]++);
+        assertEquals("↕  Move up or down", row.title);
         assertEquals(0, edits[0]);
         row.action.run();
         assertEquals(1, edits[0]);

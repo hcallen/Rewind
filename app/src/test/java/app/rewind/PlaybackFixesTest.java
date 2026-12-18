@@ -319,4 +319,14 @@ public class PlaybackFixesTest {
         String call = layout.substring(vod, layout.indexOf(';', vod));
         assertTrue(call, call.endsWith("pollAnswer())"));
     }
+
+    @Test public void backInMultiViewLeavesThePlayerInsteadOfKeepingOneStream() throws Exception {
+        String src = Sources.main("MultiView");
+        String back = Sources.method(src, "    public void back(StreamView s) {");
+        assertTrue(back.contains("finish();"));
+        assertFalse("no stream is kept alone or closed by Back", back.contains("keepOnly") || back.contains("closeStream"));
+        assertFalse(src.contains("keep this one"));
+        assertTrue("the key hint says Back leaves", src.contains("hint = Ui.keys(this, HINT_LEAVE,"));
+        assertTrue(src.contains("BACK  leave\""));
+    }
 }

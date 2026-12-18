@@ -75,12 +75,18 @@ final class GroupSort {
     private static long liveScore(Channel c, String sort, Map<String, List<Video>> videos) {
         if (!c.live) {
             if (!RECENT.equals(sort)) return 0;
-            List<Video> past = videos.get(LiveState.key(c));
-            return past == null || past.isEmpty() ? 0 : past.get(0).startedAt;
+            Video past = latest(c, videos);
+            return past == null ? 0 : past.startedAt;
         }
         if (VIEWERS.equals(sort)) return c.viewers;
         if (c.liveStartedAt <= 0) return Long.MIN_VALUE;
         return DURATION.equals(sort) ? -c.liveStartedAt : c.liveStartedAt;
+    }
+
+    /** A channel's newest past stream that has loaded, or null. */
+    static Video latest(Channel c, Map<String, List<Video>> videos) {
+        List<Video> past = videos.get(LiveState.key(c));
+        return past == null || past.isEmpty() ? null : past.get(0);
     }
 
     private static java.util.Comparator<Channel> liveOrder(Store store) {

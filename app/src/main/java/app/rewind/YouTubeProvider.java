@@ -27,6 +27,10 @@ final class YouTubeProvider extends Provider {
 
     /** Channels seen live lately: checked again on each refresh even without new videos. */
     private final java.util.Set<String> seenLive = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    /** When each channel's page was last read (only the last {@link #QUIET_MS}: an older read counts as none). */
+    private final Map<String, Long> lookedAt = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Whether the channels live at the last saved check have been added to {@link #seenLive} (once a launch). */
+    private volatile boolean seeded;
     private final Map<String, YouTubeWeb.Page> pageCache = new HashMap<>();
     private final Map<String, Long> pageCachedAt = new HashMap<>();
 
@@ -51,10 +55,13 @@ final class YouTubeProvider extends Provider {
         }
     };
 
+    /** The time for page reads and checks: the clock, unless a test moves it on. */
+    java.util.function.LongSupplier clock = System::currentTimeMillis;
+
     private YouTubeWeb.Page page(String id) throws IOException {
         synchronized (pageCache) {
             Long at = pageCachedAt.get(id);
-            if (at != null && System.currentTimeMillis() - at < 60_000) return pageCache.get(id);
+            if (at != null && clock.getAsLong() - at < 60_000) return pageCache.get(id);
         }
         YouTubeWeb.Page p = web.channel(id, "streams");
         if (p.videos.isEmpty() && !p.channel.live) {
@@ -68,13 +75,15 @@ final class YouTubeProvider extends Provider {
         }
         if (p.channel.live) seenLive.add(id);
         else seenLive.remove(id);
+        long now = clock.getAsLong();
+        lookedAt.put(id, now);
         synchronized (pageCache) {
             if (pageCache.size() > 80) {
                 pageCache.clear();
                 pageCachedAt.clear();
             }
             pageCache.put(id, p);
-            pageCachedAt.put(id, System.currentTimeMillis());
+            pageCachedAt.put(id, now);
         }
         return p;
     }
@@ -125,8 +134,21 @@ final class YouTubeProvider extends Provider {
 
     /** How many channel pages one check reads: they are large, and a TV has many other things to load. */
     static final int PAGES = 15;
-    /** Where the last check's turn stopped, among the channels live last time and among the others. */
-    private final Turn liveTurn = new Turn(), restTurn = new Turn();
+    /**
+     * How often the page of a channel with nothing new in its feed is read anyway: a stream that began days or weeks
+     * ago (a 24/7 radio, a stream scheduled long before) is live with nothing new in the feed.
+     */
+    static final long QUIET_MS = 30 * 60_000L;
+    /** Where the last check's turn stopped, among the channels live last time, the others with something new, and the quiet ones. */
+    private final Turn liveTurn = new Turn(), restTurn = new Turn(), quietTurn = new Turn();
+
+    /** The YouTube channels live at the last saved check, so a check after a restart reads their pages too. */
+    java.util.function.Supplier<java.util.Collection<String>> savedLive = () -> {
+        List<String> out = new ArrayList<>();
+        LiveState.Snapshot s = LiveState.read();
+        if (s != null) for (Channel c : s.live.values()) if (c.service == Service.YOUTUBE) out.add(c.id);
+        return out;
+    };
 
     /** Whose turn it is: goes round a list a few at a time, carrying on after the last one taken even as the list changes. */
     private static final class Turn {
@@ -149,14 +171,22 @@ final class YouTubeProvider extends Provider {
     }
 
     /**
-     * Checks each channel's small public feed first; only channels with something new in the last three days (or
-     * live last time) get their page read to see whether they are live, {@link #PAGES} a check: with more than
-     * that they take turns ({@link #pick}). Channels it couldn't check this time (a request failed, or it wasn't
-     * their turn) are left out, so they keep what the last check said.
+     * Checks each channel's small public feed first; channels with something new in the last three days (or live
+     * last time) get their page read to see whether they are live, {@link #PAGES} a check: with more than that they
+     * take turns ({@link #pick}). The feed doesn't show a stream that began long ago, so the quiet ones' pages are
+     * read too with what is left of a check, each once every {@link #QUIET_MS}; until then they count as offline.
+     * Channels it couldn't check this time (a request failed, or it wasn't their turn) are left out, so they keep
+     * what the last check said.
      */
     @Override
     List<Channel> refresh(List<Store.Followed> list) throws IOException {
-        long recent = System.currentTimeMillis() - 3 * 86_400_000L;
+        long now = clock.getAsLong();
+        long recent = now - 3 * 86_400_000L;
+        if (!seeded) {
+            seeded = true;
+            seenLive.addAll(savedLive.get());
+        }
+        lookedAt.values().removeIf(t -> now - t >= QUIET_MS);
         java.util.Set<String> wasLive;
         synchronized (seenLive) {
             wasLive = new java.util.HashSet<>(seenLive);
@@ -170,13 +200,15 @@ final class YouTubeProvider extends Provider {
         }
         List<Long> newest = Workers.atOnce(AT_ONCE, feedAsks);
         java.util.Set<String> unknown = new java.util.HashSet<>();
-        List<String> live = new ArrayList<>(), rest = new ArrayList<>();
+        List<String> live = new ArrayList<>(), rest = new ArrayList<>(), due = new ArrayList<>();
         for (Store.Followed f : list) if (wasLive.contains(f.id)) live.add(f.id);
         for (int i = 0; i < quiet.size(); i++) {
-            if (newest.get(i) == null) unknown.add(quiet.get(i).id);
-            else if (newest.get(i) > recent) rest.add(quiet.get(i).id);
+            String id = quiet.get(i).id;
+            if (newest.get(i) == null) unknown.add(id);
+            else if (newest.get(i) > recent) rest.add(id);
+            else if (!lookedAt.containsKey(id)) due.add(id);
         }
-        List<String> check = pick(live, rest);
+        List<String> check = pick(live, rest, due);
         unknown.addAll(live);
         unknown.addAll(rest);
         unknown.removeAll(check); // not their turn this time
@@ -213,12 +245,14 @@ final class YouTubeProvider extends Provider {
     }
 
     /**
-     * The channels whose pages this check reads: those live last time first, then the others. When there are more
-     * than a check reads, each group takes turns from where the last check stopped, so every channel comes up.
+     * The channels whose pages this check reads: those live last time first, then those with something new, then
+     * quiet ones due a look. When there are more than a check reads, each group takes turns from where the last
+     * check stopped, so every channel comes up.
      */
-    synchronized List<String> pick(List<String> live, List<String> rest) {
+    synchronized List<String> pick(List<String> live, List<String> rest, List<String> quiet) {
         List<String> out = liveTurn.next(live, PAGES);
         out.addAll(restTurn.next(rest, PAGES - out.size()));
+        out.addAll(quietTurn.next(quiet, PAGES - out.size()));
         return out;
     }
 

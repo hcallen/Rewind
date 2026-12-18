@@ -456,9 +456,7 @@ final class Ui {
         f.setBackground(ring);
         int pad = liveRing ? dp(c, 5) : 0;
         f.setPadding(pad, pad, pad, pad);
-        TextView initial = text(c, name.isEmpty() ? "?" : name.substring(0, 1).toUpperCase(Locale.ROOT), sizeDp / 2.6f, TEXT, true);
-        initial.setGravity(Gravity.CENTER);
-        f.addView(initial, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        f.addView(initial(c, name, sizeDp / 2.6f), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         ImageView iv = new ImageView(c);
         iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
         iv.setOutlineProvider(new ViewOutlineProvider() {
@@ -472,6 +470,19 @@ final class Ui {
         if (avatar != null && !avatar.isEmpty()) images.load(avatar, iv, size);
         f.setLayoutParams(new LinearLayout.LayoutParams(size, size));
         return f;
+    }
+
+    /** A name's first letter, centred: what shows until (or instead of) a channel's picture. */
+    static TextView initial(Context c, String name, float sizeSp) {
+        TextView t = text(c, initialOf(name), sizeSp, TEXT, true);
+        t.setGravity(Gravity.CENTER);
+        return t;
+    }
+
+    /** A name's first letter (a whole character, emoji included), upper case; "?" without a name. */
+    static String initialOf(String name) {
+        String t = name == null ? "" : name.trim();
+        return t.isEmpty() ? "?" : new String(Character.toChars(Character.toUpperCase(t.codePointAt(0))));
     }
 
     static TextView message(Context c, String s) {
@@ -709,6 +720,11 @@ final class Ui {
         play(a, null, v, startMs, false);
     }
 
+    /** "LIVE · Just Chatting · 1.2K watching · Live for 2 h": a live channel's line. */
+    static String liveLine(Channel c) {
+        return join("LIVE", c.liveCategory, c.viewers > 0 ? I18n.f("%s watching", count(c.viewers)) : null, liveFor(c));
+    }
+
     /** "Live for 2 h 13 min", or null when the start isn't known. */
     static String liveFor(Channel c) {
         if (c == null || !c.live || c.liveStartedAt <= 0) return null;
@@ -905,7 +921,13 @@ final class Ui {
      * the place's own ones ({@code extra}). {@code changed} runs after following, groups or hiding change.
      */
     static void channelSheet(Activity a, Store store, Channel c, Runnable changed, Sheet.Row... extra) {
+        channelSheet(a, store, c, changed, null, extra);
+    }
+
+    /** The same, with {@code first} (when there is one) at the top: what only this screen can do. */
+    static void channelSheet(Activity a, Store store, Channel c, Runnable changed, Sheet.Row first, Sheet.Row[] extra) {
         Sheet.show(a, c.name, rows -> {
+            if (first != null) rows.add(first);
             if (c.live) rows.add(new Sheet.Row("▶  Watch live", null, () -> openLive(a, c, store), false));
             if (c.live) rows.add(new Sheet.Row("➕  Multi-view", "Watch with other live streams", () -> MultiView.open(a, c), false));
             rows.add(new Sheet.Row("👤  Open channel", "Past streams and info", () -> ChannelActivity.open(a, c), false));
@@ -1266,38 +1288,6 @@ final class Ui {
         }
     }
 
-    static Sheet.Row orderRow(String sort, int count, Runnable edit) {
-        if (count < 2 || !GroupSort.OWN.equals(sort)) return null;
-        return new Sheet.Row("Order", null, edit, false);
-    }
-
-    private static void reorderGroup(Activity a, Store store, String name, Runnable onChange) {
-        java.util.Map<String, Channel> followed = new java.util.HashMap<>();
-        for (Store.Followed f : shownFollowed(store)) followed.put(LiveState.key(f), f.channel());
-        Store.Group group = currentGroup(store, name);
-        if (group == null) return;
-        java.util.List<Channel> members = GroupsActivity.members(group, followed);
-        if (members.size() < 2) return;
-        int[] picked = {-1};
-        Sheet.show(a, "Order", rows -> {
-            for (Channel c : members) {
-                int index = rows.size();
-                rows.add(new Sheet.Row((picked[0] == index ? "↕  " : "") + c.name, null, () -> {
-                    int from = picked[0];
-                    if (from < 0) {
-                        picked[0] = index;
-                        return;
-                    }
-                    picked[0] = -1;
-                    if (from != index && store.moveGroupMember(name, members.get(from), c)) {
-                        Store.moveItem(members, from, index);
-                        if (onChange != null) onChange.run();
-                    }
-                }, true).badge(c.service, false));
-            }
-        }).hint("OK  pick  ·  ▲▼  choose position  ·  OK  place");
-    }
-
     static void editGroup(Activity a, Store store, Store.Group selected, Runnable onChange) {
         // The action strip can be reused across membership changes.
         Store.Group g = currentGroup(store, selected.name);
@@ -1307,8 +1297,6 @@ final class Ui {
             int count = Store.countIn(g, follows);
             if (!follows.isEmpty()) rows.add(new Sheet.Row("Add stream", I18n.channels(count),
                     () -> groupMembers(a, store, g.name, onChange), false));
-            Sheet.Row order = orderRow(g.sort, count, () -> reorderGroup(a, store, g.name, onChange));
-            if (order != null) rows.add(order);
             if (a instanceof MainActivity) {
                 rows.add(new Sheet.Row("Sort a group", GroupSort.label(g.sort), () -> sortGroup(a, store, g, onChange), false));
             }

@@ -26,6 +26,11 @@ final class Sources {
         return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
     }
 
+    /** The app's AndroidManifest.xml. */
+    static String manifest() throws Exception {
+        return text(under("src/main/AndroidManifest.xml"));
+    }
+
     /** One main source file's text: "MultiView" or "MultiView.java". */
     static String main(String name) throws Exception {
         return text(new File(under("src/main/java/app/rewind"), name.endsWith(".java") ? name : name + ".java"));

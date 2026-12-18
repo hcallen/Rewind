@@ -4,8 +4,16 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <!-- Lets Rewind open again by itself after an update (Android 10+ blocks it otherwise). Granted in the TV's settings or over adb. -->
+    <!-- Lets Rewind open again by itself after an update (Android 10+ blocks it otherwise). Granted in the TV's settings (Settings → About & updates → Open again after updates) or over adb. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
+    <!-- So Android 11+ lets Settings find the TV's "Display over other apps" screen for Rewind. -->
+    <queries>
+        <intent>
+            <action android:name="android.settings.action.MANAGE_OVERLAY_PERMISSION" />
+            <data android:scheme="package" />
+        </intent>
+    </queries>
 
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />

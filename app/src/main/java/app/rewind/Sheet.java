@@ -847,8 +847,7 @@ final class Sheet extends FrameLayout {
                 if (down && e.getRepeatCount() == 0) s.back();
             } else if (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) {
                 // On release, so the menu it goes back to doesn't get this press too.
-                if (!down && s.armed) s.back();
-                else if (down && e.getRepeatCount() == 0) s.armed = true;
+                if (s.ok.released(e)) s.back();
             } else if (k == KeyEvent.KEYCODE_MENU && down && e.getRepeatCount() == 0) s.dismiss();
             return true;
         }
@@ -894,11 +893,7 @@ final class Sheet extends FrameLayout {
                     return true;
                 case KeyEvent.KEYCODE_DPAD_CENTER:
                 case KeyEvent.KEYCODE_ENTER:
-                    if (!down && e.getRepeatCount() == 0 && !e.isCanceled() && s.armed) {
-                        s.armed = false;
-                        s.selectChip(s.chipFocus);
-                    }
-                    if (down && e.getRepeatCount() == 0) s.armed = true;
+                    if (s.ok.released(e)) s.selectChip(s.chipFocus);
                     return true;
                 default:
                     return true;
@@ -929,23 +924,19 @@ final class Sheet extends FrameLayout {
             case KeyEvent.KEYCODE_ENTER:
                 // Act on release, so the press that opened the panel (a long press) doesn't also choose.
                 // Held down (on a row that has a hold action): that instead, once, without waiting for the release.
-                if (down && e.getRepeatCount() > 0 && s.armed && s.focus < s.rows.size() && s.rows.get(s.focus).hold != null) {
-                    s.armed = false;
+                if (s.focus < s.rows.size() && s.rows.get(s.focus).hold != null && s.ok.held(e)) {
                     s.hold(s.focus);
                     return true;
                 }
-                if (!down && e.getRepeatCount() == 0 && !e.isCanceled() && s.armed) {
-                    s.armed = false;
-                    s.choose(s.focus);
-                }
-                if (down && e.getRepeatCount() == 0) s.armed = true;
+                if (s.ok.released(e)) s.choose(s.focus);
                 return true;
             default:
                 return true; // nothing underneath reacts while the panel is open
         }
     }
 
-    private boolean armed;
+    /** OK chooses on its release, and only for a press that began in this panel. */
+    private final Press ok = new Press();
 
     /** Row icons that would draw as flat text glyphs (narrower, so their row's words sat further left): asked as emoji. */
     private static final String FLAT_ICONS = "⚙↔⏮⏭✏⚠";
