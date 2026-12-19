@@ -208,6 +208,11 @@ final class J {
                 .replace("&#039;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&nbsp;", " ").trim();
     }
 
+    /** A colour as web pages write it ("#9146FF"), without its transparency. */
+    static String color(int argb) {
+        return String.format(java.util.Locale.ROOT, "#%06X", argb & 0xFFFFFF);
+    }
+
     /** Text made safe inside HTML, the same for every page the app serves (null is empty). */
     static String escHtml(String s) {
         if (s == null) return "";

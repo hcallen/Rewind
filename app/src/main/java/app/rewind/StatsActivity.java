@@ -54,7 +54,7 @@ public class StatsActivity extends Activity {
                     columns(k.stacks, k.labels);
                     break;
                 case Stats.Block.BAR:
-                    bar(k.text, k.value, k.max, k.color, k.shown);
+                    bar(k);
                     break;
                 default:
                     col.addView(Ui.text(this, k.text, k.alone ? 15 : 14, Ui.MUTED, false));
@@ -103,22 +103,29 @@ public class StatsActivity extends Activity {
     }
 
     /** A labelled horizontal bar (not focusable: the page scrolls past it). */
-    private void bar(String label, long value, long max, int color, String shown) {
+    private void bar(Stats.Block k) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(Ui.dp(this, 8), Ui.dp(this, 4), Ui.dp(this, 8), Ui.dp(this, 4));
-        TextView name = Ui.text(this, label, 15, Ui.TEXT, false);
-        name.setSingleLine(true);
-        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        row.addView(name, new LinearLayout.LayoutParams(Ui.dp(this, 220), ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout who = new LinearLayout(this);
+        who.setGravity(Gravity.CENTER_VERTICAL);
+        if (k.service != null) who.addView(Ui.serviceIcon(this, k.service));
+        if (!k.text.isEmpty()) { // a service's own bar has only its icon
+            TextView name = Ui.text(this, k.text, 15, Ui.TEXT, false);
+            name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            if (k.service != null) name.setPadding(Ui.dp(this, 8), 0, 0, 0);
+            who.addView(name);
+        }
+        row.addView(who, new LinearLayout.LayoutParams(Ui.dp(this, 220), ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout track = new LinearLayout(this);
         View fill = new View(this);
-        fill.setBackground(Ui.rounded(color, Ui.dp(this, 4)));
-        float frac = max > 0 && value > 0 ? Math.max(0.01f, value / (float) max) : 0;
+        fill.setBackground(Ui.rounded(k.color, Ui.dp(this, 4)));
+        float frac = k.max > 0 && k.value > 0 ? Math.max(0.01f, k.value / (float) k.max) : 0;
         track.addView(fill, new LinearLayout.LayoutParams(0, Ui.dp(this, 14), frac));
         track.addView(new View(this), new LinearLayout.LayoutParams(0, Ui.dp(this, 14), 1 - frac));
         row.addView(track, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        TextView v = Ui.rawText(this, shown, 14, Ui.MUTED, false);
+        TextView v = Ui.rawText(this, k.shown, 14, Ui.MUTED, false);
         v.setGravity(Gravity.END);
         row.addView(v, new LinearLayout.LayoutParams(Ui.dp(this, 170), ViewGroup.LayoutParams.WRAP_CONTENT));
         col.addView(row);
@@ -154,7 +161,7 @@ public class StatsActivity extends Activity {
         col.addView(row);
         if (st.keys.isEmpty()) return;
         LinearLayout legend = new LinearLayout(this);
-        legend.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), 0, 0);
+        legend.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), 0, Ui.dp(this, 8)); // clear of a bar right under it
         for (int k = 0; k < st.keys.size(); k++) {
             View dot = new View(this);
             dot.setBackground(Ui.rounded(st.colors.get(k), Ui.dp(this, 3)));
@@ -162,9 +169,13 @@ public class StatsActivity extends Activity {
             dp.gravity = Gravity.CENTER_VERTICAL;
             dp.setMargins(0, 0, Ui.dp(this, 6), 0);
             legend.addView(dot, dp);
-            TextView n = Ui.text(this, st.names.get(k), 13, Ui.MUTED, false);
-            n.setPadding(0, 0, Ui.dp(this, 18), 0);
-            legend.addView(n);
+            Service s = st.services.get(k);
+            View n = s != null ? ServiceIcons.badge(this, s, 16, false) : Ui.text(this, st.names.get(k), 13, Ui.MUTED, false);
+            LinearLayout.LayoutParams np = s != null ? new LinearLayout.LayoutParams(n.getLayoutParams())
+                    : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            np.gravity = Gravity.CENTER_VERTICAL;
+            np.setMargins(0, 0, Ui.dp(this, 18), 0);
+            legend.addView(n, np);
         }
         col.addView(legend);
     }

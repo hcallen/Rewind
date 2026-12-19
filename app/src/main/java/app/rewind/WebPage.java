@@ -133,6 +133,12 @@ final class WebPage {
         return out.toString();
     }
 
+    /** A service's site icon in place of its name, which shows on hover, or as a coloured tag if the icon can't load. */
+    static String serviceIcon(Service s) {
+        return "<img class=sv-ic src='" + PhoneLink.KEY + "/favicon/" + s.name() + "' alt='" + s.label + "' title='" + s.label
+                + "' data-l='" + s.label + "' data-c='" + J.color(s.color) + "' data-t='" + J.color(s.textColor) + "' onerror='svErr(this)'>";
+    }
+
     private static String names(String k) {
         StringBuilder b = new StringBuilder();
         String setup = Importer.twitchSetupNeeded();
@@ -253,7 +259,7 @@ html{overflow-y:scroll;scrollbar-color:#3a4248 var(--bg)}
 .st-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));grid-auto-rows:1fr;gap:10px}.st-tiles div{background:var(--card2);border-radius:10px;padding:10px 14px}.st-tiles small{display:block;color:var(--muted);font-size:13px}.st-tiles b{font-size:18px}
 .st-bar{display:grid;grid-template-columns:minmax(70px,40%) 1fr minmax(56px,auto);gap:12px;align-items:center;margin:7px 0}.st-bar .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.st-bar .t{height:12px;border-radius:4px;background:var(--card2);overflow:hidden}.st-bar .t i{display:block;height:100%;border-radius:4px}.st-bar .v{color:var(--muted);font-size:14px;text-align:right}
 .st-cols{display:flex;gap:4px;margin:14px 0 4px}.st-cols div{flex:1;height:130px;padding-bottom:18px;position:relative;display:flex;align-items:flex-end;justify-content:center}.st-cols b{display:flex;flex-direction:column-reverse;width:70%;max-width:22px;min-height:2px;border-radius:3px;overflow:hidden;background:var(--card2)}.st-cols b i{display:block;min-height:1px}
-.st-legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:8px;font-size:13px;color:var(--muted)}.st-legend span{display:flex;align-items:center;gap:6px}.st-legend i{width:10px;height:10px;border-radius:3px;display:inline-block}.st-cols small{position:absolute;bottom:0;left:-6px;right:-6px;text-align:center;font-size:11px;color:var(--muted);white-space:nowrap}
+.st-legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin:8px 0 12px;font-size:13px;color:var(--muted)}.st-legend span{display:flex;align-items:center;gap:6px}.st-legend i{width:10px;height:10px;border-radius:3px;display:inline-block}.st-cols small{position:absolute;bottom:0;left:-6px;right:-6px;text-align:center;font-size:11px;color:var(--muted);white-space:nowrap}
 @media(max-width:700px){.st-days div:nth-child(odd) small{visibility:hidden}}
 input[type=file]{font-size:16px;color:#c9d1d9;padding:6px 0;max-width:100%}
 input[type=file]::file-selector-button,input[type=file]::-webkit-file-upload-button{font-family:inherit;font-weight:600;font-size:17px;padding:14px 26px;margin-right:14px;border:0;border-radius:10px;background:#5ee37a;color:#0e1012;cursor:pointer}
@@ -334,6 +340,7 @@ body.off #off{display:flex}body.off .dot{background:var(--bad)}
 .sv{font-size:11px;font-weight:800;padding:2px 7px;border-radius:6px;vertical-align:2px;margin-right:4px}
 .sv-ic{width:16px;height:16px;border-radius:3px;vertical-align:-3px;object-fit:contain;margin-right:4px;flex:none}
 .chip .sv-ic{width:14px;height:14px;vertical-align:-2px;margin-right:2px}
+.st-bar .sv-ic{width:20px;height:20px;vertical-align:-4px;margin-right:8px}.st-legend .sv-ic{margin-right:0}
 .tag{display:inline-block;font-size:12px;color:var(--muted);background:var(--card2);padding:2px 8px;border-radius:10px;margin:4px 4px 0 0}
 .fa{display:flex;gap:6px;flex-wrap:wrap}.fa button{margin:0;padding:8px 12px;font-size:14px}
 .gp{width:100%;border-top:1px solid var(--line);padding-top:8px}.gp .chips{margin-top:0}.gp .row{margin-top:10px}

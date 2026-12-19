@@ -31,7 +31,7 @@ final class WebFollows {
             JSONArray gs = new JSONArray();
             for (Store.Group g : groups) if (g.keys.contains(k)) gs.put(g.name);
             out.put(new JSONObject().put("key", f.key()).put("service", f.service.name()).put("label", f.service.label)
-                    .put("color", String.format("#%06X", f.service.color & 0xFFFFFF)).put("text", String.format("#%06X", f.service.textColor & 0xFFFFFF))
+                    .put("color", J.color(f.service.color)).put("text", J.color(f.service.textColor))
                     .put("name", f.name.isEmpty() ? f.id : f.name).put("id", f.id).put("avatar", f.avatar)
                     .put("hidden", hidden.contains(k)).put("groups", gs));
         }

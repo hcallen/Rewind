@@ -154,9 +154,77 @@ public class SettingsScreensTest {
                 new AbstractMap.SimpleEntry<>("GONE", 300_000L));
         List<Stats.Block> bars = Stats.serviceBars(totals, 600_000L, 1_200_000L, false);
         assertEquals(1, bars.size());
-        assertEquals("Twitch", bars.get(0).text);
+        assertEquals(Service.TWITCH, bars.get(0).service);
         assertEquals(600_000L, bars.get(0).value);
         assertEquals("10 m · 50%", bars.get(0).shown);
+    }
+
+    /** Saved stats of an hour on Twitch and one on Kick, with the channel and category watched there. */
+    private static void withStats(Runnable test) {
+        android.content.Context before = Provider.app;
+        FakePrefs.App app = new FakePrefs.App();
+        Provider.app = app;
+        Stats.clearPending();
+        try {
+            String today = Stats.day(System.currentTimeMillis());
+            app.file("stats").edit().putLong("total", 7_200_000L).putLong("day:" + today, 7_200_000L)
+                    .putLong("svc:TWITCH", 3_600_000L).putLong("svc:KICK", 3_600_000L)
+                    .putLong("dsvc:" + today + "|TWITCH", 3_600_000L).putLong("dsvc:" + today + "|KICK", 3_600_000L)
+                    .putLong("net:total", 3_000_000L).putLong("net:svc:TWITCH", 2_000_000L).putLong("net:chat", 1_000_000L)
+                    .putLong("ch:TWITCH:7", 3_600_000L).putString("chn:TWITCH:7", "Chess Hall")
+                    .putLong("cats:KICK|Music", 3_600_000L).putLong("cat:Old", 60_000L).apply();
+            test.run();
+        } finally {
+            Stats.clearPending();
+            Provider.app = before;
+        }
+    }
+
+    private static Stats.Block barNamed(String text) {
+        for (Stats.Block k : Stats.blocks()) if (k.kind == Stats.Block.BAR && k.text.equals(text)) return k;
+        throw new AssertionError("no bar named " + text);
+    }
+
+    /** Every service in the stats is shown by its icon: no bar's name has the service's name in it. */
+    @Test public void statsBarsCarryTheServiceInsteadOfItsName() {
+        withStats(() -> {
+            int ofServices = 0;
+            for (Stats.Block k : Stats.blocks()) {
+                for (Service s : Service.values()) assertFalse(k.text, k.text.contains(s.label));
+                if (k.kind == Stats.Block.BAR && k.text.isEmpty()) {
+                    assertNotNull("a bar with no name needs its icon", k.service);
+                    ofServices++;
+                }
+            }
+            assertEquals("data used on Twitch, time on Twitch and on Kick", 3, ofServices);
+            assertEquals(Service.TWITCH, barNamed("Chess Hall").service);
+            assertEquals(Service.KICK, barNamed("Music").service);
+            assertNull("time saved before services were kept", barNamed("Old").service);
+            assertNull(barNamed("Chat").service);
+        });
+    }
+
+    /** The website's legend and bars show the icon; the name is only in what hovering (or a failed icon) shows. */
+    @Test public void theWebsiteStatsShowIconsNotServiceNames() {
+        withStats(() -> {
+            String html = Stats.html(Stats.blocks());
+            String shown = html.replaceAll("<[^>]*>", "\n");
+            for (Service s : Service.values()) assertFalse(s.label + " is written out", shown.contains(s.label));
+            assertTrue(html.contains("<span class=n><img class=sv-ic src='sidestream/favicon/TWITCH' alt='Twitch' title='Twitch'"));
+            assertTrue("the channel keeps its name after its icon", html.contains("onerror='svErr(this)'>Chess Hall</span>"));
+            String legend = html.substring(html.indexOf("<div class=st-legend>"));
+            legend = legend.substring(0, legend.indexOf("</div>"));
+            assertTrue(legend.contains("/favicon/TWITCH'"));
+            assertTrue(legend.contains("/favicon/KICK'"));
+            assertTrue("without an icon the name comes back", WebPage.PAGE.contains("function svErr(img)"));
+        });
+    }
+
+    /** The TV draws what each bar and legend part carries: the shared badge for a service, words for the rest. */
+    @Test public void theTvStatsDrawTheSharedServiceBadge() throws Exception {
+        String tv = Sources.main("StatsActivity");
+        assertTrue(Sources.method(tv, "    private void bar(Stats.Block k) {").contains("Ui.serviceIcon(this, k.service)"));
+        assertTrue(Sources.method(tv, "    private void columns(Stats.Stacks st, String[] labels) {").contains("ServiceIcons.badge(this, s, 16, false)"));
     }
 
     private static Map<String, Object> progress() {

@@ -355,11 +355,6 @@ final class Stats {
             this.ms = ms;
         }
 
-        /** "Just Chatting · Kick". */
-        String label() {
-            return service == null ? name : name + " · " + service.label;
-        }
-
         int color() {
             return service == null ? 0xFFFFC34A : service.color;
         }
@@ -454,13 +449,6 @@ final class Stats {
         for (Map.Entry<String, Long> e : top("cat:", Integer.MAX_VALUE)) out.add(new Category(e.getKey(), null, e.getValue()));
         Collections.sort(out, (a, b) -> Long.compare(b.ms, a.ms));
         return out.size() > n ? new ArrayList<>(out.subList(0, n)) : out;
-    }
-
-    /** "Name · Kick": a most-watched channel with its service (key = "KICK:id"). Used by the TV and the phone page. */
-    static String channelLabel(String key) {
-        int colon = key.indexOf(':');
-        Service s = colon > 0 ? Service.tryOf(key.substring(0, colon)) : null;
-        return s == null ? channelName(key) : channelName(key) + " · " + s.label;
     }
 
     static String channelName(String key) {
@@ -615,6 +603,8 @@ final class Stats {
         final List<String> keys = new ArrayList<>();
         final List<Integer> colors = new ArrayList<>();
         final List<String> names = new ArrayList<>();
+        /** Each part's service, shown by its site icon; null for chat, browsing and the rest, shown by name. */
+        final List<Service> services = new ArrayList<>();
         long[][] parts; // [column][key]
         long max = 1;
     }
@@ -654,6 +644,7 @@ final class Stats {
             Service s = k < Service.values().length ? Service.values()[k] : null;
             st.keys.add(key);
             st.colors.add(s != null ? s.color : key.equals(CHAT) ? CHAT_COLOR : key.equals(BROWSE) ? 0xFF8B949E : 0xFF56606A);
+            st.services.add(s);
             st.names.add(s != null ? s.label : key.equals(CHAT) ? "Chat" : key.equals(BROWSE) ? "Browsing" : "Other");
         }
         st.parts = new long[cols.length][idx.size()];
@@ -745,6 +736,8 @@ final class Stats {
         long value, max;
         int color;
         String shown = "";
+        /** A bar's service, drawn as its site icon before the name (a bar for the service itself has no name); or null. */
+        Service service;
         /** A note that is all its section has to show. */
         boolean alone;
 
@@ -767,6 +760,11 @@ final class Stats {
             return k;
         }
 
+        Block on(Service s) {
+            service = s;
+            return this;
+        }
+
         static Block columns(Stacks st, String[] labels, boolean data, boolean hours) {
             Block k = new Block(COLUMNS, "");
             k.stacks = st;
@@ -786,7 +784,7 @@ final class Stats {
         for (Map.Entry<String, Long> e : totals) {
             Service s = Service.tryOf(e.getKey());
             if (s == null) continue;
-            out.add(Block.bar(s.label, e.getValue(), max, s.color, (data ? bytes(e.getValue()) : time(e.getValue())) + pct(e.getValue(), of)));
+            out.add(Block.bar("", e.getValue(), max, s.color, (data ? bytes(e.getValue()) : time(e.getValue())) + pct(e.getValue(), of)).on(s));
         }
         return out;
     }
@@ -847,7 +845,7 @@ final class Stats {
                 int colon = e.getKey().indexOf(':');
                 if (colon < 0) continue;
                 Service s = Service.tryOf(e.getKey().substring(0, colon));
-                out.add(Block.bar(channelLabel(e.getKey()), e.getValue(), max, s == null ? Ui.ACCENT : s.color, time(e.getValue()) + pct(e.getValue(), total)));
+                out.add(Block.bar(channelName(e.getKey()), e.getValue(), max, s == null ? Ui.ACCENT : s.color, time(e.getValue()) + pct(e.getValue(), total)).on(s));
             }
         }
 
@@ -855,7 +853,7 @@ final class Stats {
         if (!cats.isEmpty()) {
             out.add(new Block(Block.HEADING, "Top categories"));
             long max = cats.get(0).ms;
-            for (Category c : cats) out.add(Block.bar(c.label(), c.ms, max, c.color(), time(c.ms) + pct(c.ms, total)));
+            for (Category c : cats) out.add(Block.bar(c.name, c.ms, max, c.color(), time(c.ms) + pct(c.ms, total)).on(c.service));
         }
 
         String[] hk = new String[24], hl = new String[24];
@@ -875,10 +873,14 @@ final class Stats {
     /** The Stats tab of the phone & computer page: the same sections as the Stats screen on the TV ({@link #blocks}). */
     static String pageHtml() {
         sampleData();
+        return html(blocks());
+    }
+
+    static String html(List<Block> blocks) {
         StringBuilder b = new StringBuilder();
         b.append("<div class=grp>").append(J.escHtml(I18n.t("Watch time"))).append("</div><div class=card>");
         int before = -1;
-        for (Block k : blocks()) {
+        for (Block k : blocks) {
             switch (k.kind) {
                 case Block.HEADING:
                     b.append("</div><div class=grp>").append(J.escHtml(I18n.t(k.text))).append("</div><div class=card>");
@@ -892,7 +894,7 @@ final class Stats {
                     columnsHtml(b, k.stacks, k.labels, k.data, k.hours ? "" : "st-days");
                     break;
                 case Block.BAR:
-                    barHtml(b, I18n.t(k.text), k.value, k.max, k.color, k.shown);
+                    barHtml(b, k);
                     break;
                 default:
                     b.append(k.alone ? "<p class=muted style='margin:0'>" : "<p class=muted>").append(J.escHtml(I18n.t(k.text))).append("</p>");
@@ -907,11 +909,12 @@ final class Stats {
                 .append(sub == null ? "&nbsp;" : J.escHtml(sub)).append("</small></div>");
     }
 
-    private static void barHtml(StringBuilder b, String label, long value, long max, int color, String shown) {
-        double pct = max > 0 && value > 0 ? Math.max(1, 100.0 * value / max) : 0;
-        b.append("<div class=st-bar><span class=n>").append(J.escHtml(label)).append("</span><span class=t><i style='width:")
-                .append(String.format(Locale.ROOT, "%.1f", pct)).append("%;background:#").append(String.format("%06x", color & 0xFFFFFF))
-                .append("'></i></span><span class=v>").append(J.escHtml(shown)).append("</span></div>");
+    private static void barHtml(StringBuilder b, Block k) {
+        double pct = k.max > 0 && k.value > 0 ? Math.max(1, 100.0 * k.value / k.max) : 0;
+        b.append("<div class=st-bar><span class=n>").append(k.service == null ? "" : WebPage.serviceIcon(k.service))
+                .append(J.escHtml(I18n.t(k.text))).append("</span><span class=t><i style='width:")
+                .append(String.format(Locale.ROOT, "%.1f", pct)).append("%;background:").append(J.color(k.color))
+                .append("'></i></span><span class=v>").append(J.escHtml(k.shown)).append("</span></div>");
     }
 
     /** Columns, each split by service in its colour, with a legend; hovering a part says what it is. */
@@ -926,14 +929,14 @@ final class Stats {
                 long v = st.parts[c][k];
                 if (v <= 0) continue;
                 b.append("<i title='").append(J.escHtml(I18n.t(st.names.get(k)) + " · " + (data ? bytes(v) : time(v)))).append("' style='flex:")
-                        .append(v).append(";background:#").append(String.format("%06x", st.colors.get(k) & 0xFFFFFF)).append("'></i>");
+                        .append(v).append(";background:").append(J.color(st.colors.get(k))).append("'></i>");
             }
             b.append("</b><small>").append(J.escHtml(I18n.t(labels[c]))).append("</small></div>");
         }
         b.append("</div><div class=st-legend>");
         for (int k = 0; k < st.keys.size(); k++) {
-            b.append("<span><i style='background:#").append(String.format("%06x", st.colors.get(k) & 0xFFFFFF)).append("'></i>")
-                    .append(J.escHtml(I18n.t(st.names.get(k)))).append("</span>");
+            b.append("<span><i style='background:").append(J.color(st.colors.get(k))).append("'></i>")
+                    .append(st.services.get(k) != null ? WebPage.serviceIcon(st.services.get(k)) : J.escHtml(I18n.t(st.names.get(k)))).append("</span>");
         }
         b.append("</div>");
     }
