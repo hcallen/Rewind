@@ -33,7 +33,7 @@ import java.net.URL;
  * Android's installer, which asks you to confirm. Settings and keys are kept, as with any update.
  */
 final class Updater {
-    static final String RELEASES = "https://api.github.com/repos/hcallen/Rewind/releases/latest";
+    static final String RELEASES = "https://api.github.com/repos/hcallen/Sidestream/releases/latest";
     private static final String ACTION = "app.rewind.INSTALL_RESULT";
     // Before Android 13 a runtime receiver can be reached by any app; only the installer's reply carries this secret.
     private static final String TOKEN = java.util.UUID.randomUUID().toString();

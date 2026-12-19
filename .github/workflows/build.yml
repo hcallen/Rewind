@@ -48,7 +48,7 @@ jobs:
 
       # An APK signed with any other key wouldn't install over the copy already on a TV. A fork signs with its own key.
       - name: Check the APK is signed with Sidestream's key
-        if: github.repository == 'hcallen/Rewind'
+        if: github.repository == 'hcallen/Sidestream'
         run: |
           want=bd9585e00d2c4c36439b35e26374b359a2b36b27e32567270a1cc715202e1116
           signer=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)

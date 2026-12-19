@@ -56,7 +56,7 @@ public class RenameTest {
                 String t = line.trim();
                 if (t.startsWith("*") || t.startsWith("//") || t.startsWith("/*")) continue;
                 looked++;
-                String rest = t.replace("Rewind & fast-forward", "").replace("repos/hcallen/Rewind/", "");
+                String rest = t.replace("Rewind & fast-forward", "");
                 if (f.getName().equals("Backup.java")) rest = rest.replace("String APP = \"Rewind\"", "");
                 assertFalse(f.getName() + ": " + t, old.matcher(rest).find());
             }
