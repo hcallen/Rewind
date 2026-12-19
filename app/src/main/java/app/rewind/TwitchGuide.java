@@ -7,12 +7,12 @@ final class TwitchGuide {
     /** Each step: a title and what to do. Shared by the TV and the phone & computer page. */
     static final String[][] STEPS = {
             {"1. Open the Twitch developer console", "On a computer, go to dev.twitch.tv/console and sign in with your Twitch account. Your account needs a verified email and two-factor authentication turned on; refresh the page if you've only just turned it on."},
-            {"2. Register an application", "Choose Applications ▶ Register Your Application. Name: something unique, like YourName-Rewind (Twitch won't accept a name that's taken). OAuth Redirect URL: http://localhost, then Add. Category: Application Integration. Client Type: Public. Tick I'm not a robot, then Create."},
-            {"3. Copy the Client ID", "Under Applications, choose Manage next to your app and copy the Client ID. Rewind only needs the ID, not a client secret."},
-            {"4. Give it to Rewind", "On the computer, open the phone & computer page (Phone & computer in the TV's side menu shows the address), go to Twitch, paste the Client ID and choose Save."},
+            {"2. Register an application", "Choose Applications ▶ Register Your Application. Name: something unique, like YourName-Sidestream (Twitch won't accept a name that's taken). OAuth Redirect URL: http://localhost, then Add. Category: Application Integration. Client Type: Public. Tick I'm not a robot, then Create."},
+            {"3. Copy the Client ID", "Under Applications, choose Manage next to your app and copy the Client ID. Sidestream only needs the ID, not a client secret."},
+            {"4. Give it to Sidestream", "On the computer, open the phone & computer page (Phone & computer in the TV's side menu shows the address), go to Twitch, paste the Client ID and choose Save."},
             {"5. Start the sign-in", "Either on the TV (Settings ▶ Twitch ▶ Sign in to Twitch: it shows a short code and a QR code), or on the phone & computer page (Twitch ▶ Sign in with Twitch: it shows the code and a button to Twitch)."},
-            {"6. Link Rewind at twitch.tv/activate", "Scan the QR code, use the button on the phone & computer page (the code is filled in for you), or go to twitch.tv/activate and type the code. Sign in to Twitch if asked. Twitch then shows your app's name and asks to let it see the channels you follow: choose Authorize."},
-            {"7. Done", "Within a few seconds Rewind says you're signed in, and Twitch works in search, live lists and channels. Rewind renews the sign-in by itself and keeps it when it updates, but Twitch may ask you to sign in again if you don't use Rewind for 30 days. To follow the same channels as on Twitch, choose Import my follows."},
+            {"6. Link Sidestream at twitch.tv/activate", "Scan the QR code, use the button on the phone & computer page (the code is filled in for you), or go to twitch.tv/activate and type the code. Sign in to Twitch if asked. Twitch then shows your app's name and asks to let it see the channels you follow: choose Authorize."},
+            {"7. Done", "Within a few seconds Sidestream says you're signed in, and Twitch works in search, live lists and channels. Sidestream renews the sign-in by itself and keeps it when it updates, but Twitch may ask you to sign in again if you don't use Sidestream for 30 days. To follow the same channels as on Twitch, choose Import my follows."},
     };
 
 
@@ -27,7 +27,7 @@ final class TwitchGuide {
             b.append(I18n.t(s[0])).setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), at, b.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             b.append('\n').append(I18n.t(s[1]));
         }
-        Sheet.show(a, "Set up Twitch", rows -> rows.add(new Sheet.Row("📱  Phone & computer page", "Shows the QR code and address (http://<tv-ip>:13390/rewind)",
+        Sheet.show(a, "Set up Twitch", rows -> rows.add(new Sheet.Row("📱  Phone & computer page", "Shows the QR code and address (http://<tv-ip>:13390/sidestream)",
                 () -> PhoneActivity.open(a), false))).note("Step by step", b).hint("▲ ▼  read  ·  OK  choose  ·  BACK  close");
     }
 

@@ -114,16 +114,16 @@ final class Diagnostics {
 
     /**
      * The TV's specs as {label, value}: model, Android, processor, memory, storage, display, video decoders, web
-     * engine, network and Rewind. {@code quick}: leave out what isn't known yet rather than look it up (in a crash).
+     * engine, network and Sidestream. {@code quick}: leave out what isn't known yet rather than look it up (in a crash).
      */
     static Map<String, String> specs(Context c, boolean quick) {
         Map<String, String> rows = new LinkedHashMap<>(fixedSpecs.get(quick, full -> fixedSpecs(c, full)));
-        // Read each time: matching a stream's frame rate changes the TV's mode while Rewind runs.
+        // Read each time: matching a stream's frame rate changes the TV's mode while Sidestream runs.
         rows.put("Display", Device.join(Device.display(c), c.getResources().getDisplayMetrics().densityDpi + " dpi"));
         File data = c.getFilesDir();
         rows.put("Storage", I18n.f("%1$s free of %2$s", Stats.bytes(data.getUsableSpace()), Stats.bytes(data.getTotalSpace())));
         rows.put("Network", Device.network(c));
-        rows.put("Rewind", BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")");
+        rows.put("Sidestream", BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")");
         rows.values().removeIf(v -> v == null || v.isEmpty());
         return rows;
     }
@@ -141,7 +141,7 @@ final class Diagnostics {
         if (am != null) {
             android.app.ActivityManager.MemoryInfo mem = new android.app.ActivityManager.MemoryInfo();
             am.getMemoryInfo(mem);
-            rows.put("Memory", Device.join(Stats.bytes(mem.totalMem), I18n.f("Rewind may use %s", Stats.bytes(Runtime.getRuntime().maxMemory())),
+            rows.put("Memory", Device.join(Stats.bytes(mem.totalMem), I18n.f("Sidestream may use %s", Stats.bytes(Runtime.getRuntime().maxMemory())),
                     am.isLowRamDevice() ? I18n.t("Low-memory device") : ""));
         }
         if (decoders) rows.put("Video decoders", videoDecoders(Decoders.heights));
@@ -153,7 +153,7 @@ final class Diagnostics {
         return rows;
     }
 
-    /** The codecs Rewind's streams use, with the tallest picture each hardware decoder takes. */
+    /** The codecs Sidestream's streams use, with the tallest picture each hardware decoder takes. */
     private static final String[][] CODECS = {{"video/avc", "H.264"}, {"video/hevc", "H.265"}, {"video/x-vnd.on2.vp9", "VP9"}, {"video/av01", "AV1"}};
 
     /** {codec name, tallest height} of the TV's hardware video decoders, in {@link #CODECS} order. */
@@ -234,7 +234,7 @@ final class Diagnostics {
     }
 
     /**
-     * The device now, for the Device status panel: its state, then {label, value} rows. Rewind's CPU share and download
+     * The device now, for the Device status panel: its state, then {label, value} rows. Sidestream's CPU share and download
      * rate compare with the sample before, so they show from the second sample on. Rows the TV can't tell are left out.
      */
     static final class Device {
@@ -317,7 +317,7 @@ final class Diagnostics {
             return I18n.f("%s of its limit", Math.min(999, Math.round(headroom * 100)) + "%");
         }
 
-        /** Rewind's share of all the cores (0–100) over a span: {@code cpuMs} of CPU time in {@code wallMs}; -1 for no span. */
+        /** Sidestream's share of all the cores (0–100) over a span: {@code cpuMs} of CPU time in {@code wallMs}; -1 for no span. */
         static int cpuPercent(long cpuMs, long wallMs, int cores) {
             if (wallMs <= 0 || cpuMs < 0 || cores <= 0) return -1;
             return (int) Math.min(100, Math.round(100.0 * cpuMs / ((double) wallMs * cores)));

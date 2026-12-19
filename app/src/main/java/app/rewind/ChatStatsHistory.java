@@ -231,9 +231,9 @@ final class ChatStatsHistory {
             if (into == null) groups.add(into = new ArrayList<>());
             into.add(e);
         }
-        JSONObject header = new JSONObject().put("app", "Rewind").put("exported", iso(System.currentTimeMillis()))
+        JSONObject header = new JSONObject().put("app", "Sidestream").put("exported", iso(System.currentTimeMillis()))
                 .put("notes", new JSONObject()
-                        .put("streams", "Each broadcast once. entries: what Rewind saved for it, oldest first (live, and past-stream replays); an entry made from several viewing sessions of the stream (stopping and starting again) lists each in viewing_sessions and has stitched: true, its counts already added up.")
+                        .put("streams", "Each broadcast once. entries: what Sidestream saved for it, oldest first (live, and past-stream replays); an entry made from several viewing sessions of the stream (stopping and starting again) lists each in viewing_sessions and has stitched: true, its counts already added up.")
                         .put("messages_per_minute", "By when messages were sent (UTC minute). Live sessions and replays of the same minutes overlap: combined takes the larger count for each minute.")
                         .put("combined", "Counts added up over the entries. chatters: different names across all of them. messages: from the per-minute counts when every session has them, else the sessions' totals added. Emote uses, support and moderation are added as they are."));
         String prefix = header.toString();

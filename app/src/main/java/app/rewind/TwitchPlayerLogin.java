@@ -20,7 +20,7 @@ import org.json.JSONObject;
 
 /**
  * Optional Twitch player sign-in: signs in to twitch.tv inside Android's local WebView cookie jar
- * so Twitch Turbo and channel subscriptions play ad-free in Rewind's Twitch player. Cookies stay
+ * so Twitch Turbo and channel subscriptions play ad-free in Sidestream's Twitch player. Cookies stay
  * only on this TV and are never included in backups or sent anywhere else.
  */
 public class TwitchPlayerLogin extends Activity {

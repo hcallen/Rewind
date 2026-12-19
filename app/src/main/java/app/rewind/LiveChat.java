@@ -653,7 +653,7 @@ final class LiveChat {
 
     /**
      * YouTube: its own live chat page, kept out of sight, is read for new messages twice a second; they show
-     * in Rewind's chat like every other service. Standard emoji become text, channel emoji pictures.
+     * in Sidestream's chat like every other service. Standard emoji become text, channel emoji pictures.
      */
     static final String YT_READ = "(function(){var d=document,out=[],first=!window.__rwInit;window.__rwInit=1;"
             + "var els=d.querySelectorAll('yt-live-chat-text-message-renderer,yt-live-chat-paid-message-renderer');"
@@ -1142,7 +1142,7 @@ final class LiveChat {
                         line = in.readLine();
                     } catch (java.net.SocketTimeoutException silent) {
                         if (!quiet.ask()) break; // asked already, and still nothing: gone
-                        out.write("PING :rewind\r\n");
+                        out.write("PING :sidestream\r\n");
                         out.flush();
                         continue;
                     }

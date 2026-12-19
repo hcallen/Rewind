@@ -28,13 +28,16 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Rewind's phone page: a small page on the home network, opened by scanning the QR code on the TV.
+ * Sidestream's phone page: a small page on the home network, opened by scanning the QR code on the TV.
  * From it you can type into the TV, open a link, search, enter your API keys, and back up or
- * restore Rewind. It runs only while Rewind is on screen.
+ * restore Sidestream. It runs only while Sidestream is on screen.
  */
 final class PhoneLink {
     private static final Handler main = App.MAIN;
-    private static final String KEY = "rewind";
+    /** The page's path name (/sidestream). */
+    static final String KEY = "sidestream";
+    /** The page's first path name, still answered: saved bookmarks use it, and it's the one other TVs not updated yet know. */
+    static final String FIRST_KEY = "rewind";
     /** The page takes the first free port of these ten. */
     static final int FIRST_PORT = 13390, LAST_PORT = 13399;
     private static ServerSocket server;
@@ -70,7 +73,7 @@ final class PhoneLink {
             }
             if (server == null) server = new ServerSocket(0);
             running = true;
-            WebTwitch.resume(); // a Twitch sign-in started from the page before Rewind restarted
+            WebTwitch.resume(); // a Twitch sign-in started from the page before Sidestream restarted
             url = "http://" + ip + ":" + server.getLocalPort() + "/" + KEY;
             Thread t = new Thread(PhoneLink::serve, "phone-link");
             t.setDaemon(true);
@@ -80,7 +83,7 @@ final class PhoneLink {
         }
     }
 
-    // Kept up while Rewind is on screen by App's own check every 10 s (one check, not two).
+    // Kept up while Sidestream is on screen by App's own check every 10 s (one check, not two).
 
     static synchronized void stopGlobal() {
         running = false;
@@ -103,7 +106,7 @@ final class PhoneLink {
                 }
                 try {
                     POOL.execute(() -> {
-                        // Throwable: a request must never close Rewind (a stack overflow or a body too big for memory included).
+                        // Throwable: a request must never close Sidestream (a stack overflow or a body too big for memory included).
                         try (Socket cc = c) {
                             cc.setSoTimeout(READ_TIMEOUT_MS);
                             handle(cc);
@@ -233,11 +236,11 @@ final class PhoneLink {
             out.flush();
             return;
         }
-        if (!path.equals(base) && !path.startsWith(base + "/")) {
+        String route = PhoneGuard.route(path);
+        if (route == null) {
             send(out, "404 Not Found", "text/plain", "Not found. Open " + base);
             return;
         }
-        String route = path.substring(base.length());
         boolean post = method.equals("POST");
         switch (route) {
             case "":
@@ -291,7 +294,7 @@ final class PhoneLink {
                 return;
             case "/chatstats.json": { // every saved stream's chat stats, as a file to keep or analyse
                 java.io.Writer writer = new java.io.BufferedWriter(new java.io.OutputStreamWriter(out, StandardCharsets.UTF_8));
-                out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Disposition: attachment; filename=\"rewind-chat-stats.json\""
+                out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Disposition: attachment; filename=\"sidestream-chat-stats.json\""
                         + "\r\nCache-Control: no-store\r\n" + PhoneGuard.HEADERS + "Connection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
                 ChatStatsHistory.export(writer);
                 writer.flush();
@@ -347,7 +350,7 @@ final class PhoneLink {
                     send(out, "413 Payload Too Large", "text/plain", "Backup exceeds 8 MiB");
                     return;
                 }
-                out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Disposition: attachment; filename=\"rewind-backup.json\"\r\n"
+                out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Disposition: attachment; filename=\"sidestream-backup.json\"\r\n"
                         + "Content-Length: " + b.length + "\r\nCache-Control: no-store\r\n" + PhoneGuard.HEADERS + "Connection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
                 out.write(b);
                 out.flush();
@@ -450,14 +453,14 @@ final class PhoneLink {
             case "/restore":
                 try {
                     int n = Backup.restore(PhoneGuard.json(text));
-                    reply = "Restored " + n + " items. Rewind will reload.";
+                    reply = "Restored " + n + " items. Sidestream will reload.";
                     main.post(() -> {
                         toast("Restored from a backup");
                         Activity a = App.current();
                         if (a != null) a.recreate();
                     });
                 } catch (Exception e) {
-                    reply = "That file isn't a Rewind backup.";
+                    reply = "That file isn't a Sidestream backup.";
                 }
                 break;
             case "/sync-offer":
@@ -504,7 +507,7 @@ final class PhoneLink {
         out.flush();
     }
 
-    /** A remote button from the page, pressed in the Rewind screen that's showing. */
+    /** A remote button from the page, pressed in the Sidestream screen that's showing. */
     private static void press(String name) {
         int code;
         switch (name) {
@@ -520,7 +523,7 @@ final class PhoneLink {
         }
         Activity a = App.current();
         if (a == null) {
-            toast("Open Rewind on the TV to use the remote");
+            toast("Open Sidestream on the TV to use the remote");
             return;
         }
         long t = android.os.SystemClock.uptimeMillis();
@@ -599,12 +602,7 @@ final class PhoneLink {
         return server != null && !server.isClosed() ? server.getLocalPort() : FIRST_PORT;
     }
 
-    /** The page's path name (/rewind). */
-    static String key() {
-        return KEY;
-    }
-
-    /** This page's address, e.g. http://192.168.1.20:13390/rewind. */
+    /** This page's address, e.g. http://192.168.1.20:13390/sidestream. */
     static String address() {
         return url == null ? "" : url;
     }

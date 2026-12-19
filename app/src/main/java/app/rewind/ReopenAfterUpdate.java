@@ -9,12 +9,12 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 
 /**
- * Rewind opens again by itself after it's updated or reinstalled, but only after its own update (About & updates)
+ * Sidestream opens again by itself after it's updated or reinstalled, but only after its own update (About & updates)
  * or when it was the app on screen: an update that comes while another app is in use leaves that app in front.
  */
 public final class ReopenAfterUpdate extends BroadcastReceiver {
     private static final String IN_FRONT = "in-front", UPDATING = "updating";
-    /** An update Rewind started and nobody finished within this long (the TV turned off at the installer's question) doesn't count. */
+    /** An update Sidestream started and nobody finished within this long (the TV turned off at the installer's question) doesn't count. */
     static final long UPDATE_WAITS_MS = 60 * 60 * 1000L;
 
     @Override
@@ -32,7 +32,7 @@ public final class ReopenAfterUpdate extends BroadcastReceiver {
     }
 
     /**
-     * Rewind came on screen (true: the process's id is kept) or left it (false): kept in a file, since an update ends
+     * Sidestream came on screen (true: the process's id is kept) or left it (false): kept in a file, since an update ends
      * the process. Only on a change.
      */
     static void mark(File dir, boolean inFront) {
@@ -60,7 +60,7 @@ public final class ReopenAfterUpdate extends BroadcastReceiver {
     }
 
     /**
-     * Whether Rewind was on screen when the update came: marked so, and that process wasn't ended by a crash, a freeze
+     * Whether Sidestream was on screen when the update came: marked so, and that process wasn't ended by a crash, a freeze
      * or Android meanwhile ({@code died}: Android's reason for its end, -1 when Android has none, as for an update).
      */
     static boolean onScreenWhenUpdated(File dir, int died) {
@@ -81,7 +81,7 @@ public final class ReopenAfterUpdate extends BroadcastReceiver {
     }
 
     /**
-     * The TV's screen that lets Rewind open by itself again after an update ("Display over other apps": Android 10 and
+     * The TV's screen that lets Sidestream open by itself again after an update ("Display over other apps": Android 10 and
      * later block an app opening from the background without it), or null where it's allowed already, isn't needed or
      * the TV has no such screen (Fire TV allows it already and only has a stand-in).
      */
@@ -103,7 +103,7 @@ public final class ReopenAfterUpdate extends BroadcastReceiver {
         return handler == null || !handler.isEmpty() && !handler.contains("Dummy");
     }
 
-    /** Rewind's own update is on its way (About & updates): reopen after it even though the installer's screen is in front. */
+    /** Sidestream's own update is on its way (About & updates): reopen after it even though the installer's screen is in front. */
     static void updating(File dir) {
         try {
             //noinspection ResultOfMethodCallIgnored

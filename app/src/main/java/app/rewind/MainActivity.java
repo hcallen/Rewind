@@ -71,7 +71,7 @@ public class MainActivity extends Activity {
         android.widget.ImageView logo = new android.widget.ImageView(this);
         logo.setImageResource(R.mipmap.ic_launcher);
         box.addView(logo, new LinearLayout.LayoutParams(Ui.dp(this, 72), Ui.dp(this, 72)));
-        TextView name = Ui.text(this, "Rewind", 28, Ui.ACCENT, true);
+        TextView name = Ui.text(this, "Sidestream", 28, Ui.ACCENT, true);
         name.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 22));
         name.setGravity(android.view.Gravity.CENTER);
         box.addView(name, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -280,6 +280,7 @@ public class MainActivity extends Activity {
                     if (f != null) f.requestFocus();
                     // Show the row from its title down.
                     scroll.post(() -> {
+                        if (!Ui.isInside(title, col)) return; // its row was redrawn meanwhile (who's live came in)
                         android.graphics.Rect r = new android.graphics.Rect();
                         title.getDrawingRect(r);
                         col.offsetDescendantRectToMyCoords(title, r);
@@ -304,7 +305,7 @@ public class MainActivity extends Activity {
         fillFollowing();
     }
 
-    /** Settings → When Rewind starts: straight into the last live channel or a saved line-up. */
+    /** Settings → When Sidestream starts: straight into the last live channel or a saved line-up. */
     private void openStartScreen() {
         String start = store.startScreen();
         if (start.startsWith("lineup:")) {
@@ -372,7 +373,7 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * The channels were checked: does "When Rewind starts" still open its stream? Not once a key was pressed on home,
+     * The channels were checked: does "When Sidestream starts" still open its stream? Not once a key was pressed on home,
      * nor with another screen in front (a stream opened meanwhile): it would start over whatever was picked.
      * Home not having been in front yet is fine: a quick answer can come before the first frame.
      */
@@ -458,7 +459,7 @@ public class MainActivity extends Activity {
         fillPast();
         fillLineups();
         Importer.repairNames();
-        // Opening Rewind: check who's live, holding the remote until that's in (every row is still arriving).
+        // Opening Sidestream: check who's live, holding the remote until that's in (every row is still arriving).
         // Back from Settings, Stats or a stream: only when the last check is older than "Check who's live" says,
         // or the follows changed; otherwise the rows are redrawn from what's known.
         if (!startFocusSet && openFromSaved()) return;
@@ -475,7 +476,7 @@ public class MainActivity extends Activity {
     private static final long SAVED_MAX_MS = 2 * 60 * 60_000L;
 
     /**
-     * Opening Rewind with a recent saved check of who's live: home shows it at once (the top-right note says how
+     * Opening Sidestream with a recent saved check of who's live: home shows it at once (the top-right note says how
      * old it is) and the remote works right away, while a fresh check fills in each service as it answers.
      */
     private boolean openFromSaved() {
@@ -533,8 +534,14 @@ public class MainActivity extends Activity {
         focusTopLeft();
     }
 
+    /** Opening home highlights a tile by itself, but never behind a menu already open over it (a link sent from the phone page). */
+    private void firstFocus(View tile) {
+        if (!Sheet.isOpen(this)) tile.requestFocus();
+    }
+
     /** The first tile of the top row that has any, scrolled to the top. */
     private void focusTopLeft() {
+        if (Sheet.isOpen(this)) return; // the menu keeps the highlight, as in firstFocus
         for (String id : store.homeRows()) {
             LinearLayout l = sections.get(id);
             if (l == null || l.getVisibility() != View.VISIBLE) continue;
@@ -877,7 +884,7 @@ public class MainActivity extends Activity {
         }
         if (hadFocus) restoreFocus(continueRow, continueFilterBar);
         else if (!firstFocusDone && continueRow.getChildCount() > 0) {
-            continueRow.getChildAt(0).requestFocus();
+            firstFocus(continueRow.getChildAt(0));
             firstFocusDone = true;
         }
         checkStillLive(list);
@@ -1098,10 +1105,10 @@ public class MainActivity extends Activity {
         else if (!firstFocusDone) {
             if (liveRow.getChildCount() > 0) {
                 View first = firstTile(liveRow);
-                if (first != null) first.requestFocus(); // none counts as shown while Rewind is still opening: placed after layout
+                if (first != null) firstFocus(first); // none counts as shown while Sidestream is still opening: placed after layout
                 firstFocusDone = true;
             } else if (followRow.getChildCount() > 0) {
-                followRow.getChildAt(0).requestFocus();
+                firstFocus(followRow.getChildAt(0));
                 firstFocusDone = true;
             }
         }
@@ -1868,11 +1875,11 @@ public class MainActivity extends Activity {
         return super.dispatchKeyEvent(e);
     }
 
-    /** Back just closed the menu: the next Back leaves Rewind (any other key and Back opens the menu again). */
+    /** Back just closed the menu: the next Back leaves Sidestream (any other key and Back opens the menu again). */
     private boolean eatBackUp;
 
     /**
-     * ← at the left edge opens the menu; → or Back goes back to where you were. Back on the page leaves Rewind.
+     * ← at the left edge opens the menu; → or Back goes back to where you were. Back on the page leaves Sidestream.
      */
     private boolean sideKey(android.view.KeyEvent e) {
         int k = e.getKeyCode();
@@ -1956,6 +1963,6 @@ public class MainActivity extends Activity {
             return true;
         }
         if (inSide && k == android.view.KeyEvent.KEYCODE_DPAD_LEFT) return true;
-        return false; // Back on the page leaves Rewind
+        return false; // Back on the page leaves Sidestream
     }
 }

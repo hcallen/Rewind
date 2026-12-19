@@ -8,18 +8,18 @@ import android.os.Looper;
 
 import java.lang.ref.WeakReference;
 
-/** Knows when Rewind is on screen: the phone page and go-live alerts run only then. */
+/** Knows when Sidestream is on screen: the phone page and go-live alerts run only then. */
 final class App implements Application.ActivityLifecycleCallbacks {
     private static volatile WeakReference<Activity> current = new WeakReference<>(null);
-    /** Rewind screens that are started (on screen or about to be); a set can't drift like a count. */
+    /** Sidestream screens that are started (on screen or about to be); a set can't drift like a count. */
     private static final java.util.Set<Activity> shown = java.util.Collections.synchronizedSet(
             java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
-    /** A screen that lets go of the TV's decoders (other apps need them) once no Rewind screen shows. */
+    /** A screen that lets go of the TV's decoders (other apps need them) once no Sidestream screen shows. */
     interface Background {
         void toBackground();
     }
 
-    /** No Rewind screen shows any more: Home was pressed, another app opened, or the screensaver came on. */
+    /** No Sidestream screen shows any more: Home was pressed, another app opened, or the screensaver came on. */
     private static final Runnable toBackground = () -> {
         if (!shown.isEmpty()) return; // one came back meanwhile
         java.util.List<Activity> open;
@@ -41,7 +41,7 @@ final class App implements Application.ActivityLifecycleCallbacks {
         Stats.flush();
     };
 
-    /** Some Rewind screen is showing. */
+    /** Some Sidestream screen is showing. */
     static boolean visible() {
         if (!shown.isEmpty() || current.get() != null) return true;
         // Asks Android too, so a screen that was never counted still keeps things running.
@@ -61,7 +61,7 @@ final class App implements Application.ActivityLifecycleCallbacks {
                 TwitchReady.trim();
             }
             @Override public void onTrimMemory(int level) {
-                // Short of memory, or Rewind went to the background: let the kept Twitch player go.
+                // Short of memory, or Sidestream went to the background: let the kept Twitch player go.
                 if (level >= TRIM_MEMORY_RUNNING_LOW) {
                     Crashes.note("Android: memory low (trim level " + level + ")");
                     TwitchWarm.drop();
@@ -88,14 +88,14 @@ final class App implements Application.ActivityLifecycleCallbacks {
         main.removeCallbacks(stopAll);
         PhoneLink.startGlobal();
         if (first) {
-            ReopenAfterUpdate.mark(a.getFilesDir(), true); // so an update now opens Rewind again
+            ReopenAfterUpdate.mark(a.getFilesDir(), true); // so an update now opens Sidestream again
             Alerts.start();
             main.removeCallbacks(watch);
             main.postDelayed(watch, 10_000);
         }
     }
 
-    /** While Rewind is on screen: keeps the phone & computer page up (e.g. after the Wi-Fi drops). */
+    /** While Sidestream is on screen: keeps the phone & computer page up (e.g. after the Wi-Fi drops). */
     private static final Runnable watch = new Runnable() {
         @Override
         public void run() {
@@ -140,7 +140,7 @@ final class App implements Application.ActivityLifecycleCallbacks {
         }
     }
 
-    /** The language generation each open screen was drawn in; its keys are every open Rewind screen. */
+    /** The language generation each open screen was drawn in; its keys are every open Sidestream screen. */
     private static final java.util.Map<Activity, Integer> language = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
 
     @Override

@@ -93,7 +93,7 @@ final class SideBar {
 
         ImageView logo = new ImageView(a);
         logo.setImageResource(R.mipmap.ic_launcher);
-        LinearLayout brand = header(a, logo, "Rewind");
+        LinearLayout brand = header(a, logo, "Sidestream");
         labels.add((TextView) brand.getChildAt(1));
         col.addView(brand);
 
@@ -179,7 +179,7 @@ final class SideBar {
         return v;
     }
 
-    /** A menu's heading: a picture and a name in the accent (Home: the logo and "Rewind"). */
+    /** A menu's heading: a picture and a name in the accent (Home: the logo and "Sidestream"). */
     static LinearLayout header(Activity a, ImageView icon, String name) {
         LinearLayout h = new LinearLayout(a);
         h.setGravity(Gravity.CENTER_VERTICAL);

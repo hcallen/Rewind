@@ -1,6 +1,6 @@
 package app.rewind;
 
-/** The streaming sites Rewind mixes together. */
+/** The streaming sites Sidestream mixes together. */
 enum Service {
     // Alphabetical: every list, chip row and filter shows the services in this order.
     BITCHUTE("BitChute", 0xFFEF4137, 0xFFFFFFFF),

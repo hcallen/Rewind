@@ -31,7 +31,7 @@ public class ProgressPillTest {
 
     /**
      * Something on its way ("…") shows the pill, never a plain toast. Allowed: notices that aren't waits, and the
-     * link toast for when Rewind isn't on screen.
+     * link toast for when Sidestream isn't on screen.
      */
     @Test
     public void noWaitingToasts() throws Exception {
@@ -49,7 +49,7 @@ public class ProgressPillTest {
             }
         }
         assertEquals("", bad.toString());
-        for (String[] w : new String[][]{{"Updater", "\"download\", I18n.f(\"Downloading Rewind %s…\""},
+        for (String[] w : new String[][]{{"Updater", "\"download\", I18n.f(\"Downloading Sidestream %s…\""},
                 {"TvSync", "\"transfer\", I18n.f(push ? \"Waiting for confirmation on %s…"}, {"Ui", "key, I18n.t(\"Checking the stream…"},
                 {"SettingsActivity", "\"import\", I18n.t(\"Adding…"}, {"Links", "key, I18n.t(\"Opening on the TV…"}})
             assertTrue(w[0] + " " + w[1], src(w[0]).contains(".begin(" + w[1]));
@@ -101,7 +101,7 @@ public class ProgressPillTest {
                 {"SeekMaps", "ProgressPill.of(a).begin(key, I18n.t(what));"},
                 {"SettingsActivity", "pill.begin(key, I18n.t(\"Loading…\"));"},
                 {"SettingsActivity", "ProgressPill.of(this).begin(wait, I18n.t(\"Loading…\"));"},
-                {"TvSync", "ProgressPill.of(a).begin(wait, I18n.t(\"Looking for other TVs running Rewind…\"));"},
+                {"TvSync", "ProgressPill.of(a).begin(wait, I18n.t(\"Looking for other TVs running Sidestream…\"));"},
                 {"CodeLogin", "pill.begin(\"code\", I18n.t(\"Getting a code…\"));"},
                 {"ChannelActivity", "pill.begin(\"channel\", I18n.t(\"Loading…\"));"},
                 {"StreamView", "ProgressPill.of(a).begin(ProgressPill.key(\"carryOn\", this), I18n.t(\"Carrying on from where you paused…\"));"},
@@ -182,7 +182,7 @@ public class ProgressPillTest {
         assertTrue(nat.contains("main.removeCallbacks(jumpSlow);"));
     }
 
-    /** Messages use the app's pill too ("Back to live", the muted parts): Android's own toast only when no Rewind screen shows. */
+    /** Messages use the app's pill too ("Back to live", the muted parts): Android's own toast only when no Sidestream screen shows. */
     @Test
     public void messagesUseThePill() throws Exception {
         StringBuilder bad = new StringBuilder();

@@ -28,7 +28,7 @@ final class I18n {
     private static volatile int generation;
     private static volatile String chosen = "auto", tvLanguage = "";
 
-    /** "TV language": picks up a change made in the TV's own settings since Rewind loaded its words. */
+    /** "TV language": picks up a change made in the TV's own settings since Sidestream loaded its words. */
     static void followTv(Context c) {
         if ("auto".equals(chosen) && !Locale.getDefault().getLanguage().equals(tvLanguage)) set(c, "auto");
     }

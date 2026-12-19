@@ -513,7 +513,7 @@ final class NativeStream extends StreamView {
     }
 
     /**
-     * The same parameters, decoding what's needed: nothing while Rewind is in the background ({@code away}: its
+     * The same parameters, decoding what's needed: nothing while Sidestream is in the background ({@code away}: its
      * decoders are let go, for other apps), else the picture, and the sound as {@link #decodesAudio} says. The very
      * same object when nothing changes.
      */
@@ -524,7 +524,7 @@ final class NativeStream extends StreamView {
         return p.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, !audio).setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !video).build();
     }
 
-    /** Rewind is in the background: nothing is decoded until the screen comes back ({@link #freeDecoders}). */
+    /** Sidestream is in the background: nothing is decoded until the screen comes back ({@link #freeDecoders}). */
     private boolean away;
 
     private void decode() {

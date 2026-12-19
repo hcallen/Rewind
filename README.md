@@ -1,6 +1,8 @@
-# Rewind
+# Sidestream
 
 Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube** on Android TV, Google TV or Fire TV. Resume where you left off or watch up to four streams at once.
+
+Sidestream was called Rewind before version 1.5.0. Updating keeps your follows, history, settings and sign-ins.
 
 ![Multi-view: live streams from Rumble, Twitch, YouTube and Kick side by side](docs/screenshots/multiview-services.jpg)
 
@@ -84,7 +86,7 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 ### Stats, languages and more
 - **Stats:** watch time, streaks, top channels and data used, kept on the TV.
 - **13 menu languages.**
-- **Companion page:** a remote, links, Watch later, imports, settings and backups from your phone or computer. Open **Phone & computer** in the side menu and scan the QR code, or visit `http://<tv-ip>:13390/rewind`.
+- **Companion page:** a remote, links, Watch later, imports, settings and backups from your phone or computer. Open **Phone & computer** in the side menu and scan the QR code, or visit `http://<tv-ip>:13390/sidestream`.
 - **History & storage:** see and clear what's saved, and set the cache size.
 - **Sync with another TV:** copy your setup to another TV on your home network.
 - **Diagnostics:** startup and playback times, crash reports with what led up to them, and the TV's specs on the companion page.
@@ -92,7 +94,7 @@ Watch live streams and replays from **BitChute, Kick, Odysee, Rumble, Twitch, Va
 
 ## Installing
 
-[Download the latest APK](https://github.com/hcallen/rewind/releases/latest/download/Rewind.apk) or enter **8683997** in Downloader ([short link](https://aftv.news/8683997)). Update later in **Settings ▶︎ About & updates**.
+[Download the latest APK](https://github.com/hcallen/Rewind/releases/latest/download/Sidestream.apk) or enter **8683997** in Downloader ([short link](https://aftv.news/8683997)). Update later in **Settings ▶︎ About & updates**.
 
 ### A. Downloader app (easiest)
 
@@ -117,22 +119,22 @@ The computer and TV connect over your home network; no cable is needed.
    - Google TV / Android TV: Settings ▶︎ System ▶︎ Developer options ▶︎ **USB debugging**. Despite the name, on TVs this also turns on ADB over the home network.
 2. Find the TV's IP address: Settings ▶︎ Network & Internet (Google TV) or Settings ▶︎ My Fire TV ▶︎ About ▶︎ Network (Fire TV).
 3. On the computer: `adb connect <tv-ip>:5555`, then accept the **Allow USB debugging?** prompt on the TV (it uses that name for network connections too).
-4. `adb install -r Rewind.apk`
+4. `adb install -r Sidestream.apk`
 
 **Wireless debugging (Android TV 11 or later on Wi-Fi, if `adb connect <tv-ip>:5555` is refused):**
 1. On the TV: Developer options ▶︎ **Wireless debugging** ▶︎ turn it on, then **Pair device with pairing code**.
 2. `adb pair <tv-ip>:<pair-port>` (enter the code), then `adb connect <tv-ip>:<port>` using the port shown on the Wireless debugging screen.
-3. `adb install -r Rewind.apk`
+3. `adb install -r Sidestream.apk`
 
 ### C. From a phone
 
-Send `Rewind.apk` with **Send Files to TV** (installed on both phone and TV), then open it on the TV.
+Send `Sidestream.apk` with **Send Files to TV** (installed on both phone and TV), then open it on the TV.
 
 ### Updates
 
-- **On the TV:** Settings ▶︎ About & updates ▶︎ **Check for updates**, then **Install now**. The first time, allow Rewind to install apps when the TV asks.
-- **Automatic checks:** Rewind looks for a new version once a day when it opens and offers to install it. Turn this off in **About & updates**.
-- **Open again after updates:** on TVs that need it, allow Rewind in **About & updates ▶︎ Open again after updates** so it comes back by itself after it updates.
+- **On the TV:** Settings ▶︎ About & updates ▶︎ **Check for updates**, then **Install now**. The first time, allow Sidestream to install apps when the TV asks.
+- **Automatic checks:** Sidestream looks for a new version once a day when it opens and offers to install it. Turn this off in **About & updates**.
+- **Open again after updates:** on TVs that need it, allow Sidestream in **About & updates ▶︎ Open again after updates** so it comes back by itself after it updates.
 - **From a phone or computer:** **About & updates ▶︎ Check on the TV** on the companion page.
 - **Nothing is lost:** your follows, watch positions, settings and keys stay.
 
@@ -145,26 +147,26 @@ Use a free **Client ID** for Twitch. The other six services work without setup.
 1. Your Twitch account needs a verified email and [two-factor authentication](https://www.twitch.tv/settings/security) turned on.
 2. Sign in at [dev.twitch.tv/console](https://dev.twitch.tv/console). If you've only just turned on two-factor authentication, refresh the page.
 3. Choose **Applications ▶︎ Register Your Application** and fill in:
-   - **Name**: anything no one else has used, such as `<your-username>-rewind`
+   - **Name**: anything no one else has used, such as `<your-username>-sidestream`
    - **OAuth Redirect URLs**: `http://localhost`, then **Add**
    - **Category**: Application Integration
    - **Client Type**: Public
 4. Tick **I'm not a robot** and choose **Create**.
 5. Choose **Manage** next to your app and copy the **Client ID**.
 
-**Add it to Rewind**
+**Add it to Sidestream**
 
-1. On a computer (easiest for pasting) or a phone, open Rewind's companion page. Its address is under the QR code in **Phone & computer** on the TV, or scan the QR code with a phone.
+1. On a computer (easiest for pasting) or a phone, open Sidestream's companion page. Its address is under the QR code in **Phone & computer** on the TV, or scan the QR code with a phone.
 2. Go to **Twitch**, paste the Client ID and choose **Save**.
 
-The companion page is only available while Rewind is open on the TV.
+The companion page is only available while Sidestream is open on the TV.
 
 **Sign in**
 
 1. Choose **Sign in with Twitch** on the same page, or **Settings ▶︎ Twitch ▶︎ Sign in to Twitch** on the TV. You get a short code.
 2. Open [twitch.tv/activate](https://www.twitch.tv/activate) with the page's button or the TV's QR code, check the code and choose **Authorize**.
 
-Rewind renews your sign-in automatically. Use the same Client ID across TVs and sign in on each. Manage it in **Settings ▶︎ Twitch**.
+Sidestream renews your sign-in automatically. Use the same Client ID across TVs and sign in on each. Manage it in **Settings ▶︎ Twitch**.
 
 For Turbo or subscription benefits, also choose **Sign in to Twitch player**.
 
@@ -182,13 +184,13 @@ Your build is signed with your own key, which Gradle creates at `~/.android/debu
 - Install your build on a TV that doesn't have the downloaded release, or uninstall that first (back up on the companion page to keep your follows and settings).
 - Update your build by building again, and turn off automatic checks in **Settings ▶︎ About & updates**.
 
-To sign with a key kept elsewhere, point `REWIND_KEYSTORE` at the keystore file and set `REWIND_KEYSTORE_PASSWORD` (plus `REWIND_KEY_ALIAS` and `REWIND_KEY_PASSWORD` if they differ). On GitHub, the **Build signed Rewind APK** workflow does this from the repository secrets `REWIND_KEYSTORE_BASE64` (the keystore in base64) and `REWIND_KEYSTORE_PASSWORD`.
+To sign with a key kept elsewhere, point `REWIND_KEYSTORE` at the keystore file and set `REWIND_KEYSTORE_PASSWORD` (plus `REWIND_KEY_ALIAS` and `REWIND_KEY_PASSWORD` if they differ). On GitHub, the **Build signed Sidestream APK** workflow does this from the repository secrets `REWIND_KEYSTORE_BASE64` (the keystore in base64) and `REWIND_KEYSTORE_PASSWORD`.
 
 ## Privacy
 
-Rewind stores follows, history, stats, settings and keys on your TV. The companion page runs on your home network. Rewind adds no ads, analytics or telemetry.
+Sidestream stores follows, history, stats, settings and keys on your TV. The companion page runs on your home network. Sidestream adds no ads, analytics or telemetry.
 
-Rewind connects directly to streaming services, emote providers (7TV, BetterTTV and FrankerFaceZ) and GitHub for updates. Streaming services see your IP address and viewing activity and may show ads.
+Sidestream connects directly to streaming services, emote providers (7TV, BetterTTV and FrankerFaceZ) and GitHub for updates. Streaming services see your IP address and viewing activity and may show ads.
 
 ## License
 

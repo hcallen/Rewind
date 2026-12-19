@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "Rewind"
+rootProject.name = "Sidestream"
 include ':app'

@@ -123,7 +123,7 @@ final class CacheLimit {
     /**
      * The files, oldest first, each one's date read once: files are saved and touched while sorting (chats save
      * pictures), and a date that changed mid-sort broke the sort ("Comparison method violates its general
-     * contract!"), which closed Rewind.
+     * contract!"), which closed Sidestream.
      */
     static File[] oldestFirst(File[] files) {
         int n = files.length;

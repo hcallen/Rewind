@@ -11,7 +11,7 @@ import static org.junit.Assert.assertTrue;
 
 /** Device status: its readings, and one panel per screen in the stream at its corner. */
 public class DevicePanelTest {
-    /** Rewind's CPU is its share of all the cores over the span, never above 100%; no span, no reading. */
+    /** Sidestream's CPU is its share of all the cores over the span, never above 100%; no span, no reading. */
     @Test
     public void cpuShareOfAllCores() {
         assertEquals(10, Diagnostics.Device.cpuPercent(800, 2000, 4)); // 0.8 s of CPU in 2 s on 4 cores

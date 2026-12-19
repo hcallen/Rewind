@@ -22,7 +22,7 @@ public class CrashReportTest {
     private static Map<String, String> header() {
         Map<String, String> h = new LinkedHashMap<>();
         h.put("Time", "2026-12-16 21:40:17 +0000");
-        h.put("Rewind", "1.3.1 (50)");
+        h.put("Sidestream", "1.3.1 (50)");
         return h;
     }
 
@@ -41,7 +41,7 @@ public class CrashReportTest {
         sections.put("This TV", Collections.singletonList("Model: Amazon AFTKM (kara)"));
         sections.put("Empty", Collections.emptyList());
         String r = Crashes.report(header(), "java.lang.IllegalStateException: boom\n\tat x.y(z)", sections);
-        assertTrue(r, r.startsWith("Time: 2026-12-16 21:40:17 +0000\nRewind: 1.3.1 (50)\n\njava.lang.IllegalStateException: boom"));
+        assertTrue(r, r.startsWith("Time: 2026-12-16 21:40:17 +0000\nSidestream: 1.3.1 (50)\n\njava.lang.IllegalStateException: boom"));
         assertEquals("java.lang.IllegalStateException: boom", Crashes.headline(r)); // the phone page's one-line summary
         int state = r.indexOf("\n\nState at the crash\n  Screen: MultiView\n  Playing: Kick live\n");
         int tv = r.indexOf("\n\nThis TV\n  Model: Amazon AFTKM (kara)\n");
@@ -142,7 +142,7 @@ public class CrashReportTest {
         assertTrue(Crashes.worthReport(android.app.ApplicationExitInfo.REASON_LOW_MEMORY, 100));
         assertTrue(Crashes.worthReport(android.app.ApplicationExitInfo.REASON_LOW_MEMORY, 200));
         assertFalse(Crashes.worthReport(android.app.ApplicationExitInfo.REASON_LOW_MEMORY, 400));
-        assertEquals("Rewind stopped responding (ANR)", Crashes.exitWords(android.app.ApplicationExitInfo.REASON_ANR));
+        assertEquals("Sidestream stopped responding (ANR)", Crashes.exitWords(android.app.ApplicationExitInfo.REASON_ANR));
     }
 
     @Test public void aFrozenAppsMainThreadIsShownFirst() {

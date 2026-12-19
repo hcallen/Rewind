@@ -7,7 +7,7 @@ import android.webkit.WebViewClient;
 import java.util.function.Consumer;
 
 /**
- * The client every web page Rewind makes is given (pages that need more extend it). A page's renderer can go away
+ * The client every web page Sidestream makes is given (pages that need more extend it). A page's renderer can go away
  * (it crashed, or Android closed it to free memory), and a page that doesn't say it dealt with that takes the whole
  * app down with it. Here the page is taken off the screen and freed (it can't be used again), the loss is noted for
  * crash reports, and whoever owns the page hears of it, to carry on with a new page or without one.

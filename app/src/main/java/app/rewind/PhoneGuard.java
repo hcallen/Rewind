@@ -148,4 +148,13 @@ final class PhoneGuard {
         }
         return body.toByteArray();
     }
+
+    /** What's asked of the page ("", "/now"…), under either of its path names; null for anything else. */
+    static String route(String path) {
+        for (String key : new String[]{PhoneLink.KEY, PhoneLink.FIRST_KEY}) {
+            String base = "/" + key;
+            if (path.equals(base) || path.startsWith(base + "/")) return path.substring(base.length());
+        }
+        return null;
+    }
 }

@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
 
 import static org.junit.Assert.*;
 
-/** What keeps Rewind light: memory a closed screen held, and work that isn't done twice. */
+/** What keeps Sidestream light: memory a closed screen held, and work that isn't done twice. */
 public class EfficiencyTest {
     // ---------------- web pages ----------------
 
@@ -261,7 +261,7 @@ public class EfficiencyTest {
     // ---------------- background ----------------
 
     /**
-     * With Rewind in the background a native player decodes neither picture nor sound, so the TV's decoders are free
+     * With Sidestream in the background a native player decodes neither picture nor sound, so the TV's decoders are free
      * for other apps (it kept both before); back on screen it decodes as it did, at the same quality limits.
      */
     @Test public void inTheBackgroundNothingIsDecoded() {

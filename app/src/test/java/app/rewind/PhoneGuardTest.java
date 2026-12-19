@@ -17,7 +17,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 import org.junit.Test;
 
-/** The phone page answers the home network only, and one bad request can't stop or stall Rewind. */
+/** The phone page answers the home network only, and one bad request can't stop or stall Sidestream. */
 public class PhoneGuardTest {
     private static final String TV = "192.168.1.20";
 

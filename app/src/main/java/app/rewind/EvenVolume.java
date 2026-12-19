@@ -18,7 +18,7 @@ import java.util.Locale;
 /**
  * Even volume (Settings ▶ Watching): loud and quiet streams play at about the same volume. The level is measured
  * over a few seconds and a gain moves slowly towards a target (quick to turn down, slow to turn up, held through
- * silence), and a limiter keeps peaks from clipping. Rewind's own player runs it as an audio processor; the sites'
+ * silence), and a limiter keeps peaks from clipping. Sidestream's own player runs it as an audio processor; the sites'
  * players (in WebViews, often in another site's frame) run the same steps in Web Audio, from a script added to
  * every frame of the page (its timer runs only while the setting is on).
  */
@@ -41,7 +41,7 @@ final class EvenVolume {
         return (r > 0 ? "+" : r < 0 ? "−" : "") + String.format(Locale.ROOT, "%.1f dB", Math.abs(r));
     }
 
-    /** Rewind's own player, with the processor in its audio path. */
+    /** Sidestream's own player, with the processor in its audio path. */
     @OptIn(markerClass = UnstableApi.class)
     static final class Renderers extends DefaultRenderersFactory {
         final Processor processor = new Processor();

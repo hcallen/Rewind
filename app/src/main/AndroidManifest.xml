@@ -4,10 +4,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <!-- Lets Rewind open again by itself after an update (Android 10+ blocks it otherwise). Granted in the TV's settings (Settings → About & updates → Open again after updates) or over adb. -->
+    <!-- Lets Sidestream open again by itself after an update (Android 10+ blocks it otherwise). Granted in the TV's settings (Settings → About & updates → Open again after updates) or over adb. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
-    <!-- So Android 11+ lets Settings find the TV's "Display over other apps" screen for Rewind. -->
+    <!-- So Android 11+ lets Settings find the TV's "Display over other apps" screen for Sidestream. -->
     <queries>
         <intent>
             <action android:name="android.settings.action.MANAGE_OVERLAY_PERMISSION" />
@@ -22,7 +22,7 @@
         android:allowBackup="false"
         android:banner="@drawable/banner"
         android:icon="@mipmap/ic_launcher"
-        android:label="Rewind"
+        android:label="Sidestream"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar"
         android:usesCleartextTraffic="true">

@@ -197,7 +197,7 @@ public class SupportTest {
         // Live chat's notice handling takes these as they are
         assertEquals(2, ChatStats.tier(Support.pageNoticeKind("Demo", "Demo subscribed at Tier 2.")[1]));
         assertEquals(0, ChatStats.tier(Support.pageNoticeKind("Demo", "Demo subscribed with Prime.")[1]));
-        // Counted where the lines are read, in both ways: Rewind's panel (multi-view) and the page's own chat
+        // Counted where the lines are read, in both ways: Sidestream's panel (multi-view) and the page's own chat
         assertTrue(DriftTest.src("ChatPanel.java").contains("Support.countPage(stats, m.user, m.text, parts, cheers);"));
         assertTrue(DriftTest.src("WebStream.java").contains("Support.countPage(chatStats, m.user, m.text, m.parts, twitchCheers);"));
         String web = DriftTest.src("WebStream.java");
@@ -400,7 +400,7 @@ public class SupportTest {
 
     /**
      * Seen on the Google TV (2026-12-15): a real resub wrapped as "… · 👑" / "Prime", its icon apart from its word. A
-     * support label now wraps only between its pieces, in Rewind's chat and on Twitch's own replay page alike.
+     * support label now wraps only between its pieces, in Sidestream's chat and on Twitch's own replay page alike.
      */
     @Test
     public void labelsWrapOnlyBetweenPieces() throws Exception {

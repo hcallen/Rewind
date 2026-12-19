@@ -29,7 +29,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 
 /**
- * Checks GitHub for a newer Rewind release and installs it: the APK is downloaded and handed to
+ * Checks GitHub for a newer Sidestream release and installs it: the APK is downloaded and handed to
  * Android's installer, which asks you to confirm. Settings and keys are kept, as with any update.
  */
 final class Updater {
@@ -49,7 +49,7 @@ final class Updater {
                 Release r = check();
                 main.post(() -> {
                     pill.end("update");
-                    if (r == null) Ui.notice(Provider.app, I18n.f("Rewind %s is the latest version.", BuildConfig.VERSION_NAME));
+                    if (r == null) Ui.notice(Provider.app, I18n.f("Sidestream %s is the latest version.", BuildConfig.VERSION_NAME));
                     else if (!a.isFinishing() && !a.isDestroyed()) offer(a, r, BG);
                 });
             } catch (Exception e) {
@@ -88,7 +88,7 @@ final class Updater {
         try {
             raw = Http.getJson(RELEASES);
         } catch (Http.HttpError e) {
-            if (e.code == 404) throw new IOException("Rewind's releases on GitHub can't be seen (the project may not be public yet).");
+            if (e.code == 404) throw new IOException("Sidestream's releases on GitHub can't be seen (the project may not be public yet).");
             throw e;
         }
         prefs().edit().putLong("updateCheckedAt", System.currentTimeMillis()).apply();
@@ -98,7 +98,7 @@ final class Updater {
 
     /**
      * The release GitHub describes, or null when it isn't newer than `current`. Its APK is the one named
-     * Rewind.apk; any other .apk only when the release has no Rewind.apk.
+     * Sidestream.apk; any other .apk (Rewind.apk is the same app under its first name) only when there's none.
      */
     static Release releaseFrom(JSONObject o, String current) throws IOException {
         String tag = J.str(o, "tag_name").replaceFirst("^[vV]", "");
@@ -112,13 +112,13 @@ final class Updater {
             JSONObject a = assets.optJSONObject(i);
             String name = a == null ? "" : J.str(a, "name").toLowerCase(java.util.Locale.ROOT);
             if (J.str(a == null ? new JSONObject() : a, "browser_download_url").isEmpty()) continue;
-            if (name.equals("rewind.apk")) {
+            if (name.equals("sidestream.apk")) {
                 pick = a;
                 break;
             }
             if (pick == null && name.endsWith(".apk")) pick = a;
         }
-        if (pick == null) throw new IOException("Rewind " + tag + " is out, but its release has no APK yet.");
+        if (pick == null) throw new IOException("Sidestream " + tag + " is out, but its release has no APK yet.");
         r.apkUrl = J.str(pick, "browser_download_url");
         r.size = pick.optLong("size");
         return r;
@@ -158,10 +158,10 @@ final class Updater {
         });
     }
 
-    /** "Rewind X is available": install now or later. */
+    /** "Sidestream X is available": install now or later. */
     static void offer(Activity a, Release r, java.util.concurrent.ExecutorService io) {
         CharSequence notes = readable(a, r.notes);
-        Sheet s = Sheet.show(a, I18n.f("Rewind %s is available", r.version), rows -> {
+        Sheet s = Sheet.show(a, I18n.f("Sidestream %s is available", r.version), rows -> {
             rows.add(new Sheet.Row("⬇  Install now", I18n.f("You have %s", BuildConfig.VERSION_NAME) + (r.size > 0 ? " · " + (r.size / 1024) + " KB" : "") + " · " + I18n.t("your follows, settings and keys stay"), () -> install(a, r, io), false));
             rows.add(new Sheet.Row("✕  Not now", null, () -> {
             }, false));
@@ -209,16 +209,16 @@ final class Updater {
     /** Downloads the APK and asks Android to install it. */
     static void install(Activity a, Release r, java.util.concurrent.ExecutorService io) {
         if (Build.VERSION.SDK_INT >= 26 && !a.getPackageManager().canRequestPackageInstalls()) {
-            Ui.notice(a, I18n.t("Allow Rewind to install apps, then choose Install again."));
+            Ui.notice(a, I18n.t("Allow Sidestream to install apps, then choose Install again."));
             try {
                 a.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.getPackageName())));
             } catch (Exception e) {
-                Ui.notice(a, I18n.t("Turn on \"Install unknown apps\" for Rewind in the TV's settings."));
+                Ui.notice(a, I18n.t("Turn on \"Install unknown apps\" for Sidestream in the TV's settings."));
             }
             return;
         }
         ProgressPill pill = ProgressPill.of(a);
-        pill.begin("download", I18n.f("Downloading Rewind %s…", r.version));
+        pill.begin("download", I18n.f("Downloading Sidestream %s…", r.version));
         Context app = a.getApplicationContext();
         Handler main = new Handler(Looper.getMainLooper());
         BG.execute(() -> {
@@ -239,7 +239,7 @@ final class Updater {
                     c.setInstanceFollowRedirects(true);
                     if (c.getResponseCode() != 200) throw new IOException("download failed (" + c.getResponseCode() + ")");
                     long len = c.getContentLengthLong();
-                    try (InputStream in = c.getInputStream(); OutputStream out = session.openWrite("rewind.apk", 0, len > 0 ? len : -1)) {
+                    try (InputStream in = c.getInputStream(); OutputStream out = session.openWrite("sidestream.apk", 0, len > 0 ? len : -1)) {
                         byte[] buf = new byte[64 * 1024];
                         for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
                         session.fsync(out);
@@ -247,7 +247,7 @@ final class Updater {
                     listen(app);
                     int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
                     PendingIntent done = PendingIntent.getBroadcast(app, id, new Intent(ACTION).setPackage(app.getPackageName()).putExtra("token", TOKEN), flags);
-                    ReopenAfterUpdate.updating(app.getFilesDir()); // the installer's screen takes Rewind off screen: it reopens anyway
+                    ReopenAfterUpdate.updating(app.getFilesDir()); // the installer's screen takes Sidestream off screen: it reopens anyway
                     session.commit(done.getIntentSender());
                     committed = true;
                     main.post(() -> pill.end("download")); // the installer takes over from here

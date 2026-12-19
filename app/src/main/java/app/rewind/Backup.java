@@ -10,10 +10,16 @@ import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
 
-/** Rewind's follows, places in streams, settings and saved multi-views as one JSON file. */
+/** Sidestream's follows, places in streams, settings and saved multi-views as one JSON file. */
 final class Backup {
     /** Never in a backup: sign-ins and cookies stay on the TV they were made on. */
     private static final String[] FILES = {"settings", "follows", "progress", "stats"};
+
+    /**
+     * What a backup, and a TV answering another one, says it's from. Still the app's first name: Rewind 1.4.5 and older
+     * check for exactly this, and backups saved then carry it.
+     */
+    static final String APP = "Rewind";
 
     private Backup() {
     }
@@ -21,7 +27,7 @@ final class Backup {
     static JSONObject export(boolean withKeys) throws Exception {
         Store.flushPositions(); // the playing stream's place, kept in its own small file until then
         JSONObject o = new JSONObject();
-        o.put("app", "Rewind");
+        o.put("app", APP);
         o.put("version", BuildConfig.VERSION_NAME);
         o.put("savedAt", System.currentTimeMillis());
         for (String f : FILES) o.put(f, dump(prefs(f)));
@@ -48,7 +54,7 @@ final class Backup {
 
     /** Replaces what's on this TV with the backup; returns how many values were restored. */
     static int restore(JSONObject o) throws Exception {
-        if (!"Rewind".equals(o.optString("app"))) throw new Exception("not a Rewind backup");
+        if (!APP.equals(o.optString("app"))) throw new Exception("not a Sidestream backup");
         int n = 0;
         // Everything is read first; nothing is saved unless the whole file is good (no half-restored TV).
         Map<SharedPreferences, SharedPreferences.Editor> ready = new java.util.LinkedHashMap<>();

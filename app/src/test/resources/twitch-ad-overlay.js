@@ -14,7 +14,7 @@ function load(hostname) {
     return added.map(el => el.textContent).join('');
 }
 // Twitch's player frame: only the video shows. Everything else (buttons and the boxes behind them, links, offline
-// cards, the ad's banner and countdown) is hidden with visibility, never taken out, so Rewind's scripts still press it.
+// cards, the ad's banner and countdown) is hidden with visibility, never taken out, so Sidestream's scripts still press it.
 const frame = load('player.twitch.tv');
 assert.equal(frame, 'body *{visibility:hidden!important}body video{visibility:visible!important}');
 // Twitch's own page (past streams, already trimmed to video and chat): the ad's banner and countdown with its bar, the

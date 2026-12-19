@@ -1439,7 +1439,7 @@ final class Store {
     }
 
     /**
-     * The streams of the last multi-view (two or more), for "When Rewind starts: last live channel"; null when the
+     * The streams of the last multi-view (two or more), for "When Sidestream starts: last live channel"; null when the
      * last thing watched was one stream.
      */
     Lineup lastMulti() {

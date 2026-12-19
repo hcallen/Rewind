@@ -47,7 +47,7 @@ final class YouTubeWeb {
     }
 
     /**
-     * What Rewind reads off a video's desktop page: its chat replay (null when it has none), its seek bar pictures
+     * What Sidestream reads off a video's desktop page: its chat replay (null when it has none), its seek bar pictures
      * ("" when none) and how often each hundredth of it was replayed (null when YouTube doesn't say).
      */
     static final class Replay {
@@ -338,7 +338,7 @@ final class YouTubeWeb {
         final List<Video> videos = new ArrayList<>();
     }
 
-    /** The two ways a page writes each <meta> tag Rewind reads (its name first, or its content first), made once. */
+    /** The two ways a page writes each <meta> tag Sidestream reads (its name first, or its content first), made once. */
     private static final Map<String, Pattern[]> META = new java.util.concurrent.ConcurrentHashMap<>();
 
     private static String meta(String html, String prop) {

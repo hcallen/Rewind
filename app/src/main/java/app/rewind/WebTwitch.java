@@ -54,7 +54,7 @@ final class WebTwitch {
         return Provider.app.getSharedPreferences("webTwitch", 0);
     }
 
-    /** The code waiting to be entered is kept, so a restart or update of Rewind doesn't lose it. */
+    /** The code waiting to be entered is kept, so a restart or update of Sidestream doesn't lose it. */
     private static void save(OAuth.DeviceCode d) {
         prefs().edit().putLong("generation", d.generation).putString("device", d.deviceCode).putString("user", d.userCode).putString("url", d.verifyUrl)
                 .putString("urlComplete", d.verifyUrlComplete).putInt("interval", d.intervalSec).putLong("expires", d.expiresAt).apply();
@@ -64,7 +64,7 @@ final class WebTwitch {
         prefs().edit().clear().apply();
     }
 
-    /** After Rewind starts: carries on waiting for a code that was started before and is still valid. */
+    /** After Sidestream starts: carries on waiting for a code that was started before and is still valid. */
     static synchronized void resume() {
         if (code != null) return;
         android.content.SharedPreferences p = prefs();

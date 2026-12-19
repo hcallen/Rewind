@@ -11,7 +11,7 @@ import org.json.JSONArray;
 import org.junit.Test;
 
 /**
- * A backup may only bring a setting back as the kind of value Rewind reads it as. One saved as text
+ * A backup may only bring a setting back as the kind of value Sidestream reads it as. One saved as text
  * where the app reads an on/off or a number would be restored fine and then crash every screen that
  * reads it, until the app's data is cleared.
  */

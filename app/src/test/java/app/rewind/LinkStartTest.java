@@ -23,8 +23,8 @@ public class LinkStartTest {
         assertEquals(0, SiteLinks.startMs(null));
     }
 
-    /** The links Rewind's own "Open on your phone" codes make open back at the same second. */
-    @Test public void rewindsOwnLinksComeBackAtTheSameMoment() {
+    /** The links Sidestream's own "Open on your phone" codes make open back at the same second. */
+    @Test public void sidestreamsOwnLinksComeBackAtTheSameMoment() {
         long at = 3_723_000;
         for (Service s : new Service[]{Service.TWITCH, Service.YOUTUBE, Service.KICK, Service.RUMBLE, Service.ODYSEE}) {
             Video v = new Video();

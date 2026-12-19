@@ -440,18 +440,18 @@ public class SettingsActivity extends Activity {
                 {"deviceShown", "Show device status", "A panel over the video: the TV's memory, CPU, network, storage and heat, shown once in multi-view too; also in the options (Hold OK)"},
                 {"devicePosition", "Device status position", "The corner of the screen it sits in; with other panels in the same corner, it sits below them"},
                 {"reminder", "Watch-time reminder", "A pop-up once a day when you've watched that long"},
-                {"autoUpdate", "Check for updates automatically", "Once a day when Rewind opens"},
+                {"autoUpdate", "Check for updates automatically", "Once a day when Sidestream opens"},
         };
         for (String[] r : t) TEXT.put(r[0], new String[]{r[1], r[2]});
     }
 
     /** The privacy notice, a point per line: here and on the phone & computer page. */
     static final String[] PRIVACY = {
-            "Nothing is tracked. No ads, no analytics, no Rewind servers.",
+            "Nothing is tracked. No ads, no analytics, no Sidestream servers.",
             "Ads you see come from the streaming services, inside their streams.",
             "Your follows, history, stats, settings and keys stay on this TV.",
             "The phone & computer page only works on your home network.",
-            "Rewind only connects to BitChute, Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube; to 7TV, BetterTTV and FrankerFaceZ for emotes; and to GitHub for updates.",
+            "Sidestream only connects to BitChute, Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube; to 7TV, BetterTTV and FrankerFaceZ for emotes; and to GitHub for updates.",
             "Those services may keep their own records, like your IP address and what you watch.",
     };
 
@@ -537,10 +537,10 @@ public class SettingsActivity extends Activity {
 
     private void language() {
         boolean streamLang = SettingGates.offered("streamLang");
-        title("Language", streamLang ? "The language of Rewind's menus, and of the live streams in your lists." : "The language of Rewind's menus");
+        title("Language", streamLang ? "The language of Sidestream's menus, and of the live streams in your lists." : "The language of Sidestream's menus");
         String[] langNames = new String[I18n.CODES.length];
         for (int k = 0; k < langNames.length; k++) langNames[k] = I18n.name(I18n.CODES[k]);
-        choose("Menu language", "The language of Rewind's menus", I18n.name(store.language()), langNames,
+        choose("Menu language", "The language of Sidestream's menus", I18n.name(store.language()), langNames,
                 Arrays.asList(I18n.CODES).indexOf(store.language()), i -> {
             String next = I18n.CODES[i];
             store.setLanguage(next);
@@ -582,9 +582,9 @@ public class SettingsActivity extends Activity {
         for (Store.Lineup l : store.lineups()) starts.add("lineup:" + l.name);
         String[] startNames = new String[starts.size()];
         for (int k = 0; k < startNames.length; k++) startNames[k] = startLabel(starts.get(k));
-        if (starts.size() > 2) choose("When Rewind starts", "What opens first", startLabel(store.startScreen()), startNames,
+        if (starts.size() > 2) choose("When Sidestream starts", "What opens first", startLabel(store.startScreen()), startNames,
                 starts.indexOf(store.startScreen()), i -> store.setStartScreen(starts.get(i)));
-        else cycle("When Rewind starts", "What opens first", startLabel(store.startScreen()), () -> {
+        else cycle("When Sidestream starts", "What opens first", startLabel(store.startScreen()), () -> {
             int i = starts.indexOf(store.startScreen());
             store.setStartScreen(starts.get((i + 1) % starts.size()));
         });
@@ -937,7 +937,7 @@ public class SettingsActivity extends Activity {
             });
         }
         group("Set up");
-        link("How to set up Twitch", "Step by step: get a client ID, then link Rewind at twitch.tv/activate", () -> TwitchGuide.show(this));
+        link("How to set up Twitch", "Step by step: get a client ID, then link Sidestream at twitch.tv/activate", () -> TwitchGuide.show(this));
         if (!hasId) link("Add your Twitch client ID", "Opens the phone & computer page to paste it in", () -> PhoneActivity.open(this));
         if (hasId && !p.signedIn()) {
             link(p.hasSecret() ? "Sign in to import your follows" : "Sign in to Twitch", "Shows a code to enter at twitch.tv/activate", () -> CodeLogin.open(this, Service.TWITCH));
@@ -974,7 +974,7 @@ public class SettingsActivity extends Activity {
 
     private void backup() {
         title("Backup & sync", "Copy your follows, groups and settings to another TV, or save them to a file.");
-        link("Sync with another TV", "Find other TVs running Rewind on your network and transfer follows, groups, settings and keys directly",
+        link("Sync with another TV", "Find other TVs running Sidestream on your network and transfer follows, groups, settings and keys directly",
                 () -> TvSync.openSheet(this, io, main));
         link("Save or restore a backup", "Opens the phone & computer page: choose Backup & sync there", () -> PhoneActivity.open(this));
     }
@@ -1038,7 +1038,7 @@ public class SettingsActivity extends Activity {
     private int historyRequest;
 
     private void history() {
-        title("History & storage", "What Rewind remembers about your watching, and the space its saved files take, kept only on this TV. Clear any of it here.");
+        title("History & storage", "What Sidestream remembers about your watching, and the space its saved files take, kept only on this TV. Clear any of it here.");
         final int request = ++historyRequest;
         final HistoryRows shown = historyRows.shown;
         final String wait = "history#" + request; // this read's own: an earlier one ending can't take its pill down
@@ -1110,14 +1110,14 @@ public class SettingsActivity extends Activity {
     }
 
     private void about() {
-        title("About & updates", I18n.f("Rewind %s · a lightweight TV app for BitChute, Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube.", BuildConfig.VERSION_NAME));
+        title("About & updates", I18n.f("Sidestream %s · a lightweight TV app for BitChute, Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube.", BuildConfig.VERSION_NAME));
         final int my = idx;
-        link("Check for updates", "Looks for a newer Rewind on GitHub; your follows, settings and keys stay when it updates",
+        link("Check for updates", "Looks for a newer Sidestream on GitHub; your follows, settings and keys stay when it updates",
                 () -> Updater.checkAndOffer(this)); // the same check as from the phone page
         toggle(label("autoUpdate"), note("autoUpdate"), Updater.autoCheck(), Updater::setAutoCheck);
         // Only on a TV that blocks it until allowed; gone once allowed (this section is built again on return).
         Intent allow = ReopenAfterUpdate.allowScreen(this);
-        if (allow != null) link("Open again after updates", "Allow Rewind here, so it comes back by itself after it updates", () -> {
+        if (allow != null) link("Open again after updates", "Allow Sidestream here, so it comes back by itself after it updates", () -> {
             try {
                 startActivity(allow);
             } catch (RuntimeException e) {

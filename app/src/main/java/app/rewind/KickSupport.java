@@ -152,7 +152,7 @@ final class KickSupport implements AutoCloseable {
             if (k == null || !"pusher".equals(J.str(c, "provider"))) continue;
             String key = J.str(k, "app_key"), cluster = J.str(k, "cluster");
             if (key.matches("[0-9A-Za-z]{8,64}") && cluster.matches("[0-9a-z-]{1,20}"))
-                return new String[]{"ws-" + cluster + ".pusher.com", "/app/" + key + "?protocol=7&client=rewind&version=" + BuildConfig.VERSION_NAME};
+                return new String[]{"ws-" + cluster + ".pusher.com", "/app/" + key + "?protocol=7&client=sidestream&version=" + BuildConfig.VERSION_NAME};
         }
         return null;
     }

@@ -15,7 +15,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 /**
- * The clips viewers made during a past stream (Kick, and Twitch with Rewind's Twitch keys), placed in the
+ * The clips viewers made during a past stream (Kick, and Twitch with Sidestream's Twitch keys), placed in the
  * recording: listed to jump to, and drawn under the seek bar as a graph of where people clipped.
  */
 final class Clips {

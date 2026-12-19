@@ -156,7 +156,7 @@ public class RegressionTest {
         StringWriter writer = new StringWriter();
         ChatStatsHistory.export(writer, all, entry -> null);
         JSONObject download = new JSONObject(writer.toString());
-        assertEquals("Rewind", download.getString("app"));
+        assertEquals("Sidestream", download.getString("app"));
         assertEquals(2, download.getJSONArray("streams").length());
     }
 
@@ -168,7 +168,7 @@ public class RegressionTest {
 
     /**
      * Search's keyboard opens on a press of OK, asked for explicitly: the Fire TV's full-screen keyboard turns down an
-     * implicit request (Android still counts it as shown, so nothing appears). Every keyboard Rewind opens itself.
+     * implicit request (Android still counts it as shown, so nothing appears). Every keyboard Sidestream opens itself.
      */
     @Test public void keyboardIsAskedForExplicitly() throws Exception {
         String search = DriftTest.src("SearchActivity.java");

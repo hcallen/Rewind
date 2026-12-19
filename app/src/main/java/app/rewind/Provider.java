@@ -9,7 +9,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
-/** What Rewind needs from each streaming site. */
+/** What Sidestream needs from each streaming site. */
 abstract class Provider {
     abstract Service service();
 

@@ -495,8 +495,8 @@ final class Stats {
     // ---------------- data used ----------------
 
     /**
-     * Rewind's own network traffic (Android counts it per app, video pages included), sampled every half minute
-     * while a Rewind screen shows. A sample is shared out among the services being watched then; the rest is
+     * Sidestream's own network traffic (Android counts it per app, video pages included), sampled every half minute
+     * while a Sidestream screen shows. A sample is shared out among the services being watched then; the rest is
      * browsing (pictures, lists, chat).
      */
     private static final long DATA_EVERY_MS = 30_000;
@@ -514,7 +514,7 @@ final class Stats {
         }
     };
 
-    /** A Rewind screen came on: sampling runs (again) until none shows. */
+    /** A Sidestream screen came on: sampling runs (again) until none shows. */
     static void startDataSampling() {
         App.MAIN.removeCallbacks(dataTick);
         App.MAIN.postDelayed(dataTick, DATA_EVERY_MS);
@@ -779,7 +779,7 @@ final class Stats {
 
     /**
      * A bar per service from totals kept under the services' names, in the order given. A name that isn't a
-     * service (one Rewind no longer has) gets no bar, rather than being shown as another service.
+     * service (one Sidestream no longer has) gets no bar, rather than being shown as another service.
      */
     static List<Block> serviceBars(List<Map.Entry<String, Long>> totals, long max, long of, boolean data) {
         List<Block> out = new ArrayList<>();
@@ -819,7 +819,7 @@ final class Stats {
         out.addAll(serviceBars(net, netMax, netTotal, true));
         if (chatNet > 0) out.add(Block.bar("Chat", chatNet, Math.max(netMax, chatNet), CHAT_COLOR, bytes(chatNet) + pct(chatNet, netTotal)));
         if (browse > 0) out.add(Block.bar("Browsing", browse, Math.max(netMax, chatNet), 0xFF8B949E, bytes(browse) + pct(browse, netTotal)));
-        if (netTotal == 0) out.add(new Block(Block.NOTE, "Counted from now on, while Rewind is open."));
+        if (netTotal == 0) out.add(new Block(Block.NOTE, "Counted from now on, while Sidestream is open."));
 
         out.add(new Block(Block.HEADING, "Watch duration by service"));
         List<Map.Entry<String, Long>> svc = top("svc:", 8);

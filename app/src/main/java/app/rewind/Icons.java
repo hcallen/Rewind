@@ -7,7 +7,7 @@ import android.graphics.drawable.ShapeDrawable;
 import android.graphics.drawable.shapes.PathShape;
 
 /**
- * Rewind's menu icons, drawn from one table on the TV and on the phone & computer page, so both show the same
+ * Sidestream's menu icons, drawn from one table on the TV and on the phone & computer page, so both show the same
  * picture for the same place. Each is a 24×24 path (Material icons, Apache 2.0), drawn in one colour and tinted
  * like text: dark on the accent when focused, light otherwise.
  */

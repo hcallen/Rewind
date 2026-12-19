@@ -88,7 +88,7 @@ public class ChatAvatarsTest {
         assertTrue(DriftTest.src("WebStream.java").contains("if (ytChat != null) styleYtChat(ChatLayout.overVideo(store));"));
     }
 
-    /** YouTube's live chat is drawn by Rewind from YouTube's own page: the reader picks up each chatter's picture. */
+    /** YouTube's live chat is drawn by Sidestream from YouTube's own page: the reader picks up each chatter's picture. */
     @Test
     public void youTubeLiveChatReadsPictures() throws Exception {
         assertTrue(LiveChat.YT_READ.contains("ph=e.querySelector('#author-photo img')"));

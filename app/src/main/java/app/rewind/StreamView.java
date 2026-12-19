@@ -156,7 +156,7 @@ abstract class StreamView {
 
     /**
      * Asks the service whether the live channel is still live: two "no"s in a row and it has ended. (A player
-     * can't always tell: a site's player may just show its own offline screen.) Only while Rewind is on screen.
+     * can't always tell: a site's player may just show its own offline screen.) Only while Sidestream is on screen.
      */
     private void checkLiveEnd() {
         if (released || endSeen || !checks.active) return;
@@ -235,7 +235,7 @@ abstract class StreamView {
     abstract void pause();
 
     /**
-     * Rewind went to the background (paused already): let go of the TV's decoders, which other apps need;
+     * Sidestream went to the background (paused already): let go of the TV's decoders, which other apps need;
      * {@link #resume} takes them again. A site player's WebView lets go of its own once it's paused and hidden.
      */
     void freeDecoders() {
@@ -1067,7 +1067,7 @@ abstract class StreamView {
         return 0;
     }
 
-    /** Quality is left to Rewind here (Auto, or Best available on its own): only then does it go down by itself. */
+    /** Quality is left to Sidestream here (Auto, or Best available on its own): only then does it go down by itself. */
     private boolean autoQualityHere() {
         if (audioOnly || qualityOverride >= 0 || !qualityAdjustable()) return false;
         return host.count() <= 1 ? store.maxQuality() <= 0 : store.multiQuality() < 0;

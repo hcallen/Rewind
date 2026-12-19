@@ -185,7 +185,7 @@ final class WebStream extends StreamView {
                     + "for(var j=0;j<P.length;j++)e.style.setProperty(P[j],P[j]==='will-change'?'auto':'none','important');}}}"
                     + "if(on){if(a)clearAnc(a);if(hasChat){clearAnc(c);if(c.scrollHeight>c.clientHeight)c.scrollTop=c.scrollHeight;}}"
                     + "if(!on&&K.mod.length){K.mod.forEach(function(e){for(var j=0;j<P.length;j++)e.style.removeProperty(P[j]);e.__ktvm=0;});K.mod=[];}"
-                    // Multi-view: chat is shown by Rewind, so the messages the page adds are read off it (each once).
+                    // Multi-view: chat is shown by Sidestream, so the messages the page adds are read off it (each once).
                     + "var ms=[];if((scrape||count)&&c){var lis=c.querySelectorAll('li');for(var z=0;z<lis.length;z++){var li=lis[z];if(li.__rw)continue;li.__rw=1;"
                     + "var au=li.querySelector('.chat-author__display-name,[data-a-target=\"chat-message-username\"]');if(!au)continue;"
                     + "var bd=[],bi=li.querySelectorAll('img.chat-badge,[data-a-target=\"chat-badge\"] img');for(var y=0;y<bi.length;y++)bd.push([bi[y].alt||'',bi[y].currentSrc||bi[y].src||'']);"
@@ -346,7 +346,7 @@ final class WebStream extends StreamView {
 
     /**
      * YouTube renders replay rows itself. Recheck current and newly inserted messages after a seek. Hidden: chatters
-     * hidden in Rewind, and support with nothing said (stickers, gifts, memberships) while support isn't shown.
+     * hidden in Sidestream, and support with nothing said (stickers, gifts, memberships) while support isn't shown.
      */
     private void filterYoutubeReplay() {
         if (ytChat == null || !ytChatOk) return;
@@ -575,7 +575,7 @@ final class WebStream extends StreamView {
         return hasPage && !liveGone && resumed;
     }
 
-    /** Twitch past streams in multi-view: chat lines read off the page, shown in Rewind's own panel. */
+    /** Twitch past streams in multi-view: chat lines read off the page, shown in Sidestream's own panel. */
     private ChatPanel feed;
 
     private boolean feedMode() {
@@ -646,7 +646,7 @@ final class WebStream extends StreamView {
     /** What {@link #TWITCH_VOD_POLL_JS} is called with. {@code pictureOnly}: the page trimmed to its video, without reading or showing its chat. */
     private String twitchVodArgs(boolean pictureOnly) {
         boolean on = true;
-        // In multi-view Rewind shows the chat itself (read off the page), so it can sit anywhere, the chat column too.
+        // In multi-view Sidestream shows the chat itself (read off the page), so it can sit anywhere, the chat column too.
         boolean scrape = !pictureOnly && feedMode() && (chatWanted(false) || store.chatStatsPanel());
         boolean show = !pictureOnly && chatWanted(false) && chatHere() && !scrape;
         String pos = store.chatPosition();
@@ -1176,7 +1176,7 @@ final class WebStream extends StreamView {
         if (sitePlayer()) {
             if (youTubePage) {
                 // A live stream's page starts at live; the start seek then moves it (a start in its link
-                // would put the page on another timeline from the one Rewind counts in).
+                // would put the page on another timeline from the one Sidestream counts in).
                 web.loadUrl(youTubePageUrl(video != null ? video.id : channel.liveVideoId, video != null && !video.live ? ms : 0));
                 return;
             }
@@ -1638,7 +1638,7 @@ final class WebStream extends StreamView {
             }
         }
 
-        // YouTube's pages don't say when a stream started (to Rewind); its player, playing at live, is that far in.
+        // YouTube's pages don't say when a stream started (to Sidestream); its player, playing at live, is that far in.
         // (Its reported length can run ahead of live, so the live position is what seeking lines up with.)
         if (video == null && found && !ad && t > 60 && channel != null && channel.live && channel.service == Service.YOUTUBE
                 && channel.liveStartedAt <= 0 && !o.optBoolean("p", true) && o.optInt("r") >= 3) {
@@ -1916,7 +1916,7 @@ final class WebStream extends StreamView {
         cuStalls.clear();
         setSpeed(1f);
         liveReachedAt = posMs;
-        // Where live is, in the player's own terms (YouTube's pages don't give Rewind a start time).
+        // Where live is, in the player's own terms (YouTube's pages don't give Sidestream a start time).
         if (video.startedAt <= 0) video.startedAt = System.currentTimeMillis() - posMs;
         Ui.notice(a, I18n.t("Caught up with live"));
     }

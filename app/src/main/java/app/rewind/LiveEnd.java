@@ -71,7 +71,7 @@ final class LiveEnd {
     }
 
     /**
-     * How long until the offer is tried again while another menu is open or Rewind isn't in front ({@code tries} so
+     * How long until the offer is tried again while another menu is open or Sidestream isn't in front ({@code tries} so
      * far): every second for half a minute, then every 5 s; after 5 minutes it's dropped (-1): who's live has changed
      * by then, and a screen left in the background would otherwise be woken every second for good.
      */

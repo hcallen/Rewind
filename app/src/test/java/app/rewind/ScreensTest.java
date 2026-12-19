@@ -101,7 +101,31 @@ public class ScreensTest {
         assertTrue(Sources.method(ui, "private static void play(Activity a, Channel c, Video v, long startMs, boolean atLive) {").contains("CHECKING.forget(a);"));
     }
 
-    // ---- "When Rewind starts: last live channel" doesn't start over what was picked meanwhile
+    // ---- Opening home: rows are redrawn as answers come in, and a link from the phone page may open a menu meanwhile
+
+    /** The scroll to a row runs a moment later; a row redrawn by then is no longer in the page, and measuring it closed the app. */
+    @Test
+    public void scrollingToARowRedrawnMeanwhileDoesNothing() throws Exception {
+        String rows = Sources.method(Sources.main("MainActivity"), "    private void collectRows(");
+        inOrder(rows, "scroll.post(() -> {", "if (!Ui.isInside(title, col)) return;", "col.offsetDescendantRectToMyCoords(title, r);");
+    }
+
+    /** Home took the highlight from a menu open over it while it was still loading: the menu showed no highlighted row. */
+    @Test
+    public void openingHomeLeavesAnOpenMenuItsHighlight() throws Exception {
+        String main = Sources.main("MainActivity");
+        assertTrue(Sources.method(main, "    private void firstFocus(View tile) {").contains("if (!Sheet.isOpen(this)) tile.requestFocus();"));
+        inOrder(Sources.method(main, "    private void focusTopLeft() {"), "if (Sheet.isOpen(this)) return;", "r.get(0).run();");
+        int at = -1, first = 0;
+        while ((at = main.indexOf("!firstFocusDone", at + 1)) >= 0) {
+            String then = main.substring(at, main.indexOf("\n    }\n", at));
+            assertFalse("the first highlight goes through firstFocus", then.substring(0, then.lastIndexOf("firstFocusDone = true;")).contains("requestFocus("));
+            first++;
+        }
+        assertEquals("continue watching, and live or followed channels", 2, first);
+    }
+
+    // ---- "When Sidestream starts: last live channel" doesn't start over what was picked meanwhile
 
     @Test
     public void startScreenOnlyOpensOnAnUntouchedHome() throws Exception {

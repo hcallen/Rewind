@@ -14,7 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 final class Http {
-    static final String UA = "Rewind/" + BuildConfig.VERSION_NAME + " (Android TV)";
+    static final String UA = "Sidestream/" + BuildConfig.VERSION_NAME + " (Android TV)";
 
     private Http() {}
 

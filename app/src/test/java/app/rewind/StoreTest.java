@@ -261,9 +261,9 @@ public class StoreTest {
         assertEquals(600_000L, new JSONObject(big.getString(v.key(), "")).getLong("pos"));
     }
 
-    /** Rewind closed (or was killed) in the player: the position is there the next time, in every list. */
+    /** Sidestream closed (or was killed) in the player: the position is there the next time, in every list. */
     @Test
-    public void positionKeptWhenRewindClosesWhilePlaying() {
+    public void positionKeptWhenSidestreamClosesWhilePlaying() {
         Video v = video("1", false);
         store.save(v, 45_000L, 3_600_000L);
         Store next = FakePrefs.store(app); // the next run

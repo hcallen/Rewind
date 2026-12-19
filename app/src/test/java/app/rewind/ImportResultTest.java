@@ -57,7 +57,7 @@ public class ImportResultTest {
         String tsv = Sources.i18n();
         for (String key : new String[]{"Imported %s.", "Imported %s (%d already followed).", "All %d channels were already followed.",
                 "Couldn't find that %s channel.", "Couldn't find those %s channels.", "Not found on %s: %s.",
-                "Copied %d items from %s. Rewind will reload.", "Transfer declined on %s.", "another TV"})
+                "Copied %d items from %s. Sidestream will reload.", "Transfer declined on %s.", "another TV"})
             assertTrue(key, tsv.contains("\n" + key + "\t"));
     }
 }

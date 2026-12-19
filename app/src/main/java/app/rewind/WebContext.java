@@ -25,7 +25,7 @@ final class WebContext extends MutableContextWrapper {
     }
 
     /**
-     * What every page Rewind opens is set up with, in one place: the site's scripts and its own storage on, and no
+     * What every page Sidestream opens is set up with, in one place: the site's scripts and its own storage on, and no
      * reading the device's files or other apps' content (no page needs them: the players' own pages come from
      * https://localhost/). Each page adds what only it needs.
      */

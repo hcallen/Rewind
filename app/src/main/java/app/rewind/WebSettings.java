@@ -122,8 +122,8 @@ final class WebSettings {
         for (int i = 0; i < Provider.LANGUAGES.length; i++) streamLangs[i + 1] = new String[]{Provider.LANGUAGES[i], Provider.languageName(Provider.LANGUAGES[i])};
         // Like the TV: the stream language only while a service that says its streams' language is shown.
         boolean streamLang = SettingGates.offered("streamLang");
-        Group language = new Group("language", "Language", streamLang ? "The language of Rewind's menus, and of the live streams in your lists." : "The language of Rewind's menus")
-                .choice("lang", "Menu language", "The language of Rewind's menus on the TV", menuLangs, s::language, v -> {
+        Group language = new Group("language", "Language", streamLang ? "The language of Sidestream's menus, and of the live streams in your lists." : "The language of Sidestream's menus")
+                .choice("lang", "Menu language", "The language of Sidestream's menus on the TV", menuLangs, s::language, v -> {
                     s.setLanguage(v);
                     I18n.set(Provider.app, v);
                 });
@@ -148,7 +148,7 @@ final class WebSettings {
         String[][] sortOpts = new String[sorts.length][];
         for (int i = 0; i < sorts.length; i++) sortOpts[i] = new String[]{sorts[i], SettingsActivity.liveSortLabel(sorts[i])};
         Group home = new Group("home", "Home screen", "The rows on the home screen, in order. Show or hide them here; move them in Settings on the TV.")
-                .choice("startScreen", "When Rewind starts", "What opens first", startOpts, s::startScreen, s::setStartScreen)
+                .choice("startScreen", "When Sidestream starts", "What opens first", startOpts, s::startScreen, s::setStartScreen)
                 .bool("watchTogether", SettingsActivity.label("watchTogether"), SettingsActivity.note("watchTogether"), s::watchTogetherCard, s::setWatchTogetherCard)
                 .heading("Continue watching row")
                 .ints("continueLimit", "How many", "Most recently watched first", Store.CONTINUE_COUNTS, limitName, s::continueLimit, s::setContinueLimit)

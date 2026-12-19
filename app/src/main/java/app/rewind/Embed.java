@@ -16,7 +16,7 @@ final class Embed {
     /**
      * Hides what Twitch's player shows that can't be used with a remote. In the player's own frame: everything but the
      * video (its buttons and their backings, links, offline cards, the ad's banner, countdown and "Learn More"), as
-     * Rewind draws its own loading, ended and error states; hidden with visibility, so Rewind's scripts still press
+     * Sidestream draws its own loading, ended and error states; hidden with visibility, so Sidestream's scripts still press
      * Twitch's buttons. On twitch.tv's own pages (already trimmed to the video and chat): the ad's banner, countdown
      * and button. Each box found by what it holds (:has) is its own rule. Twitch's pages only; the ad itself plays.
      */

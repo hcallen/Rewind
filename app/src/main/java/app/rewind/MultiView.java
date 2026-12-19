@@ -869,7 +869,7 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
         }
         Pane a = activePane();
         if (a != null && started) a.s.reportNow();
-        store.setLastMulti(panes.size() > 1 ? lineupNow("") : null); // for "When Rewind starts: last live channel"
+        store.setLastMulti(panes.size() > 1 ? lineupNow("") : null); // for "When Sidestream starts: last live channel"
         if (panes.size() > 1) showHud();
         else hideHud.run();
     }
@@ -902,7 +902,7 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
         }
     }
 
-    /** Starts a stream; with this screen away it waits paused, and with Rewind in the background it takes no decoders. */
+    /** Starts a stream; with this screen away it waits paused, and with Sidestream in the background it takes no decoders. */
     private void beginPane(StreamView s) {
         s.begin();
         if (started) return;
@@ -1847,7 +1847,7 @@ public class MultiView extends Activity implements StreamView.Host, App.Backgrou
         }
     }
 
-    /** No Rewind screen shows (also when another of Rewind's screens covered this one first): the decoders go. */
+    /** No Sidestream screen shows (also when another of Sidestream's screens covered this one first): the decoders go. */
     @Override
     public void toBackground() {
         if (started) return;

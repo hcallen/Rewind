@@ -118,7 +118,7 @@ final class SeekBar extends LinearLayout {
         };
     }
 
-    /** Rewind went to the background: the pictures and any decoder making them go (the next seek starts again). */
+    /** Sidestream went to the background: the pictures and any decoder making them go (the next seek starts again). */
     void freePreviews() {
         if (previews != null) previews.release();
     }

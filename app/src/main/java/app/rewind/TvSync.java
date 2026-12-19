@@ -28,7 +28,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Finds other TVs running Rewind on the same home network and transfers follows, groups,
+ * Finds other TVs running Sidestream on the same home network and transfers follows, groups,
  * watch history, settings, line-ups, stats and (optionally) API keys directly TV-to-TV — always
  * requiring explicit user confirmation before replacing any TV's setup.
  */
@@ -57,13 +57,13 @@ final class TvSync {
     private TvSync() {
     }
 
-    /** Identity JSON served at GET /rewind/hello so other TVs on the LAN can recognize this TV. */
+    /** Identity JSON served at GET /hello so other TVs on the LAN can recognize this TV. */
     static JSONObject hello() throws Exception {
         Store s = new Store(Provider.app);
         String model = android.os.Build.MODEL.toLowerCase(Locale.ROOT).startsWith(android.os.Build.MANUFACTURER.toLowerCase(Locale.ROOT))
                 ? android.os.Build.MODEL : android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL;
         return new JSONObject()
-                .put("app", "Rewind")
+                .put("app", Backup.APP)
                 .put("version", BuildConfig.VERSION_NAME)
                 .put("device", PhoneLink.deviceName())
                 .put("model", model)
@@ -74,7 +74,7 @@ final class TvSync {
                 .put("lineups", s.lineups().size());
     }
 
-    /** Scans the TV's local /24 subnet for other TVs running Rewind on port 13390 (~1.5 s). */
+    /** Scans the TV's local /24 subnet for other TVs running Sidestream on port 13390 (~1.5 s). */
     private static List<Peer> lastScan;
     private static long lastScanAt;
     private static String lastScanSelf = "";
@@ -155,14 +155,14 @@ final class TvSync {
         }
         HttpURLConnection c = null;
         try {
-            c = (HttpURLConnection) new URL("http://" + ip + ":" + port + "/rewind/hello").openConnection();
+            c = (HttpURLConnection) new URL("http://" + ip + ":" + port + "/" + PhoneLink.FIRST_KEY + "/hello").openConnection();
             c.setUseCaches(false);
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(700);
             c.setReadTimeout(1000);
             if (c.getResponseCode() != 200) return null;
             JSONObject o = new JSONObject(readUtf8(c.getInputStream(), 64 * 1024));
-            if (!"Rewind".equals(o.optString("app"))) return null;
+            if (!Backup.APP.equals(o.optString("app"))) return null;
             Peer p = new Peer();
             p.device = J.first(o.optString("device"), ip);
             p.model = o.optString("model");
@@ -184,12 +184,12 @@ final class TvSync {
         return PhoneGuard.lanIp(ip, PhoneLink.localIp());
     }
 
-    /** Copies everything from another Rewind TV on the home network onto this TV (after local confirmation). */
+    /** Copies everything from another Sidestream TV on the home network onto this TV (after local confirmation). */
     static Outcome pullFrom(String ip, int port, boolean withKeys) {
         if (!isLocalLanIp(ip) || port < 1024 || port > 65535) return Outcome.failed(I18n.t("Invalid local TV address."));
         HttpURLConnection c = null;
         try {
-            c = (HttpURLConnection) new URL("http://" + ip + ":" + port + "/rewind/backup" + (withKeys ? "?keys=1" : "")).openConnection();
+            c = (HttpURLConnection) new URL("http://" + ip + ":" + port + "/" + PhoneLink.FIRST_KEY + "/backup" + (withKeys ? "?keys=1" : "")).openConnection();
             c.setUseCaches(false);
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(4000);
@@ -197,7 +197,7 @@ final class TvSync {
             if (c.getResponseCode() != 200) return Outcome.failed(I18n.f("Couldn't reach the other TV (HTTP %d).", c.getResponseCode()));
             JSONObject data = PhoneGuard.json(readUtf8(c.getInputStream(), PhoneLink.MAX_BODY_BYTES));
             int n = Backup.restore(data);
-            return Outcome.done(I18n.f(withKeys ? "Copied %d items from %s (including API keys). Rewind will reload." : "Copied %d items from %s. Rewind will reload.", n, ip));
+            return Outcome.done(I18n.f(withKeys ? "Copied %d items from %s (including API keys). Sidestream will reload." : "Copied %d items from %s. Sidestream will reload.", n, ip));
         } catch (Exception e) {
             return Outcome.failed(I18n.f("Couldn't copy from %s: %s", ip, e.getMessage()));
         } finally {
@@ -206,7 +206,7 @@ final class TvSync {
     }
 
     /**
-     * Offers this TV's backup to another Rewind TV on the home network.
+     * Offers this TV's backup to another Sidestream TV on the home network.
      * The receiving TV displays an on-screen confirmation sheet and waits up to 45 s for Accept or Decline.
      */
     static String pushTo(String ip, int port, boolean withKeys) {
@@ -223,7 +223,7 @@ final class TvSync {
                     .put("data", Backup.export(withKeys));
             byte[] payload = offer.toString().getBytes(StandardCharsets.UTF_8);
             if (payload.length > PhoneLink.MAX_BODY_BYTES) throw new java.io.IOException("Backup exceeds 8 MiB");
-            c = (HttpURLConnection) new URL("http://" + ip + ":" + port + "/rewind/sync-offer").openConnection();
+            c = (HttpURLConnection) new URL("http://" + ip + ":" + port + "/" + PhoneLink.FIRST_KEY + "/sync-offer").openConnection();
             c.setUseCaches(false);
             c.setInstanceFollowRedirects(false);
             c.setConnectTimeout(4000);
@@ -245,7 +245,7 @@ final class TvSync {
     }
 
     /**
-     * Called on the receiving TV by POST /rewind/sync-offer: shows a confirmation sheet on screen
+     * Called on the receiving TV by POST /sync-offer: shows a confirmation sheet on screen
      * and only restores the incoming setup if the user explicitly chooses Accept.
      */
     static String handleOffer(String body) {
@@ -254,7 +254,7 @@ final class TvSync {
         try {
             offer = PhoneGuard.json(body);
             data = offer.getJSONObject("data");
-            if (!"Rewind".equals(data.optString("app"))) return I18n.t("That isn't a valid Rewind backup.");
+            if (!Backup.APP.equals(data.optString("app"))) return I18n.t("That isn't a valid Sidestream backup.");
         } catch (Exception e) {
             return I18n.t("Invalid sync request.");
         }
@@ -294,7 +294,7 @@ final class TvSync {
             Activity a = App.current();
             if (a == null || a.isFinishing()) {
                 if (decided.compareAndSet(false, true)) {
-                    result.set(I18n.f("Open Rewind on %s to confirm the transfer.", PhoneLink.deviceName()));
+                    result.set(I18n.f("Open Sidestream on %s to confirm the transfer.", PhoneLink.deviceName()));
                     latch.countDown();
                 }
                 return;
@@ -369,7 +369,7 @@ final class TvSync {
         }
     }
 
-    /** TV UI sheet: scans the home network for other Rewind TVs and lets you copy in either direction. */
+    /** TV UI sheet: scans the home network for other Sidestream TVs and lets you copy in either direction. */
     static void openSheet(Activity a, ExecutorService io, Handler main) {
         final boolean[] scanning = {true};
         final List<Peer>[] found = new List[]{new ArrayList<>()};
@@ -379,7 +379,7 @@ final class TvSync {
         java.util.function.Consumer<Boolean> scan = force -> {
             scanning[0] = true;
             String wait = "tvsync#" + (++scans[0]); // this scan's own: a rescan's wait isn't ended by the one before
-            ProgressPill.of(a).begin(wait, I18n.t("Looking for other TVs running Rewind…"));
+            ProgressPill.of(a).begin(wait, I18n.t("Looking for other TVs running Sidestream…"));
             if (ref[0] != null) ref[0].refresh();
             io.execute(() -> {
                 List<Peer> peers = discover(force);
@@ -394,11 +394,11 @@ final class TvSync {
 
         ref[0] = Sheet.show(a, "Sync with another TV", rows -> {
             if (scanning[0]) { // the pill says it's looking; meanwhile, what helps it find them
-                rows.add(new Sheet.Row("💡  Keep Rewind open and awake on the other TV", "On the same home network", () -> {}, true));
+                rows.add(new Sheet.Row("💡  Keep Sidestream open and awake on the other TV", "On the same home network", () -> {}, true));
                 return;
             }
             if (found[0].isEmpty()) {
-                rows.add(new Sheet.Row("📺  No other TVs found", "Wake the other TV (not screensaver) with Rewind open on screen, then scan again", () -> {}, true));
+                rows.add(new Sheet.Row("📺  No other TVs found", "Wake the other TV (not screensaver) with Sidestream open on screen, then scan again", () -> {}, true));
             } else {
                 for (Peer p : found[0]) {
                     String sub = Ui.join(p.model, p.ip, I18n.channels(p.follows),

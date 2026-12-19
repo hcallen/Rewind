@@ -391,7 +391,7 @@ public class ChatFlowTest {
         // Twitch's and Vaughn's chats do this instead of connecting anew after 90 quiet seconds (lines said meanwhile were lost).
         String s = DriftTest.src("LiveChat.java");
         assertTrue(s.contains("} catch (java.net.SocketTimeoutException silent) {\n                        if (!quiet.ask()) break;"));
-        assertTrue(s.contains("out.write(\"PING :rewind\\r\\n\");"));
+        assertTrue(s.contains("out.write(\"PING :sidestream\\r\\n\");"));
         assertTrue(s.contains("quiet.heard();\n                    Stats.chatBytes(line.length() + 2);"));
         assertTrue(s.contains("String msg = ws.receiveOrQuiet();"));
         assertTrue(s.contains("if (!ws.ask(null)) break;"));

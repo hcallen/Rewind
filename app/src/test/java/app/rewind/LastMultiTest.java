@@ -9,7 +9,7 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 /**
- * "When Rewind starts: last live channel" after watching several streams at once: the multi-view comes back (those of
+ * "When Sidestream starts: last live channel" after watching several streams at once: the multi-view comes back (those of
  * its streams live now, in its layout), not just one channel.
  */
 public class LastMultiTest {
@@ -23,7 +23,7 @@ public class LastMultiTest {
         return c;
     }
 
-    /** A backup can only bring the last multi-view back as text: anything else would stop Rewind at start ("last"). */
+    /** A backup can only bring the last multi-view back as text: anything else would stop Sidestream at start ("last"). */
     @Test
     public void backupKeepsItText() {
         assertTrue(Backup.valid("settings", "lastMulti", "s", "{\"channels\":[]}"));

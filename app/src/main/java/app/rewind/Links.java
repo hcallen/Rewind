@@ -36,7 +36,7 @@ final class Links {
         if (u.isEmpty()) return;
         ProgressPill[] pill = new ProgressPill[1];
         String key = ProgressPill.key("link", pill); // this link's own: another opened meanwhile can't end it
-        main.post(() -> { // on the screen in front, like other waits; a toast when Rewind isn't showing
+        main.post(() -> { // on the screen in front, like other waits; a toast when Sidestream isn't showing
             Activity a = App.current();
             if (a != null && !a.isFinishing()) {
                 pill[0] = ProgressPill.of(a);
@@ -183,7 +183,7 @@ final class Links {
                 }
             }
         }
-        throw new Exception("not a BitChute, Kick, Odysee, Rumble, Twitch, Vaughn or YouTube link Rewind knows");
+        throw new Exception("not a BitChute, Kick, Odysee, Rumble, Twitch, Vaughn or YouTube link Sidestream knows");
     }
 
     /** Resolves a video link and saves it to the TV's Watch later queue without interrupting playback. */

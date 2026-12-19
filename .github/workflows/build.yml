@@ -1,7 +1,7 @@
-name: Build signed Rewind APK
+name: Build signed Sidestream APK
 
-# Started by hand (Actions ▸ Build signed Rewind APK ▸ Run workflow). Builds the release APK and signs it
-# with Rewind's own key, kept only in repository secrets, so a copy of that key off this computer can
+# Started by hand (Actions ▸ Build signed Sidestream APK ▸ Run workflow). Builds the release APK and signs it
+# with Sidestream's own key, kept only in repository secrets, so a copy of that key off this computer can
 # still make an APK that installs over the one on your TV. It publishes nothing: the APK is kept as a
 # build artifact to download.
 on:
@@ -40,19 +40,19 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
-          cp app/build/outputs/apk/release/app-release.apk Rewind.apk
+          cp app/build/outputs/apk/release/app-release.apk Sidestream.apk
 
       - name: Remove the signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/rewind-release.p12"
 
       # An APK signed with any other key wouldn't install over the copy already on a TV. A fork signs with its own key.
-      - name: Check the APK is signed with Rewind's key
+      - name: Check the APK is signed with Sidestream's key
         if: github.repository == 'hcallen/Rewind'
         run: |
           want=bd9585e00d2c4c36439b35e26374b359a2b36b27e32567270a1cc715202e1116
           signer=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
-          got=$("$signer" verify --print-certs Rewind.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          got=$("$signer" verify --print-certs Sidestream.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
           if [ "$got" != "$want" ]; then
             echo "::error::Signed with $got, expected $want"
             exit 1
@@ -61,5 +61,5 @@ jobs:
       - name: Keep APK as a build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Rewind-apk
-          path: Rewind.apk
+          name: Sidestream-apk
+          path: Sidestream.apk

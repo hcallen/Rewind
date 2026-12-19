@@ -527,7 +527,7 @@ final class Ui {
 
     static String when(Context c, long epochMs) {
         if (epochMs <= 0) return "";
-        // Calendar days between then and today, in Rewind's menu language (not the TV's).
+        // Calendar days between then and today, in Sidestream's menu language (not the TV's).
         java.util.Calendar a = java.util.Calendar.getInstance(), b = java.util.Calendar.getInstance();
         a.setTimeInMillis(epochMs);
         int days = 0;
@@ -1362,7 +1362,7 @@ final class Ui {
 
     /**
      * A short message ("Back to live", "Saved"): the app's pill on the screen in front, without the spinner. Any thread.
-     * Between screens it waits for the next one; with no Rewind screen showing (the sleep timer, the phone page) it's
+     * Between screens it waits for the next one; with no Sidestream screen showing (the sleep timer, the phone page) it's
      * Android's toast, the only kind that shows over other apps.
      */
     static void notice(Context c, CharSequence text) {

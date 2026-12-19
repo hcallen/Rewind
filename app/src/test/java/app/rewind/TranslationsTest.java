@@ -87,7 +87,7 @@ public class TranslationsTest {
             assertTrue(key, keys.contains(key));
         assertFalse("no longer used", keys.contains("Play from the beginning"));
         assertFalse("no longer used", keys.contains("Paid chat total"));
-        assertFalse("no longer used", keys.contains("Your week on Rewind"));
+        assertFalse("no longer used", keys.contains("Your week on Sidestream"));
     }
 
     // ---------------- how I18n finds a row ----------------
@@ -261,7 +261,7 @@ public class TranslationsTest {
         assertEquals("", found.toString());
         Set<String> keys = keys();
         for (String key : new String[]{"Back to %s", "Save as \"%s\"", "Line-up: %s", "Synced from %s", "Saved to Watch later: %s",
-                "You've watched %s today", "Downloading Rewind %s…", "Couldn't install the update: %s",
+                "You've watched %s today", "Downloading Sidestream %s…", "Couldn't install the update: %s",
                 "The update wasn't installed.", "The update wasn't installed: %s", "%s doesn't seem to be live; trying anyway…",
                 "Rumble keeps the last %s of a live stream; starting at the earliest point."})
             assertTrue(key, keys.contains(key));
@@ -313,7 +313,7 @@ public class TranslationsTest {
             "built in", "Bad request", "Twitch client secret", " · Android "));
 
     /** Names, the same in every language. */
-    private static final Set<String> NAMES = new HashSet<>(Arrays.asList("Rewind", "Twitch"));
+    private static final Set<String> NAMES = new HashSet<>(Arrays.asList("Sidestream", "Twitch"));
 
     /** Calls that put what they're given on the screen, translating it themselves (Sheet, Ui.text and what's built on it) or not. */
     private static final Pattern SHOWS = Pattern.compile("new Sheet\\.Row\\(|Row\\.heading\\(|Sheet\\.show\\(|Sheet\\.qr\\("

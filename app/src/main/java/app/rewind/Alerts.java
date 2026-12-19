@@ -14,11 +14,11 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
-/** While Rewind is on screen: a short pop-up when a channel you follow goes live. */
+/** While Sidestream is on screen: a short pop-up when a channel you follow goes live. */
 final class Alerts {
     private static final Handler main = App.MAIN;
     private static ScheduledExecutorService timer;
-    /** null until the first check, so channels already live don't pop up when Rewind opens. */
+    /** null until the first check, so channels already live don't pop up when Sidestream opens. */
     private static volatile Set<String> wasLive;
     /** When each channel last popped up: a stream that drops and comes back doesn't pop up again. */
     private static final Map<String, Long> alertedAt = new java.util.HashMap<>();

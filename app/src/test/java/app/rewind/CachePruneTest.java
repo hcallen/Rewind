@@ -10,7 +10,7 @@ import org.junit.Test;
 /**
  * The picture cache is pruned on a background thread while chats save and touch pictures. A file's time read again
  * during the sort could change under it, and the sort then threw "Comparison method violates its general contract!",
- * which closed Rewind (seen on the Fire TV turning Merge chats off with four Twitch streams).
+ * which closed Sidestream (seen on the Fire TV turning Merge chats off with four Twitch streams).
  */
 public class CachePruneTest {
     /** A picture whose time is different each time it's read, as if touched in the middle of the sort; it counts deletes. */

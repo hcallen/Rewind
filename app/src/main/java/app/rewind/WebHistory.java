@@ -95,7 +95,7 @@ final class WebHistory {
     private static void savedChatStats(StringBuilder b) {
         org.json.JSONArray all = ChatStatsHistory.all();
         if (all.length() == 0) return;
-        String base = "/" + PhoneLink.key() + "/chatstats.json";
+        String base = "/" + PhoneLink.KEY + "/chatstats.json";
         b.append("<div class=card><div class=hrow><div><b>").append(J.escHtml(I18n.t("Saved chat stats"))).append("</b><p class=sub>")
                 .append(J.escHtml(I18n.streams(all.length()))).append("</p></div><button class=ghost onclick=\"location.href='").append(base).append("'\">")
                 .append(J.escHtml(I18n.t("Download JSON"))).append("</button></div>");

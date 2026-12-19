@@ -20,13 +20,13 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Crash reports: when Rewind crashes, what happened is saved on this TV (only the newest few are kept) so it can
+ * Crash reports: when Sidestream crashes, what happened is saved on this TV (only the newest few are kept) so it can
  * be read later on the phone &amp; computer page (About). Nothing is sent anywhere.
  * <p>
  * Each report holds what's needed to find the cause: the error with every cause, the state at the time (screen,
  * what was playing, memory, network, heat, settings that change playback), the device's specs, and the last events
- * before it. Crashes Java can't catch (Rewind not responding, a crash in native code, Android closing it for memory)
- * are read back from Android's own record the next time Rewind starts (Android 11 and later).
+ * before it. Crashes Java can't catch (Sidestream not responding, a crash in native code, Android closing it for memory)
+ * are read back from Android's own record the next time Sidestream starts (Android 11 and later).
  * No links, titles or channel names go in: a report can be shared as it is.
  */
 final class Crashes {
@@ -51,7 +51,7 @@ final class Crashes {
         new File(dir, TRAIL_FILE).renameTo(new File(dir, TRAIL_BEFORE));
         final Thread.UncaughtExceptionHandler before = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
-            // A slip in background work (a list, a picture, chat) only stops that piece of work: saved, and Rewind
+            // A slip in background work (a list, a picture, chat) only stops that piece of work: saved, and Sidestream
             // keeps going. On the main thread, or when memory ran out, Android closes the app as usual.
             boolean background = t != android.os.Looper.getMainLooper().getThread() && e instanceof Exception;
             try {
@@ -115,14 +115,14 @@ final class Crashes {
 
     /** Notes an event for the next report (and Android's log). Keep links, titles and channel names out of it. */
     static void log(String event) {
-        android.util.Log.i("Rewind", event);
+        android.util.Log.i("Sidestream", event);
         note(event);
     }
 
-    /** A problem worth knowing about that Rewind got past: in Android's log with its error, and in the trail. */
+    /** A problem worth knowing about that Sidestream got past: in Android's log with its error, and in the trail. */
     static void warn(String event, Throwable e) {
-        if (e == null) android.util.Log.w("Rewind", event);
-        else android.util.Log.w("Rewind", event, e);
+        if (e == null) android.util.Log.w("Sidestream", event);
+        else android.util.Log.w("Sidestream", event, e);
         note(e == null ? event : event + " (" + e.getClass().getSimpleName() + ")");
     }
 
@@ -233,7 +233,7 @@ final class Crashes {
         String error = trace(e); // first: whatever else fails below, the error itself is kept
         long now = System.currentTimeMillis();
         Map<String, String> header = header(now);
-        header.put("Thread", t.getName() + (keptRunning ? " (background: Rewind kept running)" : ""));
+        header.put("Thread", t.getName() + (keptRunning ? " (background: Sidestream kept running)" : ""));
         write(now, report(header, error, context(c, true, TRAIL.lines())));
         if (!keptRunning) ReopenAfterUpdate.mark(c.getFilesDir(), false); // closed: a later update mustn't jump in front of another app
     }
@@ -241,7 +241,7 @@ final class Crashes {
     private static Map<String, String> header(long when) {
         Map<String, String> h = new LinkedHashMap<>();
         h.put("Time", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.ROOT).format(new Date(when)));
-        h.put("Rewind", BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")");
+        h.put("Sidestream", BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")");
         h.put("Device", Build.MANUFACTURER + " " + Build.MODEL + " · Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
         return h;
     }
@@ -322,12 +322,12 @@ final class Crashes {
     /** The headline for one of Android's reasons. */
     static String exitWords(int reason) {
         switch (reason) {
-            case android.app.ApplicationExitInfo.REASON_ANR: return "Rewind stopped responding (ANR)";
-            case android.app.ApplicationExitInfo.REASON_CRASH_NATIVE: return "Rewind crashed in native code (a player, a web page or the TV's system)";
-            case android.app.ApplicationExitInfo.REASON_INITIALIZATION_FAILURE: return "Rewind couldn't start";
-            case android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE: return "Android closed Rewind for using too much of the TV";
-            case android.app.ApplicationExitInfo.REASON_LOW_MEMORY: return "Android closed Rewind: the TV ran out of memory";
-            default: return "Rewind closed (reason " + reason + ")";
+            case android.app.ApplicationExitInfo.REASON_ANR: return "Sidestream stopped responding (ANR)";
+            case android.app.ApplicationExitInfo.REASON_CRASH_NATIVE: return "Sidestream crashed in native code (a player, a web page or the TV's system)";
+            case android.app.ApplicationExitInfo.REASON_INITIALIZATION_FAILURE: return "Sidestream couldn't start";
+            case android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE: return "Android closed Sidestream for using too much of the TV";
+            case android.app.ApplicationExitInfo.REASON_LOW_MEMORY: return "Android closed Sidestream: the TV ran out of memory";
+            default: return "Sidestream closed (reason " + reason + ")";
         }
     }
 
@@ -345,11 +345,11 @@ final class Crashes {
             newest = Math.max(newest, when);
             if (when <= seen || !worthReport(x.getReason(), x.getImportance()) || left-- <= 0) continue;
             Map<String, String> header = header(when);
-            header.put("Rewind", BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ", now: it may have been older then)");
+            header.put("Sidestream", BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ", now: it may have been older then)");
             // (Not Android's process state summary: a web page's engine fills it with its own data.)
             List<String> run = lastRun(kept, x.getPid());
             if (!run.isEmpty()) header.put("Where", run.remove(0).substring("Where: ".length()));
-            header.put("Memory then", "Rewind " + Stats.bytes(x.getRss() * 1024) + " (PSS " + Stats.bytes(x.getPss() * 1024) + ")");
+            header.put("Memory then", "Sidestream " + Stats.bytes(x.getRss() * 1024) + " (PSS " + Stats.bytes(x.getPss() * 1024) + ")");
             StringBuilder error = new StringBuilder(exitWords(x.getReason()));
             if (x.getDescription() != null) error.append(": ").append(x.getDescription());
             if (x.getReason() == android.app.ApplicationExitInfo.REASON_ANR) { // a frozen app's threads, as Android saw them: the main thread first
@@ -363,7 +363,7 @@ final class Crashes {
     }
 
     /**
-     * The newest of Android's records already read; the first time (just updated to a Rewind that reads them), a day
+     * The newest of Android's records already read; the first time (just updated to a Sidestream that reads them), a day
      * ago: not every old one Android kept, each with today's details.
      */
     static long seenUpTo(String kept, long now) {
@@ -425,7 +425,7 @@ final class Crashes {
     static String pageHtml() {
         File[] f = list();
         StringBuilder b = new StringBuilder();
-        if (f.length == 0) return "<p class=muted style='margin:0'>" + J.escHtml(I18n.t("No crashes saved. Rewind hasn't crashed, or the reports were deleted.")) + "</p>";
+        if (f.length == 0) return "<p class=muted style='margin:0'>" + J.escHtml(I18n.t("No crashes saved. Sidestream hasn't crashed, or the reports were deleted.")) + "</p>";
         for (File x : f) {
             String text;
             try {

@@ -66,7 +66,7 @@ final class SiteLinks {
     private static final java.util.regex.Pattern START = java.util.regex.Pattern.compile("[?&#](?:t|start)=((?:\\d+h)?(?:\\d+m)?(?:\\d+s?)?)(?:[&#]|$)");
     private static final java.util.regex.Pattern START_PART = java.util.regex.Pattern.compile("(\\d+)([hms]?)");
 
-    /** The moment a link names, in ms: "t=3480", "t=3480s", "t=1h2m3s" or "start=90" (the forms Rewind's own and
+    /** The moment a link names, in ms: "t=3480", "t=3480s", "t=1h2m3s" or "start=90" (the forms Sidestream's own and
      *  the sites' share links use); 0 when it names none. */
     static long startMs(String link) {
         java.util.regex.Matcher m = START.matcher(link == null ? "" : link);

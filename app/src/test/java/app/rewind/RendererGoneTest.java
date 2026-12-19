@@ -13,7 +13,7 @@ import static org.junit.Assert.*;
 /**
  * A web page's renderer can go away (it crashed, or Android closed it for memory). Any WebView whose client doesn't
  * say it dealt with that takes the whole app down (seen on a Fire TV: "Render process's crash wasn't handled by all
- * associated webviews, triggering application crash"). Every page Rewind makes gets the shared {@link RewindWebClient},
+ * associated webviews, triggering application crash"). Every page Sidestream makes gets the shared {@link RewindWebClient},
  * which frees the page and lets its owner carry on.
  */
 public class RendererGoneTest {

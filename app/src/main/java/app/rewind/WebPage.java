@@ -88,6 +88,7 @@ final class WebPage {
                 ? android.os.Build.MODEL : android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL;
         java.util.Map<String, String> vars = new java.util.HashMap<>();
         vars.put("K", k);
+        vars.put("FIRST_KEY", PhoneLink.FIRST_KEY); // another TV may be on a version that only knows this path
         vars.put("DEVICE", J.escHtml(device));
         vars.put("DEVICE_JS", J.escJs(device));
         vars.put("MODEL", J.escHtml(model));
@@ -108,7 +109,7 @@ final class WebPage {
         vars.put("TWITCH_TURBO", twitchTurbo());
         vars.put("GUIDE", TwitchGuide.html().replace("<details>", hasId ? "<details>" : "<details open>"));
         // Like Settings → Twitch on the TV: once there's a client ID, it can be seen, changed or removed here.
-        vars.put("TWITCH_ID", hasId ? "<div class=grp>Twitch client ID</div><div class=card><p class=sub>Stays on this TV, also when Rewind updates. "
+        vars.put("TWITCH_ID", hasId ? "<div class=grp>Twitch client ID</div><div class=card><p class=sub>Stays on this TV, also when Sidestream updates. "
                 + "A saved ID shows as dots: the eye shows or hides it. Clear the box to remove it.</p><div id=kf>" + keyInputs()
                 + "<div class=btns><button type=button class=go onclick='saveKeys()'>Save</button></div></div></div>" : "");
         vars.put("KEYS_CHOICE", keysChoice(k));
@@ -240,7 +241,7 @@ final class WebPage {
 
     static final String PAGE = """
 <!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>
-<meta name=theme-color content='#0e1012'><link rel=icon type='image/png' href='{{K}}/icon.png'><link rel=apple-touch-icon href='{{K}}/icon.png'><title>Rewind · {{DEVICE}}</title><style>
+<meta name=theme-color content='#0e1012'><link rel=icon type='image/png' href='{{K}}/icon.png'><link rel=apple-touch-icon href='{{K}}/icon.png'><title>Sidestream · {{DEVICE}}</title><style>
 :root{--bg:#0e1012;--panel:#0a0c0d;--ink:#0b0d0e;--card:#1b1f22;--card2:#2a3035;--sel:#1e3224;--line:#262c31;--text:#f2f4f5;--muted:#9aa3a8;--acc:#5ee37a;--accd:#06210d;--warn:#f0b429;--tw:#9146ff;--bad:#ff6b6b}
 html{overflow-y:scroll;scrollbar-color:#3a4248 var(--bg)}
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -349,12 +350,12 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:20px;heigh
 </style></head><body>
 <div class=app><aside>
 <div class=brand><img class=logo src='{{K}}/icon.png' alt='' onerror="this.style.visibility='hidden'">
-<div><b>Rewind</b><small>📺 {{DEVICE}}</small><small class=mi><span>{{MODEL}}</span><i>· {{IP}}</i></small></div></div>
+<div><b>Sidestream</b><small>📺 {{DEVICE}}</small><small class=mi><span>{{MODEL}}</span><i>· {{IP}}</i></small></div></div>
 <div class=hint><span class=dot></span><span id=cs>Connected</span></div>
 <nav>{{NAV}}</nav>
 </aside><main>
 
-<section class=tab id=t_home><h1>Home &amp; remote</h1><p class=desc>Type text, send links, or control Rewind on {{DEVICE}} straight from here. Pick a section on the left for the rest.</p>
+<section class=tab id=t_home><h1>Home &amp; remote</h1><p class=desc>Type text, send links, or control Sidestream on {{DEVICE}} straight from here. Pick a section on the left for the rest.</p>
 <div id=nowBox class=card hidden><div id=nowRows style='display:grid;gap:12px'></div></div>
 <div class=grp>Send to {{DEVICE}}</div>
 <div class=card><h2>Type, search or open a link on the TV</h2><p class=sub>Type text into whatever box is open on the TV (searches, passwords, login screens), paste a stream link to open it, or save a video to Watch later.</p>
@@ -417,9 +418,9 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:20px;heigh
 <div class=card><h2>How to get a client ID</h2>{{GUIDE}}</div>
 </section>
 
-<section class=tab id=t_backup><h1>Backup &amp; sync</h1><p class=desc>Sync directly with another TV running Rewind on your network, or save a backup file.</p>
+<section class=tab id=t_backup><h1>Backup &amp; sync</h1><p class=desc>Sync directly with another TV running Sidestream on your network, or save a backup file.</p>
 <div class=grp>Sync with another TV</div>
-<div class=card><h2>Other TVs on your home network</h2><p class=sub>Works over Wi-Fi or Ethernet. Keep both TVs awake (not on a screensaver) with Rewind open on screen, then transfer follows, groups, settings, line-ups and stats directly TV-to-TV. Sign-ins (like Twitch and Twitch Turbo player) stay private on each TV, so you'll need to sign in again on the other TV.</p>
+<div class=card><h2>Other TVs on your home network</h2><p class=sub>Works over Wi-Fi or Ethernet. Keep both TVs awake (not on a screensaver) with Sidestream open on screen, then transfer follows, groups, settings, line-ups and stats directly TV-to-TV. Sign-ins (like Twitch and Twitch Turbo player) stay private on each TV, so you'll need to sign in again on the other TV.</p>
 <div class=btns><button class=go onclick='findPeers(true)'>🔎 Find other TVs</button></div>
 <label class=check><input type=checkbox id=syncKeys> Also transfer my API keys</label>
 <div id=peerList style='margin-top:10px'><p class=muted>Click Find other TVs to scan your home network.</p></div></div>
@@ -435,14 +436,14 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:20px;heigh
 <div id=statsBody><p class=muted>Loading…</p></div>
 </section>
 
-<section class=tab id=t_history><h1>History &amp; storage</h1><p class=desc>What Rewind remembers about your watching, and the space its saved files take, kept only on this TV. Clear any of it here.</p><div id=histBody><p class=muted>Loading…</p></div></section>
+<section class=tab id=t_history><h1>History &amp; storage</h1><p class=desc>What Sidestream remembers about your watching, and the space its saved files take, kept only on this TV. Clear any of it here.</p><div id=histBody><p class=muted>Loading…</p></div></section>
 
-<section class=tab id=t_about><h1>About &amp; updates</h1><p class=desc>Rewind {{VERSION}} · a lightweight TV app for BitChute, Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube.</p>
+<section class=tab id=t_about><h1>About &amp; updates</h1><p class=desc>Sidestream {{VERSION}} · a lightweight TV app for BitChute, Kick, Odysee, Rumble, Twitch, Vaughn Live and YouTube.</p>
 <div class=grp>Updates</div>
-<div class=card><h2>Check for updates</h2><p class=sub>Looks for a newer Rewind on GitHub; your follows, settings and keys stay when it updates.</p><div class=btns><button class=go onclick="go('update','','Checking for updates on the TV')">Check on the TV</button></div><div id=sAbout></div></div>
+<div class=card><h2>Check for updates</h2><p class=sub>Looks for a newer Sidestream on GitHub; your follows, settings and keys stay when it updates.</p><div class=btns><button class=go onclick="go('update','','Checking for updates on the TV')">Check on the TV</button></div><div id=sAbout></div></div>
 <div id=startupBody></div>
 <div class=grp>Crash reports</div>
-<div class=card><p class=sub>If Rewind crashes, what happened is saved on this TV (the newest 10), to look at or share when reporting a problem. Nothing is sent anywhere.</p><div id=crashBody><p class=muted>Loading…</p></div></div>
+<div class=card><p class=sub>If Sidestream crashes, what happened is saved on this TV (the newest 10), to look at or share when reporting a problem. Nothing is sent anywhere.</p><div id=crashBody><p class=muted>Loading…</p></div></div>
 <div class=grp>Privacy</div>
 <div class=card><ul class=priv>{{PRIVACY}}</ul></div>
 <div class=grp>This TV</div>
@@ -451,7 +452,7 @@ nav a{flex:none;padding:8px 12px;font-size:15px;gap:6px}nav a i{width:20px;heigh
 </main></div>
 
 <div id=off><div class=offc><img src='{{K}}/icon.png' alt='' onerror="this.style.display='none'" style='width:72px;height:72px;border-radius:18px;display:block;margin:0 auto 18px'><div class=spin></div><h2>Reconnecting to {{DEVICE}}…</h2><p class=sub>The TV isn't answering. This page reconnects by itself.</p>
-<ol><li>Turn on the TV and open <b>Rewind</b>.</li><li>Keep Rewind open: the page works only while it's open.</li><li>Make sure this phone or computer is on the same network as the TV.</li><li>Still nothing? On the TV, open the side menu ▶ <b>Phone &amp; computer</b> and scan the code again (the TV's address may have changed).</li></ol>
+<ol><li>Turn on the TV and open <b>Sidestream</b>.</li><li>Keep Sidestream open: the page works only while it's open.</li><li>Make sure this phone or computer is on the same network as the TV.</li><li>Still nothing? On the TV, open the side menu ▶ <b>Phone &amp; computer</b> and scan the code again (the TV's address may have changed).</li></ol>
 <p class=muted id=offt></p><button class=go onclick='poll()'>Try now</button></div></div>
 <div id=toast><span id=tt></span><button id=tu class=go hidden>Undo</button></div>
 
@@ -609,11 +610,11 @@ function saveId(){var v=$('twid').value.trim();if(!v){say('Paste your client ID 
 function restore(){var file=$('f').files[0];if(!file){say('Choose a backup file first');return}var r=new FileReader();r.onload=function(){go('restore',r.result,'Restored')};r.readAsText(file)}
 function findPeers(force){var el=$('peerList');if(!el)return;el.innerHTML="<p class=muted>Scanning your home network…</p>";
  fetch(K+'/peers'+(force?'?force=1':''),{method:force?'POST':'GET',cache:'no-store'}).then(function(r){return r.json()}).then(function(list){
-  if(!list.length){el.innerHTML="<p class=muted>No other TVs running Rewind found. Make sure the other TV is awake (not on its screensaver) with Rewind open on screen, then try again.</p>";return}
+  if(!list.length){el.innerHTML="<p class=muted>No other TVs running Sidestream found. Make sure the other TV is awake (not on its screensaver) with Sidestream open on screen, then try again.</p>";return}
   el.innerHTML=list.map(function(p){return "<div class=gl><span><b>📺 "+esc(p.device)+"</b><br><small>"+esc(p.model)+" · "+esc(p.ip)+" · "+p.follows+(p.follows==1?" channel":" channels")+(p.groups?" · "+p.groups+(p.groups==1?" group":" groups"):"")+"</small></span>"
    +"<div class=fa><button class=go data-ip=\\""+esc(p.ip)+"\\" data-p=\\""+p.port+"\\" data-n=\\""+esc(p.device)+"\\" onclick='syncTv(this,true)'>Send →</button>"
    +"<button class=ghost data-ip=\\""+esc(p.ip)+"\\" data-p=\\""+p.port+"\\" data-n=\\""+esc(p.device)+"\\" onclick='syncTv(this,false)'>← Copy here</button>"
-   +"<a class='b ghost' style='margin:0;padding:8px 12px;font-size:14px' href='http://"+esc(p.ip)+":"+p.port+"/rewind' target=_blank rel=noopener>Open ↗</a></div></div>"}).join('');
+   +"<a class='b ghost' style='margin:0;padding:8px 12px;font-size:14px' href='http://"+esc(p.ip)+":"+p.port+"/{{FIRST_KEY}}' target=_blank rel=noopener>Open ↗</a></div></div>"}).join('');
  }).catch(function(){el.innerHTML="<p class=muted>Couldn't scan the network.</p>"})}
 function syncTv(btn,push){var ip=btn.dataset.ip,port=+btn.dataset.p||13390,name=btn.dataset.n,keys=!!($('syncKeys')&&$('syncKeys').checked);
  var msg=push?'Send this TV\\'s follows, groups, settings and stats to '+name+'?'+(keys?' (including API keys)':'')+'\\n\\n'+name+' will also ask to confirm on screen before replacing anything. Note: sign-ins (like Twitch) stay per-TV and will need to be signed in on '+name+'.'

@@ -47,7 +47,7 @@ assert.deepEqual(plain(asked), [{rwQuality: 0}, {rwQuality: 720}]);
 // Any other error (a removed video, say) doesn't send it to YouTube's page.
 opts.events.onError({data: 100});
 assert.equal(rw.state(false).noembed, undefined);
-// The channel turned embedding off: Rewind is told so it can play the video on YouTube's own page.
+// The channel turned embedding off: Sidestream is told so it can play the video on YouTube's own page.
 for (const code of [101, 150, 153]) {
     opts.events.onError({data: code});
     const s = rw.state(false);
