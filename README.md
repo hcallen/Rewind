@@ -94,7 +94,7 @@ Sidestream was called Rewind before version 1.5.0. Updating keeps your follows, 
 
 ## Installing
 
-[Download the latest APK](https://github.com/hcallen/Rewind/releases/latest/download/Sidestream.apk) or enter **7931727** in Downloader ([short link](https://aftv.news/7931727)). Update later in **Settings ▶︎ About & updates**.
+[Download the latest APK](https://github.com/hcallen/Sidestream/releases/latest/download/Sidestream.apk) or enter **7931727** in Downloader ([short link](https://aftv.news/7931727)). Update later in **Settings ▶︎ About & updates**.
 
 ### A. Downloader app (easiest)
 

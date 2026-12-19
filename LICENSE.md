@@ -1,4 +1,4 @@
-Required Notice: Copyright 2026 hcallen (https://github.com/hcallen/Rewind)
+Required Notice: Copyright 2026 hcallen (https://github.com/hcallen/Sidestream)
 
 # PolyForm Noncommercial License 1.0.0
 
