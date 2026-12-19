@@ -94,7 +94,7 @@ Sidestream was called Rewind before version 1.5.0. Updating keeps your follows, 
 
 ## Installing
 
-[Download the latest APK](https://github.com/hcallen/Rewind/releases/latest/download/Sidestream.apk) or enter **8683997** in Downloader ([short link](https://aftv.news/8683997)). Update later in **Settings ▶︎ About & updates**.
+[Download the latest APK](https://github.com/hcallen/Rewind/releases/latest/download/Sidestream.apk) or enter **7931727** in Downloader ([short link](https://aftv.news/7931727)). Update later in **Settings ▶︎ About & updates**.
 
 ### A. Downloader app (easiest)
 
@@ -102,12 +102,12 @@ Sidestream was called Rewind before version 1.5.0. Updating keeps your follows, 
 1. Settings ▶︎ System ▶︎ About ▶︎ click **Android TV OS build** 7 times to turn on Developer options.
 2. Install **Downloader** (by AFTVnews) from the Play Store.
 3. Settings ▶︎ Apps ▶︎ Security & restrictions ▶︎ **Unknown sources** ▶︎ allow **Downloader**.
-4. Open Downloader, enter **8683997**, and choose **Install**.
+4. Open Downloader, enter **7931727**, and choose **Install**.
 
 **Amazon Fire TV / Fire Stick**
 1. Install **Downloader** (by AFTVnews) from the Amazon Appstore.
 2. Settings ▶︎ My Fire TV ▶︎ **Developer options** ▶︎ **Install unknown apps** ▶︎ turn on **Downloader**. If Developer options is missing: Settings ▶︎ My Fire TV ▶︎ **About** ▶︎ click your device's name 7 times.
-3. Open Downloader, enter **8683997**, and choose **Install**.
+3. Open Downloader, enter **7931727**, and choose **Install**.
 
 ### B. From a computer with ADB
 
