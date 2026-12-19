@@ -348,6 +348,43 @@ public class ProviderCheckTest {
         assertTrue(web.pagesRead.size() <= YouTubeProvider.PAGES);
     }
 
+    /**
+     * Two checks starting at once after a restart (Home and a pop-up): the one that doesn't load the saved list
+     * waits for it instead of going ahead without it, which would call a live channel offline until its turn.
+     */
+    @Test(timeout = 30_000)
+    public void aCheckStartingDuringTheRestartSeedingStillReadsTheSavedLiveFirst() throws Exception {
+        YouTubeProvider yt = new YouTubeProvider();
+        long now = System.currentTimeMillis();
+        yt.clock = () -> now;
+        yt.web = new FakeYouTube(now);
+        List<String> ids = ids("q", 20);
+        ids.add("radio"); // last in the list: past a check's quiet turn
+        List<Store.Followed> follows = youTubeFollows(ids.toArray(new String[0]));
+        java.util.concurrent.CountDownLatch secondDone = new java.util.concurrent.CountDownLatch(1);
+        List<Channel> second = java.util.Collections.synchronizedList(new ArrayList<>());
+        Thread other = new Thread(() -> {
+            try {
+                second.addAll(yt.refresh(follows));
+            } catch (Exception ignored) {
+            }
+            secondDone.countDown();
+        });
+        yt.savedLive = () -> {
+            other.start(); // the second check starts while the saved list is still being read
+            try {
+                secondDone.await(2, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+            }
+            return Arrays.asList("radio");
+        };
+        Map<String, Channel> first = byId(yt.refresh(follows));
+        other.join();
+        assertTrue(first.get("radio").live);
+        Channel radio = byId(second).get("radio");
+        assertTrue("the second check knew radio was live", radio != null && radio.live);
+    }
+
     @Test
     public void youTubeLinksNameTheirChannelPage() {
         assertEquals("c/SomeName", YouTubeProvider.channelPath("https://www.youtube.com/c/SomeName"));

@@ -914,6 +914,9 @@ final class Store {
 
     void save(Video v, long positionMs, long durationMs) {
         if (v == null || v.id.isEmpty() || durationMs <= 0) return;
+        // A spot in a live stream that can't be played back any more (further back than YouTube keeps: its player lands
+        // there when sent to its start) would replace your place with one Resume can't open.
+        if (v.live && !Replays.reachable(v.service, Boolean.TRUE, v.startedAt, positionMs, System.currentTimeMillis())) return;
         try {
             JSONObject o = new JSONObject();
             o.put("live", v.live);
@@ -1243,6 +1246,14 @@ final class Store {
         refreshFollowedBatch(Collections.singletonMap(c.key().toLowerCase(java.util.Locale.ROOT), c));
     }
 
+    /**
+     * Whether a service's answer names the channel: a name that is only its id says nothing, unless it is the name
+     * already kept spelt the service's way (Kick's "chess" for a follow typed "Chess"), so every screen shows one spelling.
+     */
+    static boolean namesIt(Channel c, String kept) {
+        return !c.name.isEmpty() && (!c.name.equals(c.id) || c.name.equalsIgnoreCase(kept));
+    }
+
     /** Home already indexes its results by lower-case channel key. Read and write each list at most once. */
     void refreshFollowedBatch(Map<String, Channel> fresh) {
         if (fresh.isEmpty()) return;
@@ -1252,8 +1263,7 @@ final class Store {
             for (Followed f : list) {
                 Channel c = fresh.get(f.key().toLowerCase(java.util.Locale.ROOT));
                 if (c != null) {
-                    boolean goodName = !c.name.isEmpty() && !c.name.equals(c.id);
-                    if (goodName && !c.name.equals(f.name)) {
+                    if (namesIt(c, f.name) && !c.name.equals(f.name)) {
                         f.name = c.name;
                         changed = true;
                     }
@@ -1270,8 +1280,7 @@ final class Store {
             for (Channel r : rec) {
                 Channel c = fresh.get(r.key().toLowerCase(java.util.Locale.ROOT));
                 if (c != null) {
-                    boolean goodName = !c.name.isEmpty() && !c.name.equals(c.id);
-                    if (goodName && (r.name.isEmpty() || r.name.equals(r.id))) {
+                    if (namesIt(c, r.name) && (r.name.isEmpty() || r.name.equals(r.id))) {
                         r.name = c.name;
                         recChanged = true;
                     }

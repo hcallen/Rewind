@@ -338,7 +338,7 @@ final class Sheet extends FrameLayout {
                 clearShown();
             }
         });
-        search.setOnEditorActionListener((v, id, e) -> {
+        Ui.onKeyboardAction(search, null, (v, id, e) -> {
             if (!rows.isEmpty()) setFocus(0);
             return false;
         });

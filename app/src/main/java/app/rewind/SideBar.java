@@ -78,6 +78,7 @@ final class SideBar {
             }
             a.startActivity(new Intent(a, screen));
             if (secondary) a.finish();
+            else leftFromMenu();
         });
         if (here) {
             current = row;
@@ -232,6 +233,8 @@ final class SideBar {
 
     /** Runs before the menu opens (to refresh the "Jump to" list). */
     Runnable onOpen;
+    /** Home's way out of the menu, back to its page (the other screens' pages are {@link #wrap}ped here, so it knows them). */
+    Runnable toContent;
 
     static int nextEntry(int i, int count, boolean down) {
         return Math.max(0, Math.min(count - 1, i + (down ? 1 : -1)));
@@ -285,7 +288,20 @@ final class SideBar {
         reading.requestFocus();
     }
 
+    /**
+     * Home stays underneath the screen chosen from its menu: close the menu there, with Home's own entry first again,
+     * so coming back (Back, or Home in that screen's menu) shows Home where it was, not its menu.
+     */
+    private void leftFromMenu() {
+        current = col.getChildAt(1);
+        returnToContent();
+    }
+
     private void returnToContent() {
+        if (toContent != null) {
+            toContent.run();
+            return;
+        }
         if (lastContent != null && lastContent.isShown() && lastContent.requestFocus()) return;
         content.requestFocus();
     }

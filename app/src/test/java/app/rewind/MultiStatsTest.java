@@ -1,6 +1,8 @@
 package app.rewind;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -35,5 +37,32 @@ public class MultiStatsTest {
         assertTrue(DriftTest.src("LiveChat.java").contains("else if (currentChannel != null && currentChannel.live) show(currentChannel, here);"));
         assertTrue(DriftTest.src("StreamView.java").contains(
                 "return LiveChat.runs(false, chatHere(), true, several(), store.chatStats(), store.chatStatsPanel());"));
+    }
+
+    /** Watch time with several streams showing goes under Stats → How you watch → Multi-view; one stream alone is live or past. */
+    @Test
+    public void severalStreamsCountAsMultiView() {
+        Channel c = new Channel();
+        c.service = Service.YOUTUBE;
+        c.id = "UCaaaaaaaaaaaaaaaaaaaaaa";
+        c.name = "Some channel";
+        Video v = new Video();
+        v.service = Service.YOUTUBE;
+        v.id = "abcdefghijk";
+        v.channelId = c.id;
+        v.channelName = c.name;
+        assertEquals("live", Stats.Item.of(null, c, 1).kind);
+        assertEquals("past", Stats.Item.of(v, c, 1).kind);
+        assertEquals("multi", Stats.Item.of(null, c, 2).kind);
+        assertEquals("multi", Stats.Item.of(v, null, 4).kind);
+        assertEquals("Some channel", Stats.Item.of(null, c, 3).channelName); // still credited to its channel
+        assertNull(Stats.Item.of(null, null, 2));
+    }
+
+    /** Both players say what they show through that one rule, with how many streams are on screen. */
+    @Test
+    public void everyPlayerTellsStatsHowManyStreams() throws Exception {
+        for (String player : new String[]{"NativeStream.java", "WebStream.java"})
+            assertTrue(player, DriftTest.src(player).contains("return Stats.Item.of(video, channel, host.count());"));
     }
 }

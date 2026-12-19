@@ -55,6 +55,34 @@ public class StoreTest {
                 .contains("moveRow(group == null ? null : group.sort, channels.size(), () -> startMove(c))"));
     }
 
+    /** A Kick channel whose name is its id ("chess") keeps the service's spelling, so Home and Groups agree on it. */
+    @Test public void aFollowNameSpeltDifferentlyTakesTheServicesSpelling() {
+        Channel typed = new Channel();
+        typed.service = Service.KICK;
+        typed.id = "chess";
+        typed.login = "chess";
+        typed.name = "Chess"; // as it was added
+        store.follow(typed);
+        Channel checked = typed.copy();
+        checked.name = "chess"; // what Kick calls it
+        store.refreshFollowed(checked);
+        assertEquals("chess", followed(new Store(app), "chess").name);
+        Channel other = typed.copy();
+        other.id = "someone";
+        other.login = "someone";
+        other.name = "Some One";
+        store.follow(other);
+        Channel bare = other.copy();
+        bare.name = "someone"; // a service that only knew the id: the follow's own name stays
+        store.refreshFollowed(bare);
+        assertEquals("Some One", followed(new Store(app), "someone").name);
+    }
+
+    private static Store.Followed followed(Store s, String id) {
+        for (Store.Followed f : s.allFollowed()) if (f.id.equals(id)) return f;
+        return null;
+    }
+
     @Test public void customOrderMovesToDestinationBothWaysAndRejectsStaleMembers() {
         Channel a = Ui.channelOf(video("1", false)), b = Ui.channelOf(video("2", false)), c = Ui.channelOf(video("3", false));
         store.addGroup("Music");
@@ -149,6 +177,31 @@ public class StoreTest {
         assertNull(store.liveProgressFor(c));
         c.liveVideoId = "7";
         assertEquals(600_000L, store.liveProgressFor(c).positionMs);
+    }
+
+    /**
+     * Seen on the Fire TV with a 24/7 YouTube radio 1,089 h in: its player, sent back to its start, plays from the
+     * oldest part it keeps (12 h back), and that spot was saved over a place 6 h 40 min back, so Resume went greyed.
+     * A spot past the 12 h isn't saved; one inside it still is; Twitch keeps whole streams, so there it always is.
+     */
+    @Test
+    public void aYouTubeLiveSpotOlderThanItKeepsDoesNotReplaceYourPlace() {
+        long h = 3_600_000L, now = System.currentTimeMillis();
+        Video v = video("9", true);
+        v.service = Service.YOUTUBE;
+        v.startedAt = now - (1089 * h + 21 * 60_000L + 56_000L); // live at 1089:21:56, as at 19:22:35
+        long place = 1082 * h + 38 * 60_000L + 49_000L; // 1082:38:49, 6 h 43 min behind live
+        store.save(v, place, 1090 * h);
+        assertEquals(place, store.get(v).positionMs);
+        store.save(v, 1077 * h + 20 * 60_000L + 57_000L, 1090 * h); // 1077:20:57, 12 h 1 min behind live
+        assertEquals("a spot YouTube no longer keeps was saved over your place", place, store.get(v).positionMs);
+        store.save(v, 1088 * h, 1090 * h); // watching on, 1 h 22 min behind live
+        assertEquals(1088 * h, store.get(v).positionMs);
+
+        Video t = video("10", true); // Twitch: the whole stream can be watched back
+        t.startedAt = now - 1089 * h;
+        store.save(t, 1077 * h, 1089 * h);
+        assertEquals(1077 * h, store.get(t).positionMs);
     }
 
     private static Video video(String id, boolean live) {

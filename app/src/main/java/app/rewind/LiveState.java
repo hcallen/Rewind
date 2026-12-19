@@ -130,8 +130,16 @@ final class LiveState {
             return out;
         }
 
-        /** Every channel to show: the answers, and for channels nothing is known of this time, what was shown before. */
+        /**
+         * Every channel to show: the answers, and for channels nothing is known of this time, what was shown before;
+         * {@code before} null (nothing shown yet, e.g. home opening after a saved check too old to show at once):
+         * what the saved check said, as {@link #save} keeps it for them.
+         */
         Map<String, Channel> over(Map<String, Channel> before) {
+            if (before == null && !unknown.isEmpty()) {
+                Snapshot saved = read();
+                if (saved != null) before = saved.live;
+            }
             Map<String, Channel> out = new HashMap<>(channels);
             if (before != null) for (String k : unknown) if (before.get(k) != null) out.put(k, before.get(k));
             return out;
@@ -210,7 +218,11 @@ final class LiveState {
             return r;
         }
         Result r = ask(by, source, withinMs, each);
-        if (!r.interrupted && r.answered) r.at = save(r.channels, wanted, r.unknown, only);
+        if (!r.interrupted && r.answered) {
+            Set<String> failed = new HashSet<>();
+            for (Service s : r.failed) for (Store.Followed f : by.get(s)) failed.add(key(f));
+            r.at = save(r.channels, wanted, r.unknown, failed, only);
+        }
         return r;
     }
 
@@ -243,17 +255,28 @@ final class LiveState {
     }
 
     /** A check just finished ({@link #merge}): saved for the next launch and for the other screens. Returns its time. */
-    private static synchronized long save(Map<String, Channel> checked, Set<String> wanted, Set<String> unknown, Service only) {
+    private static synchronized long save(Map<String, Channel> checked, Set<String> wanted, Set<String> unknown, Set<String> failed, Service only) {
         load();
         merge(live, checked, wanted, only);
         if (only != null) return 0; // one service's check: the others weren't asked, so this isn't a new check of everything
         at = System.currentTimeMillis();
-        answered = new HashSet<>(wanted);
-        answered.removeAll(unknown);
+        answered = answeredAfter(wanted, unknown, failed, answered);
         JSONArray a = new JSONArray();
         for (Channel c : live.values()) a.put(toJson(c));
         prefs().edit().putString("live", a.toString()).putLong("at", at).putString("answered", new JSONArray(answered).toString()).apply();
         return at;
+    }
+
+    /**
+     * The channels a saved check answers for, so other screens can use it instead of asking every service again:
+     * those answered now, and those a service that did answer left out this time (YouTube's channels take turns, or
+     * one page didn't load) while an earlier check answered for them, since they keep that answer ({@link #merge}).
+     * A service that failed, or a channel never answered yet, makes the next screen ask.
+     */
+    static Set<String> answeredAfter(Set<String> wanted, Set<String> unknown, Set<String> failed, Set<String> before) {
+        Set<String> out = new HashSet<>(wanted);
+        for (String k : unknown) if (failed.contains(k) || !before.contains(k)) out.remove(k);
+        return out;
     }
 
     /** Forgets what was read of the saved check, so it's read again (another TV's data, or a test's). */

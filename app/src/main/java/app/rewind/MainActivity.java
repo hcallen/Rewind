@@ -178,6 +178,7 @@ public class MainActivity extends Activity {
         });
         this.scroll = scroll;
         side.onOpen = this::fillJump;
+        side.toContent = this::backToContent;
 
         continueRow = Ui.row(this, section("continue"), "Continue watching");
         continueFilterBar = addFilterBar(section("continue"));
@@ -228,6 +229,12 @@ public class MainActivity extends Activity {
             side.focusChanged(now);
             if (now != null && !side.contains(now)) lastContent = now;
         });
+    }
+
+    /** Out of the menu: back to the card it was entered from (the first one when that's gone). */
+    private void backToContent() {
+        View back = lastContent != null && lastContent.isShown() ? lastContent : firstIn(col);
+        if (back != null) back.requestFocus();
     }
 
     /** Home in the menu: back to the top of the screen. */
@@ -1604,6 +1611,7 @@ public class MainActivity extends Activity {
         fillFollowing();
         List<Store.Followed> all = new ArrayList<>(list);
         all.addAll(extra);
+        final boolean shownBefore = fresh != null; // services answering meanwhile fill fresh in, but that's this check
         io.execute(() -> {
             // Always a new check here (home decides for itself when a saved one will do); the others then share it.
             LiveState.Result r = LiveState.check(all, null, 0, 0, (service, got, ms) -> {
@@ -1621,8 +1629,9 @@ public class MainActivity extends Activity {
                 }
                 showLiveClock();
                 store.refreshFollowedBatch(r.channels);
-                // A service that failed keeps what it showed before, instead of all its channels going offline.
-                Map<String, Channel> out = r.over(fresh);
+                // A service that failed keeps what it showed before, instead of all its channels going offline;
+                // on opening (nothing shown yet), what the saved check said.
+                Map<String, Channel> out = r.over(shownBefore ? fresh : null);
                 fresh = out;
                 if (store.preload() && lastFollowKeys.equals(followKeys())) {
                     List<Channel> preload = new ArrayList<>();
@@ -1939,9 +1948,7 @@ public class MainActivity extends Activity {
             return false;
         }
         if (inSide && k == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
-            if (!down) return true;
-            View back = lastContent != null && lastContent.isShown() ? lastContent : firstIn(col);
-            if (back != null) back.requestFocus();
+            if (down) backToContent();
             return true;
         }
         if (inSide && (k == android.view.KeyEvent.KEYCODE_DPAD_UP || k == android.view.KeyEvent.KEYCODE_DPAD_DOWN)) {

@@ -47,6 +47,13 @@ final class Stats {
             i.kind = kind;
             return i;
         }
+
+        /** What a player shows: its past stream, else its channel live; null when it has neither. With other streams beside it, multi-view. */
+        static Item of(Video video, Channel channel, int streams) {
+            Item i = video != null ? of(video) : channel != null ? of(channel, "live") : null;
+            if (i != null && streams > 1) i.kind = "multi";
+            return i;
+        }
     }
 
     /** A player tells the ticker what is on and whether it is playing. */

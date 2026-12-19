@@ -64,4 +64,23 @@ public class SideBarTest {
             assertTrue(screen, source.contains(".secondaryKey("));
         }
     }
+
+    /** Leaving Home through its menu closes the menu behind you: Back (or Home) comes back to Home itself, not its open menu. */
+    @Test public void homeClosesItsMenuWhenAScreenOpensFromIt() throws Exception {
+        String rail = Sources.main("SideBar");
+        String go = Sources.method(rail, "private void destination(");
+        int start = go.indexOf("a.startActivity(new Intent(a, screen));");
+        assertTrue(start >= 0);
+        assertTrue(java.util.Arrays.stream(go.substring(start).split("\n")).anyMatch(l -> l.trim().equals("else leftFromMenu();")));
+        String left = Sources.method(rail, "private void leftFromMenu()");
+        java.util.List<String> lines = java.util.Arrays.asList(left.split("\n"));
+        assertTrue(lines.stream().anyMatch(l -> l.trim().equals("returnToContent();")));
+        assertTrue("opens again on Home's own entry", lines.stream().anyMatch(l -> l.trim().equals("current = col.getChildAt(1);")));
+        // Only the other screens' pages are kept by wrap(): Home's menu is told the way back, or leaving through it crashed
+        String home = Sources.main("MainActivity");
+        assertTrue(Sources.method(rail, "FrameLayout wrap(View content)").contains("if (secondary) {"));
+        assertTrue(home.contains("side.toContent = this::backToContent;"));
+        assertTrue(Sources.method(rail, "private void returnToContent()").contains("toContent.run();"));
+        assertTrue("Right in the menu goes back the same way", home.contains("if (down) backToContent();"));
+    }
 }

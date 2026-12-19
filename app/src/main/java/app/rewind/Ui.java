@@ -53,7 +53,25 @@ final class Ui {
         return rawText(c, I18n.t(s), sp, color, bold);
     }
 
-    /** Like {@link #text}, without translating — for user-authored names and stream titles. */
+    /**
+     * A text box's keyboard action. Back on the Fire TV's keyboard closes it with "Previous", which Android would
+     * follow by moving focus backward out of the box (often into the side menu): instead the box keeps focus and
+     * {@code closedByBack} (may be null) runs.
+     */
+    static void onKeyboardAction(TextView field, Runnable closedByBack, TextView.OnEditorActionListener action) {
+        field.setOnEditorActionListener((v, id, e) -> {
+            if (closedByBack(id)) {
+                if (closedByBack != null) closedByBack.run();
+                return true;
+            }
+            return action.onEditorAction(v, id, e);
+        });
+    }
+
+    static boolean closedByBack(int actionId) {
+        return actionId == android.view.inputmethod.EditorInfo.IME_ACTION_PREVIOUS;
+    }
+
     /**
      * Shows a text unless it already does: setText lays the screen out again even for the same words (a clock that
      * ticks faster than its text changes). True when it changed.
@@ -64,6 +82,7 @@ final class Ui {
         return true;
     }
 
+    /** Like {@link #text}, without translating — for user-authored names and stream titles. */
     static TextView rawText(Context c, String s, float sp, int color, boolean bold) {
         TextView t = new TriText(c);
         t.setText(s == null ? "" : s);

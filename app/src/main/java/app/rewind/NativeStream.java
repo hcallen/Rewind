@@ -69,7 +69,7 @@ final class NativeStream extends StreamView {
     private final Stats.Ticker stats = new Stats.Ticker(new Stats.Source() {
         @Override
         public Stats.Item item() {
-            return video != null ? Stats.Item.of(video) : channel != null ? Stats.Item.of(channel, "live") : null;
+            return Stats.Item.of(video, channel, host.count());
         }
 
         @Override

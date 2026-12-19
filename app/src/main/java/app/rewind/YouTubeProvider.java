@@ -182,13 +182,14 @@ final class YouTubeProvider extends Provider {
     List<Channel> refresh(List<Store.Followed> list) throws IOException {
         long now = clock.getAsLong();
         long recent = now - 3 * 86_400_000L;
-        if (!seeded) {
-            seeded = true;
-            seenLive.addAll(savedLive.get());
-        }
         lookedAt.values().removeIf(t -> now - t >= QUIET_MS);
         java.util.Set<String> wasLive;
         synchronized (seenLive) {
+            // Seeded and copied together: a check starting at the same moment sees the saved channels too.
+            if (!seeded) {
+                seenLive.addAll(savedLive.get());
+                seeded = true;
+            }
             wasLive = new java.util.HashSet<>(seenLive);
         }
         List<Store.Followed> quiet = new ArrayList<>();

@@ -228,6 +228,102 @@ public class LiveCheckTest {
     }
 
     /**
+     * Home opening after a saved check too old to show at once (nothing shown yet): a channel the first check couldn't
+     * answer about (its page didn't load) shows what the saved check said, live, rather than offline. Seen on a Fire
+     * TV: a 24/7 stream live at the last check was shown offline after the TV woke, and live again on Refresh.
+     * A channel the check did answer about shows the answer, even when the saved check said otherwise.
+     */
+    @Test
+    public void openingShowsTheSavedAnswerForAChannelTheCheckMissed() throws Exception {
+        android.content.Context before = Provider.app;
+        Provider.app = new FakePrefs.App();
+        LiveState.reload();
+        try {
+            List<Store.Followed> follows = Arrays.asList(follow(Service.YOUTUBE, "station"), follow(Service.YOUTUBE, "radio"),
+                    follow(Service.YOUTUBE, "talk"));
+            // The last check before the TV slept: all three live.
+            LiveState.check(follows, null, 0, 0, null, (svc, l) -> {
+                List<Channel> out = new ArrayList<>();
+                for (Store.Followed f : l) out.add(channel(svc, f.id, true));
+                return out;
+            }, s -> true);
+            // After waking: "station" couldn't be read (left out), "radio" is still live, "talk" has ended.
+            Channel radio = channel(Service.YOUTUBE, "radio", true), talk = channel(Service.YOUTUBE, "talk", false);
+            LiveState.Result r = LiveState.check(follows, null, 0, 0, null, (svc, l) -> Arrays.asList(radio, talk), s -> true);
+            assertEquals(set("youtube:station"), r.unknown);
+            Map<String, Channel> shown = r.over(null);
+            assertEquals(set("youtube:station", "youtube:radio", "youtube:talk"), shown.keySet());
+            assertTrue("missed by this check, live at the saved one", shown.get("youtube:station").live);
+            assertSame(radio, shown.get("youtube:radio"));
+            assertFalse("answered offline now", shown.get("youtube:talk").live);
+        } finally {
+            Provider.app = before;
+            LiveState.reload();
+        }
+    }
+
+    /**
+     * A channel YouTube left out this time (its turn hadn't come, or its page didn't load) keeps the last check's
+     * answer, so the saved check still answers for it: the pop-ups, Search and multi-view use it instead of asking
+     * every service again. A service that failed outright, or a channel no check has answered yet, is asked again.
+     */
+    @Test
+    public void aChannelLeftOutByAServiceThatAnsweredStillCountsAsChecked() throws Exception {
+        assertEquals(set("a", "b", "c"), LiveState.answeredAfter(set("a", "b", "c"), set("c"), set(), set("a", "b", "c")));
+        assertEquals("failed service", set("a", "b"), LiveState.answeredAfter(set("a", "b", "c"), set("c"), set("c"), set("a", "b", "c")));
+        assertEquals("never answered", set("a", "b"), LiveState.answeredAfter(set("a", "b", "c"), set("c"), set(), set("a", "b")));
+        assertEquals("unfollowed since", set("a"), LiveState.answeredAfter(set("a"), set(), set(), set("a", "b")));
+
+        android.content.Context before = Provider.app;
+        Provider.app = new FakePrefs.App();
+        LiveState.reload();
+        try {
+            List<Store.Followed> follows = Arrays.asList(follow(Service.YOUTUBE, "station"), follow(Service.YOUTUBE, "radio"),
+                    follow(Service.KICK, "talk"));
+            int[] asked = {0};
+            LiveState.Source all = (svc, l) -> {
+                asked[0]++;
+                List<Channel> out = new ArrayList<>();
+                for (Store.Followed f : l) out.add(channel(svc, f.id, true));
+                return out;
+            };
+            LiveState.check(follows, null, 0, 0, null, all, s -> true); // home: every channel answered
+            // home's next check: YouTube answers, but leaves "station" out this time
+            LiveState.check(follows, null, 0, 0, null, (svc, l) -> svc == Service.YOUTUBE
+                    ? Arrays.asList(channel(svc, "radio", true)) : all.refresh(svc, l), s -> true);
+            asked[0] = 0;
+            LiveState.Result shared = LiveState.check(follows, null, 60_000, 0, null, all, s -> true); // a pop-up's check
+            assertEquals("used home's check", 0, asked[0]);
+            assertTrue("station keeps its last answer", shared.channels.get("youtube:station").live);
+            // a service that fails: the next screen asks again
+            LiveState.check(follows, null, 0, 0, null, (svc, l) -> {
+                if (svc == Service.KICK) throw new java.io.IOException("down");
+                return all.refresh(svc, l);
+            }, s -> true);
+            asked[0] = 0;
+            LiveState.check(follows, null, 60_000, 0, null, all, s -> true);
+            assertEquals("asked every service again", 2, asked[0]);
+        } finally {
+            Provider.app = before;
+            LiveState.reload();
+        }
+    }
+
+    /**
+     * Home's first check after opening: once the loading screen gives up waiting (a slow service), the services that
+     * answer fill home's map in as they come, so by the end it isn't empty any more. What decides "nothing was shown
+     * before" is home's map when the check began, not that map, or the saved check would never be used.
+     */
+    @Test
+    public void homeUsesTheSavedCheckWhenNothingWasShownBeforeTheCheck() throws Exception {
+        String load = Sources.method(Sources.main("MainActivity"), "private void loadFollowing() {");
+        java.util.regex.Matcher over = java.util.regex.Pattern.compile("r\\.over\\(([^;]*)\\);").matcher(load);
+        assertTrue("home shows the check over what it showed", over.find());
+        assertFalse("not the map the services answering meanwhile fill in", over.group(1).trim().equals("fresh"));
+        assertTrue(Sources.method(Sources.main("MainActivity"), "private void serviceAnswered(").contains("fresh = m;")); // what makes it so
+    }
+
+    /**
      * A saved check is used again only for channels it got an answer about. Kick didn't answer it: a screen that
      * wants a Kick channel asks again instead of taking it as offline; one that wants only Twitch uses it.
      */

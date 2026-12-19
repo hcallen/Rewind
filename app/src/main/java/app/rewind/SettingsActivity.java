@@ -831,7 +831,7 @@ public class SettingsActivity extends Activity {
             field.setText(drafts.show(key, store.hiddenChattersText(service)));
             Ui.notice(this, I18n.t(store.hiddenChattersText(service).isEmpty() ? "No hidden chatters" : "Saved"));
         });
-        field.setOnEditorActionListener((v, id, e) -> {
+        Ui.onKeyboardAction(field, null, (v, id, e) -> {
             save.requestFocus();
             return false;
         });
@@ -899,7 +899,7 @@ public class SettingsActivity extends Activity {
                     });
                 });
             });
-            field.setOnEditorActionListener((v, id, e) -> {
+            Ui.onKeyboardAction(field, null, (v, id, e) -> {
                 go.requestFocus();
                 return false;
             });
